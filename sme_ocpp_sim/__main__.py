@@ -104,8 +104,6 @@ def _on_sigint(loop, abort):
 
 def scenario_main(argv) -> int:
     """``scenario run`` / ``scenario validate`` (exit codes: :mod:`.scenario.verdict`)."""
-    import yaml
-
     from .scenario import builtin
 
     ap = argparse.ArgumentParser(prog=f"{APP_NAME} scenario", description="Run or check a scenario file "
@@ -117,11 +115,13 @@ def scenario_main(argv) -> int:
                        f"({', '.join(e['name'] for e in builtin.listing()) or 'none'})")
         p.add_argument("-c", "--config", help="simulator config YAML (default: as the web app)")
         p.add_argument("--suite", help="instead of FILE: a pre-certification suite, e.g. cert/1.6 (its covered "
-                       "cases one after another; a pre-check, not a certification)")
+                       "cases one after another; partial cases ship but are not run: run their file on its own after "
+                       "enabling the setting the index names; a pre-check, not a certification)")
         p.add_argument("--profile", action="append", default=[],
                        help="with --suite: only these profiles (repeat or comma-separate, e.g. core,reservation)")
         p.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
-                       help="set a scenario parameter (repeatable; the value is read as YAML, e.g. cp=CP001)")
+                       help="set a scenario parameter (repeatable; the value is text unless the scenario's default "
+                       "is a number / bool, e.g. cp=CP001)")
         if name == "run":
             p.add_argument("--out", help="verdict JSON file (default: stdout)")
             p.add_argument("--junit", help="also write a JUnit XML report")
@@ -147,9 +147,8 @@ def scenario_main(argv) -> int:
             k, sep, v = item.partition("=")
             if not sep or not k:
                 raise ScenarioError(f"--param {item!r}: expected NAME=VALUE")
-            val = yaml.safe_load(v) if v else ""
-            params[k] = val if isinstance(val, (bool, int, float, str)) else v
-    except (ScenarioError, yaml.YAMLError) as e:
+            params[k] = v  # text; cert.apply_params converts it when the scenario's default is not text
+    except ScenarioError as e:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
     if args.suite is not None:
@@ -245,6 +244,10 @@ def _suite_main(args, params) -> int:
         return 2
     except Exception as e:  # noqa: BLE001 - config errors
         print(f"config error: {e}", file=sys.stderr)
+        return 2
+    if not any(c.status == "covered" for c in chosen):
+        print(f"scenario error: no covered case in selection ({args.suite}"
+              + (f", profiles {','.join(profiles)}" if profiles else "") + ")", file=sys.stderr)
         return 2
     if args.cmd == "validate":
         n = {s: sum(c.status == s for c in chosen) for s in cert.STATUSES}

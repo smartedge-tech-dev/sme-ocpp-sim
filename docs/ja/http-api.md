@@ -100,6 +100,9 @@ CSMS 側がタイムアウトします。フレームログでは受信した CA
 - `reorder_window`：周期メーター値がまとまって順不同で届く（タイムスタンプ・2.0.1 の `seqNo` が単調でない）。
 - `end_after_stop`：StopTransaction / Ended event の後に、そのトランザクションのメーター値が届く。
 - `voltage_noise_v`：公称電圧の周りでばらつく Voltage。
+- `answer`（アクション → CALLRESULT ペイロード）：その CSMS 要求に必ずこのペイロードで応答し、処理はしない
+  （例 `UnlockConnector: {status: UnlockFailed}`）。フレームログでは `fixed answer (simulated)`。ペイロードは応答
+  スキーマに合っている必要があり、ハンドラーを通らないため固定の `Accepted` でも状態は変わらない。
 - `response_delay_ms`：そのアクションの応答が遅れて（CSMS のタイムアウト後に）届く。ハートビートなど他の通信は遅れない。
 
 乱数（間引き・順序・ノイズ）は `seed`（既定は充電器 ID の CRC32）からコネクターごとの系列で引くので、再現できます。

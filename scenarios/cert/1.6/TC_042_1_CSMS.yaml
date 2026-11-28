@@ -26,5 +26,11 @@ tracks:
       action: GetLocalListVersion
       prompt: 'From the CSMS: send GetLocalListVersion to ${cp} now (no parameters)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetLocalListVersion
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}

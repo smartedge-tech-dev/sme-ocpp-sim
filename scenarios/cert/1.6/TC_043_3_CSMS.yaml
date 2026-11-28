@@ -26,5 +26,11 @@ tracks:
       action: SendLocalList
       prompt: 'From the CSMS: send SendLocalList to ${cp} now (any list)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SendLocalList
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}

@@ -52,6 +52,12 @@ Each covered case runs on a freshly started engine (a fresh boot of the charger)
 - `--junit`: one test case per test case ID; partial and not covered cases are `skipped` with the reason.
 - Exit code 0 pass, 1 fail, 2 error.
 
+**Partial cases ship but the suite never runs them** (they appear as `skipped` in the verdict and JUnit). Enable
+the setting their `reason` in the index names (for example `maintenance.fail_download: true`) and run the file on its
+own. A case that cannot run at all (engine start failure) is recorded as `error` and the suite goes on; exit 2
+before anything runs means a setup problem (unknown suite or profile, unreadable index, or no covered case in the
+selection). `--param` values are text (`tag=0123` stays `"0123"`), unless the parameter's default is a number or bool.
+
 One case alone, or a partial one: run its file, e.g. `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`.
 
 ### Parameters
@@ -69,7 +75,9 @@ One case alone, or a partial one: run its file, e.g. `scenario run scenarios/cer
 
 Some cases need the charger to answer with a particular status (UnlockFailed, Rejected, NotSupported ...). The
 scenarios set the impairment `answer` for that action (a fixed CALLRESULT payload, the handler does not run) and
-clear it afterwards. You can use it in your own scenarios too:
+clear it once the answer has gone out. The payload is checked against the action's response schema. The handler
+is bypassed, so a fixed `Accepted` changes nothing in the simulated charger (no reset, no reservation ...). You can
+use it in your own scenarios too:
 
 ```yaml
 - {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}

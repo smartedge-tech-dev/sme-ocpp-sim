@@ -188,6 +188,18 @@ class ChargerRuntime:
             if unknown:
                 raise ValueError(f"charger {self.cfg.id}: impairments.{field}: {unknown} are not CSMS -> CP actions "
                                  f"of OCPP {self.adapter.version} (known: {', '.join(self.csms_actions)})")
+        if imp.answer:
+            from ..csms.handlers import SPECS  # lazy: the runtime imports no Mini CSMS at module level
+            from ..rpc.errors import CallError
+
+            spec = SPECS.get(self.adapter.version)
+            for action, payload in imp.answer.items():
+                try:
+                    if spec is not None:
+                        spec.codec.parse(action, payload, "response", strict=True)
+                except CallError as e:
+                    raise ValueError(f"charger {self.cfg.id}: impairments.answer.{action}: not a valid "
+                                     f"{action} response of OCPP {self.adapter.version}: {e.description}") from None
 
     def set_impairments(self, imp: ImpairmentConfig) -> None:
         """Apply ``imp`` to the running charger (no reconnect); the next inbound CALL already sees it."""

@@ -36,7 +36,7 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _cfg(port: int) -> dict:
+def _cfg(port: int, **mini) -> dict:
     return {
         "simulation": {"time_scale": 3600},
         "csms_defaults": {"url": f"ws://127.0.0.1:{port}/ocpp", "ocpp_version": "1.6",
@@ -45,7 +45,7 @@ def _cfg(port: int) -> dict:
                       "config_keys": {"ReserveConnectorZeroSupported": True},
                       "maintenance": {"download_s": 0.1, "install_s": 0.1, "upload_s": 0.1}}],
         "mini_csms": {"enabled": True, "port": port, "versions": ["1.6"], "boot": {"interval": 2},
-                      "authorize": {"tags": TAGS}}}
+                      "authorize": {"tags": TAGS}, **mini}}
 
 
 # ------------------------------------------------------------------ index
@@ -171,15 +171,15 @@ async def _drive(engine, runner) -> None:
         await asyncio.sleep(0.05)
 
 
-def _run_case(port: int):
+def _run_case(port: int, drive: bool = True, **mini):
     async def run_case(sc) -> dict:
-        engine = OcppEngine(SimConfig.model_validate(_cfg(port)))
+        engine = OcppEngine(SimConfig.model_validate(_cfg(port, **mini)))
         engine.stop_grace_s = 0.2
         runner = engine.scenario = ScenarioRunner(engine, sc)
         await engine.start()
         try:
             runner.start()
-            driver = asyncio.create_task(_drive(engine, runner))
+            driver = asyncio.create_task(_drive(engine, runner) if drive else asyncio.sleep(0))
             try:
                 return await asyncio.wait_for(runner.wait(), 60)
             finally:
@@ -239,3 +239,86 @@ def test_param_override_on_a_single_scenario(tmp_path):
     assert main(["scenario", "validate", f, "-c", str(cfg), "--param", "cp=NOPE"]) == 2
     assert main(["scenario", "validate", f, "-c", str(cfg), "--param", "nope=1"]) == 2
     assert main(["scenario", "validate", f, "-c", str(cfg), "--param", "broken"]) == 2
+
+
+# ------------------------------------------------------------------ review follow-ups
+
+def test_partial_cases_load_and_expand_but_are_not_run():
+    partial = [c for c in CASES_16 if c.status == "partial"]
+    assert partial and all(c.file and c.reason for c in partial)
+    for c in partial:
+        expand(cert.scenario_of(c, CERT), ["CP1"])
+    ran = []
+
+    async def run_case(sc):
+        ran.append(sc.name)
+        return {"result": "pass", "wall_s": 0.1, "steps": []}
+    v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["cache"], root=CERT))
+    assert ran == ["TC_061_CSMS"]
+    assert next(c for c in v["cases"] if c["id"] == "TC_007_CSMS")["result"] == "skipped"
+
+
+def test_param_values_stay_text_unless_typed():
+    sc = cert.scenario_of(next(c for c in CASES_16 if c.id == "TC_064_CSMS"), CERT)
+    cert.apply_params(sc, {"tag": "0123"})
+    assert sc.params["tag"] == "0123"
+    cert.apply_params(sc, {"tag": "no"})
+    assert sc.params["tag"] == "no"
+    sc.params.update(n=1, on=False, x=1.5)
+    cert.apply_params(sc, {"n": "5", "on": "yes", "x": "2"})
+    assert sc.params["n"] == 5 and sc.params["on"] is True and sc.params["x"] == 2.0
+    with pytest.raises(ScenarioError, match="not a int"):
+        cert.apply_params(sc, {"n": "five"})
+
+
+def test_a_case_that_raises_is_an_error_and_the_suite_goes_on():
+    async def run_case(sc):
+        if sc.name == "TC_054_CSMS":
+            raise RuntimeError("engine did not start")
+        return {"result": "pass", "wall_s": 0.1, "steps": []}
+    v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["remote_trigger"], root=CERT))
+    assert v["result"] == "error" and v["counts"] == {"error": 1, "pass": 1}
+    assert "engine did not start" in v["cases"][0]["message"]
+    assert ET.fromstring(cert.suite_junit(v)).get("errors") == "1"
+
+
+def test_no_covered_case_in_selection(tmp_path, capsys):
+    cfg = tmp_path / "sim.yaml"
+    cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
+    assert main(["scenario", "run", "--suite", "cert/1.6", "--profile", "security", "-c", str(cfg)]) == 2
+    assert "no covered case in selection" in capsys.readouterr().err
+
+
+def test_answer_payload_is_checked_against_the_response_schema():
+    cfg = _cfg(_free_port())
+    engine = OcppEngine(SimConfig.model_validate(cfg))
+    ch = engine.chargers["CP1"]
+    ch.validate_impairments(ImpairmentConfig(answer={"UnlockConnector": {"status": "UnlockFailed"}}))
+    with pytest.raises(ValueError, match="not a valid UnlockConnector response"):
+        ch.validate_impairments(ImpairmentConfig(answer={"UnlockConnector": {"status": "Bogus"}}))
+    for answer in ({"Nope": {}}, {"Reset": {"status": "Maybe"}}):
+        cfg["chargers"][0]["impairments"] = {"answer": answer}
+        with pytest.raises(ValueError, match="impairments.answer"):
+            OcppEngine(SimConfig.model_validate(cfg))
+
+
+def test_package_data_covers_the_cert_suites():
+    import tomllib
+    data = tomllib.loads((REPO / "pyproject.toml").read_text("utf-8"))
+    globs = data["tool"]["setuptools"]["package-data"]["sme_ocpp_sim.scenarios"]
+    shipped = {p for g in globs for p in (REPO / "scenarios").glob(g)}
+    # a deeper suite folder (e.g. cert/2.0.1/sub/) would need another glob in pyproject.toml
+    wanted = {CERT / "index.yaml", *(CERT / "1.6").glob("*.yaml")}
+    assert wanted <= shipped
+
+
+@pytest.mark.parametrize("tc, drive, mini", [
+    ("TC_023_1_CSMS", True, {"authorize": {"default": "Accepted"}}),   # the CSMS accepts an unknown tag
+    ("TC_003_CSMS", True, {"authorize": {"default": "Invalid"}}),      # the CSMS rejects the valid tag
+    ("TC_013_CSMS", False, {}),                                        # the CSMS never sends the Reset
+])
+def test_a_wrong_csms_makes_the_case_fail(tc, drive, mini):
+    sc = cert.scenario_of(next(c for c in CASES_16 if c.id == tc), CERT)
+    cert.apply_params(sc, {"operator_within": "2s", "reply_within": "5s"}, strict=False)
+    v = asyncio.run(_run_case(_free_port(), drive, **mini)(sc))
+    assert v["result"] == "fail", v["result"]

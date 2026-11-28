@@ -25,5 +25,11 @@ tracks:
       action: TriggerMessage
       prompt: 'From the CSMS: send TriggerMessage to ${cp} now (any requestedMessage)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TriggerMessage
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}

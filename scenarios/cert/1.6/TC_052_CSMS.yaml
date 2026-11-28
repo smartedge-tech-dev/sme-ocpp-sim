@@ -25,5 +25,11 @@ tracks:
       action: CancelReservation
       prompt: 'From the CSMS: send CancelReservation to ${cp} now (any reservationId)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: CancelReservation
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}

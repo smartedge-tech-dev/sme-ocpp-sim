@@ -50,6 +50,12 @@ covered のケースを 1 件ずつ、毎回新しく起動したエンジン（
 - `--junit`：テストケース ID ごとに 1 テストケース。partial / not covered は理由付きの `skipped`。
 - 終了コード 0 合格、1 不合格、2 エラー。
 
+**partial のケースは同梱されますが、スイートでは実行されません**（判定と JUnit では `skipped`）。索引の `reason`
+にある設定（例 `maintenance.fail_download: true`）を有効にしてから、そのファイルを単独で実行してください。実行
+できなかったケース（エンジン起動失敗など）は `error` として記録され、スイートは続行します。実行前の終了コード 2 は
+準備段階の問題（不明なスイート・プロファイル、索引を読めない、選択に covered のケースがない）です。`--param`
+の値は文字列のまま（`tag=0123` は `"0123"`）で、既定値が数値・真偽値のパラメーターだけ変換されます。
+
 1 ケースだけ、または partial のケースはファイルを指定します（例 `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`）。
 
 ### パラメーター
@@ -67,7 +73,8 @@ covered のケースを 1 件ずつ、毎回新しく起動したエンジン（
 
 一部のケースでは充電器に特定の状態（UnlockFailed、Rejected、NotSupported など）で応答させる必要があります。
 シナリオはそのアクションに impairment `answer`（固定の CALLRESULT ペイロード。ハンドラーは実行されない）を設定し、
-後で解除します。独自シナリオでも使えます。
+応答の送信後に解除します。ペイロードはそのアクションの応答スキーマで検査されます。ハンドラーを通らないため、
+固定の `Accepted` を返しても充電器の状態は変わりません（リセットも予約も起きません）。独自シナリオでも使えます。
 
 ```yaml
 - {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}

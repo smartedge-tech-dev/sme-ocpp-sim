@@ -36,6 +36,12 @@ tracks:
       action: RemoteStopTransaction
       prompt: 'From the CSMS: send RemoteStopTransaction to ${cp} now (any transactionId)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: RemoteStopTransaction
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}
   - expect_not:

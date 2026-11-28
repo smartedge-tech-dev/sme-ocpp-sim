@@ -25,7 +25,7 @@ tracks:
     within: ${operator_within}
   - await_csms:
       action: SendLocalList
-      prompt: 'From the CSMS: send SendLocalList to ${cp} now (updateType Differential with a tag not yet in the list)'
+      prompt: 'From the CSMS: send SendLocalList to ${cp} now (Differential, one new tag)'
       payload:
         updateType: Differential
     within: ${operator_within}

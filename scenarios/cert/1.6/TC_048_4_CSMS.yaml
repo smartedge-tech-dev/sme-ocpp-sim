@@ -25,5 +25,11 @@ tracks:
       action: ReserveNow
       prompt: 'From the CSMS: send ReserveNow to ${cp} now (connector 1, idTag ${tag}, expiry in the future)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: ReserveNow
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}

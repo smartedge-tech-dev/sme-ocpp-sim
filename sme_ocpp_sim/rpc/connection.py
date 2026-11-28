@@ -402,6 +402,8 @@ class RpcConnection:
                 await self._hold_reply(frame.action)
                 await self._send_error(frame.uid, e.code, e.description, e.details, frame.action)
                 return
+        # The hook is read when the CALL is handled, so a scenario that sets a fixed answer must keep it until the
+        # answer's tx CALLRESULT frame is logged (not merely until the rx CALL is seen) before clearing it.
         fixed = None
         if self._canned is not None:
             try:

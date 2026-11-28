@@ -5,6 +5,9 @@
 ``partial`` / ``not_covered``), ``file`` (relative to ``scenarios/cert/``, none for ``not_covered``) and ``reason``.
 ``scenario run --suite cert/<version>`` runs the ``covered`` cases one after another, each on a freshly started
 engine (a fresh boot of the charger), and writes one suite verdict plus a JUnit report with one test case per ID.
+``partial`` cases ship a scenario but the suite never runs them (JUnit: skipped): run such a file on its own after
+enabling the setting its ``reason`` names. A case that cannot run (engine start failure, runner error) is recorded
+as ``error`` and the suite goes on.
 
 The suite folder is looked up beside the built-in scenarios (:func:`.builtin.folder`) but only through this module,
 so it can later ship as a separate pack. Passing a suite is a pre-check of the CSMS, not a certification.
@@ -108,14 +111,35 @@ def scenario_of(case: CertCase, root: Optional[Path] = None) -> Scenario:
 
 
 def apply_params(sc: Scenario, overrides: Dict[str, Any], *, strict: bool = True) -> None:
-    """Set scenario parameters (``--param k=v``); ``strict``: an unknown name is an error."""
+    """Set scenario parameters (``--param k=v``); ``strict``: an unknown name is an error. A text value stays text
+    (``tag=0123`` is the tag ``"0123"``) unless the scenario's default is a bool / int / float: then it is read as
+    that type (a mismatch is an error)."""
     for k, v in overrides.items():
         if k not in sc.params:
             if strict:
                 raise ScenarioError(f"--param {k}: the scenario has no parameter {k!r} "
                                     f"(params: {', '.join(sorted(sc.params)) or 'none'})")
             continue
-        sc.params[k] = v
+        sc.params[k] = _coerce(k, v, sc.params[k])
+
+
+def _coerce(name: str, value: Any, default: Any) -> Any:
+    if not isinstance(value, str) or isinstance(default, str):
+        return value
+    want = type(default)
+    try:
+        if want is bool:
+            low = value.strip().lower()
+            if low in ("true", "yes", "on", "1"):
+                return True
+            if low in ("false", "no", "off", "0"):
+                return False
+            raise ValueError(value)
+        if want is int:
+            return int(value)
+        return float(value)
+    except ValueError:
+        raise ScenarioError(f"--param {name}: {value!r} is not a {want.__name__}") from None
 
 
 def _first_problem(verdict: Dict[str, Any]) -> Optional[str]:
@@ -143,10 +167,15 @@ async def run_suite(name: str, run_case: Callable[[Scenario], Awaitable[Dict[str
             entry.update(result="skipped", message=case.reason)
             out.append(entry)
             continue
-        sc = scenario_of(case, root)
-        apply_params(sc, params or {}, strict=False)
-        v = await run_case(sc)
-        entry.update(result=v.get("result"), wall_s=v.get("wall_s"), message=_first_problem(v), verdict=v)
+        t1 = time.monotonic()
+        try:
+            sc = scenario_of(case, root)
+            apply_params(sc, params or {}, strict=False)
+            v = await run_case(sc)
+            entry.update(result=v.get("result"), wall_s=v.get("wall_s"), message=_first_problem(v), verdict=v)
+        except Exception as e:  # noqa: BLE001 - one broken case must not lose the others' results
+            entry.update(result="error", wall_s=round(time.monotonic() - t1, 3),
+                         message=f"{type(e).__name__}: {e}")
         out.append(entry)
         if on_case is not None:
             on_case(case, entry)

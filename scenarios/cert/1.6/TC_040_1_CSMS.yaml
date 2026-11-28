@@ -25,5 +25,11 @@ tracks:
       action: ChangeConfiguration
       prompt: 'From the CSMS: send ChangeConfiguration to ${cp} now (any key)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: ChangeConfiguration
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}

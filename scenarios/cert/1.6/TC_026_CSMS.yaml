@@ -25,6 +25,12 @@ tracks:
       action: RemoteStartTransaction
       prompt: 'From the CSMS: send RemoteStartTransaction to ${cp} now (idTag ${tag})'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: RemoteStartTransaction
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}
   - expect_not:

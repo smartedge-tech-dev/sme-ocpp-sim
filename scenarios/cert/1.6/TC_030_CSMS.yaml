@@ -25,5 +25,11 @@ tracks:
       action: UnlockConnector
       prompt: 'From the CSMS: send UnlockConnector to ${cp} now (connector 1)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: UnlockConnector
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: impair
     impairments: {}

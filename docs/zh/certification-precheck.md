@@ -49,6 +49,11 @@ covered 用例逐个运行，每个都在新启动的引擎上（充电桩重新
 - `--junit`：每个测试用例 ID 一个 test case；partial 与 not covered 为附原因的 `skipped`。
 - 退出码 0 通过、1 失败、2 错误。
 
+**partial 用例随包发布，但套件不会运行它们**（判定与 JUnit 中为 `skipped`）。请先启用索引 `reason` 里写的设置
+（例如 `maintenance.fail_download: true`），再单独运行该文件。无法运行的用例（如引擎启动失败）记为 `error`，
+套件继续；运行前就以退出码 2 结束表示准备阶段的问题（未知套件或 profile、索引无法读取、所选范围内没有 covered
+用例）。`--param` 的值保持为文本（`tag=0123` 仍是 `"0123"`），只有默认值为数字或布尔的参数才会转换。
+
 单个用例或 partial 用例：直接运行其文件，例如 `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`。
 
 ### 参数
@@ -65,7 +70,8 @@ covered 用例逐个运行，每个都在新启动的引擎上（充电桩重新
 ### 模拟本身不会给出的应答
 
 部分用例需要充电桩以特定状态应答（UnlockFailed、Rejected、NotSupported 等）。场景会为该 action 设置 impairment
-`answer`（固定的 CALLRESULT payload，不执行处理逻辑），用完再清除。你自己的场景也可以使用：
+`answer`（固定的 CALLRESULT payload，不执行处理逻辑），应答发出后再清除。payload 会按该 action 的应答 schema 检查。由于不经过处理逻辑，固定应答 `Accepted`
+不会改变模拟充电桩的状态（不会复位、不会预约）。你自己的场景也可以使用：
 
 ```yaml
 - {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
