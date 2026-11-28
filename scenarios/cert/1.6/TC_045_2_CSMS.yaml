@@ -1,0 +1,30 @@
+# OCPPSim pre-certification scenario for TC_045_2_CSMS (OCPP 1.6, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_045_2_CSMS
+description: 'OCPP 1.6 CSMS pre-check (firmware): Get diagnostics, upload failed. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+  firmware_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: GetDiagnostics
+      prompt: 'From the CSMS: send GetDiagnostics to ${cp} now (any location)'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: DiagnosticsStatusNotification
+        payload:
+          status: UploadFailed
+    within: ${firmware_within}

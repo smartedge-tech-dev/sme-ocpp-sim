@@ -109,6 +109,7 @@ Open <http://127.0.0.1:8082/>. The demo configuration connects three chargers to
 - [Excel & charger templates](https://smartedge-tech-dev.github.io/sme-ocpp-sim/excel-templates/) — import / export and bulk add from a template
 - [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/http-api/) — REST routes and the `/ws` contract
 - [Scenarios](https://smartedge-tech-dev.github.io/sme-ocpp-sim/scenarios/) — scenario files, verdict, built-in examples, `scenario run`
+- [Certification pre-check](https://smartedge-tech-dev.github.io/sme-ocpp-sim/certification-precheck/) — `scenario run --suite cert/1.6` against your CSMS (OCA test case IDs, own scenarios; not a certification)
 - [Traffic generator](https://smartedge-tech-dev.github.io/sme-ocpp-sim/traffic/) — seeded random sessions for standing load
 - [MCP, health check and logs](https://smartedge-tech-dev.github.io/sme-ocpp-sim/mcp/) — drive the chargers from an AI assistant (`/mcp`), `/healthz`, `--log-format json`
 - [Development](https://smartedge-tech-dev.github.io/sme-ocpp-sim/development/)

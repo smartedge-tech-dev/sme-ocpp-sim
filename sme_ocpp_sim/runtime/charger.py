@@ -182,11 +182,24 @@ class ChargerRuntime:
 
     def validate_impairments(self, imp: ImpairmentConfig) -> None:
         """``ValueError`` when ``imp`` names an action this charger's OCPP version does not receive."""
-        for field, names in (("block", imp.block), ("response_delay_ms", imp.response_delay_ms)):
+        for field, names in (("block", imp.block), ("response_delay_ms", imp.response_delay_ms),
+                             ("answer", imp.answer)):
             unknown = sorted(set(names) - set(self.csms_actions))
             if unknown:
                 raise ValueError(f"charger {self.cfg.id}: impairments.{field}: {unknown} are not CSMS -> CP actions "
                                  f"of OCPP {self.adapter.version} (known: {', '.join(self.csms_actions)})")
+        if imp.answer:
+            from ..csms.handlers import SPECS  # lazy: the runtime imports no Mini CSMS at module level
+            from ..rpc.errors import CallError
+
+            spec = SPECS.get(self.adapter.version)
+            for action, payload in imp.answer.items():
+                try:
+                    if spec is not None:
+                        spec.codec.parse(action, payload, "response", strict=True)
+                except CallError as e:
+                    raise ValueError(f"charger {self.cfg.id}: impairments.answer.{action}: not a valid "
+                                     f"{action} response of OCPP {self.adapter.version}: {e.description}") from None
 
     def set_impairments(self, imp: ImpairmentConfig) -> None:
         """Apply ``imp`` to the running charger (no reconnect); the next inbound CALL already sees it."""
@@ -201,6 +214,10 @@ class ChargerRuntime:
 
     def _block_mode(self, action: str) -> Optional[str]:
         return self.impairments.block.get(action)
+
+    def _canned(self, action: str) -> Optional[Dict[str, Any]]:
+        """The fixed CALLRESULT payload for an inbound ``action`` CALL (``impairments.answer``, live), or None."""
+        return self.impairments.answer.get(action)
 
     def _reply_delay(self, action: str) -> float:
         """Seconds the answer to an inbound ``action`` CALL is held (``impairments.response_delay_ms``, live)."""
@@ -366,7 +383,7 @@ class ChargerRuntime:
         rpc = RpcConnection(sock, self.adapter.handlers(self.station), error_codes=self.adapter.error_codes,
                             call_timeout=self.call_timeout, on_frame=self._frame_cb, name=self.cfg.id,
                             call_guard=self.station.check_call, block=self._block_mode,
-                            reply_delay=self._reply_delay)
+                            reply_delay=self._reply_delay, canned=self._canned)
         self._rpc = rpc
         self.adapter.bind(rpc.call)
         self.connected = True

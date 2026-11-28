@@ -131,7 +131,8 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 ```bash
 sme-ocpp-sim scenario run FILE [-c CONFIG] [--out verdict.json] [--junit junit.xml] [--trace frames.jsonl]
                               [--time-scale N] [-v] [--log-format json]
-sme-ocpp-sim scenario validate FILE [-c CONFIG]
+sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
 ```
 
 `run` は Web UI なしでエンジン（設定で有効なら Mini CSMS も）を起動してシナリオを実行し、判定結果を書き出して

@@ -75,7 +75,7 @@ license-files = ["LICENSE", "THIRD-PARTY-NOTICES"]
 [tool.setuptools.package-data]
 sme_ocpp_sim = ["static/**/*", "schemas/**/*.json"]
 "sme_ocpp_sim.configs" = ["*.yaml"]
-"sme_ocpp_sim.scenarios" = ["*.yaml"]
+"sme_ocpp_sim.scenarios" = ["*.yaml", "cert/*.yaml", "cert/*/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

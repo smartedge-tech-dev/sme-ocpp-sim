@@ -1,0 +1,414 @@
+# OCPPSim pre-certification suites: OCA test case IDs mapped to OCPPSim's own scenarios. Only the IDs come from
+# the OCA documents; titles, steps and coverage notes are OCPPSim's. Not a certification.
+format: ocppsim-cert-index/1
+suites:
+  '1.6':
+    title: OCPP 1.6 CSMS pre-certification (OCTT test case IDs)
+    cases:
+    - id: TC_001_CSMS
+      title: Cold boot
+      profile: core
+      status: covered
+      file: 1.6/TC_001_CSMS.yaml
+    - id: TC_003_CSMS
+      title: Charging session, cable plugged in first
+      profile: core
+      status: covered
+      file: 1.6/TC_003_CSMS.yaml
+    - id: TC_004_1_CSMS
+      title: Charging session, identification first
+      profile: core
+      status: covered
+      file: 1.6/TC_004_1_CSMS.yaml
+    - id: TC_004_2_CSMS
+      title: Identification first, connection timeout
+      profile: core
+      status: not_covered
+      reason: ConnectionTimeOut is not enforced by the simulator
+    - id: TC_005_1_CSMS
+      title: EV side disconnected
+      profile: core
+      status: covered
+      file: 1.6/TC_005_1_CSMS.yaml
+    - id: TC_007_CSMS
+      title: Start with a cached id tag
+      profile: cache
+      status: partial
+      file: 1.6/TC_007_CSMS.yaml
+      reason: Authorize is skipped for a cached tag only with LocalPreAuthorize=true in the charger's config_keys
+    - id: TC_061_CSMS
+      title: Clear authorization cache
+      profile: cache
+      status: covered
+      file: 1.6/TC_061_CSMS.yaml
+    - id: TC_010_CSMS
+      title: Remote start, cable plugged in first
+      profile: core
+      status: covered
+      file: 1.6/TC_010_CSMS.yaml
+    - id: TC_011_1_CSMS
+      title: Remote start before plugging in
+      profile: core
+      status: covered
+      file: 1.6/TC_011_1_CSMS.yaml
+    - id: TC_011_2_CSMS
+      title: Remote start, connection timeout
+      profile: core
+      status: not_covered
+      reason: ConnectionTimeOut is not enforced by the simulator
+    - id: TC_012_CSMS
+      title: Remote stop
+      profile: core
+      status: covered
+      file: 1.6/TC_012_CSMS.yaml
+    - id: TC_013_CSMS
+      title: Hard reset
+      profile: core
+      status: covered
+      file: 1.6/TC_013_CSMS.yaml
+    - id: TC_014_CSMS
+      title: Soft reset
+      profile: core
+      status: covered
+      file: 1.6/TC_014_CSMS.yaml
+    - id: TC_017_1_CSMS
+      title: Unlock connector, no session
+      profile: core
+      status: covered
+      file: 1.6/TC_017_1_CSMS.yaml
+    - id: TC_017_2_CSMS
+      title: Unlock connector, fixed cable
+      profile: core
+      status: covered
+      file: 1.6/TC_017_2_CSMS.yaml
+    - id: TC_018_1_CSMS
+      title: Unlock connector during a session
+      profile: core
+      status: covered
+      file: 1.6/TC_018_1_CSMS.yaml
+    - id: TC_019_1_CSMS
+      title: Get all configuration keys
+      profile: core
+      status: covered
+      file: 1.6/TC_019_1_CSMS.yaml
+    - id: TC_019_2_CSMS
+      title: Get selected configuration keys
+      profile: core
+      status: covered
+      file: 1.6/TC_019_2_CSMS.yaml
+    - id: TC_021_CSMS
+      title: Change a configuration key
+      profile: core
+      status: covered
+      file: 1.6/TC_021_CSMS.yaml
+    - id: TC_023_1_CSMS
+      title: Authorize answered Invalid
+      profile: core
+      status: covered
+      file: 1.6/TC_023_1_CSMS.yaml
+    - id: TC_023_2_CSMS
+      title: Authorize answered Expired
+      profile: core
+      status: covered
+      file: 1.6/TC_023_2_CSMS.yaml
+    - id: TC_023_3_CSMS
+      title: Authorize answered Blocked
+      profile: core
+      status: covered
+      file: 1.6/TC_023_3_CSMS.yaml
+    - id: TC_024_CSMS
+      title: Connector lock failure
+      profile: core
+      status: covered
+      file: 1.6/TC_024_CSMS.yaml
+    - id: TC_026_CSMS
+      title: Remote start rejected by the charger
+      profile: core
+      status: covered
+      file: 1.6/TC_026_CSMS.yaml
+    - id: TC_028_CSMS
+      title: Remote stop rejected by the charger
+      profile: core
+      status: covered
+      file: 1.6/TC_028_CSMS.yaml
+    - id: TC_030_CSMS
+      title: Unlock connector fails
+      profile: core
+      status: covered
+      file: 1.6/TC_030_CSMS.yaml
+    - id: TC_031_CSMS
+      title: Unlock an unknown connector
+      profile: core
+      status: covered
+      file: 1.6/TC_031_CSMS.yaml
+    - id: TC_032_1_CSMS
+      title: Power failure during a session
+      profile: core
+      status: not_covered
+      reason: a power loss (reboot that ends the transaction with reason PowerLoss) is not simulated
+    - id: TC_037_1_CSMS
+      title: Offline start with a valid id tag
+      profile: core
+      status: partial
+      file: 1.6/TC_037_1_CSMS.yaml
+      reason: 'the charger must authorize offline: tag in the local list or cache with LocalAuthorizeOffline=true'
+    - id: TC_037_3_CSMS
+      title: Offline start with an invalid id tag
+      profile: core
+      status: not_covered
+      reason: StopTransactionOnInvalidId handling after reconnect is not simulated
+    - id: TC_039_CSMS
+      title: Offline transaction
+      profile: core
+      status: partial
+      file: 1.6/TC_039_CSMS.yaml
+      reason: 'the charger must authorize offline: tag in the local list or cache with LocalAuthorizeOffline=true'
+    - id: TC_040_1_CSMS
+      title: Change an unsupported configuration key
+      profile: core
+      status: covered
+      file: 1.6/TC_040_1_CSMS.yaml
+    - id: TC_040_2_CSMS
+      title: Change a configuration key to an invalid value
+      profile: core
+      status: covered
+      file: 1.6/TC_040_2_CSMS.yaml
+    - id: TC_042_1_CSMS
+      title: Local list version, list not supported
+      profile: local_auth_list
+      status: covered
+      file: 1.6/TC_042_1_CSMS.yaml
+    - id: TC_042_2_CSMS
+      title: Local list version, empty list
+      profile: local_auth_list
+      status: covered
+      file: 1.6/TC_042_2_CSMS.yaml
+    - id: TC_043_1_CSMS
+      title: Send local list, not supported
+      profile: local_auth_list
+      status: covered
+      file: 1.6/TC_043_1_CSMS.yaml
+    - id: TC_043_3_CSMS
+      title: Send local list, update failed
+      profile: local_auth_list
+      status: covered
+      file: 1.6/TC_043_3_CSMS.yaml
+    - id: TC_043_4_CSMS
+      title: Send local list, full update
+      profile: local_auth_list
+      status: covered
+      file: 1.6/TC_043_4_CSMS.yaml
+    - id: TC_043_5_CSMS
+      title: Send local list, differential update
+      profile: local_auth_list
+      status: covered
+      file: 1.6/TC_043_5_CSMS.yaml
+    - id: TC_044_1_CSMS
+      title: Firmware update, download and install
+      profile: firmware
+      status: covered
+      file: 1.6/TC_044_1_CSMS.yaml
+    - id: TC_044_2_CSMS
+      title: Firmware update, download failed
+      profile: firmware
+      status: partial
+      file: 1.6/TC_044_2_CSMS.yaml
+      reason: 'needs maintenance.fail_download: true in the charger config'
+    - id: TC_044_3_CSMS
+      title: Firmware update, installation failed
+      profile: firmware
+      status: partial
+      file: 1.6/TC_044_3_CSMS.yaml
+      reason: 'needs maintenance.fail_install: true in the charger config'
+    - id: TC_045_1_CSMS
+      title: Get diagnostics
+      profile: firmware
+      status: covered
+      file: 1.6/TC_045_1_CSMS.yaml
+    - id: TC_045_2_CSMS
+      title: Get diagnostics, upload failed
+      profile: firmware
+      status: partial
+      file: 1.6/TC_045_2_CSMS.yaml
+      reason: 'needs maintenance.fail_upload: true in the charger config'
+    - id: TC_046_CSMS
+      title: Reservation used by a transaction
+      profile: reservation
+      status: covered
+      file: 1.6/TC_046_CSMS.yaml
+    - id: TC_047_CSMS
+      title: Reservation expires
+      profile: reservation
+      status: covered
+      file: 1.6/TC_047_CSMS.yaml
+    - id: TC_048_1_CSMS
+      title: Reserve a faulted connector
+      profile: reservation
+      status: covered
+      file: 1.6/TC_048_1_CSMS.yaml
+    - id: TC_048_2_CSMS
+      title: Reserve an occupied connector
+      profile: reservation
+      status: covered
+      file: 1.6/TC_048_2_CSMS.yaml
+    - id: TC_048_3_CSMS
+      title: Reserve an unavailable connector
+      profile: reservation
+      status: covered
+      file: 1.6/TC_048_3_CSMS.yaml
+    - id: TC_048_4_CSMS
+      title: Reservation rejected
+      profile: reservation
+      status: covered
+      file: 1.6/TC_048_4_CSMS.yaml
+    - id: TC_049_CSMS
+      title: Reserve the whole charge point
+      profile: reservation
+      status: covered
+      file: 1.6/TC_049_CSMS.yaml
+    - id: TC_051_CSMS
+      title: Cancel a reservation
+      profile: reservation
+      status: covered
+      file: 1.6/TC_051_CSMS.yaml
+    - id: TC_052_CSMS
+      title: Cancel reservation rejected
+      profile: reservation
+      status: covered
+      file: 1.6/TC_052_CSMS.yaml
+    - id: TC_053_CSMS
+      title: Reserved connector used via parent id tag
+      profile: reservation
+      status: partial
+      file: 1.6/TC_053_CSMS.yaml
+      reason: the CSMS must answer Authorize of child_tag with the reserved tag as parentIdTag
+    - id: TC_054_CSMS
+      title: Trigger messages
+      profile: remote_trigger
+      status: covered
+      file: 1.6/TC_054_CSMS.yaml
+    - id: TC_055_CSMS
+      title: Trigger message rejected
+      profile: remote_trigger
+      status: covered
+      file: 1.6/TC_055_CSMS.yaml
+    - id: TC_056_CSMS
+      title: Set a TxDefaultProfile
+      profile: smart_charging
+      status: covered
+      file: 1.6/TC_056_CSMS.yaml
+    - id: TC_057_CSMS
+      title: Set a TxProfile
+      profile: smart_charging
+      status: covered
+      file: 1.6/TC_057_CSMS.yaml
+    - id: TC_066_CSMS
+      title: Get composite schedule
+      profile: smart_charging
+      status: covered
+      file: 1.6/TC_066_CSMS.yaml
+    - id: TC_067_CSMS
+      title: Clear charging profiles
+      profile: smart_charging
+      status: covered
+      file: 1.6/TC_067_CSMS.yaml
+    - id: TC_059_CSMS
+      title: Remote start with a charging profile
+      profile: smart_charging
+      status: covered
+      file: 1.6/TC_059_CSMS.yaml
+    - id: TC_064_CSMS
+      title: Data transfer with an unknown vendor
+      profile: data_transfer
+      status: covered
+      file: 1.6/TC_064_CSMS.yaml
+    - id: TC_073_CSMS
+      title: Update basic auth password
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_074_CSMS
+      title: Update charge point certificate
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_075_1_CSMS
+      title: Install manufacturer root certificate
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_075_2_CSMS
+      title: Install central system root certificate
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_076_CSMS
+      title: Delete a certificate
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_077_CSMS
+      title: Invalid charge point certificate
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_078_CSMS
+      title: Invalid central system certificate
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_079_CSMS
+      title: Get security log
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_080_CSMS
+      title: Signed firmware update
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_081_CSMS
+      title: Signed firmware, invalid signature
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_083_CSMS
+      title: Upgrade security profile
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_085_CSMS
+      title: Basic authentication
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_086_CSMS
+      title: TLS, server certificate
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_087_CSMS
+      title: TLS, client certificate
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set
+    - id: TC_088_CSMS
+      title: WebSocket subprotocol negotiation
+      profile: security
+      status: not_covered
+      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
+        set

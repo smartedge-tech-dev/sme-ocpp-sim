@@ -106,6 +106,9 @@ see [Configuration](configuration.md#chargers). What the CSMS sees:
   are not monotonic.
 - `end_after_stop`: a meter message of the transaction after its StopTransaction / Ended event.
 - `voltage_noise_v`: Voltage values that jitter around the nominal supply voltage.
+- `answer` (action → CALLRESULT payload): that CSMS request is answered with exactly this payload and not handled
+  (e.g. `UnlockConnector: {status: UnlockFailed}`); the frame log marks the answer `fixed answer (simulated)`. The
+  payload must match the action's response schema; the handler is bypassed, so a fixed `Accepted` changes no state.
 - `response_delay_ms`: the answer to that action arrives late (or after the CSMS's timeout); other traffic of
   the charger, including heartbeats, is not delayed.
 

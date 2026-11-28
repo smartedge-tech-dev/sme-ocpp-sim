@@ -90,7 +90,11 @@ class RpcConnection:
         call_guard: Optional[Callable[[str], None]] = None,
         block: Optional[Callable[[str], Optional[str]]] = None,
         reply_delay: Optional[Callable[[str], float]] = None,
+        canned: Optional[Callable[[str], Optional[dict]]] = None,
     ) -> None:
+        #: Fixed answers (simulator-only): called with the action of every inbound CALL after the guard; a dict
+        #: is sent as the CALLRESULT payload and the handler does not run.
+        self._canned = canned
         self._ws = ws
         self.handlers: dict[str, Handler] = dict(handlers or {})
         #: Called with the action of every inbound CALL before its handler is looked up; a :class:`CallError` it
@@ -398,6 +402,23 @@ class RpcConnection:
                 await self._hold_reply(frame.action)
                 await self._send_error(frame.uid, e.code, e.description, e.details, frame.action)
                 return
+        # The hook is read when the CALL is handled, so a scenario that sets a fixed answer must keep it until the
+        # answer's tx CALLRESULT frame is logged (not merely until the rx CALL is seen) before clearing it.
+        fixed = None
+        if self._canned is not None:
+            try:
+                fixed = self._canned(frame.action)
+            except Exception:  # noqa: BLE001 - a broken hook must not break the RPC: the CALL is handled
+                log.exception("%s: canned answer hook failed", self.name)
+        if fixed is not None:
+            raw = framer.encode_result(frame.uid, fixed)
+            await self._hold_reply(frame.action)
+            try:
+                await self._send_raw(raw, FrameInfo("tx", raw, framer.CALLRESULT, frame.uid, frame.action,
+                                                    "fixed answer (simulated)"))
+            except ConnectionClosed:
+                pass
+            return
         handler = self.handlers.get(frame.action)
         if handler is None:
             await self._hold_reply(frame.action)

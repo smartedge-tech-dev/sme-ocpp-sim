@@ -1,0 +1,82 @@
+# 认证预检
+
+OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim 扮演充电桩（Charging Station）连接 **你的 CSMS**，
+依次重现 OCA CSMS 侧一致性测试用例也覆盖的情形，用于在预约认证之前发现缺口。
+
+!!! warning "这是预检，不是认证"
+    预检通过只说明你的 CSMS 的行为符合 OCPPSim 自己的场景预期。它不是 OCA 测试，不代表认证结果，
+    也不能替代 OCA Compliance Test Tool 或测试机构。
+
+为便于追溯，场景集引用 OCA 测试用例 ID（例如 `TC_003_CSMS`）。标题、步骤和覆盖说明均为 OCPPSim 自写，
+不包含 OCA 测试文档的文字。每个用例实际检查什么，请参阅 OCA 的官方文档。
+
+## 内容
+
+`scenarios/cert/index.yaml` 列出每个套件的 CSMS 侧测试用例 ID、profile 和覆盖状态：
+
+| 状态 | 含义 |
+|---|---|
+| `covered` | 有场景，`--suite` 会运行 |
+| `partial` | 有场景，但需要特殊的充电桩配置或只覆盖一部分；按文件单独运行 |
+| `not_covered` | 无场景（附原因） |
+
+套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 51、partial 7、not covered 19。Profile：`core`、`cache`、
+`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`；
+`security` profile（TLS、Basic 认证、证书、签名固件、安全日志）不在范围内。需要 ConnectionTimeOut、
+断电或离线处理无效 tag 的用例同样未覆盖。
+
+## 运行
+
+多数用例等待 **来自 CSMS 的请求**（RemoteStartTransaction、Reset、ReserveNow 等）。此时状态和事件日志里会显示
+操作提示，例如 `From the CSMS: send Reset to CP001 now (type Hard)`，最多等待 `operator_within`（默认 10 分钟）。
+请在你的 CSMS（界面或 API）上发起。
+
+1. 准备一个配置：一台指向你的 CSMS 的 OCPP 1.6 充电桩。设 `auth_mode: csms_only` 让充电桩发送 Authorize；
+   为 `TC_049_CSMS` 在 `config_keys` 里设 `ReserveConnectorZeroSupported: true`。
+2. 运行套件（`--param cp=` 指定充电桩 ID，默认 `CP1`）：
+
+```bash
+sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 --out verdict.json --junit junit.xml
+sme-ocpp-sim scenario run --suite cert/1.6 --profile core,reservation -c precheck.yaml --param cp=CP001
+sme-ocpp-sim scenario validate --suite cert/1.6 -c precheck.yaml --param cp=CP001
+```
+
+covered 用例逐个运行，每个都在新启动的引擎上（充电桩重新启动）。输出：
+
+- `--out`：套件判定（`format: ocppsim-suite-verdict/1`）：`result`（所有运行的用例都通过才是 `pass`）、`counts`，
+  以及每个用例的 `id`、`profile`、`status`、`result`（`pass` / `fail` / `error` / `skipped`）、第一个问题
+  （`message`）和完整的场景判定。
+- `--junit`：每个测试用例 ID 一个 test case；partial 与 not covered 为附原因的 `skipped`。
+- 退出码 0 通过、1 失败、2 错误。
+
+**partial 用例随包发布，但套件不会运行它们**（判定与 JUnit 中为 `skipped`）。请先启用索引 `reason` 里写的设置
+（例如 `maintenance.fail_download: true`），再单独运行该文件。无法运行的用例（如引擎启动失败）记为 `error`，
+套件继续；运行前就以退出码 2 结束表示准备阶段的问题（未知套件或 profile、索引无法读取、所选范围内没有 covered
+用例）。`--param` 的值保持为文本（`tag=0123` 仍是 `"0123"`），只有默认值为数字或布尔的参数才会转换。
+
+单个用例或 partial 用例：直接运行其文件，例如 `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`。
+
+### 参数
+
+| 参数 | 默认 | 用途 |
+|---|---|---|
+| `cp` | `CP1` | 配置中的充电桩 ID |
+| `tag` | `TAG1` | id tag（CSMS 须接受） |
+| `invalid_tag` / `expired_tag` / `blocked_tag` | `INVALID-TAG` 等 | `TC_023_*`：CSMS 应答 Invalid / Expired / Blocked 的 tag |
+| `operator_within` | `10m` | 等待 CSMS 请求的时长 |
+| `reply_within` | `30s` | 等待充电桩消息及其应答的时长 |
+| `heartbeat_within`、`firmware_within`、`expire_within` | `10m`、`10m`、`15m` | Heartbeat、固件 / 诊断状态、预约过期 |
+
+### 模拟本身不会给出的应答
+
+部分用例需要充电桩以特定状态应答（UnlockFailed、Rejected、NotSupported 等）。场景会为该 action 设置 impairment
+`answer`（固定的 CALLRESULT payload，不执行处理逻辑），应答发出后再清除。payload 会按该 action 的应答 schema 检查。由于不经过处理逻辑，固定应答 `Accepted`
+不会改变模拟充电桩的状态（不会复位、不会预约）。你自己的场景也可以使用：
+
+```yaml
+- {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
+```
+
+## 打包
+
+套件随每个构建（wheel、Windows exe、Docker 镜像）发布，位于内置场景文件夹的 `cert/` 子目录，以便将来拆分为独立的包。

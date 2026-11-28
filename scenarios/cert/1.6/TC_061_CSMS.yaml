@@ -1,0 +1,22 @@
+# OCPPSim pre-certification scenario for TC_061_CSMS (OCPP 1.6, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_061_CSMS
+description: 'OCPP 1.6 CSMS pre-check (cache): Clear authorization cache. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: ClearCache
+      prompt: 'From the CSMS: send ClearCache to ${cp} now (clear the cache)'
+    within: ${operator_within}

@@ -96,6 +96,9 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 - `reorder_window`：周期计量消息成批、乱序到达（时间戳与 2.0.1 `seqNo` 不单调）。
 - `end_after_stop`：交易的 StopTransaction / Ended event 之后还来一条计量消息。
 - `voltage_noise_v`：围绕额定电压抖动的 Voltage。
+- `answer`（action → CALLRESULT payload）：该 CSMS 请求一律以此 payload 应答，不做处理
+  （例如 `UnlockConnector: {status: UnlockFailed}`）；帧日志标记为 `fixed answer (simulated)`。payload 须符合应答
+  schema；由于不经过处理逻辑，固定的 `Accepted` 不会改变任何状态。
 - `response_delay_ms`：对该 action 的应答迟到（或在 CSMS 超时之后才到）；心跳等其它通信不受影响。
 
 随机抽取（丢弃、顺序、噪声）使用 `seed`（默认：充电桩 id 的 CRC32），每个 connector 一条独立序列，可复现。

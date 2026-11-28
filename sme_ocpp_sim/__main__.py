@@ -5,7 +5,8 @@
                [--trace FILE]
   sme-ocpp-sim scenario run FILE [-c CONFIG] [--out verdict.json] [--junit junit.xml] [--trace frames.jsonl]
                             [--time-scale N] [-v] [--log-format {text,json}]
-  sme-ocpp-sim scenario validate FILE [-c CONFIG]
+  sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
+  sme-ocpp-sim scenario validate FILE|--suite S [-c CONFIG] [--param NAME=VALUE]
   sme-ocpp-sim analyze TRACE [--json] [--charger ID] [--ocpp-version V]
   sme-ocpp-sim replay TRACE --csms URL [--charger ID] [--as ID] [--timing original|scale:N|asap]
                       [--password PW] [--out report.json] [--trace new.jsonl] [--fail-on-diff] [--json] ...
@@ -110,9 +111,17 @@ def scenario_main(argv) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("run", "validate"):
         p = sub.add_parser(name, help="run the scenario headless" if name == "run" else "check the scenario only")
-        p.add_argument("file", help="scenario YAML, or builtin:<name> for a built-in scenario "
+        p.add_argument("file", nargs="?", help="scenario YAML, or builtin:<name> for a built-in scenario "
                        f"({', '.join(e['name'] for e in builtin.listing()) or 'none'})")
         p.add_argument("-c", "--config", help="simulator config YAML (default: as the web app)")
+        p.add_argument("--suite", help="instead of FILE: a pre-certification suite, e.g. cert/1.6 (its covered "
+                       "cases one after another; partial cases ship but are not run: run their file on its own after "
+                       "enabling the setting the index names; a pre-check, not a certification)")
+        p.add_argument("--profile", action="append", default=[],
+                       help="with --suite: only these profiles (repeat or comma-separate, e.g. core,reservation)")
+        p.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
+                       help="set a scenario parameter (repeatable; the value is text unless the scenario's default "
+                       "is a number / bool, e.g. cp=CP001)")
         if name == "run":
             p.add_argument("--out", help="verdict JSON file (default: stdout)")
             p.add_argument("--junit", help="also write a JUnit XML report")
@@ -125,8 +134,28 @@ def scenario_main(argv) -> int:
     if args.cmd == "run":
         setup_logging(verbose=args.verbose, log_format=args.log_format)
 
+    from .scenario import cert
     from .scenario import verdict as vd
     from .scenario.model import ScenarioError, expand, load_file as load_scenario, load_text
+
+    if (args.file is None) == (args.suite is None):
+        print("scenario error: give FILE or --suite", file=sys.stderr)
+        return 2
+    try:
+        params = {}
+        for item in args.param:
+            k, sep, v = item.partition("=")
+            if not sep or not k:
+                raise ScenarioError(f"--param {item!r}: expected NAME=VALUE")
+            params[k] = v  # text; cert.apply_params converts it when the scenario's default is not text
+    except ScenarioError as e:
+        print(f"scenario error: {e}", file=sys.stderr)
+        return 2
+    if args.suite is not None:
+        return _suite_main(args, params)
+    if args.profile:
+        print("scenario error: --profile only with --suite", file=sys.stderr)
+        return 2
 
     try:
         cfg, _path = _load_config(args.config)
@@ -138,6 +167,7 @@ def scenario_main(argv) -> int:
             if args.time_scale <= 0:
                 raise ScenarioError("--time-scale: must be > 0")
             sc = sc.model_copy(update={"clock": sc.clock.model_copy(update={"time_scale": args.time_scale})})
+        cert.apply_params(sc, params)
         expand(sc, [c.id for c in cfg.chargers])
     except (ScenarioError, OSError) as e:
         print(f"scenario error: {e}", file=sys.stderr)
@@ -187,6 +217,95 @@ def scenario_main(argv) -> int:
           f"{verdict['wall_s']:.1f} s wall, {verdict['sim_s']:.0f} s sim)"
           + "".join(f"\n  {s['track']} {s['id']} {s['status']}: {s['message']}" for s in failed)
           + (f"\n  error: {verdict['error']}" if verdict.get("error") else ""), file=sys.stderr)
+    return vd.exit_code(verdict["result"])
+
+
+def _suite_main(args, params) -> int:
+    """``scenario run|validate --suite cert/<version>``: the covered cases of a pre-certification suite, each on a
+    freshly started engine; one suite verdict (``--out``) and JUnit (``--junit``, one test case per test case ID)."""
+    import asyncio
+
+    from .scenario import cert
+    from .scenario import verdict as vd
+    from .scenario.model import ScenarioError, expand
+
+    profiles = [p.strip() for item in args.profile for p in item.split(",") if p.strip()] or None
+    try:
+        cfg, _path = _load_config(args.config)
+        ids = [c.id for c in cfg.chargers]
+        chosen = cert.cases(args.suite, profiles)
+        for case in chosen:
+            if case.file is not None:
+                sc = cert.scenario_of(case)
+                cert.apply_params(sc, params, strict=False)
+                expand(sc, ids)
+    except (ScenarioError, OSError) as e:
+        print(f"scenario error: {e}", file=sys.stderr)
+        return 2
+    except Exception as e:  # noqa: BLE001 - config errors
+        print(f"config error: {e}", file=sys.stderr)
+        return 2
+    if not any(c.status == "covered" for c in chosen):
+        print(f"scenario error: no covered case in selection ({args.suite}"
+              + (f", profiles {','.join(profiles)}" if profiles else "") + ")", file=sys.stderr)
+        return 2
+    if args.cmd == "validate":
+        n = {s: sum(c.status == s for c in chosen) for s in cert.STATUSES}
+        print(f"{args.suite}: ok ({n['covered']} covered, {n['partial']} partial, {n['not_covered']} not covered)")
+        return 0
+
+    from .engine import OcppEngine
+    from .scenario.runner import ScenarioRunner
+
+    stop = {"now": False}
+
+    async def run_case(sc) -> dict:
+        if args.time_scale is not None:
+            sc = sc.model_copy(update={"clock": sc.clock.model_copy(update={"time_scale": args.time_scale})})
+        if stop["now"]:
+            return {"result": "aborted", "error": "suite aborted", "steps": []}
+        engine = OcppEngine(cfg)
+        runner = engine.scenario = ScenarioRunner(engine, sc, source=f"{args.suite}/{sc.name}")
+
+        def abort() -> None:
+            stop["now"] = True
+            runner.abort()
+
+        restore = _on_sigint(asyncio.get_running_loop(), abort)
+        try:
+            await engine.start()
+            runner.start()
+            return await runner.wait()
+        finally:
+            restore()
+            await engine.stop()
+
+    def progress(case, entry) -> None:
+        print(f"{case.id}: {entry['result']}" + (f" - {entry['message']}" if entry.get("message") else ""),
+              file=sys.stderr)
+
+    if args.time_scale is not None and args.time_scale <= 0:
+        print("scenario error: --time-scale: must be > 0", file=sys.stderr)
+        return 2
+    try:
+        verdict = asyncio.run(cert.run_suite(args.suite, run_case, profiles=profiles, params=params,
+                                             on_case=progress))
+        text = vd.to_json(verdict)
+        if args.out:
+            vd.write(args.out, text)
+        else:
+            sys.stdout.write(text)
+        if args.junit:
+            vd.write(args.junit, cert.suite_junit(verdict))
+    except KeyboardInterrupt:
+        print("scenario aborted", file=sys.stderr)
+        return 2
+    except Exception as e:  # noqa: BLE001 - engine start, run or writing the outputs
+        print(f"scenario error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    c = verdict["counts"]
+    print(f"suite {verdict['suite']}: {verdict['result']} (" + ", ".join(f"{v} {k}" for k, v in sorted(c.items()))
+          + f", {verdict['wall_s']:.1f} s wall) - a pre-certification check, not a certification", file=sys.stderr)
     return vd.exit_code(verdict["result"])
 
 
