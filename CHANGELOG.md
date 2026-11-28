@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-11-29
+
 ### Added
 
 - Certification pre-check (v0.3 M8a): `scenario run --suite cert/1.6` runs OCPPSim's own scenarios for the OCPP 1.6
