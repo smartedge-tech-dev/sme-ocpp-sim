@@ -1,0 +1,81 @@
+# Certification pre-check
+
+OCPPSim ships a **pre-certification** scenario set: it plays the Charging Station against **your CSMS** and walks
+through situations that the OCA conformance test cases for the CSMS side also cover. Use it to find gaps before
+you book a certification slot.
+
+!!! warning "A pre-check, not a certification"
+    Passing the pre-check means only that your CSMS behaved as OCPPSim's own scenarios expect. It is not an OCA
+    test, says nothing about a certification result and does not replace the OCA Compliance Test Tool or a test lab.
+
+The set references the OCA test case IDs (for example `TC_003_CSMS`) for traceability. Titles, steps and coverage
+notes are OCPPSim's own; no OCA test text is included. Read the official test case document from the OCA for what
+each case really checks.
+
+## What is in it
+
+`scenarios/cert/index.yaml` lists every CSMS-side test case ID of a suite with its profile and a coverage status:
+
+| Status | Meaning |
+|---|---|
+| `covered` | A scenario exists and `--suite` runs it |
+| `partial` | A scenario exists but needs a special charger config or covers only part of the case; run it by file |
+| `not_covered` | No scenario (the reason says why) |
+
+Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 51 covered, 7 partial, 19 not covered. Profiles: `core`, `cache`,
+`local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`; the `security`
+profile (TLS, Basic auth, certificates, signed firmware, security log) is not covered. Also not covered: cases
+that need ConnectionTimeOut, a power loss or offline handling of an invalid tag.
+
+## Running it
+
+Most cases wait for a request **from the CSMS** (RemoteStartTransaction, Reset, ReserveNow ...). The scenario then
+shows an operator prompt in the status and the event log, for example
+`From the CSMS: send Reset to CP001 now (type Hard)`, and waits up to `operator_within` (default 10 minutes).
+Trigger it in your CSMS (UI or API).
+
+1. Write a config with one OCPP 1.6 charger pointed at your CSMS. Use `auth_mode: csms_only` so the charger sends
+   Authorize, and `ReserveConnectorZeroSupported: true` in `config_keys` for `TC_049_CSMS`.
+2. Run the suite (`--param cp=` names the charger, default `CP1`):
+
+```bash
+sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 --out verdict.json --junit junit.xml
+sme-ocpp-sim scenario run --suite cert/1.6 --profile core,reservation -c precheck.yaml --param cp=CP001
+sme-ocpp-sim scenario validate --suite cert/1.6 -c precheck.yaml --param cp=CP001
+```
+
+Each covered case runs on a freshly started engine (a fresh boot of the charger), one after another. The output:
+
+- `--out`: the suite verdict (`format: ocppsim-suite-verdict/1`): `result` (`pass` only when every run case passed),
+  `counts`, and per case `id`, `profile`, `status`, `result` (`pass` / `fail` / `error` / `skipped`), the first
+  problem as `message` and the full scenario verdict.
+- `--junit`: one test case per test case ID; partial and not covered cases are `skipped` with the reason.
+- Exit code 0 pass, 1 fail, 2 error.
+
+One case alone, or a partial one: run its file, e.g. `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`.
+
+### Parameters
+
+| Parameter | Default | Used for |
+|---|---|---|
+| `cp` | `CP1` | The charger id of your config |
+| `tag` | `TAG1` | The id tag; your CSMS must accept it |
+| `invalid_tag` / `expired_tag` / `blocked_tag` | `INVALID-TAG` ... | `TC_023_*`: tags your CSMS answers Invalid / Expired / Blocked |
+| `operator_within` | `10m` | How long a step waits for a CSMS request |
+| `reply_within` | `30s` | How long a step waits for a charger message and its answer |
+| `heartbeat_within`, `firmware_within`, `expire_within` | `10m`, `10m`, `15m` | Heartbeat, firmware / diagnostics status, reservation expiry |
+
+### Answers the simulation would not give
+
+Some cases need the charger to answer with a particular status (UnlockFailed, Rejected, NotSupported ...). The
+scenarios set the impairment `answer` for that action (a fixed CALLRESULT payload, the handler does not run) and
+clear it afterwards. You can use it in your own scenarios too:
+
+```yaml
+- {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
+```
+
+## Packaging
+
+The suites ship with every build (wheel, Windows exe, Docker image) under the built-in scenario folder, in their own
+`cert/` subfolder, so they can later be split into a separate pack.

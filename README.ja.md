@@ -105,6 +105,7 @@ SteVe の準備とすべてのオプションは [クイックスタート](http
 - [Excel と充電器テンプレート](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/excel-templates/) — インポート / エクスポートとテンプレートからの一括追加
 - [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/http-api/) — REST ルートと `/ws` の仕様
 - [シナリオ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/scenarios/) — シナリオファイル、判定、組み込み例、`scenario run`
+- [認証プレチェック](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/certification-precheck/) — お使いの CSMS に対する `scenario run --suite cert/1.6`（OCA テストケース ID、独自シナリオ。認証ではありません）
 - [トラフィックジェネレーター](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/traffic/) — 常時負荷向けの seed 付きランダムセッション
 - [MCP・ヘルスチェック・ログ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/mcp/) — AI アシスタントから充電器を操作（`/mcp`）、`/healthz`、`--log-format json`
 - [開発](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/development/)

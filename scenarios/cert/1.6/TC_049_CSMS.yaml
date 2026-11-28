@@ -1,0 +1,44 @@
+# OCPPSim pre-certification scenario for TC_049_CSMS (OCPP 1.6, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_049_CSMS
+description: 'OCPP 1.6 CSMS pre-check (reservation): Reserve the whole charge point. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: ReserveNow
+      prompt: 'From the CSMS: send ReserveNow to ${cp} now (connectorId 0, idTag ${tag})'
+      payload:
+        connectorId: 0
+    within: ${operator_within}
+  - do: plug
+  - do: swipe
+    id_tag: ${tag}
+  - expect:
+      frame:
+        dir: tx
+        action: StartTransaction
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTagInfo.status: Accepted
+    within: ${reply_within}
+  - do: unplug
+  - expect:
+      frame:
+        dir: tx
+        action: StopTransaction
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

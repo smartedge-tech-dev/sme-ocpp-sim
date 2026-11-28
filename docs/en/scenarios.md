@@ -136,7 +136,8 @@ start), `aborted` (stopped from outside). Step `status`: `pass` / `fail` / `erro
 ```bash
 sme-ocpp-sim scenario run FILE [-c CONFIG] [--out verdict.json] [--junit junit.xml] [--trace frames.jsonl]
                               [--time-scale N] [-v] [--log-format json]
-sme-ocpp-sim scenario validate FILE [-c CONFIG]
+sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
 ```
 
 `run` starts the engine (and the Mini CSMS if the config enables it) without the web UI, runs the scenario,

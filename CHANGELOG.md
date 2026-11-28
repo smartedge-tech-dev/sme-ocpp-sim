@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Certification pre-check (v0.3 M8a): `scenario run --suite cert/1.6` runs OCPPSim's own scenarios for the OCPP 1.6
+  CSMS-side OCA test case IDs against your CSMS (51 of 77 IDs covered, 7 partial; the security profile is not
+  covered), each on a fresh engine, with one suite verdict (`ocppsim-suite-verdict/1`) and a JUnit report with one
+  test case per ID; `--profile` picks profiles, `scenario validate --suite` checks the set. The index
+  `scenarios/cert/index.yaml` gives every ID its coverage status and reason. A pre-check, not a certification.
+- `scenario run` / `validate --param NAME=VALUE` sets scenario parameters (e.g. the charger id).
+- Impairment `answer` (action -> CALLRESULT payload): a CSMS request is answered with exactly that payload and not
+  handled, for answers the simulation would not give (UnlockFailed, Rejected, NotSupported ...).
+
 ## [0.3.2] - 2026-11-28
 
 ### Added

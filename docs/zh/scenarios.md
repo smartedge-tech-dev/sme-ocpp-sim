@@ -125,7 +125,8 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 ```bash
 sme-ocpp-sim scenario run FILE [-c CONFIG] [--out verdict.json] [--junit junit.xml] [--trace frames.jsonl]
                               [--time-scale N] [-v] [--log-format json]
-sme-ocpp-sim scenario validate FILE [-c CONFIG]
+sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
 ```
 
 `run` 不带 Web UI 启动引擎（配置启用时也启动 Mini CSMS），运行场景并写出判定结果（无 `--out` 时输出到 stdout），

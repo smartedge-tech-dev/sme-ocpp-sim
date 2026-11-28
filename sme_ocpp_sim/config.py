@@ -372,6 +372,9 @@ class ImpairmentConfig(StrictModel):
     - ``response_delay_ms``: CSMS -> CP action -> ms; the answer (CALLRESULT or CALLERROR) to that inbound CALL
       is held that long (other frames are not delayed; longer than the CSMS's timeout = a slow charger). Checked
       against the charger's OCPP version like ``block``.
+    - ``answer`` (v0.3 M8): CSMS -> CP action -> CALLRESULT payload; that inbound CALL is answered with exactly this
+      payload and not handled (e.g. ``UnlockConnector: {status: UnlockFailed}``, a status the simulation would not
+      give by itself). Checked against the charger's OCPP version like ``block``; ``block`` wins.
 
     Not part of the charger's restart key: a change is applied to the running charger without a reconnect.
     """
@@ -390,6 +393,7 @@ class ImpairmentConfig(StrictModel):
     meter: MeterImpairment = Field(default_factory=MeterImpairment)
     response_delay_ms: Dict[Annotated[str, Field(min_length=1)], Annotated[float, Field(ge=0, le=600_000)]] = Field(
         default_factory=dict)
+    answer: Dict[Annotated[str, Field(min_length=1)], Dict[str, Any]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check_ranges(self) -> "ImpairmentConfig":
@@ -408,7 +412,7 @@ class ImpairmentConfig(StrictModel):
     def active(self) -> bool:
         """True when any impairment is on (the snapshot's ``impaired``)."""
         return (bool(self.block) or self.delays or self.drop_every_s is not None or self.remote_start != "normal"
-                or self.meter.active or any(v > 0 for v in self.response_delay_ms.values()))
+                or self.meter.active or any(v > 0 for v in self.response_delay_ms.values()) or bool(self.answer))
 
 
 #: What the Web API shows instead of a charger password; sent back unchanged it keeps the stored password.

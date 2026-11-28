@@ -1,0 +1,79 @@
+# 認証プレチェック
+
+OCPPSim には **認証前の事前確認（プレチェック）** 用のシナリオ集が付属します。OCPPSim が充電器（Charging Station）
+として **お使いの CSMS** に接続し、OCA の CSMS 側適合性テストケースでも扱われる状況を順に再現します。認証試験を
+予約する前に不足点を見つけるためのものです。
+
+!!! warning "プレチェックであり、認証ではありません"
+    プレチェックに合格しても、CSMS が OCPPSim 独自のシナリオの期待どおりに動いたことを示すだけです。OCA の試験では
+    なく、認証結果を保証するものでも、OCA Compliance Test Tool や試験機関の代わりでもありません。
+
+追跡のために OCA のテストケース ID（例 `TC_003_CSMS`）を参照しています。タイトル・手順・カバー状況の説明は
+OCPPSim 独自のもので、OCA の試験文書の文章は含みません。各ケースが実際に何を確認するかは OCA の公式文書を参照してください。
+
+## 内容
+
+`scenarios/cert/index.yaml` に、スイートごとの CSMS 側テストケース ID、プロファイル、カバー状況を記載しています。
+
+| 状況 | 意味 |
+|---|---|
+| `covered` | シナリオがあり、`--suite` で実行される |
+| `partial` | シナリオはあるが、特別な充電器設定が必要か一部のみ。ファイル指定で実行する |
+| `not_covered` | シナリオなし（理由を記載） |
+
+スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 51、partial 7、not covered 19。プロファイル：`core`、
+`cache`、`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`。
+`security` プロファイル（TLS、Basic 認証、証明書、署名付きファームウェア、セキュリティログ）は対象外です。
+ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケースも対象外です。
+
+## 実行
+
+多くのケースは **CSMS からの要求**（RemoteStartTransaction、Reset、ReserveNow など）を待ちます。その間、状態と
+イベントログに操作指示（例 `From the CSMS: send Reset to CP001 now (type Hard)`）が表示され、最大
+`operator_within`（既定 10 分）待ちます。CSMS の画面または API から送信してください。
+
+1. お使いの CSMS に接続する OCPP 1.6 充電器を 1 台定義した設定を用意します。充電器が Authorize を送るよう
+   `auth_mode: csms_only` とし、`TC_049_CSMS` のために `config_keys` に `ReserveConnectorZeroSupported: true` を設定します。
+2. スイートを実行します（`--param cp=` で充電器 ID を指定、既定 `CP1`）。
+
+```bash
+sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 --out verdict.json --junit junit.xml
+sme-ocpp-sim scenario run --suite cert/1.6 --profile core,reservation -c precheck.yaml --param cp=CP001
+sme-ocpp-sim scenario validate --suite cert/1.6 -c precheck.yaml --param cp=CP001
+```
+
+covered のケースを 1 件ずつ、毎回新しく起動したエンジン（充電器の新規起動）で実行します。出力：
+
+- `--out`：スイート判定（`format: ocppsim-suite-verdict/1`）。`result`（実行した全ケースが合格のときのみ `pass`）、
+  `counts`、ケースごとの `id`・`profile`・`status`・`result`（`pass` / `fail` / `error` / `skipped`）・最初の問題
+  （`message`）・シナリオ判定全体。
+- `--junit`：テストケース ID ごとに 1 テストケース。partial / not covered は理由付きの `skipped`。
+- 終了コード 0 合格、1 不合格、2 エラー。
+
+1 ケースだけ、または partial のケースはファイルを指定します（例 `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`）。
+
+### パラメーター
+
+| パラメーター | 既定 | 用途 |
+|---|---|---|
+| `cp` | `CP1` | 設定の充電器 ID |
+| `tag` | `TAG1` | ID タグ（CSMS が受け付けるもの） |
+| `invalid_tag` / `expired_tag` / `blocked_tag` | `INVALID-TAG` など | `TC_023_*`：CSMS が Invalid / Expired / Blocked と応答するタグ |
+| `operator_within` | `10m` | CSMS からの要求を待つ時間 |
+| `reply_within` | `30s` | 充電器のメッセージとその応答を待つ時間 |
+| `heartbeat_within`、`firmware_within`、`expire_within` | `10m`、`10m`、`15m` | Heartbeat、ファームウェア / 診断の状態、予約の期限切れ |
+
+### シミュレーションが自然には返さない応答
+
+一部のケースでは充電器に特定の状態（UnlockFailed、Rejected、NotSupported など）で応答させる必要があります。
+シナリオはそのアクションに impairment `answer`（固定の CALLRESULT ペイロード。ハンドラーは実行されない）を設定し、
+後で解除します。独自シナリオでも使えます。
+
+```yaml
+- {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
+```
+
+## 同梱
+
+スイートはすべてのビルド（wheel、Windows exe、Docker イメージ）の組み込みシナリオフォルダー内の `cert/`
+サブフォルダーに同梱されます。将来は別パックとして分離できる構成です。
