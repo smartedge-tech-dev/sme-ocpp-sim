@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-28
+
 ### Added
 
 - OCPP 2.1 transaction limits, tariffs and availability (v0.3.2, 2.1-M3): `transactionLimit` from the CSMS
