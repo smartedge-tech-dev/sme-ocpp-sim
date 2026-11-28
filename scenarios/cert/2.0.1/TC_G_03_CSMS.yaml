@@ -1,0 +1,34 @@
+# OCPPSim pre-certification scenario for TC_G_03_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_G_03_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (availability): Set EVSE inoperative. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: ChangeAvailability
+      prompt: 'From the CSMS: send ChangeAvailability to ${cp} now (operationalStatus Inoperative, EVSE 1)'
+      payload:
+        operationalStatus: Inoperative
+        evse.id: 1
+        evse.connectorId:
+          exists: false
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: StatusNotification
+        payload:
+          connectorStatus: Unavailable
+    within: ${reply_within}

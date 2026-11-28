@@ -52,7 +52,7 @@ def _cfg(port: int, **mini) -> dict:
 
 def test_index_matches_the_files():
     idx = cert.load_index(CERT)
-    assert set(idx.suites) == {"1.6"}
+    assert set(idx.suites) == {"1.6", "2.0.1"}
     ids = [c.id for c in CASES_16]
     assert len(ids) == len(set(ids)) == 77
     files = {f"1.6/{p.name}" for p in (CERT / "1.6").glob("*.yaml")}
@@ -308,7 +308,7 @@ def test_package_data_covers_the_cert_suites():
     globs = data["tool"]["setuptools"]["package-data"]["sme_ocpp_sim.scenarios"]
     shipped = {p for g in globs for p in (REPO / "scenarios").glob(g)}
     # a deeper suite folder (e.g. cert/2.0.1/sub/) would need another glob in pyproject.toml
-    wanted = {CERT / "index.yaml", *(CERT / "1.6").glob("*.yaml")}
+    wanted = {CERT / "index.yaml", *(CERT / "1.6").glob("*.yaml"), *(CERT / "2.0.1").glob("*.yaml")}
     assert wanted <= shipped
 
 

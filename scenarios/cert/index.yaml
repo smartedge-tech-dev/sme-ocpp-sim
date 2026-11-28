@@ -412,3 +412,1266 @@ suites:
       status: not_covered
       reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
         set
+  2.0.1:
+    title: OCPP 2.0.1 CSMS pre-certification (OCTT test case IDs)
+    cases:
+    - id: TC_A_01_CSMS
+      title: Basic auth, valid credentials
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_02_CSMS
+      title: Basic auth, wrong username
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_03_CSMS
+      title: Basic auth, wrong password
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_04_CSMS
+      title: TLS server certificate, valid
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_06_CSMS
+      title: TLS version too low
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_07_CSMS
+      title: TLS client certificate, valid
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_08_CSMS
+      title: TLS client certificate, invalid
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_09_CSMS
+      title: Update Basic auth password
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_10_CSMS
+      title: Update Basic auth password, rejected
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_11_CSMS
+      title: Renew station certificate (1)
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_12_CSMS
+      title: Renew station certificate (2)
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_14_CSMS
+      title: Renew station certificate (3)
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_A_19_CSMS
+      title: Upgrade security profile
+      profile: security
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_B_01_CSMS
+      title: Cold boot, accepted
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_01_CSMS.yaml
+    - id: TC_B_02_CSMS
+      title: Cold boot, pending
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_02_CSMS.yaml
+    - id: TC_B_30_CSMS
+      title: Pending boot, CALLs answered SecurityError
+      profile: provisioning
+      status: not_covered
+      reason: needs the station to send CALLs while Pending (it holds them)
+    - id: TC_B_31_CSMS
+      title: Pending boot, TriggerMessage BootNotification
+      profile: provisioning
+      status: not_covered
+      reason: needs a CSMS that keeps the station Pending then triggers a boot; not scripted
+    - id: TC_B_06_CSMS
+      title: Get one variable
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_06_CSMS.yaml
+    - id: TC_B_07_CSMS
+      title: Get several variables
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_07_CSMS.yaml
+    - id: TC_B_08_CSMS
+      title: Get variables split by ItemsPerMessage
+      profile: provisioning
+      status: not_covered
+      reason: DeviceDataCtrlr.ItemsPerMessage is fixed at 50 in the simulator
+    - id: TC_B_09_CSMS
+      title: Set one variable
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_09_CSMS.yaml
+    - id: TC_B_10_CSMS
+      title: Set several variables
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_10_CSMS.yaml
+    - id: TC_B_12_CSMS
+      title: Base report, ConfigurationInventory
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_12_CSMS.yaml
+    - id: TC_B_13_CSMS
+      title: Base report, FullInventory
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_13_CSMS.yaml
+    - id: TC_B_14_CSMS
+      title: Base report, SummaryInventory
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_14_CSMS.yaml
+    - id: TC_B_18_CSMS
+      title: Custom report
+      profile: provisioning
+      status: not_covered
+      reason: GetReport is not implemented by the simulator
+    - id: TC_B_20_CSMS
+      title: Reset OnIdle, no transaction
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_20_CSMS.yaml
+    - id: TC_B_21_CSMS
+      title: Reset OnIdle during a transaction
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_21_CSMS.yaml
+    - id: TC_B_22_CSMS
+      title: Reset Immediate during a transaction
+      profile: provisioning
+      status: covered
+      file: 2.0.1/TC_B_22_CSMS.yaml
+    - id: TC_B_25_CSMS
+      title: Reset one EVSE, no transaction
+      profile: provisioning
+      status: not_covered
+      reason: EVSE-level Reset is answered Rejected by the simulator
+    - id: TC_B_26_CSMS
+      title: Reset one EVSE OnIdle, transaction
+      profile: provisioning
+      status: not_covered
+      reason: EVSE-level Reset is answered Rejected by the simulator
+    - id: TC_B_27_CSMS
+      title: Reset one EVSE Immediate, transaction
+      profile: provisioning
+      status: not_covered
+      reason: EVSE-level Reset is answered Rejected by the simulator
+    - id: TC_B_42_CSMS
+      title: Set network profile, accepted
+      profile: provisioning
+      status: not_covered
+      reason: SetNetworkProfile is not implemented by the simulator
+    - id: TC_B_44_CSMS
+      title: Set network profile, failed
+      profile: provisioning
+      status: not_covered
+      reason: SetNetworkProfile is not implemented by the simulator
+    - id: TC_B_58_CSMS
+      title: WebSocket subprotocol check
+      profile: provisioning
+      status: not_covered
+      reason: needs a handshake with a wrong subprotocol; the simulator offers the configured one
+    - id: TC_C_02_CSMS
+      title: Local start, invalid token
+      profile: authorization
+      status: covered
+      file: 2.0.1/TC_C_02_CSMS.yaml
+    - id: TC_C_06_CSMS
+      title: Local start, blocked token
+      profile: authorization
+      status: covered
+      file: 2.0.1/TC_C_06_CSMS.yaml
+    - id: TC_C_07_CSMS
+      title: Local start, expired token
+      profile: authorization
+      status: covered
+      file: 2.0.1/TC_C_07_CSMS.yaml
+    - id: TC_C_08_CSMS
+      title: Start with a cached token
+      profile: authorization
+      status: partial
+      file: 2.0.1/TC_C_08_CSMS.yaml
+      reason: needs AuthCacheCtrlr.Enabled=true and AuthCtrlr.LocalPreAuthorize=true at the station (SetVariables beforehand)
+    - id: TC_C_20_CSMS
+      title: Cached token now invalid
+      profile: authorization
+      status: not_covered
+      reason: needs the CSMS to invalidate a cached token during the test
+    - id: TC_C_37_CSMS
+      title: Clear authorization cache
+      profile: authorization
+      status: covered
+      file: 2.0.1/TC_C_37_CSMS.yaml
+    - id: TC_C_38_CSMS
+      title: Clear cache, rejected
+      profile: authorization
+      status: covered
+      file: 2.0.1/TC_C_38_CSMS.yaml
+    - id: TC_C_39_CSMS
+      title: Stop with a token of the same group
+      profile: authorization
+      status: partial
+      file: 2.0.1/TC_C_39_CSMS.yaml
+      reason: needs a second token (param group_tag) with the same groupIdToken at the CSMS
+    - id: TC_C_40_CSMS
+      title: Group stop via the local list
+      profile: authorization
+      status: not_covered
+      reason: needs group tokens in the station's local list; not scripted
+    - id: TC_C_43_CSMS
+      title: Group token invalid via the local list
+      profile: authorization
+      status: not_covered
+      reason: needs group tokens in the station's local list; not scripted
+    - id: TC_C_47_CSMS
+      title: Master pass, stop all
+      profile: authorization
+      status: not_covered
+      reason: MasterPassGroupId is not modelled by the simulator
+    - id: TC_C_48_CSMS
+      title: Master pass, stop one
+      profile: authorization
+      status: not_covered
+      reason: MasterPassGroupId is not modelled by the simulator
+    - id: TC_C_49_CSMS
+      title: Master pass, no UI
+      profile: authorization
+      status: not_covered
+      reason: MasterPassGroupId is not modelled by the simulator
+    - id: TC_C_50_CSMS
+      title: Contract certificate, local (1)
+      profile: authorization
+      status: not_covered
+      reason: 'ISO 15118 case: not modelled by the simulator'
+    - id: TC_C_51_CSMS
+      title: Contract certificate, local (2)
+      profile: authorization
+      status: not_covered
+      reason: 'ISO 15118 case: not modelled by the simulator'
+    - id: TC_C_52_CSMS
+      title: Contract certificate, central
+      profile: authorization
+      status: not_covered
+      reason: 'ISO 15118 case: not modelled by the simulator'
+    - id: TC_D_01_CSMS
+      title: Send local list, full
+      profile: local_auth_list
+      status: covered
+      file: 2.0.1/TC_D_01_CSMS.yaml
+    - id: TC_D_02_CSMS
+      title: Local list, differential add
+      profile: local_auth_list
+      status: covered
+      file: 2.0.1/TC_D_02_CSMS.yaml
+    - id: TC_D_03_CSMS
+      title: Local list, differential remove
+      profile: local_auth_list
+      status: covered
+      file: 2.0.1/TC_D_03_CSMS.yaml
+    - id: TC_D_04_CSMS
+      title: Send local list, full and empty
+      profile: local_auth_list
+      status: covered
+      file: 2.0.1/TC_D_04_CSMS.yaml
+    - id: TC_D_08_CSMS
+      title: Local list version
+      profile: local_auth_list
+      status: covered
+      file: 2.0.1/TC_D_08_CSMS.yaml
+    - id: TC_D_09_CSMS
+      title: Local list version, no list
+      profile: local_auth_list
+      status: covered
+      file: 2.0.1/TC_D_09_CSMS.yaml
+    - id: TC_E_01_CSMS
+      title: Start point PowerPathClosed
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_01_CSMS.yaml
+    - id: TC_E_02_CSMS
+      title: Start point EnergyTransfer
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_03_CSMS
+      title: Local start, cable first
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_03_CSMS.yaml
+    - id: TC_E_04_CSMS
+      title: Local start, token first
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_04_CSMS.yaml
+    - id: TC_E_39_CSMS
+      title: Authorized, EV connect timeout
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_14_CSMS
+      title: Stop on cable unplug at the station
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_14_CSMS.yaml
+    - id: TC_E_20_CSMS
+      title: Stop on EV-side disconnect
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_20_CSMS.yaml
+    - id: TC_E_15_CSMS
+      title: Local stop with the same token
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_15_CSMS.yaml
+    - id: TC_E_21_CSMS
+      title: Remote stop
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_21_CSMS.yaml
+    - id: TC_E_09_CSMS
+      title: Start point EVConnected
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_10_CSMS
+      title: Start point Authorized
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_11_CSMS
+      title: Start point DataSigned
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_12_CSMS
+      title: Start point ParkingBayOccupancy
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_38_CSMS
+      title: EV not ready
+      profile: transactions
+      status: not_covered
+      reason: an EV that stays SuspendedEV at start is not scripted
+    - id: TC_E_07_CSMS
+      title: Local stop, stop point PowerPathClosed
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_07_CSMS.yaml
+    - id: TC_E_08_CSMS
+      title: Stop point EnergyTransfer
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_16_CSMS
+      title: Deauthorized, invalid token
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_17_CSMS
+      title: Deauthorized, EV disconnect
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_22_CSMS
+      title: Stop point EnergyTransfer, SuspendedEV
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_19_CSMS
+      title: Stop point ParkingBayOccupancy
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_E_26_CSMS
+      title: EV-side disconnect suspends
+      profile: transactions
+      status: not_covered
+      reason: TxCtrlr.StopTxOnEVSideDisconnect is fixed to true in the simulator
+    - id: TC_E_29_CSMS
+      title: Transaction status, ongoing, queued
+      profile: transactions
+      status: not_covered
+      reason: GetTransactionStatus is not implemented by the simulator
+    - id: TC_E_30_CSMS
+      title: Transaction status, ongoing
+      profile: transactions
+      status: not_covered
+      reason: GetTransactionStatus is not implemented by the simulator
+    - id: TC_E_31_CSMS
+      title: Transaction status, ended, queued
+      profile: transactions
+      status: not_covered
+      reason: GetTransactionStatus is not implemented by the simulator
+    - id: TC_E_33_CSMS
+      title: Transaction status, no id, queued
+      profile: transactions
+      status: not_covered
+      reason: GetTransactionStatus is not implemented by the simulator
+    - id: TC_E_34_CSMS
+      title: Transaction status, no id
+      profile: transactions
+      status: not_covered
+      reason: GetTransactionStatus is not implemented by the simulator
+    - id: TC_E_53_CSMS
+      title: New transaction starts at seqNo 0
+      profile: transactions
+      status: covered
+      file: 2.0.1/TC_E_53_CSMS.yaml
+    - id: TC_F_01_CSMS
+      title: Remote start, cable first
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_01_CSMS.yaml
+    - id: TC_F_02_CSMS
+      title: Remote start first, AuthorizeRemoteStart true
+      profile: remote_control
+      status: partial
+      file: 2.0.1/TC_F_02_CSMS.yaml
+      reason: needs AuthCtrlr.AuthorizeRemoteStart=true at the station (SetVariables beforehand)
+    - id: TC_F_03_CSMS
+      title: Remote start first, AuthorizeRemoteStart false
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_03_CSMS.yaml
+    - id: TC_F_04_CSMS
+      title: Remote start, cable timeout
+      profile: remote_control
+      status: not_covered
+      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+    - id: TC_F_06_CSMS
+      title: Unlock connector, no transaction
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_06_CSMS.yaml
+    - id: TC_F_11_CSMS
+      title: Trigger MeterValues, one EVSE
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_11_CSMS.yaml
+    - id: TC_F_12_CSMS
+      title: Trigger MeterValues, all EVSEs
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_12_CSMS.yaml
+    - id: TC_F_13_CSMS
+      title: Trigger TransactionEvent, one EVSE
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_13_CSMS.yaml
+    - id: TC_F_14_CSMS
+      title: Trigger TransactionEvent, all EVSEs
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_14_CSMS.yaml
+    - id: TC_F_15_CSMS
+      title: Trigger LogStatusNotification
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_15_CSMS.yaml
+    - id: TC_F_18_CSMS
+      title: Trigger FirmwareStatusNotification
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_18_CSMS.yaml
+    - id: TC_F_20_CSMS
+      title: Trigger Heartbeat
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_20_CSMS.yaml
+    - id: TC_F_23_CSMS
+      title: Trigger StatusNotification, available
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_23_CSMS.yaml
+    - id: TC_F_24_CSMS
+      title: Trigger StatusNotification, occupied
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_24_CSMS.yaml
+    - id: TC_F_27_CSMS
+      title: Trigger message not implemented
+      profile: remote_control
+      status: covered
+      file: 2.0.1/TC_F_27_CSMS.yaml
+    - id: TC_G_03_CSMS
+      title: Set EVSE inoperative
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_03_CSMS.yaml
+    - id: TC_G_04_CSMS
+      title: Set EVSE operative again
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_04_CSMS.yaml
+    - id: TC_G_05_CSMS
+      title: Set station inoperative
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_05_CSMS.yaml
+    - id: TC_G_06_CSMS
+      title: Set station operative again
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_06_CSMS.yaml
+    - id: TC_G_07_CSMS
+      title: Set connector inoperative
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_07_CSMS.yaml
+    - id: TC_G_08_CSMS
+      title: Set connector operative again
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_08_CSMS.yaml
+    - id: TC_G_11_CSMS
+      title: Set EVSE inoperative during a transaction
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_11_CSMS.yaml
+    - id: TC_G_14_CSMS
+      title: Set station inoperative during a transaction
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_14_CSMS.yaml
+    - id: TC_G_17_CSMS
+      title: Set connector inoperative during a transaction
+      profile: availability
+      status: covered
+      file: 2.0.1/TC_G_17_CSMS.yaml
+    - id: TC_G_20_CSMS
+      title: Connector lock failure event
+      profile: availability
+      status: not_covered
+      reason: NotifyEvent is not implemented by the simulator
+    - id: TC_H_01_CSMS
+      title: Reserve an EVSE and use it
+      profile: reservation
+      status: covered
+      file: 2.0.1/TC_H_01_CSMS.yaml
+    - id: TC_H_07_CSMS
+      title: Reservation expires unused
+      profile: reservation
+      status: covered
+      file: 2.0.1/TC_H_07_CSMS.yaml
+    - id: TC_H_08_CSMS
+      title: Reserve any EVSE
+      profile: reservation
+      status: covered
+      file: 2.0.1/TC_H_08_CSMS.yaml
+    - id: TC_H_14_CSMS
+      title: Reserve any EVSE, last one free
+      profile: reservation
+      status: covered
+      file: 2.0.1/TC_H_14_CSMS.yaml
+    - id: TC_H_15_CSMS
+      title: Reserve by connector type
+      profile: reservation
+      status: covered
+      file: 2.0.1/TC_H_15_CSMS.yaml
+    - id: TC_H_17_CSMS
+      title: Cancel a reservation
+      profile: reservation
+      status: covered
+      file: 2.0.1/TC_H_17_CSMS.yaml
+    - id: TC_H_19_CSMS
+      title: Use a reservation with a group token
+      profile: reservation
+      status: not_covered
+      reason: needs two tokens of one group at the CSMS; not scripted
+    - id: TC_H_20_CSMS
+      title: Reservation removed on fault
+      profile: reservation
+      status: covered
+      file: 2.0.1/TC_H_20_CSMS.yaml
+    - id: TC_H_22_CSMS
+      title: Reservation rejected
+      profile: reservation
+      status: covered
+      file: 2.0.1/TC_H_22_CSMS.yaml
+    - id: TC_I_01_CSMS
+      title: Running cost during charging
+      profile: tariff_cost
+      status: not_covered
+      reason: CostUpdated is not implemented by the simulator
+    - id: TC_I_02_CSMS
+      title: Final cost after charging
+      profile: tariff_cost
+      status: not_covered
+      reason: tariff / cost display is not modelled for 2.0.1
+    - id: TC_J_01_CSMS
+      title: Clock-aligned values, idle
+      profile: meter_values
+      status: not_covered
+      reason: clock-aligned meter values (AlignedDataCtrlr.Interval) are not sent by the simulator
+    - id: TC_J_02_CSMS
+      title: Clock-aligned values, transaction
+      profile: meter_values
+      status: not_covered
+      reason: clock-aligned meter values (AlignedDataCtrlr.Interval) are not sent by the simulator
+    - id: TC_J_03_CSMS
+      title: Clock-aligned values at end
+      profile: meter_values
+      status: not_covered
+      reason: clock-aligned meter values (AlignedDataCtrlr.Interval) are not sent by the simulator
+    - id: TC_J_04_CSMS
+      title: Clock-aligned values, signed
+      profile: meter_values
+      status: not_covered
+      reason: clock-aligned meter values (AlignedDataCtrlr.Interval) are not sent by the simulator
+    - id: TC_J_07_CSMS
+      title: Start values, EVSE known
+      profile: meter_values
+      status: covered
+      file: 2.0.1/TC_J_07_CSMS.yaml
+    - id: TC_J_08_CSMS
+      title: Start values, token first
+      profile: meter_values
+      status: covered
+      file: 2.0.1/TC_J_08_CSMS.yaml
+    - id: TC_J_09_CSMS
+      title: Periodic values during a transaction
+      profile: meter_values
+      status: covered
+      file: 2.0.1/TC_J_09_CSMS.yaml
+    - id: TC_J_10_CSMS
+      title: End values
+      profile: meter_values
+      status: covered
+      file: 2.0.1/TC_J_10_CSMS.yaml
+    - id: TC_J_11_CSMS
+      title: Sampled values, signed
+      profile: meter_values
+      status: not_covered
+      reason: signed meter values are not modelled by the simulator
+    - id: TC_K_01_CSMS
+      title: TxDefaultProfile on one EVSE
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_01_CSMS.yaml
+    - id: TC_K_02_CSMS
+      title: TxProfile with no transaction
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_02_CSMS.yaml
+    - id: TC_K_03_CSMS
+      title: Station maximum profile
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_03_CSMS.yaml
+    - id: TC_K_04_CSMS
+      title: Replace a profile by id
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_04_CSMS.yaml
+    - id: TC_K_05_CSMS
+      title: Clear a profile by id
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_05_CSMS.yaml
+    - id: TC_K_06_CSMS
+      title: Clear a profile by stack level and purpose
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_06_CSMS.yaml
+    - id: TC_K_08_CSMS
+      title: Clear with no profile installed
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_08_CSMS.yaml
+    - id: TC_K_10_CSMS
+      title: TxDefaultProfile on all EVSEs
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_10_CSMS.yaml
+    - id: TC_K_15_CSMS
+      title: Smart charging not supported
+      profile: smart_charging
+      status: not_covered
+      reason: needs a station without smart charging; the simulator always has it
+    - id: TC_K_19_CSMS
+      title: Recurring profile
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_19_CSMS.yaml
+    - id: TC_K_29_CSMS
+      title: Get profiles, EVSE 0
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_29_CSMS.yaml
+    - id: TC_K_30_CSMS
+      title: Get profiles, one EVSE
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_30_CSMS.yaml
+    - id: TC_K_31_CSMS
+      title: Get profiles, no EVSE
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_31_CSMS.yaml
+    - id: TC_K_32_CSMS
+      title: Get profiles by id
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_32_CSMS.yaml
+    - id: TC_K_33_CSMS
+      title: Get profiles by stack level
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_33_CSMS.yaml
+    - id: TC_K_34_CSMS
+      title: Get profiles by limit source
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_34_CSMS.yaml
+    - id: TC_K_35_CSMS
+      title: Get profiles by purpose
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_35_CSMS.yaml
+    - id: TC_K_36_CSMS
+      title: Get profiles by purpose and stack level
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_36_CSMS.yaml
+    - id: TC_K_60_CSMS
+      title: TxProfile on the running transaction
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_60_CSMS.yaml
+    - id: TC_K_37_CSMS
+      title: Remote start with a profile
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_37_CSMS.yaml
+    - id: TC_K_43_CSMS
+      title: Composite schedule, one EVSE
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_43_CSMS.yaml
+    - id: TC_K_44_CSMS
+      title: Composite schedule, station
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_44_CSMS.yaml
+    - id: TC_K_48_CSMS
+      title: External limit set, no transaction
+      profile: smart_charging
+      status: not_covered
+      reason: an external (EMS) limit cannot be set from a scenario
+    - id: TC_K_50_CSMS
+      title: External limit released, idle
+      profile: smart_charging
+      status: not_covered
+      reason: an external (EMS) limit cannot be set from a scenario
+    - id: TC_K_51_CSMS
+      title: External limit released, transaction
+      profile: smart_charging
+      status: not_covered
+      reason: an external (EMS) limit cannot be set from a scenario
+    - id: TC_K_52_CSMS
+      title: External limit set (2)
+      profile: smart_charging
+      status: not_covered
+      reason: an external (EMS) limit cannot be set from a scenario
+    - id: TC_K_53_CSMS
+      title: 15118 load leveling
+      profile: smart_charging
+      status: not_covered
+      reason: 'ISO 15118 case: not modelled by the simulator'
+    - id: TC_K_55_CSMS
+      title: 15118 load leveling, EV limit
+      profile: smart_charging
+      status: not_covered
+      reason: 'ISO 15118 case: not modelled by the simulator'
+    - id: TC_K_57_CSMS
+      title: 15118 renegotiation by EV
+      profile: smart_charging
+      status: not_covered
+      reason: 'ISO 15118 case: not modelled by the simulator'
+    - id: TC_K_58_CSMS
+      title: 15118 renegotiation by CSMS
+      profile: smart_charging
+      status: not_covered
+      reason: 'ISO 15118 case: not modelled by the simulator'
+    - id: TC_K_59_CSMS
+      title: 15118 renegotiation, charging needs
+      profile: smart_charging
+      status: not_covered
+      reason: 'ISO 15118 case: not modelled by the simulator'
+    - id: TC_K_70_CSMS
+      title: Several profiles
+      profile: smart_charging
+      status: covered
+      file: 2.0.1/TC_K_70_CSMS.yaml
+    - id: TC_L_01_CSMS
+      title: Firmware update, installed
+      profile: firmware
+      status: covered
+      file: 2.0.1/TC_L_01_CSMS.yaml
+    - id: TC_L_02_CSMS
+      title: Firmware install scheduled
+      profile: firmware
+      status: not_covered
+      reason: a later installDateTime is not modelled by the simulator
+    - id: TC_L_03_CSMS
+      title: Firmware download scheduled
+      profile: firmware
+      status: not_covered
+      reason: the DownloadScheduled status is not sent by the simulator
+    - id: TC_L_04_CSMS
+      title: Firmware, revoked certificate
+      profile: firmware
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_L_05_CSMS
+      title: Firmware, invalid certificate
+      profile: firmware
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_L_06_CSMS
+      title: Firmware, invalid signature
+      profile: firmware
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_L_07_CSMS
+      title: Firmware download failed
+      profile: firmware
+      status: partial
+      file: 2.0.1/TC_L_07_CSMS.yaml
+      reason: needs maintenance.fail_download=true in the charger's config
+    - id: TC_L_08_CSMS
+      title: Firmware verification failed
+      profile: firmware
+      status: not_covered
+      reason: InstallVerificationFailed is not modelled by the simulator
+    - id: TC_L_09_CSMS
+      title: Firmware install failed
+      profile: firmware
+      status: partial
+      file: 2.0.1/TC_L_09_CSMS.yaml
+      reason: needs maintenance.fail_install=true in the charger's config
+    - id: TC_L_10_CSMS
+      title: Second firmware update replaces the first
+      profile: firmware
+      status: covered
+      file: 2.0.1/TC_L_10_CSMS.yaml
+    - id: TC_L_11_CSMS
+      title: Firmware update, cannot cancel
+      profile: firmware
+      status: not_covered
+      reason: a running update that cannot be cancelled is not modelled
+    - id: TC_L_13_CSMS
+      title: Firmware update during a transaction
+      profile: firmware
+      status: not_covered
+      reason: not scripted
+    - id: TC_L_17_CSMS
+      title: Publish firmware
+      profile: firmware
+      status: not_covered
+      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+    - id: TC_L_24_CSMS
+      title: Publish firmware, download failed
+      profile: firmware
+      status: not_covered
+      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+    - id: TC_L_19_CSMS
+      title: Publish firmware, bad checksum
+      profile: firmware
+      status: not_covered
+      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+    - id: TC_L_20_CSMS
+      title: Publish firmware, failed
+      profile: firmware
+      status: not_covered
+      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+    - id: TC_L_21_CSMS
+      title: Unpublish firmware
+      profile: firmware
+      status: not_covered
+      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+    - id: TC_L_22_CSMS
+      title: Unpublish firmware, none
+      profile: firmware
+      status: not_covered
+      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+    - id: TC_L_23_CSMS
+      title: Unpublish firmware, download ongoing
+      profile: firmware
+      status: not_covered
+      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+    - id: TC_M_01_CSMS
+      title: Install CSMS root
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_02_CSMS
+      title: Install manufacturer root
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_03_CSMS
+      title: Install V2G root
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_04_CSMS
+      title: Install MO root
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_05_CSMS
+      title: Install root, failed
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_12_CSMS
+      title: List CSMS roots
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_13_CSMS
+      title: List manufacturer roots
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_14_CSMS
+      title: List V2G roots
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_15_CSMS
+      title: List V2G chain
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_16_CSMS
+      title: List MO roots
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_17_CSMS
+      title: List CSMS and manufacturer roots
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_18_CSMS
+      title: List all certificates
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_19_CSMS
+      title: List, no match
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_20_CSMS
+      title: Delete a certificate
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_21_CSMS
+      title: Delete a certificate, failed
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_24_CSMS
+      title: Certificate status (OCSP)
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_26_CSMS
+      title: EV certificate install
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_M_28_CSMS
+      title: EV certificate update
+      profile: certificates
+      status: not_covered
+      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+    - id: TC_N_01_CSMS
+      title: Monitoring report by criteria
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_02_CSMS
+      title: Monitoring report by variable
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_03_CSMS
+      title: Monitoring report by criteria and variable
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_60_CSMS
+      title: Monitoring report, several
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_05_CSMS
+      title: Set monitoring base
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_08_CSMS
+      title: Set one monitor
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_09_CSMS
+      title: Set several monitors
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_16_CSMS
+      title: Set monitoring level
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_17_CSMS
+      title: Set monitoring level, out of range
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_18_CSMS
+      title: Clear monitors, too many
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_21_CSMS
+      title: Hard-wired monitor alert
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_24_CSMS
+      title: Periodic monitor
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_25_CSMS
+      title: Diagnostics log upload
+      profile: diagnostics
+      status: covered
+      file: 2.0.1/TC_N_25_CSMS.yaml
+    - id: TC_N_27_CSMS
+      title: Customer info with data
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_28_CSMS
+      title: Customer info, no data
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_29_CSMS
+      title: Customer info, not accepted
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_30_CSMS
+      title: Clear customer info, report with data
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_31_CSMS
+      title: Clear customer info, report no data
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_32_CSMS
+      title: Clear customer info, no report
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_62_CSMS
+      title: Clear customer info by identifier
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_63_CSMS
+      title: Clear customer info by certificate
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_34_CSMS
+      title: Log upload rejected
+      profile: diagnostics
+      status: covered
+      file: 2.0.1/TC_N_34_CSMS.yaml
+    - id: TC_N_35_CSMS
+      title: Security log upload
+      profile: diagnostics
+      status: covered
+      file: 2.0.1/TC_N_35_CSMS.yaml
+    - id: TC_N_36_CSMS
+      title: Second log request
+      profile: diagnostics
+      status: covered
+      file: 2.0.1/TC_N_36_CSMS.yaml
+    - id: TC_N_44_CSMS
+      title: Clear monitors, rejected
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_46_CSMS
+      title: Clear customer info, local list
+      profile: diagnostics
+      status: not_covered
+      reason: CustomerInformation is not implemented by the simulator
+    - id: TC_N_47_CSMS
+      title: Monitoring report, all
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_48_CSMS
+      title: Alert on a write-only variable
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_49_CSMS
+      title: Threshold alert after reboot
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_N_50_CSMS
+      title: Periodic alert
+      profile: diagnostics
+      status: not_covered
+      reason: variable monitoring is not implemented by the simulator
+    - id: TC_O_01_CSMS
+      title: Set message
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_02_CSMS
+      title: Get all messages
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_03_CSMS
+      title: Get messages, none
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_04_CSMS
+      title: Clear message
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_05_CSMS
+      title: Clear message, unknown
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_06_CSMS
+      title: Message for a transaction
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_07_CSMS
+      title: Get message by id
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_08_CSMS
+      title: Get message by priority
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_09_CSMS
+      title: Get message by state
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_10_CSMS
+      title: Message for an unknown transaction
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_11_CSMS
+      title: Get message, unknown parameters
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_12_CSMS
+      title: Replace a message
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_13_CSMS
+      title: Message at start time
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_14_CSMS
+      title: Message after end time
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_17_CSMS
+      title: Unsupported priority
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_18_CSMS
+      title: Unsupported state
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_19_CSMS
+      title: Unsupported format
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_25_CSMS
+      title: Message for a state
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_26_CSMS
+      title: Set message, rejected
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_27_CSMS
+      title: Transaction message at start time
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_O_28_CSMS
+      title: Transaction message after end time
+      profile: display
+      status: not_covered
+      reason: Display messages is not implemented by the simulator
+    - id: TC_P_02_CSMS
+      title: Data transfer to the CSMS, unknown vendor
+      profile: data_transfer
+      status: covered
+      file: 2.0.1/TC_P_02_CSMS.yaml
+    - id: TC_P_03_CSMS
+      title: Custom data is accepted
+      profile: data_transfer
+      status: covered
+      file: 2.0.1/TC_P_03_CSMS.yaml

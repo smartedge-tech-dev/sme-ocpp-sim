@@ -1,0 +1,32 @@
+# OCPPSim pre-certification scenario for TC_L_09_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_L_09_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (firmware): Firmware install failed. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+  firmware_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: UpdateFirmware
+      prompt: 'From the CSMS: send UpdateFirmware to ${cp} now (a firmware location, retrieve now)'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: FirmwareStatusNotification
+        payload:
+          status: InstallationFailed
+      then:
+        message_type: CALLRESULT
+    within: ${firmware_within}
