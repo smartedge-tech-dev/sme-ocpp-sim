@@ -45,7 +45,7 @@ def _cfg(port: int, **mini) -> dict:
         "simulation": {"time_scale": 3600},
         "csms_defaults": {"url": f"ws://127.0.0.1:{port}/ocpp", "ocpp_version": "2.0.1",
                           "reconnect": {"min_s": 0.05, "max_s": 0.2, "jitter": 0}},
-        "chargers": [{"id": "CP1", "auth_mode": "csms_only",
+        "chargers": [{"id": "CP1", "auth_mode": "csms_only", "meter_sample_interval_s": 1,
                       "maintenance": {"download_s": 0.1, "install_s": 0.1, "upload_s": 0.1}}],
         "mini_csms": m}
 
@@ -221,11 +221,14 @@ async def _drive(engine, runner) -> None:
                 n = counts.get(a.action, 0)
                 counts[a.action] = n + 1
                 await asyncio.sleep(0.1)
-                try:
-                    await engine.csms.call("CP1", a.action, _payload(runner.scenario.name, a.action, a.payload,
-                                                                      engine, n), timeout=10)
-                except Exception:  # noqa: BLE001 - the scenario's own verdict reports what went wrong
-                    pass
+                payload = _payload(runner.scenario.name, a.action, a.payload, engine, n)
+                for attempt in (1, 2):
+                    try:
+                        await engine.csms.call("CP1", a.action, payload, timeout=10)
+                        break
+                    except Exception as e:  # noqa: BLE001 - the scenario's own verdict reports what went wrong
+                        print(f"_drive: {runner.scenario.name} {a.action} attempt {attempt} failed: {e!r}")
+                        await asyncio.sleep(0.2)
         await asyncio.sleep(0.05)
 
 

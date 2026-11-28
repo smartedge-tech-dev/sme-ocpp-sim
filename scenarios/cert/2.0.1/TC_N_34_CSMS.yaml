@@ -25,5 +25,13 @@ tracks:
       action: GetLog
       prompt: 'From the CSMS: send GetLog to ${cp} now (any log)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetLog
+        message_type: CALLRESULT
+        payload:
+          status: Rejected
+    within: ${reply_within}
   - do: impair
     impairments: {}

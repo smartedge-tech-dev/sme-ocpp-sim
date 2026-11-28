@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   test case per ID; `--profile` picks profiles, `scenario validate --suite` checks the set. The index
   `scenarios/cert/index.yaml` gives every ID its coverage status and reason. A pre-check, not a certification.
 - Certification pre-check for OCPP 2.0.1 (v0.3 M8b): suite `cert/2.0.1` lists all 251 CSMS-side OCA test case IDs
-  (95 covered, 6 partial, 150 not covered with a reason) for the functional blocks B - P; blocks A
+  (96 covered, 5 partial, 150 not covered with a reason) for the functional blocks B - P; blocks A
   (security) and M (certificates), ISO 15118 cases and features the simulator does not implement are not covered.
 - `scenario run` / `validate --param NAME=VALUE` sets scenario parameters (e.g. the charger id).
 - Impairment `answer` (action -> CALLRESULT payload): a CSMS request is answered with exactly that payload and not

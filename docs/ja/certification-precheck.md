@@ -26,7 +26,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 `security` プロファイル（TLS、Basic 認証、証明書、署名付きファームウェア、セキュリティログ）は対象外です。
 ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケースも対象外です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 95、partial 6、not covered 150。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 96、partial 5、not covered 150。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
@@ -40,7 +40,7 @@ ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケ
 | G | `availability` | 9 | 0 | 1 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 0 | 0 | 2 |
-| J | `meter_values` | 3 | 1 | 5 |
+| J | `meter_values` | 4 | 0 | 5 |
 | K | `smart_charging` | 22 | 0 | 10 |
 | L | `firmware` | 2 | 2 | 15 |
 | M | `certificates` | 0 | 0 | 18 |

@@ -43,6 +43,8 @@ tracks:
       prompt: 'From the CSMS: send SetChargingProfile to ${cp} now (TxProfile, the running transaction)'
       payload:
         chargingProfile.chargingProfilePurpose: TxProfile
+        chargingProfile.transactionId:
+          exists: true
     within: ${operator_within}
   - expect:
       frame:

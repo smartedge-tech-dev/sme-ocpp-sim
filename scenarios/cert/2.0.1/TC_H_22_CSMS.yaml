@@ -27,5 +27,13 @@ tracks:
       payload:
         evseId: 1
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: ReserveNow
+        message_type: CALLRESULT
+        payload:
+          status: Rejected
+    within: ${reply_within}
   - do: impair
     impairments: {}

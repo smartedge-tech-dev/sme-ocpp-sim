@@ -27,7 +27,7 @@ Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 51 covered, 7 partial, 19 not covered.
 profile (TLS, Basic auth, certificates, signed firmware, security log) is not covered. Also not covered: cases
 that need ConnectionTimeOut, a power loss or offline handling of an invalid tag.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 95 covered, 6 partial, 150 not covered. Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 96 covered, 5 partial, 150 not covered. Per functional
 block (covered / partial / not covered):
 
 | Block | Profile | Covered | Partial | Not covered |
@@ -41,7 +41,7 @@ block (covered / partial / not covered):
 | G | `availability` | 9 | 0 | 1 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 0 | 0 | 2 |
-| J | `meter_values` | 3 | 1 | 5 |
+| J | `meter_values` | 4 | 0 | 5 |
 | K | `smart_charging` | 22 | 0 | 10 |
 | L | `firmware` | 2 | 2 | 15 |
 | M | `certificates` | 0 | 0 | 18 |

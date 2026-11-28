@@ -28,5 +28,13 @@ tracks:
       action: ClearCache
       prompt: 'From the CSMS: send ClearCache to ${cp} now (clear the cache)'
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: ClearCache
+        message_type: CALLRESULT
+        payload:
+          status: Rejected
+    within: ${reply_within}
   - do: impair
     impairments: {}

@@ -25,7 +25,7 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 `security` profile（TLS、Basic 认证、证书、签名固件、安全日志）不在范围内。需要 ConnectionTimeOut、
 断电或离线处理无效 tag 的用例同样未覆盖。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 95、partial 6、not covered 150。
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 96、partial 5、not covered 150。
 按功能块（covered / partial / not covered）：
 
 | 功能块 | Profile | Covered | Partial | Not covered |
@@ -39,7 +39,7 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 | G | `availability` | 9 | 0 | 1 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 0 | 0 | 2 |
-| J | `meter_values` | 3 | 1 | 5 |
+| J | `meter_values` | 4 | 0 | 5 |
 | K | `smart_charging` | 22 | 0 | 10 |
 | L | `firmware` | 2 | 2 | 15 |
 | M | `certificates` | 0 | 0 | 18 |

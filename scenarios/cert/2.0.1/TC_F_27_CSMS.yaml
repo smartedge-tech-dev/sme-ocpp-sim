@@ -28,5 +28,13 @@ tracks:
       payload:
         requestedMessage: Heartbeat
     within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TriggerMessage
+        message_type: CALLRESULT
+        payload:
+          status: NotImplemented
+    within: ${reply_within}
   - do: impair
     impairments: {}

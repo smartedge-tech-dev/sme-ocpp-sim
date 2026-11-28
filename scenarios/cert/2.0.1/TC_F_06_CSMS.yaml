@@ -26,4 +26,6 @@ tracks:
         dir: tx
         action: UnlockConnector
         message_type: CALLRESULT
+        payload:
+          status: Unlocked
     within: ${reply_within}

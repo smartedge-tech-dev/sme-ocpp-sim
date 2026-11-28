@@ -1051,9 +1051,8 @@ suites:
     - id: TC_J_09_CSMS
       title: Periodic values during a transaction
       profile: meter_values
-      status: partial
+      status: covered
       file: 2.0.1/TC_J_09_CSMS.yaml
-      reason: needs SampledDataCtrlr.TxUpdatedInterval > 0 at the station; periodic events not verified in the automated run
     - id: TC_J_10_CSMS
       title: End values
       profile: meter_values
