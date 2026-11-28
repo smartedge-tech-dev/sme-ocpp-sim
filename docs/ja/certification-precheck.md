@@ -26,6 +26,39 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 `security` プロファイル（TLS、Basic 認証、証明書、署名付きファームウェア、セキュリティログ）は対象外です。
 ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケースも対象外です。
 
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 95、partial 6、not covered 150。
+機能ブロック別（covered / partial / not covered）：
+
+| ブロック | プロファイル | Covered | Partial | Not covered |
+|---|---|---|---|---|
+| A | `security` | 0 | 0 | 13 |
+| B | `provisioning` | 12 | 0 | 10 |
+| C | `authorization` | 5 | 2 | 9 |
+| D | `local_auth_list` | 6 | 0 | 0 |
+| E | `transactions` | 9 | 0 | 18 |
+| F | `remote_control` | 13 | 1 | 1 |
+| G | `availability` | 9 | 0 | 1 |
+| H | `reservation` | 8 | 0 | 1 |
+| I | `tariff_cost` | 0 | 0 | 2 |
+| J | `meter_values` | 3 | 1 | 5 |
+| K | `smart_charging` | 22 | 0 | 10 |
+| L | `firmware` | 2 | 2 | 15 |
+| M | `certificates` | 0 | 0 | 18 |
+| N | `diagnostics` | 4 | 0 | 26 |
+| O | `display` | 0 | 0 | 21 |
+| P | `data_transfer` | 2 | 0 | 0 |
+
+2.0.1 で対象外のもの：ブロック A（セキュリティ）と M（証明書管理）、ISO 15118 のケース、シミュレーターが実装して
+いない機能（GetReport、SetNetworkProfile、GetTransactionStatus、NotifyEvent、変数モニタリング、
+CustomerInformation、表示メッセージ、CostUpdated、PublishFirmware、時刻同期・署名付きメーター値）。
+TxStartPoint / TxStopPoint は `PowerPathClosed` 固定のため、ほかの開始・終了ポイントのケースも対象外です。
+
+`cert/2.0.1` には `auth_mode: csms_only` の OCPP 2.0.1 充電器を 1 台用意し、
+`scenario run --suite cert/2.0.1 -c precheck201.yaml --param cp=CP001` で実行します。partial のケースは事前に
+設定する Device Model 変数を理由欄に記載しています（例：CSMS から SetVariables で
+`AuthCtrlr.AuthorizeRemoteStart=true`）。追加パラメーター：`log_within` / `meter_within`（既定 `10m`）、
+`group_tag`（`TC_C_39_CSMS`、既定 `TAG2`）、`vendor_id` / `message_id`（`TC_P_02_CSMS` / `TC_P_03_CSMS`）。
+
 ## 実行
 
 多くのケースは **CSMS からの要求**（RemoteStartTransaction、Reset、ReserveNow など）を待ちます。その間、状態と

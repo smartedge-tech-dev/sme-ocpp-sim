@@ -1,0 +1,31 @@
+# OCPPSim pre-certification scenario for TC_B_10_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_B_10_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (provisioning): Set several variables. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: SetVariables
+      prompt: 'From the CSMS: send SetVariables to ${cp} now (two or more variables)'
+      payload:
+        setVariableData.1:
+          exists: true
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SetVariables
+        message_type: CALLRESULT
+    within: ${reply_within}

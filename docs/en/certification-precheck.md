@@ -27,6 +27,34 @@ Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 51 covered, 7 partial, 19 not covered.
 profile (TLS, Basic auth, certificates, signed firmware, security log) is not covered. Also not covered: cases
 that need ConnectionTimeOut, a power loss or offline handling of an invalid tag.
 
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 95 covered, 6 partial, 150 not covered. Per functional
+block (covered / partial / not covered):
+
+| Block | Profile | Covered | Partial | Not covered |
+|---|---|---|---|---|
+| A | `security` | 0 | 0 | 13 |
+| B | `provisioning` | 12 | 0 | 10 |
+| C | `authorization` | 5 | 2 | 9 |
+| D | `local_auth_list` | 6 | 0 | 0 |
+| E | `transactions` | 9 | 0 | 18 |
+| F | `remote_control` | 13 | 1 | 1 |
+| G | `availability` | 9 | 0 | 1 |
+| H | `reservation` | 8 | 0 | 1 |
+| I | `tariff_cost` | 0 | 0 | 2 |
+| J | `meter_values` | 3 | 1 | 5 |
+| K | `smart_charging` | 22 | 0 | 10 |
+| L | `firmware` | 2 | 2 | 15 |
+| M | `certificates` | 0 | 0 | 18 |
+| N | `diagnostics` | 4 | 0 | 26 |
+| O | `display` | 0 | 0 | 21 |
+| P | `data_transfer` | 2 | 0 | 0 |
+
+Not covered in 2.0.1: blocks A (security) and M (certificate management), ISO 15118 cases, and what the simulator
+does not implement (GetReport, SetNetworkProfile, GetTransactionStatus, NotifyEvent, variable monitoring,
+CustomerInformation, display messages, CostUpdated, PublishFirmware, clock-aligned and signed meter values).
+TxStartPoint / TxStopPoint are fixed to `PowerPathClosed`, so the cases for the other start and stop points are
+not covered either.
+
 ## Running it
 
 Most cases wait for a request **from the CSMS** (RemoteStartTransaction, Reset, ReserveNow ...). The scenario then
@@ -58,6 +86,11 @@ own. A case that cannot run at all (engine start failure) is recorded as `error`
 before anything runs means a setup problem (unknown suite or profile, unreadable index, or no covered case in the
 selection). `--param` values are text (`tag=0123` stays `"0123"`), unless the parameter's default is a number or bool.
 
+For `cert/2.0.1` use one OCPP 2.0.1 charger with `auth_mode: csms_only` and run
+`scenario run --suite cert/2.0.1 -c precheck201.yaml --param cp=CP001`. Its prompts name the 2.0.1 messages
+(RequestStartTransaction, SetVariables, GetBaseReport ...). Partial 2.0.1 cases name the Device Model variable to
+set first (for example `AuthCtrlr.AuthorizeRemoteStart=true` via SetVariables from your CSMS).
+
 One case alone, or a partial one: run its file, e.g. `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`.
 
 ### Parameters
@@ -70,6 +103,9 @@ One case alone, or a partial one: run its file, e.g. `scenario run scenarios/cer
 | `operator_within` | `10m` | How long a step waits for a CSMS request |
 | `reply_within` | `30s` | How long a step waits for a charger message and its answer |
 | `heartbeat_within`, `firmware_within`, `expire_within` | `10m`, `10m`, `15m` | Heartbeat, firmware / diagnostics status, reservation expiry |
+| `log_within`, `meter_within` (2.0.1) | `10m` | Log upload status, periodic meter values |
+| `group_tag` (2.0.1) | `TAG2` | `TC_C_39_CSMS`: a second token of the same group as `tag` |
+| `vendor_id`, `message_id` (2.0.1) | `org.ocppsim.precheck`, `Probe` | `TC_P_02_CSMS` / `TC_P_03_CSMS`: a vendor your CSMS does not know |
 
 ### Answers the simulation would not give
 

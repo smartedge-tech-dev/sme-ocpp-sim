@@ -1,0 +1,284 @@
+"""Pre-certification suite OCPP 2.0.1 (v0.3 M8b): the index lists every 2.0.1 CSMS test case ID once, every covered
+case runs green against the in-process Mini CSMS (a driver sends the CSMS-side CALLs the scenario waits for; this
+proves the scenarios are executable, not that a CSMS is correct), and a wrong CSMS makes a case fail."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+
+from sme_ocpp_sim.__main__ import main
+from sme_ocpp_sim.config import SimConfig
+from sme_ocpp_sim.engine import OcppEngine
+from sme_ocpp_sim.scenario import cert
+from sme_ocpp_sim.scenario.model import expand
+from sme_ocpp_sim.scenario.runner import ScenarioRunner
+
+REPO = Path(__file__).resolve().parents[1]
+CERT = REPO / "scenarios" / "cert"
+CASES = cert.cases("cert/2.0.1", root=CERT)
+COVERED = [c for c in CASES if c.status == "covered"]
+TAGS = {"INVALID-TAG": "Invalid", "EXPIRED-TAG": "Expired", "BLOCKED-TAG": "Blocked"}
+#: Mini CSMS settings a case needs beyond the defaults (the CSMS behaviour the case checks).
+MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}}
+BLOCKS = {"A": 13, "B": 22, "C": 16, "D": 6, "E": 27, "F": 15, "G": 10, "H": 9, "I": 2, "J": 9, "K": 32, "L": 19,
+          "M": 18, "N": 30, "O": 21, "P": 2}
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _cfg(port: int, **mini) -> dict:
+    m = {"enabled": True, "port": port, "versions": ["2.0.1"], "boot": {"interval": 2},
+         "authorize": {"tags": TAGS}}
+    m.update(mini)
+    return {
+        "simulation": {"time_scale": 3600},
+        "csms_defaults": {"url": f"ws://127.0.0.1:{port}/ocpp", "ocpp_version": "2.0.1",
+                          "reconnect": {"min_s": 0.05, "max_s": 0.2, "jitter": 0}},
+        "chargers": [{"id": "CP1", "auth_mode": "csms_only",
+                      "maintenance": {"download_s": 0.1, "install_s": 0.1, "upload_s": 0.1}}],
+        "mini_csms": m}
+
+
+# ------------------------------------------------------------------ index
+
+def test_index_lists_every_201_case_once():
+    ids = [c.id for c in CASES]
+    assert len(ids) == len(set(ids)) == 251
+    assert {b: sum(i[3] == b for i in ids) for b in BLOCKS} == BLOCKS
+    files = {f"2.0.1/{p.name}" for p in (CERT / "2.0.1").glob("*.yaml")}
+    assert files == {c.file for c in CASES if c.file}
+    for c in CASES:
+        if c.file is None:
+            continue
+        assert c.file == f"2.0.1/{c.id}.yaml"
+        sc = cert.scenario_of(c, CERT)
+        assert sc.name == c.id and "cp" in sc.params
+        expand(sc, ["CP1"])
+    # security (A), certificate management (M) and ISO 15118 cases are out of scope of the pre-check
+    assert all(c.status == "not_covered" for c in CASES if c.profile in ("security", "certificates"))
+    assert all(c.status == "not_covered" for c in CASES if "15118" in (c.reason or ""))
+    assert len(COVERED) >= 90
+
+
+# ------------------------------------------------------------------ the CSMS side of the test
+
+def _now(delta_s: float = 0.0) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=delta_s)).isoformat()
+
+
+def _lit(f: dict, key: str, default=None):
+    v = f.get(key, default)
+    return default if isinstance(v, dict) else v
+
+
+def _has(f: dict, key: str) -> bool:
+    return isinstance(f.get(key), dict) and f[key].get("exists") is True
+
+
+def _evse(f: dict):
+    if isinstance(f.get("evse"), dict) and f["evse"].get("exists") is False:
+        return None
+    e = {"id": _lit(f, "evse.id", 1)}
+    if _lit(f, "evse.connectorId") is not None:
+        e["connectorId"] = _lit(f, "evse.connectorId")
+    return e
+
+
+def _tx_id(engine) -> str:
+    txs = [t for t in engine.csms.sessions["CP1"].transactions.values() if t["active"]]
+    return str(txs[-1]["id"]) if txs else "unknown-tx"
+
+
+def _profile(purpose: str, kind: str = "Absolute", tx_id=None) -> dict:
+    p = {"id": 7, "stackLevel": 0, "chargingProfilePurpose": purpose, "chargingProfileKind": kind,
+         "chargingSchedule": [{"id": 1, "chargingRateUnit": "W",
+                               "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 3000.0}]}]}
+    if kind in ("Absolute", "Recurring"):
+        p["chargingSchedule"][0]["startSchedule"] = _now(-60)
+    if kind == "Recurring":
+        p["recurrencyKind"] = "Daily"
+    if tx_id is not None:
+        p["transactionId"] = tx_id
+    return p
+
+
+def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
+    tok = {"idToken": "TAG1", "type": "ISO14443"}
+    if action == "RequestStartTransaction":
+        p = {"idToken": tok, "remoteStartId": 1, "evseId": 1}
+        if "chargingProfile" in f:
+            p["chargingProfile"] = _profile("TxProfile", "Relative")
+        return p
+    if action == "RequestStopTransaction":
+        return {"transactionId": _tx_id(engine)}
+    if action == "Reset":
+        return {"type": f["type"]}
+    if action == "ChangeAvailability":
+        p = {"operationalStatus": f["operationalStatus"]}
+        if _evse(f) is not None:
+            p["evse"] = _evse(f)
+        return p
+    if action == "GetVariables":
+        names = ["OfflineThreshold", "HeartbeatInterval"][: 2 if "getVariableData.1" in f else 1]
+        return {"getVariableData": [{"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": v}}
+                                    for v in names]}
+    if action == "SetVariables":
+        d = [{"attributeValue": "120", "component": {"name": "OCPPCommCtrlr"}, "variable": {"name": "OfflineThreshold"}}]
+        if "setVariableData.1" in f:
+            d.append({"attributeValue": "true", "component": {"name": "AuthCtrlr"},
+                      "variable": {"name": "AuthorizeRemoteStart"}})
+        return {"setVariableData": d}
+    if action == "GetBaseReport":
+        return {"requestId": 1, "reportBase": f["reportBase"]}
+    if action == "TriggerMessage":
+        p = {"requestedMessage": f["requestedMessage"]}
+        if "evse.id" in f:
+            p["evse"] = {"id": 1, **({"connectorId": 1} if f["requestedMessage"] == "StatusNotification" else {})}
+        return p
+    if action == "UnlockConnector":
+        return {"evseId": 1, "connectorId": 1}
+    if action == "SendLocalList":
+        full = f.get("updateType") == "Full"
+        entries = [] if name == "TC_D_04_CSMS" else [{"idToken": tok, "idTokenInfo": {"status": "Accepted"}}]
+        if name == "TC_D_03_CSMS":
+            entries = [{"idToken": tok}]
+        p = {"versionNumber": n + 1, "updateType": "Full" if full else "Differential"}
+        if entries:
+            p["localAuthorizationList"] = entries
+        return p
+    if action == "ReserveNow":
+        p = {"id": 1, "idToken": tok, "expiryDateTime": _now(2 if name == "TC_H_07_CSMS" else 3600)}
+        if _lit(f, "evseId") is not None:
+            p["evseId"] = f["evseId"]
+        if _has(f, "connectorType"):
+            p["connectorType"] = "cType2"
+        return p
+    if action == "CancelReservation":
+        return {"reservationId": 1}
+    if action == "SetChargingProfile":
+        purpose = f["chargingProfile.chargingProfilePurpose"]
+        kind = _lit(f, "chargingProfile.chargingProfileKind", "Absolute")
+        tx = _tx_id(engine) if purpose == "TxProfile" and name == "TC_K_60_CSMS" else None
+        prof = _profile(purpose, kind, tx)
+        if purpose == "ChargingStationMaxProfile":
+            prof["id"] = 8
+        if n == 1 and name == "TC_K_04_CSMS":
+            prof["chargingSchedule"][0]["chargingSchedulePeriod"][0]["limit"] = 2000.0
+        return {"evseId": _lit(f, "evseId", 1), "chargingProfile": prof}
+    if action == "ClearChargingProfile":
+        if _has(f, "chargingProfileId"):
+            return {"chargingProfileId": 7}
+        if _has(f, "chargingProfileCriteria"):
+            return {"chargingProfileCriteria": {"chargingProfilePurpose": "TxDefaultProfile", "stackLevel": 0}}
+        return {}
+    if action == "GetChargingProfiles":
+        crit = {}
+        if _has(f, "chargingProfile.chargingProfileId"):
+            crit["chargingProfileId"] = [7]
+        if _has(f, "chargingProfile.stackLevel"):
+            crit["stackLevel"] = 0
+        if _has(f, "chargingProfile.chargingLimitSource"):
+            crit["chargingLimitSource"] = ["CSO"]
+        if _has(f, "chargingProfile.chargingProfilePurpose"):
+            crit["chargingProfilePurpose"] = "TxDefaultProfile"
+        p = {"requestId": n + 1, "chargingProfile": crit}
+        if _lit(f, "evseId") is not None:
+            p["evseId"] = f["evseId"]
+        return p
+    if action == "GetCompositeSchedule":
+        return {"duration": 3600, "evseId": f["evseId"]}
+    if action == "UpdateFirmware":
+        return {"requestId": n + 1, "firmware": {"location": "https://example.invalid/fw.bin",
+                                                 "retrieveDateTime": _now()}}
+    if action == "GetLog":
+        return {"logType": _lit(f, "logType", "DiagnosticsLog"), "requestId": n + 1,
+                "log": {"remoteLocation": "https://example.invalid/logs"}}
+    return {}
+
+
+async def _drive(engine, runner) -> None:
+    """Send the CALL each running await_csms step waits for, once."""
+    sent = set()
+    counts: dict = {}
+    while runner.state != "done":
+        for t in runner.tracks:
+            for s in t.steps:
+                a = s.step.await_csms
+                if a is None or (t.name, s.id) in sent or runner.records[(t.name, s.id)].status != "running":
+                    continue
+                sent.add((t.name, s.id))
+                n = counts.get(a.action, 0)
+                counts[a.action] = n + 1
+                await asyncio.sleep(0.1)
+                try:
+                    await engine.csms.call("CP1", a.action, _payload(runner.scenario.name, a.action, a.payload,
+                                                                      engine, n), timeout=10)
+                except Exception:  # noqa: BLE001 - the scenario's own verdict reports what went wrong
+                    pass
+        await asyncio.sleep(0.05)
+
+
+def _run_case(port: int, drive: bool = True, **mini):
+    async def run_case(sc) -> dict:
+        engine = OcppEngine(SimConfig.model_validate(_cfg(port, **mini)))
+        engine.stop_grace_s = 0.2
+        runner = engine.scenario = ScenarioRunner(engine, sc)
+        await engine.start()
+        try:
+            runner.start()
+            driver = asyncio.create_task(_drive(engine, runner) if drive else asyncio.sleep(0))
+            try:
+                return await asyncio.wait_for(runner.wait(), 60)
+            finally:
+                driver.cancel()
+        finally:
+            await engine.stop()
+    return run_case
+
+
+FAST = {"operator_within": "20s", "firmware_within": "20s", "expire_within": "20s", "log_within": "20s",
+        "meter_within": "10m"}
+
+
+@pytest.mark.parametrize("case", COVERED, ids=[c.id for c in COVERED])
+def test_covered_201_case_runs_green_against_mini_csms(case):
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, FAST, strict=False)
+    v = asyncio.run(_run_case(_free_port(), **MINI.get(case.id, {}))(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+def test_suite_cli_runs_a_201_profile(tmp_path):
+    cfg = tmp_path / "sim.yaml"
+    cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
+    out = tmp_path / "v.json"
+    rc = main(["scenario", "run", "--suite", "cert/2.0.1", "--profile", "data_transfer,display", "-c", str(cfg),
+               "--out", str(out)])
+    v = json.loads(out.read_text("utf-8"))
+    assert rc == 0 and v["suite"] == "cert/2.0.1" and v["result"] == "pass", v
+    assert v["counts"] == {"pass": 2, "skipped": 21}
+    assert main(["scenario", "validate", "--suite", "cert/2.0.1", "-c", str(cfg)]) == 0
+
+
+@pytest.mark.parametrize("tc, drive, mini", [
+    ("TC_C_02_CSMS", True, {"authorize": {"default": "Accepted"}}),    # the CSMS accepts an unknown token
+    ("TC_E_03_CSMS", True, {"authorize": {"default": "Invalid"}}),     # the CSMS rejects the valid token
+    ("TC_F_06_CSMS", False, {}),                                       # the CSMS never sends the UnlockConnector
+    ("TC_B_02_CSMS", True, {}),                                        # the CSMS accepts instead of Pending
+])
+def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini):
+    sc = cert.scenario_of(next(c for c in CASES if c.id == tc), CERT)
+    cert.apply_params(sc, {"operator_within": "2s", "reply_within": "5s"}, strict=False)
+    v = asyncio.run(_run_case(_free_port(), drive, **mini)(sc))
+    assert v["result"] == "fail", v["result"]

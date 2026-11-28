@@ -1,0 +1,39 @@
+# OCPPSim pre-certification scenario for TC_C_02_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_C_02_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (authorization): Local start, invalid token. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+  invalid_tag: INVALID-TAG
+  expired_tag: EXPIRED-TAG
+  blocked_tag: BLOCKED-TAG
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: plug
+  - do: swipe
+    id_tag: ${invalid_tag}
+  - expect:
+      frame:
+        dir: tx
+        action: Authorize
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Invalid
+    within: ${reply_within}
+  - expect_not:
+      dir: tx
+      action: TransactionEvent
+      payload:
+        eventType: Started
+    within: 5s
