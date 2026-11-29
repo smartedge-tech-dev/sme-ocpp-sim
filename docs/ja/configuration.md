@@ -289,8 +289,8 @@ Web UI では、2.0.1 の充電器の **変数（Device Model）** 表にこれ�
 | `frame_log_size` | `5000` | Mini CSMS 専用フレームログの保持数 |
 | `plan` | `[]` | 予定 CALL: `at_s`、`after`（`boot` / `connect`）、`action`、`payload`、任意で `charger`（パターン）と `ocpp_version` |
 | `transaction_limit` | `null` | OCPP 2.1 のみ: `max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`。TransactionEvent `Started` への応答ごとに `transactionLimit` として送信（E16 / F07） |
-| `tls` | `null` | `wss://`（セキュリティプロファイル 2 / 3、TLS 1.2 以上）: `cert_file`、`key_file`（PEM のサーバー証明書と鍵）。`client_ca_file` を指定するとその CA が署名したクライアント証明書が必須（プロファイル 3）。起動時に読み込み、変更すると再起動 |
-| `signing` | `null` | SignCertificate 用のテスト CA: `ca_cert_file`、`ca_key_file`、`valid_days`（365）。指定すると SignCertificate は `Accepted` になり、発行したチェーンで CertificateSigned を送信。未指定なら `Rejected` |
+| `tls` | `null` | `wss://`（セキュリティプロファイル 2 / 3、TLS 1.2 以上）: `cert_file`、`key_file`（PEM のサーバー証明書と鍵）。`client_ca_file` を指定するとその CA が署名したクライアント証明書が必須（プロファイル 3）。起動時に読み込み、変更すると再起動。テスト用の設定で、Python の `ssl` の既定値以上の暗号スイート制限はしない |
+| `signing` | `null` | SignCertificate 用のテスト CA: `ca_cert_file`、`ca_key_file`、`valid_days`（365）。指定すると SignCertificate は `Accepted` になり、発行したチェーンで CertificateSigned を送信。未指定なら `Rejected`。テスト用 CA に過ぎない（CRL / OCSP なし、CSR の subject と station id の照合なし） |
 
 `enabled`、`host`、`port` を変えると Mini CSMS は再起動します（ステーションは再接続）。その他の変更は即時反映されます
 （計画の変更は次の接続から）。ポートを確保できない場合はイベントログとパネルに表示されます。

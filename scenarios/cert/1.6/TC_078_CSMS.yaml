@@ -26,6 +26,8 @@ tracks:
       prompt: 'From the CSMS: send InstallCertificate to ${cp} now (certificateType CentralSystemRootCertificate)'
       payload:
         certificateType: CentralSystemRootCertificate
+        certificate:
+          re: '\S'
     within: ${operator_within}
   - expect:
       frame:

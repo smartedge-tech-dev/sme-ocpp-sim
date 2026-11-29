@@ -24,6 +24,11 @@ tracks:
   - await_csms:
       action: UpdateFirmware
       prompt: 'From the CSMS: send UpdateFirmware to ${cp} now (signed firmware with an invalid signing certificate)'
+      payload:
+        firmware.signingCertificate:
+          re: '\S'
+        firmware.signature:
+          re: '\S'
     within: ${operator_within}
   - expect:
       frame:

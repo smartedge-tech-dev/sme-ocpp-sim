@@ -53,8 +53,8 @@ SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `
 
 安全（A）、证书管理（M）与签名固件（L）：Basic 认证 / TLS 用例为 partial（需要充电桩的 `security_profile`、
 `password`、`ca_file` 与客户端证书，各用例的 reason 写明所需设置）；证书安装 / 列表 / 删除与签名固件的应答为
-covered（TC_M_20_CSMS 为 partial：GetInstalledCertificateIds 总是报告 SHA256 哈希，SHA384 / SHA512 轮次未被执行）。TC_L_06_CSMS 需要 `--param request_id`（CSMS 的 UpdateFirmware requestId），TC_M_24/26/28_CSMS 需要真实的
-OCSP / EXI 请求数据。要用 Mini CSMS 自测，请使用可选的 `mini_csms.tls` 与 `mini_csms.signing`。
+covered（TC_M_20_CSMS 为 partial：GetInstalledCertificateIds 总是报告 SHA256 哈希，SHA384 / SHA512 轮次未被执行；TC_M_24/26/28_CSMS 同为 partial，见下文）。TC_L_06_CSMS 需要 `--param request_id`（CSMS 的 UpdateFirmware requestId），TC_M_24/26/28_CSMS 因需要真实的
+OCSP / EXI 请求数据而为 partial。要用 Mini CSMS 自测，请使用可选的 `mini_csms.tls` 与 `mini_csms.signing`。
 
 2.0.1 未覆盖：ISO 15118 用例、与充电桩 ID 不同的 Basic 认证用户名、低于 1.2 的 TLS、V2G 证书链，以及模拟器未实现的功能（GetReport、
 SetNetworkProfile、GetTransactionStatus、NotifyEvent、变量监控、CustomerInformation、显示消息、CostUpdated、

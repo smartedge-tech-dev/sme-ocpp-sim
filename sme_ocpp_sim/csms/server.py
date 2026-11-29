@@ -56,6 +56,10 @@ BASIC_REALM = "SME OCPPSim Mini CSMS"
 _UNAUTHORIZED = "unauthorized"
 
 
+class TlsConfigError(Exception):
+    """``mini_csms.tls`` cannot be used (unreadable or mismatched certificate / key / CA files)."""
+
+
 class _Conn:
     def __init__(self, session: CpSession, rpc: RpcConnection, runner: PlanRunner) -> None:
         self.session, self.rpc, self.runner = session, rpc, runner
@@ -96,16 +100,25 @@ class MiniCsms:
         return self._server is not None
 
     def update(self, cfg: Any) -> None:
-        """Apply a changed config with the same ``host`` / ``port`` (no restart, connections stay)."""
+        """Apply a changed config with the same ``host`` / ``port`` (no restart, connections stay). A password a station
+        took over (see :meth:`_remember_password`) is dropped when its ``auth.credentials`` entry changes."""
+        old = {c.id: c.password for c in self.cfg.auth.credentials}
+        new = {c.id: c.password for c in cfg.auth.credentials}
+        for cp_id in [k for k in self._passwords if old.get(k) != new.get(k)]:
+            del self._passwords[cp_id]
         self.cfg = cfg
         self.frame_log.resize(cfg.frame_log_size)
 
     async def start(self) -> int:
-        """Listen; returns the bound port. ``OSError`` when the port cannot be bound."""
+        """Listen; returns the bound port. :class:`TlsConfigError` for unusable ``tls`` files, ``OSError`` when the
+        port cannot be bound."""
         server = OcppServer(self._on_connection, select=self._select, check=self._check, on_reject=self._rejected)
         tls = getattr(self.cfg, "tls", None)
-        ctx = server_context(tls) if tls is not None else None
-        self.port = await server.start(self.cfg.host, self.cfg.port, ssl=ctx)
+        try:
+            ctx = server_context(tls) if tls is not None else None
+        except (OSError, ValueError) as e:  # ssl.SSLError is an OSError
+            raise TlsConfigError(str(e)) from e
+        self.port = await server.start(self.cfg.host, self.cfg.port, ssl_context=ctx)
         self._server = server
         log.info("Mini CSMS listening on %s://%s:%s", "ws" if ctx is None else "wss", self.cfg.host, self.port)
         return self.port
@@ -116,6 +129,11 @@ class MiniCsms:
             await server.stop()
         for c in list(self._conns.values()):
             c.runner.cancel()
+        pending = list(self._tasks)  # send_later CALLs not sent yet
+        for t in pending:
+            t.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        self._tasks.clear()
 
     def next_tx_id(self) -> int:
         self._tx_seq = self._tx_seq + 1 if self._tx_seq < _INT32_MAX else 1
@@ -222,15 +240,23 @@ class MiniCsms:
 
     def send_later(self, cp_id: str, action: str, payload: Any, delay_s: float = 0.2) -> None:
         """Send ``action`` to ``cp_id`` shortly after the current answer went out (e.g. CertificateSigned after
-        SignCertificate); failures are logged."""
+        SignCertificate); failures are logged. ``payload`` may be a coroutine function: it is awaited first (e.g. to
+        sign off the event loop) and nothing is sent when it fails."""
         async def go() -> None:
             await asyncio.sleep(delay_s)
+            body = payload
+            if callable(body):
+                try:
+                    body = await body()
+                except Exception as e:  # noqa: BLE001 - logged, like a failed send
+                    log.warning("%s for %s not sent: %s", action, cp_id, e)
+                    return
             conn = self._conns.get(cp_id)
             if conn is None:
                 log.warning("%s for %s not sent: not connected", action, cp_id)
                 return
             try:
-                await self._send(conn, action, payload, None, "auto")
+                await self._send(conn, action, body, None, "auto")
             except Exception as e:  # noqa: BLE001 - a background CALL must not break the server
                 log.warning("%s for %s failed: %r", action, cp_id, e)
         task = asyncio.get_running_loop().create_task(go())

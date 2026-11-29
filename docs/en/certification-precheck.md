@@ -57,8 +57,8 @@ block (covered / partial / not covered):
 
 Security (A), certificate management (M) and secure firmware (L) cases: the Basic auth / TLS cases are partial,
 since they need the charger's `security_profile`, `password`, `ca_file` and client certificate (each case's reason
-names what); certificate install / list / delete and the signed firmware answers are covered, except TC_M_20_CSMS (partial: GetInstalledCertificateIds always reports SHA256 hashes, so the SHA384 / SHA512 rounds are not exercised). TC_L_06_CSMS needs
-`--param request_id` (the CSMS's UpdateFirmware requestId); TC_M_24/26/28_CSMS need real OCSP / EXI request data.
+names what); certificate install / list / delete and the signed firmware answers are covered, except the partial TC_M_20_CSMS (GetInstalledCertificateIds always reports SHA256 hashes, so the SHA384 / SHA512 rounds are not exercised) and TC_M_24/26/28_CSMS (see below). TC_L_06_CSMS needs
+`--param request_id` (the CSMS's UpdateFirmware requestId); TC_M_24/26/28_CSMS are partial too: they need real OCSP / EXI request data.
 To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mini_csms.signing`.
 
 Not covered in 2.0.1: ISO 15118 cases, a Basic auth username other than the charger id, TLS below 1.2, the V2G

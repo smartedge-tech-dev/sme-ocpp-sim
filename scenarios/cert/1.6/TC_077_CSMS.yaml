@@ -49,6 +49,9 @@ tracks:
         dir: rx
         action: CertificateSigned
         message_type: CALL
+        payload:
+          certificateChain:
+            re: '\S'
     within: ${reply_within}
   - expect:
       frame:

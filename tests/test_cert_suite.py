@@ -244,6 +244,30 @@ def test_suite_cli_verdict_and_junit(tmp_path, capsys):
     assert main(["scenario", "run", "-c", str(cfg)]) == 2  # neither FILE nor --suite
 
 
+def test_suite_cli_counts_skipped_cases_in_verdict_and_junit(tmp_path, monkeypatch):
+    """Through the CLI: a profile mixing a covered case (no CSMS CALL needed) with partial / not_covered ones."""
+    root = tmp_path / "cert"
+    (root / "1.6").mkdir(parents=True)
+    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS", "TC_004_2_CSMS")]
+    assert sorted(c.status for c in picked) == ["covered", "not_covered", "partial"]
+    for c in picked:
+        if c.file:
+            (root / c.file).write_bytes((CERT / c.file).read_bytes())
+    index = {"format": "ocppsim-cert-index/1", "suites": {"1.6": {"title": "mixed", "cases": [
+        {**c.model_dump(exclude_none=True), "profile": "mixed"} for c in picked]}}}
+    (root / "index.yaml").write_text(yaml.safe_dump(index), encoding="utf-8")
+    monkeypatch.setattr(cert, "folder", lambda: root)
+    cfg = tmp_path / "sim.yaml"
+    cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
+    out, junit = tmp_path / "v.json", tmp_path / "j.xml"
+    rc = main(["scenario", "run", "--suite", "cert/1.6", "--profile", "mixed", "-c", str(cfg),
+               "--out", str(out), "--junit", str(junit)])
+    v = json.loads(out.read_text("utf-8"))
+    assert rc == 0 and v["result"] == "pass" and v["counts"] == {"pass": 1, "skipped": 2}, v
+    suite = ET.parse(junit).getroot().find("testsuite")
+    assert suite.get("skipped") == "2" and suite.get("tests") == "3" and suite.get("failures") == "0"
+
+
 def test_suite_failure_is_reported():
     async def fail_case(sc) -> dict:
         return {"result": "fail", "wall_s": 0.1, "steps": [{"id": "3", "kind": "expect", "status": "fail",

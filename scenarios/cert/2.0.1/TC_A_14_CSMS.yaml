@@ -46,6 +46,15 @@ tracks:
     within: ${reply_within}
   - expect:
       frame:
+        dir: rx
+        action: CertificateSigned
+        message_type: CALL
+        payload:
+          certificateChain:
+            re: '\S'
+    within: ${reply_within}
+  - expect:
+      frame:
         dir: tx
         action: CertificateSigned
         message_type: CALLRESULT

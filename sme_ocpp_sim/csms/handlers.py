@@ -215,16 +215,26 @@ def _sign(session: "CpSession", ctx: Ctx, p: dict) -> dict:
     signing = getattr(ctx.cfg, "signing", None)
     if signing is None:
         return {"status": "Rejected"}
-    from .signing import sign_csr  # lazy: cryptography is needed only with signing configured
+    import asyncio
+    import os
 
+    from .signing import check_csr, sign_csr  # lazy: cryptography is needed only with signing configured
+
+    csr = str(p.get("csr", ""))
     try:
-        chain = sign_csr(signing, str(p.get("csr", "")))
+        check_csr(csr)
+        missing = [f for f in (signing.ca_cert_file, signing.ca_key_file) if not os.path.isfile(f)]
+        if missing:
+            raise OSError(f"no such file: {', '.join(map(str, missing))}")
     except (OSError, ValueError) as e:
         session.warn(f"SignCertificate: cannot sign the CSR: {e}")
         return {"status": "Rejected"}
-    signed = {"certificateChain": chain}
-    if p.get("certificateType"):
-        signed["certificateType"] = p["certificateType"]
+
+    async def signed() -> dict:  # the CA files are read and the certificate signed off the event loop
+        out = {"certificateChain": await asyncio.to_thread(sign_csr, signing, csr)}
+        if p.get("certificateType"):
+            out["certificateType"] = p["certificateType"]
+        return out
     ctx.send_later(session.cp_id, "CertificateSigned", signed)
     return {"status": "Accepted"}
 

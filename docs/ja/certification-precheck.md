@@ -56,8 +56,8 @@ ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケ
 セキュリティ（A）・証明書管理（M）・署名付きファームウェア（L）：Basic 認証 / TLS のケースは partial です（充電器の
 `security_profile`、`password`、`ca_file`、クライアント証明書が必要。各ケースの reason に記載）。証明書の
 インストール / 一覧 / 削除と署名付きファームウェアの応答は covered です（TC_M_20_CSMS は
-GetInstalledCertificateIds が常に SHA256 のハッシュを返し、SHA384 / SHA512 の回が実行されないため partial）。TC_L_06_CSMS は `--param request_id`
-（CSMS の UpdateFirmware の requestId）、TC_M_24/26/28_CSMS は実際の OCSP / EXI リクエストデータが必要です。
+GetInstalledCertificateIds が常に SHA256 のハッシュを返し、SHA384 / SHA512 の回が実行されないため partial。TC_M_24/26/28_CSMS も partial、後述）。TC_L_06_CSMS は `--param request_id`
+（CSMS の UpdateFirmware の requestId）、TC_M_24/26/28_CSMS は実際の OCSP / EXI リクエストデータが必要なため partial です。
 Mini CSMS で自己テストするには任意設定の `mini_csms.tls` と `mini_csms.signing` を使います。
 
 2.0.1 で対象外のもの：ISO 15118 のケース、充電器 ID 以外の Basic 認証ユーザー名、TLS 1.2 未満、V2G 証明書チェーン、

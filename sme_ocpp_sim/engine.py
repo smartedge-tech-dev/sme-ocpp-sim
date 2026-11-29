@@ -70,7 +70,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Set
 from sme_sim_common.engine import BaseEngine
 
 from .config import PASSWORD_MASK, ChargerConfig, MiniCsmsConfig, SimConfig, save_file
-from .csms import MiniCsms
+from .csms import MiniCsms, TlsConfigError
 from .framelog import FrameLog
 from .runtime.charger import ChargerRuntime
 from .runtime.loop_noise import install_proactor_filter
@@ -320,12 +320,16 @@ class OcppEngine(BaseEngine):
         csms = MiniCsms(cfg)
         try:
             port = await csms.start()
+        except TlsConfigError as e:
+            self.csms_error = f"TLS config error (mini_csms.tls): {e}"
+            self.log_event("error", f"Mini CSMS: {self.csms_error}")
+            return
         except OSError as e:
             self.csms_error = f"cannot listen on {cfg.host}:{cfg.port}: {e.strerror or e}"
             self.log_event("error", f"Mini CSMS: {self.csms_error}")
             return
         self.csms = csms
-        self.log_event("info", f"Mini CSMS listening on ws://{cfg.host}:{port}")
+        self.log_event("info", f"Mini CSMS listening on {'wss' if cfg.tls is not None else 'ws'}://{cfg.host}:{port}")
         if not cfg.auth.basic and not _is_loopback(cfg.host):
             msg = (f"Mini CSMS listens on {cfg.host} without Basic Auth: any host that can reach port {port} can "
                    "connect as any station id (mini_csms.auth.basic)")

@@ -5,7 +5,10 @@
 * :func:`sign_csr` - issue a certificate for a PEM CSR (SignCertificate, A02 / A03) with the configured CA; the
   answer to send in CertificateSigned is the issued certificate followed by the CA certificate (PEM chain).
 
-A test CA, nothing more: no CRL / OCSP, no checks of the CSR's subject against the station id.
+A test setup, nothing more: the server context restricts the protocol to TLS 1.2+ but applies no cipher-suite
+restriction beyond Python's ``ssl`` defaults, and the CA is a test CA (no CRL / OCSP, no checks of the CSR's
+subject against the station id). The Mini CSMS checks the CSR on the event loop (:func:`check_csr`) and runs
+:func:`sign_csr` (CA files read once per call) in a worker thread.
 """
 
 from __future__ import annotations
@@ -30,6 +33,14 @@ def server_context(tls: Any) -> ssl.SSLContext:
     return ctx
 
 
+def check_csr(csr_pem: str) -> x509.CertificateSigningRequest:
+    """The parsed PEM CSR; ``ValueError`` when it cannot be parsed or its signature is not valid."""
+    csr = x509.load_pem_x509_csr(csr_pem.encode("utf-8"))
+    if not csr.is_signature_valid:
+        raise ValueError("CSR signature is not valid")
+    return csr
+
+
 def sign_csr(signing: Any, csr_pem: str) -> str:
     """The PEM chain (issued certificate + CA certificate) for ``csr_pem``; ``ValueError`` for a bad CSR."""
     with open(signing.ca_cert_file, "rb") as f:
@@ -37,9 +48,7 @@ def sign_csr(signing: Any, csr_pem: str) -> str:
     with open(signing.ca_key_file, "rb") as f:
         ca_key = serialization.load_pem_private_key(f.read(), password=None)
     ca = x509.load_pem_x509_certificate(ca_pem)
-    csr = x509.load_pem_x509_csr(csr_pem.encode("utf-8"))
-    if not csr.is_signature_valid:
-        raise ValueError("CSR signature is not valid")
+    csr = check_csr(csr_pem)
     now = dt.datetime.now(dt.timezone.utc)
     cert = (x509.CertificateBuilder()
             .subject_name(csr.subject)
