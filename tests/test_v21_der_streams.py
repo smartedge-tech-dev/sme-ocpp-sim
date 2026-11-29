@@ -209,3 +209,21 @@ def test_periodic_event_stream_and_der_round_trip():
             await _with_charger(url, "2.1", body)
         await _with_csms(_cfg(), with_csms)
     asyncio.run(main())
+
+
+def test_web_der_alarm(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from sme_ocpp_sim.config import SimConfig
+    from sme_ocpp_sim.engine import OcppEngine
+    from sme_ocpp_sim.web import create_app
+
+    cfg = SimConfig.model_validate({"csms_defaults": {"url": "ws://127.0.0.1:9/ocpp"}, "chargers": [
+        {"id": "A", "ocpp_version": "2.1"}, {"id": "B", "ocpp_version": "2.0.1"}]})
+    with TestClient(create_app(OcppEngine(cfg), tmp_path / "sim.yaml")) as client:
+        r = client.post("/api/chargers/A/der-alarm", json={"control_type": "VoltWatt",
+                                                           "grid_event_fault": "OverVoltage"})
+        assert r.status_code == 200 and r.json()["online"] is False, r.text
+        assert client.post("/api/chargers/A/der-alarm", json={"control_type": "Nope"}).status_code == 400
+        r = client.post("/api/chargers/B/der-alarm", json={"control_type": "VoltWatt"})
+        assert r.status_code == 400 and "not supported by OCPP 2.0.1" in r.text

@@ -140,6 +140,7 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 | GET | `/api/chargers/{id}/profiles?connector=` | 已安装的充电 profile |
 | GET | `/api/chargers/{id}/composite?connector=&duration=&unit=` | 在本地计算的 GetCompositeSchedule 应答（`connector` 0 = 整台充电桩；也接受别名 `evse`） |
 | POST | `/api/chargers/{id}/external-limit` | 请求体 `{"connector": 0, "limit_w": 7000}`（`limit_w` 为 `null` 表示解除）。外部（能源管理）限值：OCPP 2.0.1 安装 ChargingStationExternalConstraints profile 并发送 NotifyChargingLimit / ClearedChargingLimit；OCPP 1.6 返回 400（不支持） |
+| POST | `/api/chargers/{id}/der-alarm` | 请求体 `{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage", "alarm_ended": false, "extra_info": null}`。仅 OCPP 2.1：发送 NotifyDERAlarm（离线时不发送，应答中的 `online` 表示能否发送）；其他版本或未知枚举值返回 400 |
 
 对 OCPP 2.0.1 充电桩，`connector` 即 EVSE id（0 = 整个充电站）。
 

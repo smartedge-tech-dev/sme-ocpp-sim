@@ -173,20 +173,54 @@ CSMS からステーションへの新しいメッセージ:
 | AFRRSignal | 保存して応答 | 保存（最後の信号を保持）、`Accepted` |
 | NotifyAllowedEnergyTransfer | 保存して応答 | トランザクションごとに保存、`Accepted`。トランザクションが不明なら `Rejected` |
 | SetDefaultTariff、GetTariffs、ClearTariffs、ChangeTransactionTariff | 対応 | [取引上限・料金・可用性](#ocpp-21-m3) を参照 |
-| SetDERControl | 保存して応答 | `controlId` ごとに保存、`Accepted` |
-| GetDERControl | 保存して応答 | `NotFound`、または `Accepted` の後に ReportDERControl を 1 件 |
-| ClearDERControl | 保存して応答 | `Accepted` / `NotFound` |
+| SetDERControl、GetDERControl、ClearDERControl | 対応 | [DER 制御と周期イベントストリーム](#ocpp-21-der) を参照 |
 | UpdateDynamicSchedule、UsePriorityCharging | 対応 | [スマート充電と V2X](#ocpp-21-smart-charging) を参照 |
-| GetPeriodicEventStream、AdjustPeriodicEventStream | 未対応 | CALLERROR `NotImplemented`（v0.4 で対応予定） |
+| GetPeriodicEventStream、AdjustPeriodicEventStream | 対応 | [DER 制御と周期イベントストリーム](#ocpp-21-der) を参照 |
 | RequestBatterySwap、NotifyWebPaymentStarted | 未対応 | CALLERROR `NotImplemented` |
 
-「保存して応答」は、リクエストをメモリに保持してスキーマに適合した応答を返すだけで、それに基づく動作（DER の動作）はしません。
+「保存して応答」は、リクエストをメモリに保持してスキーマに適合した応答を返すだけで、それに基づく動作はしません。
 
 ステーションから CSMS への新しい 12 メッセージ（BatterySwap、ClosePeriodicEventStream、GetCertificateChainStatus、
 NotifyDERAlarm、NotifyDERStartStop、NotifyPeriodicEventStream（SEND）、NotifyPriorityCharging、NotifySettlement、
 OpenPeriodicEventStream、PullDynamicScheduleUpdate、ReportDERControl、VatNumberValidation）は、ステーションから
-自発的には送信しません。例外は ReportDERControl（GetDERControl への応答）、PullDynamicScheduleUpdate と
-NotifyPriorityCharging（下記）です。Mini CSMS はこれらに最小限の応答を返します。
+自発的には送信しません。例外は ReportDERControl、NotifyDERStartStop、NotifyDERAlarm、周期イベントストリームの
+メッセージ、PullDynamicScheduleUpdate と NotifyPriorityCharging（下記）です。Mini CSMS はこれらに最小限の応答を
+返します（OpenPeriodicEventStream は `Accepted`。NotifyPeriodicEventStream は SEND なので応答しません）。
+
+### DER 制御と周期イベントストリーム（2.1-M4） { #ocpp-21-der }
+
+DER 制御（R04 / R05）:
+
+- SetDERControl: `controlType` に対応する設定以外がある、または対応する設定がない場合（`InvalidValue`、
+  R04.FR.17）、`startTime` / `duration` 付きのデフォルト制御（`InvalidSchedule`、FR.13）、スケジュールされた
+  EnterService / Gradients 制御（FR.15）は `Rejected`。すべての controlType に対応します。同じ `controlId` は
+  保存済みの制御を置き換えます。`priority` は値が小さいほど優先: 値が同じか小さい新しい制御は、同じ種類
+  （デフォルト / スケジュール）・同じ type の他の制御を無効化（superseded）し（実行中のスケジュール制御は新しい
+  制御の開始時、FR.07）、`supersededIds` でそれを示します。値が大きい新しい制御は自身が superseded として保存
+  されます（`supersededIds` = 自身の id、FR.08）。同値やデフォルト / 未開始の場合は仕様が一部しか規定しておらず、
+  同値では新しい制御が優先されます。
+- スケジュール制御（`isDefault` false）は `startTime`（なければ設定時）に開始し、`duration` 後にステーション
+  時計で終了します（毎秒チェック）。開始と終了は NotifyDERStartStop で通知し（開始により無効化した制御は
+  `supersededIds`）、終了した制御は削除します（FR.10）。オフライン中は送信しません。
+- GetDERControl: 該当なしは `NotFound`、それ以外は `Accepted` の後、最大 24 制御ずつの ReportDERControl
+  （最後以外は `tbc`）、`isSuperseded` は実際の状態。ClearDERControl: `Accepted` / `NotFound`。
+- NotifyDERAlarm（R05）: `POST /api/chargers/{id}/der-alarm`（またはシナリオ操作 `send`）が系統異常の代わりです。
+- 制御は保存と報告のみで、シミュレーションの電力は変わりません（系統の電圧・周波数モデルはありません）。
+
+周期イベントストリーム（N11 - N15）:
+
+- `periodicEventStream`（`interval` と/または `values` > 0）付きの SetVariableMonitoring 項目は、そのモニターに
+  ストリームを開きます（`MonitoringCtrlr.MaxPeriodicEventStreams`（4）まで）。ステーションは応答の後に
+  OpenPeriodicEventStream を送信し、`Rejected`（またはオフライン）の場合モニターは NotifyEvent で報告を続けます。
+- ストリームが開いている間、モニターのイベントはバッファされ、`values` 個たまったとき（1 メッセージにつき最大
+  その数）または前回から `interval` 秒後（値がある場合のみ）に NotifyPeriodicEventStream（SEND）で送信します。
+  `basetime` = 最初の値の時刻、`t` = そこからの秒数、`pending` = バッファに残る値の数。オフライン中は値を保持
+  します（ストリームごとに最大 1000）。
+- そのモニターの ClearVariableMonitoring、`periodicEventStream` なしの SetVariableMonitoring、モニターを削除する
+  SetMonitoringBase は、バッファの値を送った後 ClosePeriodicEventStream を送信します。`periodicEventStream` 付きの
+  SetVariableMonitoring はストリームのパラメーターを変更します。
+- GetPeriodicEventStream は開いているストリームを返します。AdjustPeriodicEventStream: 不明なストリーム
+  （`NotFound`）、正の `interval` / `values` がない params（`InvalidValue`）は `Rejected`、それ以外は `Accepted`。
 
 ### スマート充電と V2X（2.1-M2） { #ocpp-21-smart-charging }
 
