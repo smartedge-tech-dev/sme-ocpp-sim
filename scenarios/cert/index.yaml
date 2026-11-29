@@ -1479,6 +1479,7 @@ suites:
       profile: diagnostics
       status: covered
       file: 2.0.1/TC_N_24_CSMS.yaml
+      reason: the monitor is pre-configured at the station (set_monitor); the case has no CSMS SetVariableMonitoring step
     - id: TC_N_25_CSMS
       title: Diagnostics log upload
       profile: diagnostics
@@ -1564,11 +1565,13 @@ suites:
       profile: diagnostics
       status: covered
       file: 2.0.1/TC_N_49_CSMS.yaml
+      reason: the monitor is pre-configured at the station (set_monitor); the case has no CSMS SetVariableMonitoring step
     - id: TC_N_50_CSMS
       title: Periodic alert
       profile: diagnostics
       status: covered
       file: 2.0.1/TC_N_50_CSMS.yaml
+      reason: the monitor is pre-configured at the station (set_monitor); the case has no CSMS SetVariableMonitoring step
     - id: TC_O_01_CSMS
       title: Set message
       profile: display
@@ -1664,6 +1667,7 @@ suites:
       profile: display
       status: covered
       file: 2.0.1/TC_O_26_CSMS.yaml
+      reason: 'interpretation: the station rejects SetDisplayMessage while DisplayMessageCtrlr.Enabled is false (set by the scenario); the case does not say how the station comes to reject'
     - id: TC_O_27_CSMS
       title: Transaction message at start time
       profile: display

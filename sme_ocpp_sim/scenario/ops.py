@@ -23,6 +23,7 @@ action          function                                 route
 ``send``        :func:`send`                             ``/chargers/{id}/send``
 ``set_ev``      :func:`set_ev`                           (scenario only)
 ``set_variable`` :func:`set_variable`                    (scenario only)
+``set_monitor`` :func:`set_monitor`                      (scenario only)
 ``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
 ``power_loss``  :func:`power_loss`                       (scenario only)
 ==============  =======================================  ==========================================
@@ -361,6 +362,27 @@ def set_variable(engine: OcppEngine, cid: str, variable: str, value: Any, compon
     except ValueError as e:
         raise OpError("invalid", str(e)) from None
     return {"ok": True, "variable": variable, "value": stored}
+
+
+@_seq
+def set_monitor(engine: OcppEngine, cid: str, component: str, variable: str, type: str, value: Any, *,
+                severity: Optional[int] = None, evse: Optional[int] = None, instance: Optional[str] = None,
+                transaction: Optional[bool] = None) -> Dict[str, Any]:
+    """Install a variable monitor at the station (2.0.1 / 2.1), as a tester pre-configures a test station before a
+    case, instead of the CSMS sending SetVariableMonitoring: ``component`` (+ ``evse``) / ``variable`` (+
+    ``instance``), ``type`` (UpperThreshold / LowerThreshold / Delta / Periodic / PeriodicClockAligned),
+    ``value``, ``severity`` (default 0) and ``transaction``. The SetVariableMonitoring checks apply (except
+    MonitoringCtrlr.Enabled); the monitor is a ``CustomMonitor``. No message is sent. Returns the monitor id."""
+    rt = runtime(engine, cid)
+    setter = getattr(rt.station, "set_monitor", None)
+    if setter is None:
+        raise OpError("invalid", f"set_monitor: not supported for OCPP {rt.adapter.version}")
+    try:
+        mid = setter(component, variable, type, float(value), severity=0 if severity is None else severity,
+                     evse=evse, instance=instance, transaction=bool(transaction))
+    except (TypeError, ValueError) as e:
+        raise OpError("invalid", str(e)) from None
+    return {"ok": True, "id": mid, "variable": variable, "type": type}
 
 
 @_seq

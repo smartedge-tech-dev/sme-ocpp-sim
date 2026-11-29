@@ -1,5 +1,6 @@
 # OCPPSim pre-certification scenario for TC_N_24_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
 # it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+# The monitor is pre-configured at the station (set_monitor): TC_N_24_CSMS has no CSMS step for it.
 format: ocppsim-scenario/1
 name: TC_N_24_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (diagnostics): Periodic monitor. OCPPSim''s own steps, not an OCA test.'
@@ -7,7 +8,6 @@ params:
   cp: CP1
   period: 10
   reply_within: 30s
-  operator_within: 10m
 tracks:
 - name: precheck
   charger: ${cp}
@@ -16,28 +16,12 @@ tracks:
       state:
         online: true
     within: 60s
-  - await_csms:
-      action: SetVariableMonitoring
-      prompt: 'From the CSMS: send SetVariableMonitoring to ${cp} now: one Periodic monitor (e.g. ChargingStation AvailabilityState,
-        value ${period} s, any severity up to 9)'
-      payload:
-        setMonitoringData.0.type: Periodic
-        setMonitoringData.0.component.name: ChargingStation
-        setMonitoringData.0.variable.name: AvailabilityState
-        setMonitoringData.0.value: &id001
-          exists: true
-        setMonitoringData.0.severity: *id001
-        setMonitoringData.1:
-          exists: false
-    within: ${operator_within}
-  - expect:
-      frame:
-        dir: tx
-        action: SetVariableMonitoring
-        message_type: CALLRESULT
-        payload:
-          setMonitoringResult.0.status: Accepted
-    within: ${reply_within}
+  - do: set_monitor
+    component: ChargingStation
+    variable: AvailabilityState
+    type: Periodic
+    value: ${period}
+    severity: 0
   - expect:
       frame:
         dir: tx

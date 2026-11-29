@@ -437,6 +437,8 @@ EVSE_RESET_S = 1.0
 ALIGNED_POLL_S = 1.0
 #: How often live values and periodic variable monitors are checked (v0.4, N07 / N08).
 MONITOR_POLL_S = 1.0
+#: Most monitor events held while offline (N07.FR.04); the oldest are dropped beyond it.
+MONITOR_BACKLOG_MAX = 1000
 #: The firmware steps this station reports (M7): every ``FirmwareStatusEnumType`` step the simulation has.
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
@@ -615,7 +617,8 @@ class Station201(VersionStation):
         self.dm.models = self.models
         #: Variable monitors (v0.4, N02 - N08; ``monitoring``); events held while offline (N07.FR.04).
         self.monitors = MonitorStore(self.dm)
-        self._monitor_backlog: List[Callable[[], Optional[int]]] = []
+        self._monitor_backlog: Deque[Callable[[], Optional[int]]] = deque(maxlen=MONITOR_BACKLOG_MAX)
+        self._offline_poll: Optional[asyncio.TimerHandle] = None
         self.dm.watchers.append(self._variable_changed)
         self._hb_wake = asyncio.Event()
         self.dm.on_change(dm.HEARTBEAT_INTERVAL, lambda v: self._wake_heartbeat())
@@ -727,8 +730,9 @@ class Station201(VersionStation):
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
         self.host.spawn(self._aligned_loop())
+        self._stop_offline_poll()
         self.host.spawn(self._monitor_loop())
-        backlog, self._monitor_backlog = self._monitor_backlog, []
+        backlog, self._monitor_backlog = self._monitor_backlog, deque(maxlen=MONITOR_BACKLOG_MAX)
         for send in backlog:  # N07.FR.04: the events queued while offline
             send()
         for e in self.evses.values():
@@ -748,6 +752,7 @@ class Station201(VersionStation):
             self.host.use_client_certificate(*files, reconnect=False)
 
     def on_session_ended(self) -> None:
+        self._start_offline_poll()
         for e in self.evses.values():
             e.meter_task = None  # cancelled with the other session tasks
             e.reported = None
@@ -1491,6 +1496,7 @@ class Station201(VersionStation):
                 e.pending_timer.cancel()
                 e.pending_timer = None
             self._cancel_evse_reset(e)
+        self._stop_offline_poll()
         self.maint.close()
         files = self.security.close()  # renewed certificates do not outlive the run (runtime.security)
         if files is not None and self.cfg.client_cert_file is not None:
@@ -1839,9 +1845,30 @@ class Station201(VersionStation):
             self._emit_monitor_events(self.monitors.poll(self.host.clock(), self._monitor_active))
             await asyncio.sleep(MONITOR_POLL_S)
 
+    def _start_offline_poll(self) -> None:
+        """Offline (between sessions): evaluate the monitors once a second as well, so live-value and periodic
+        events are queued per OfflineQueuingSeverity (N07.FR.04) instead of being missed."""
+        self._stop_offline_poll()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no event loop (a synchronous test): nothing to schedule
+            return
+
+        def tick() -> None:
+            self._emit_monitor_events(self.monitors.poll(self.host.clock(), self._monitor_active))
+            self._offline_poll = loop.call_later(MONITOR_POLL_S, tick)
+
+        self._offline_poll = loop.call_later(MONITOR_POLL_S, tick)
+
+    def _stop_offline_poll(self) -> None:
+        if self._offline_poll is not None:
+            self._offline_poll.cancel()
+            self._offline_poll = None
+
     def _emit_monitor_events(self, events: Sequence[MonitorEvent]) -> None:
         """Send the events of the monitors within ActiveMonitoringLevel (N07.FR.15 / N08.FR.03); offline, queue
-        those within OfflineQueuingSeverity (N07.FR.04). Nothing while MonitoringCtrlr.Enabled is false."""
+        those within OfflineQueuingSeverity (N07.FR.04), at most :data:`MONITOR_BACKLOG_MAX` (the oldest are
+        dropped). Nothing while MonitoringCtrlr.Enabled is false."""
         if not events or not self.dm.bool_value(dm.MONITORING_ENABLED):
             return
         level = self.dm.int_value(dm.ACTIVE_MONITORING_LEVEL)
@@ -2896,6 +2923,22 @@ class Station201(VersionStation):
         except dm.InvalidValue as err:
             raise ValueError(f"set_variable: {component}.{variable}: {err}") from None
         return self.dm.value((component, variable), instance)
+
+    def set_monitor(self, component: str, variable: str, type_: str, value: float, *, severity: int = 0,
+                    evse: Optional[int] = None, instance: Optional[str] = None, transaction: bool = False) -> int:
+        """The station's own monitor (scenario op ``set_monitor``, a tester pre-configuring a test station): one
+        SetMonitoringData through the SetVariableMonitoring checks (MonitoringCtrlr.Enabled aside); returns the
+        new monitor id, ``ValueError`` with the status when it is not ``Accepted``."""
+        item = self.models.SetMonitoringDataType(
+            value=value, type=type_, severity=severity, transaction=transaction,
+            component=self.models.ComponentType(name=component,
+                                                evse=self.models.EVSEType(id=evse) if evse is not None else None),
+            variable=self.models.VariableType(name=variable, instance=instance))
+        status, mid = self.monitors.set(item, enabled=True, now=self.host.clock())
+        if mid is None:
+            where = component + (f"[evse {evse}]" if evse is not None else "") + "." + variable
+            raise ValueError(f"set_monitor: {where} {type_}: {status.value}")
+        return mid
 
     def has_transaction(self, connector: int) -> bool:
         return self._evse(connector).tx is not None

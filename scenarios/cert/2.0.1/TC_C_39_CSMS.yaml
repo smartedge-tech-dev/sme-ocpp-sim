@@ -24,8 +24,7 @@ tracks:
   - do: plug
   - do: swipe
     id_tag: ${tag}
-  - &id001
-    expect:
+  - expect:
       frame:
         dir: tx
         action: Authorize
@@ -45,7 +44,15 @@ tracks:
     within: ${reply_within}
   - do: swipe
     id_tag: ${group_tag}
-  - *id001
+  - expect:
+      frame:
+        dir: tx
+        action: Authorize
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
   - expect:
       frame:
         dir: tx

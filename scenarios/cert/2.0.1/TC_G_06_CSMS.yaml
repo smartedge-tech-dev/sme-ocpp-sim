@@ -21,7 +21,7 @@ tracks:
       prompt: 'From the CSMS: send ChangeAvailability to ${cp} now (operationalStatus Inoperative, the whole station, to prepare)'
       payload:
         operationalStatus: Inoperative
-        evse: &id001
+        evse:
           exists: false
     within: ${operator_within}
   - expect:
@@ -36,7 +36,8 @@ tracks:
       prompt: 'From the CSMS: send ChangeAvailability to ${cp} now (operationalStatus Operative, the whole station)'
       payload:
         operationalStatus: Operative
-        evse: *id001
+        evse:
+          exists: false
     within: ${operator_within}
   - expect:
       frame:

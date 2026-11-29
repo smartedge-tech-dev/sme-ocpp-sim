@@ -23,8 +23,10 @@ and sends the NotifyEvents it returns.
   reported one (FR.18), any change of a non-numeric one (FR.19); Periodic every ``value`` seconds from when it
   was set or last triggered (N08.FR.06); PeriodicClockAligned on the ``value``-second clock boundaries
   (N08.FR.07). A ``transaction`` monitor only triggers while a transaction runs (on its EVSE, any EVSE for a
-  station-level variable). An event is sent only when the monitor's severity <= ActiveMonitoringLevel
-  (N07.FR.15); a WriteOnly variable is reported with an empty ``actualValue`` (N07.FR.10).
+  station-level variable). A Delta monitor keeps following the value outside that condition (its reference
+  moves without an event), so the first event in a transaction is relative to the last value seen, not to the
+  value at the transaction start (AMBIGUOUS: the spec does not say). An event is sent only when the monitor's
+  severity <= ActiveMonitoringLevel (N07.FR.15); a WriteOnly variable is reported with an empty ``actualValue`` (N07.FR.10).
 - SetMonitoringBase: ``All`` restores and activates the pre-configured monitors and keeps the custom ones
   (N03.FR.03); ``FactoryDefault`` also deletes the custom ones (FR.04); ``HardWiredOnly`` deletes the custom
   and deactivates the pre-configured ones (FR.05). Inactive monitors are neither reported nor triggered.

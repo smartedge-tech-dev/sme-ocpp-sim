@@ -20,11 +20,12 @@ tracks:
       prompt: 'From the CSMS: send GetMonitoringReport to ${cp} now (no monitoringCriteria and no componentVariable: every
         monitor)'
       payload:
-        requestId: &id002
+        requestId:
           exists: true
-        monitoringCriteria: &id001
+        monitoringCriteria:
           exists: false
-        componentVariable: *id001
+        componentVariable:
+          exists: false
     within: ${operator_within}
   - expect:
       frame:
@@ -39,7 +40,8 @@ tracks:
         dir: tx
         action: NotifyMonitoringReport
         payload:
-          monitor.0.variableMonitoring.0.id: *id002
+          monitor.0.variableMonitoring.0.id:
+            exists: true
       then:
         message_type: CALLRESULT
     within: ${reply_within}

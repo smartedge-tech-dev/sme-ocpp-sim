@@ -16,11 +16,9 @@ tracks:
       state:
         online: true
     within: 60s
-  - &id001
-    do: start
+  - do: start
     id_tag: ${tag}
-  - &id002
-    expect:
+  - expect:
       frame:
         dir: tx
         action: StartTransaction
@@ -29,17 +27,30 @@ tracks:
         payload:
           idTagInfo.status: Accepted
     within: ${reply_within}
-  - &id003
-    do: unplug
-  - &id004
-    expect:
+  - do: unplug
+  - expect:
       frame:
         dir: tx
         action: StopTransaction
       then:
         message_type: CALLRESULT
     within: ${reply_within}
-  - *id001
-  - *id002
-  - *id003
-  - *id004
+  - do: start
+    id_tag: ${tag}
+  - expect:
+      frame:
+        dir: tx
+        action: StartTransaction
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTagInfo.status: Accepted
+    within: ${reply_within}
+  - do: unplug
+  - expect:
+      frame:
+        dir: tx
+        action: StopTransaction
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

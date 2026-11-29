@@ -19,12 +19,13 @@ tracks:
       action: GetMonitoringReport
       prompt: 'From the CSMS: send GetMonitoringReport to ${cp} now (monitoringCriteria DeltaMonitoring, no componentVariable)'
       payload:
-        requestId: &id002
+        requestId:
           exists: true
         monitoringCriteria.0: DeltaMonitoring
-        monitoringCriteria.1: &id001
+        monitoringCriteria.1:
           exists: false
-        componentVariable: *id001
+        componentVariable:
+          exists: false
     within: ${operator_within}
   - expect:
       frame:
@@ -36,10 +37,13 @@ tracks:
       action: GetMonitoringReport
       prompt: 'From the CSMS: send GetMonitoringReport to ${cp} now (monitoringCriteria ThresholdMonitoring, no componentVariable)'
       payload:
-        requestId: *id002
+        requestId:
+          exists: true
         monitoringCriteria.0: ThresholdMonitoring
-        monitoringCriteria.1: *id001
-        componentVariable: *id001
+        monitoringCriteria.1:
+          exists: false
+        componentVariable:
+          exists: false
     within: ${operator_within}
   - expect:
       frame:
@@ -54,7 +58,8 @@ tracks:
         dir: tx
         action: NotifyMonitoringReport
         payload:
-          monitor.0.variableMonitoring.0.id: *id002
+          monitor.0.variableMonitoring.0.id:
+            exists: true
           monitor.0.variableMonitoring.0.type: UpperThreshold
       then:
         message_type: CALLRESULT

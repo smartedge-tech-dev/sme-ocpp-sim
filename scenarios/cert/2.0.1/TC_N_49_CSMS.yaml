@@ -1,5 +1,8 @@
 # OCPPSim pre-certification scenario for TC_N_49_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
 # it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+# The monitor is pre-configured at the station (set_monitor): TC_N_49_CSMS has no CSMS step for it. The
+# cleared event is searched from the scenario start: a CSMS that re-sets HeartbeatInterval after the boot
+# clears the alert itself.
 format: ocppsim-scenario/1
 name: TC_N_49_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (diagnostics): Threshold alert after reboot. OCPPSim''s own steps, not an OCA test.'
@@ -14,33 +17,16 @@ tracks:
 - name: precheck
   charger: ${cp}
   steps:
-  - &id002
-    expect:
+  - expect:
       state:
         online: true
     within: 60s
-  - await_csms:
-      action: SetVariableMonitoring
-      prompt: 'From the CSMS: send SetVariableMonitoring to ${cp} now: OCPPCommCtrlr HeartbeatInterval, UpperThreshold, value
-        ${threshold}, any severity up to 9'
-      payload:
-        setMonitoringData.0.type: UpperThreshold
-        setMonitoringData.0.component.name: OCPPCommCtrlr
-        setMonitoringData.0.variable.name: HeartbeatInterval
-        setMonitoringData.0.value: 1000
-        setMonitoringData.0.severity:
-          exists: true
-        setMonitoringData.1: &id001
-          exists: false
-    within: ${operator_within}
-  - expect:
-      frame:
-        dir: tx
-        action: SetVariableMonitoring
-        message_type: CALLRESULT
-        payload:
-          setMonitoringResult.0.status: Accepted
-    within: ${reply_within}
+  - do: set_monitor
+    component: OCPPCommCtrlr
+    variable: HeartbeatInterval
+    type: UpperThreshold
+    value: ${threshold}
+    severity: 0
   - do: set_variable
     component: OCPPCommCtrlr
     variable: HeartbeatInterval
@@ -51,7 +37,8 @@ tracks:
         action: NotifyEvent
         payload:
           eventData.0.trigger: Alerting
-          eventData.0.cleared: *id001
+          eventData.0.cleared:
+            exists: false
       then:
         message_type: CALLRESULT
     within: ${reply_within}
@@ -76,7 +63,10 @@ tracks:
       then:
         message_type: CALLRESULT
     within: 60s
-  - *id002
+  - expect:
+      state:
+        online: true
+    within: 60s
   - do: set_variable
     component: OCPPCommCtrlr
     variable: HeartbeatInterval
@@ -88,6 +78,9 @@ tracks:
         payload:
           eventData.0.trigger: Alerting
           eventData.0.cleared: true
+          eventData.0.component.name: OCPPCommCtrlr
+          eventData.0.variable.name: HeartbeatInterval
       then:
         message_type: CALLRESULT
+    from: scenario_start
     within: ${reply_within}

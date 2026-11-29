@@ -34,9 +34,10 @@ tracks:
       action: GetChargingProfiles
       prompt: 'From the CSMS: send GetChargingProfiles to ${cp} now (see the title)'
       payload:
-        chargingProfile.chargingProfilePurpose: &id001
+        chargingProfile.chargingProfilePurpose:
           exists: true
-        chargingProfile.stackLevel: *id001
+        chargingProfile.stackLevel:
+          exists: true
     within: ${operator_within}
   - expect:
       frame:

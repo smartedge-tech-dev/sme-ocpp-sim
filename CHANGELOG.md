@@ -16,23 +16,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   monitors send NotifyEvent (`variableMonitoringId`, CustomMonitor / PreconfiguredMonitor / HardWiredMonitor,
   `cleared` for thresholds) filtered by ActiveMonitoringLevel and queued offline up to OfflineQueuingSeverity.
   New Device Model variables ChargingStation.Power and ChargingStation.Problem (a built-in hard-wired monitor);
-  `supportsMonitoring` is now `true`. Certification pre-check 2.0.1: 188 covered, 25 partial, 38 not covered
-  (16 TC_N cases newly covered; TC_N_48_CSMS not covered).
+  `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
+  pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
+  queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
+  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 188 covered, 25 partial, 38 not covered and `cert/1.6` 61
+  covered, 11 partial, 5 not covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
   bound to a transaction, start / end times, `display_messages` in the charger state), PublishFirmware /
   UnpublishFirmware and TriggerMessage PublishFirmwareStatusNotification (L03 / L04, the station as a
-  Local Controller; new `maintenance.fail_checksum` / `fail_publish`). Certification pre-check 2.0.1:
-  172 covered, 25 partial, 54 not covered (TC_O all covered; TC_L_17/21/22 covered, TC_L_19/20/23/24
-  partial; TC_J_01/02 now partial: no FiscalMetering NotifyEvent is sent).
+  Local Controller; new `maintenance.fail_checksum` / `fail_publish`). Certification pre-check: TC_O all
+  covered; TC_L_17/21/22 covered, TC_L_19/20/23/24 partial; TC_J_01/02 now partial: no FiscalMetering
+  NotifyEvent is sent.
 - OCPP 2.0.1 functional blocks (v0.4 M3a): GetTransactionStatus (E14), GetReport with componentVariable /
   componentCriteria (B08, `EmptyResultSet`), CostUpdated and the TransactionEvent `totalCost` (I02, stored and
   shown as `last_cost`; TariffCostCtrlr variables), SetNetworkProfile (B09, slots 1-3 in a now ReadWrite
   `NetworkConfigurationPriority`, stored without switching), CustomerInformation (N09 / N10, multi-part
   NotifyCustomerInformation, clear from the local list and the cache) and a reusable NotifyEvent sender
   (`ConnectorPlugRetentionLock.Problem`, G20). Mini CSMS: `mini_csms.cost_per_kwh` returns a final `totalCost`.
-  Certification pre-check 2.0.1: 150 covered, 19 partial, 82 not covered (15 newly covered; TC_B_44_CSMS
-  partial). No FiscalMetering NotifyEvent is sent with clock-aligned values (J01 / J02).
+  Certification pre-check: 15 2.0.1 cases newly covered, TC_B_44_CSMS partial. No FiscalMetering NotifyEvent is sent with clock-aligned values (J01 / J02).
 
 - OCPP 1.6 station: ConnectionTimeOut (default 60 s, 0 = off) drops an authorized or remotely started id tag when
   no cable comes in time (Preparing, then Available). Offline transactions: an id tag authorized offline (local
@@ -43,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   reports the running transactions with StopTransaction reason `PowerLoss` after the new BootNotification and
   StatusNotifications. `set_variable` now also sets 1.6 configuration keys (`variable` = the key).
 - Certification pre-check: TC_004_2, TC_011_2, TC_032_1 and TC_037_3_CSMS are covered, TC_037_1 / TC_039_CSMS
-  move from partial to covered; `cert/1.6` is now 61 covered, 11 partial, 5 not covered.
+  move from partial to covered.
 
 - OCPP 2.0.1 / 2.1 station: clock-aligned meter values (J01): AlignedDataCtrlr.Interval (default 0 = off) sends
   MeterValues (`Sample.Clock`) for evseId 0 and idle EVSEs and `Updated` `MeterValueClock` TransactionEvents for
@@ -54,8 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - DeviceDataCtrlr.ItemsPerMessage can be set by `variables:` / `set_variable`; new scenario op `external_limit`
   (`connector`, 0 = the station; `limit_w`, omitted = release).
 - Certification pre-check: 11 more covered 2.0.1 cases (TC_B_08/25/26/27_CSMS, TC_J_01/02/03_CSMS,
-  TC_K_48/50/51/52_CSMS); `cert/2.0.1` is now 135 covered, 18 partial, 98 not covered. TC_J_04_CSMS (signed)
-  stays not covered.
+  TC_K_48/50/51/52_CSMS). TC_J_04_CSMS (signed) stays not covered.
 
 - OCPP 2.0.1 / 2.1 station: TxCtrlr.TxStartPoint / TxStopPoint (any list of ParkingBayOccupancy, EVConnected,
   Authorized, DataSigned, PowerPathClosed, EnergyTransfer; E01 / E06) and TxCtrlr.StopTxOnEVSideDisconnect
@@ -86,6 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   StartTransaction is queued until the reconnect) instead of being refused with `Offline`.
 - OCPP 2.0.1 / 2.1 station: an EVSE-level Reset is now answered `Accepted` / `Scheduled` instead of `Rejected`
   (`NotSupported`).
+- OCPP 2.0.1 / 2.1 station: OCPPCommCtrlr.NetworkConfigurationPriority is now ReadWrite (was ReadOnly), for
+  SetNetworkProfile slots 1-3.
+- OCPP 2.0.1 / 2.1 station: `supportsMonitoring` is now `true`; the station has built-in monitors (hard-wired Delta
+  on ChargingStation.Problem, pre-configured UpperThreshold on ChargingStation.Power, neither triggers by default)
+  and GetBaseReport / GetReport now include the new variables ChargingStation.Power and ChargingStation.Problem.
 
 ## [0.3.3] - 2026-11-29
 

@@ -20,20 +20,24 @@ tracks:
       prompt: 'From the CSMS: send GetMonitoringReport to ${cp} now (DeltaMonitoring and componentVariable AvailabilityState
         of ChargingStation and of EVSE 1)'
       payload:
-        requestId: &id002
+        requestId:
           exists: true
         monitoringCriteria.0: DeltaMonitoring
-        monitoringCriteria.1: &id001
+        monitoringCriteria.1:
           exists: false
         componentVariable.0.component.name: ChargingStation
         componentVariable.0.variable.name: AvailabilityState
-        componentVariable.0.variable.instance: *id001
-        componentVariable.0.component.evse: *id001
+        componentVariable.0.variable.instance:
+          exists: false
+        componentVariable.0.component.evse:
+          exists: false
         componentVariable.1.component.name: EVSE
         componentVariable.1.variable.name: AvailabilityState
-        componentVariable.1.variable.instance: *id001
+        componentVariable.1.variable.instance:
+          exists: false
         componentVariable.1.component.evse.id: 1
-        componentVariable.2: *id001
+        componentVariable.2:
+          exists: false
     within: ${operator_within}
   - expect:
       frame:
@@ -46,18 +50,24 @@ tracks:
       prompt: 'From the CSMS: send GetMonitoringReport to ${cp} now (ThresholdMonitoring and componentVariable AvailabilityState
         of ChargingStation and of EVSE 1)'
       payload:
-        requestId: *id002
+        requestId:
+          exists: true
         monitoringCriteria.0: ThresholdMonitoring
-        monitoringCriteria.1: *id001
+        monitoringCriteria.1:
+          exists: false
         componentVariable.0.component.name: ChargingStation
         componentVariable.0.variable.name: AvailabilityState
-        componentVariable.0.variable.instance: *id001
-        componentVariable.0.component.evse: *id001
+        componentVariable.0.variable.instance:
+          exists: false
+        componentVariable.0.component.evse:
+          exists: false
         componentVariable.1.component.name: EVSE
         componentVariable.1.variable.name: AvailabilityState
-        componentVariable.1.variable.instance: *id001
+        componentVariable.1.variable.instance:
+          exists: false
         componentVariable.1.component.evse.id: 1
-        componentVariable.2: *id001
+        componentVariable.2:
+          exists: false
     within: ${operator_within}
   - expect:
       frame:

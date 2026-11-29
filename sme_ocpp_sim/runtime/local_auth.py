@@ -105,7 +105,9 @@ class LocalAuthList:
         return ListUpdate.ACCEPTED
 
     def remove(self, token: str) -> bool:
-        """Drop ``token`` keeping the version (2.0.1 N10 clear customer information); True when it was there."""
+        """Drop ``token`` keeping the version (2.0.1 N10 clear customer information); True when it was there.
+        The version stays on purpose: the CSMS did not send a new list, so its next differential update (which
+        must be newer than this version) still applies."""
         return self._entries.pop(token, None) is not None
 
 

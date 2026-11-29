@@ -42,9 +42,9 @@ tracks:
       action: ClearVariableMonitoring
       prompt: 'From the CSMS: clear ${clear_count} monitor ids of ${cp} (they need not exist), at most ${items} ids per ClearVariableMonitoring'
       payload:
-        id.0: &id001
+        id.0:
           exists: true
-        id.2: &id002
+        id.2:
           exists: false
     within: ${operator_within}
   - expect:
@@ -57,8 +57,10 @@ tracks:
       action: ClearVariableMonitoring
       prompt: 'From the CSMS: (the remaining ids, at most ${items} per request)'
       payload:
-        id.0: *id001
-        id.2: *id002
+        id.0:
+          exists: true
+        id.2:
+          exists: false
     within: ${operator_within}
   - expect:
       frame:

@@ -8,7 +8,13 @@ import asyncio
 from ocpp.v201 import call
 from test_station201 import CP, _frames, _online, _scenario, _until
 
+import pytest
+
 from sme_ocpp_sim.protocol.v201 import device_model as dm
+from sme_ocpp_sim.protocol.v201.enums import EventTriggerEnumType
+from sme_ocpp_sim.protocol.v201.monitoring import Event
+from sme_ocpp_sim.protocol.v201.station import MONITOR_BACKLOG_MAX, MONITOR_POLL_S
+from sme_ocpp_sim.scenario.model import Step
 
 
 def _data(component, variable, mtype="Delta", value=1, severity=8, **kw):
@@ -129,7 +135,7 @@ def test_hard_wired_monitor_alert_and_level_filter():
             "Delta", "true", "HardWiredMonitor", 1, "ChargingStation", "Problem")
         await peer.request(CP, call.SetMonitoringLevel(severity=1))  # the hard-wired monitor has severity 2
         rt.station.set_variable("ChargingStation", "Problem", "false")
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(MONITOR_POLL_S + 0.5)  # longer than one evaluation round
         assert len(s.events) == 1
     _scenario(body)
 
@@ -145,7 +151,7 @@ def test_custom_monitors_trigger_on_live_values_and_periodically():
         await rt.plug(1)  # Available -> Occupied
         await _until(lambda: any(e["event_data"][0].get("variable_monitoring_id") == delta for e in s.events))
         await _until(lambda: any(e["event_data"][0].get("variable_monitoring_id") == periodic
-                                 and e["event_data"][0]["trigger"] == "Periodic" for e in s.events), timeout=5)
+                                 and e["event_data"][0]["trigger"] == "Periodic" for e in s.events), timeout=10)
         ev = next(e["event_data"][0] for e in s.events if e["event_data"][0].get("variable_monitoring_id") == delta)
         assert (ev["trigger"], ev["actual_value"], ev["event_notification_type"]) == ("Delta", "Occupied",
                                                                                       "CustomMonitor")
@@ -165,7 +171,63 @@ def test_threshold_trips_and_clears():
         st.set_variable("OCPPCommCtrlr", "HeartbeatInterval", "300")
         await _until(lambda: len([e for e in s.events if e["event_data"][0].get("variable_monitoring_id") == mid])
                      == 2)
+        await asyncio.sleep(MONITOR_POLL_S + 0.5)  # a (wrong) third event would have arrived by now
         evs = [e["event_data"][0] for e in s.events if e["event_data"][0].get("variable_monitoring_id") == mid]
         assert [(e["trigger"], e["actual_value"], e.get("cleared")) for e in evs] == [
             ("Alerting", "2000", None), ("Alerting", "300", True)]
+    _scenario(body)
+
+
+def test_set_monitor_preconfigures_a_station_monitor():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        st = rt.station
+        mid = st.set_monitor("ChargingStation", "AvailabilityState", "Periodic", 1, severity=6)
+        assert st.monitors.monitors[mid].kind.value == "CustomMonitor"
+        await _until(lambda: any(e["event_data"][0].get("variable_monitoring_id") == mid for e in s.events),
+                     timeout=10)
+        with pytest.raises(ValueError, match="UnsupportedMonitorType"):
+            st.set_monitor("ChargingStation", "AvailabilityState", "UpperThreshold", 1)
+        with pytest.raises(ValueError, match="Duplicate"):
+            st.set_monitor("ChargingStation", "AvailabilityState", "Periodic", 5, severity=6)
+        evse = st.set_monitor("EVSE", "Power", "UpperThreshold", 100, evse=1, transaction=True)
+        assert st.monitors.monitors[evse].var.evse_id == 1 and st.monitors.monitors[evse].transaction
+    _scenario(body)
+
+
+def test_set_monitor_step_shape():
+    step = Step.model_validate({"do": "set_monitor", "component": "OCPPCommCtrlr", "variable": "HeartbeatInterval",
+                                "type": "UpperThreshold", "value": 1000, "severity": 3})
+    assert step.kind == "do:set_monitor"
+    with pytest.raises(ValueError, match="needs"):
+        Step.model_validate({"do": "set_monitor", "component": "ChargingStation", "variable": "Power"})
+    with pytest.raises(ValueError):
+        Step.model_validate({"do": "set_monitor", "component": "ChargingStation", "variable": "Power",
+                             "type": "Sideways", "value": 1})
+
+
+def test_monitors_are_evaluated_offline_and_queued():
+    async def body(peer, rt):
+        await _online(peer, rt)
+        st = rt.station
+        mid = st.set_monitor("ChargingStation", "AvailabilityState", "Periodic", 1, severity=0)  # 0 is queued
+        rt.drop(reconnect_after_s=3)
+        await _until(lambda: not rt.connected and len(st._monitor_backlog) >= 1, timeout=10)
+        s1 = await _online(peer, rt, session=1)
+        await _until(lambda: any(e["event_data"][0].get("variable_monitoring_id") == mid for e in s1.events))
+        assert not st._monitor_backlog
+    _scenario(body)
+
+
+def test_offline_monitor_backlog_is_capped():
+    async def body(peer, rt):
+        await _online(peer, rt)
+        st = rt.station
+        st.notify_event = lambda *a, **k: None  # as if offline: every event is queued
+        mon = st.monitors.monitors[1]  # hard-wired, severity 2
+        st.set_variable("MonitoringCtrlr", "OfflineQueuingSeverity", "9")
+        st._emit_monitor_events([Event(mon, EventTriggerEnumType.delta, str(i))
+                                 for i in range(MONITOR_BACKLOG_MAX + 5)])
+        assert len(st._monitor_backlog) == MONITOR_BACKLOG_MAX
+        assert st._monitor_backlog[0].args[2] == "5"  # the oldest five were dropped
     _scenario(body)
