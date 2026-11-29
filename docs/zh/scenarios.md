@@ -76,6 +76,7 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 | `set_ev` | `connector`、`ev_model`、`initial_soc`、`target_soc` | 该连接器下一笔交易的 EV（仅一次） |
 | `set_variable` | `component`, `variable`, `value`, `instance` | 修改充电桩自身的设置（相当于测试人员配置测试桩，不发送任何消息）：2.0.1 / 2.1 Device Model 变量，也包括 `TxCtrlr.TxStartPoint` 等 ReadOnly 变量；1.6 为配置键（`variable` = 键，例如 `ConnectionTimeOut`；忽略 `component`） |
 | `set_monitor` | `component`, `evse`, `variable`, `instance`, `type`, `value`, `severity`, `transaction` | OCPP 2.0.1 / 2.1：在充电桩上安装一个变量监视器（相当于测试人员预先配置测试桩，不发送任何消息），用于 CSMS 自己不发送 SetVariableMonitoring 的用例。`type` 为 UpperThreshold / LowerThreshold / Delta / Periodic / PeriodicClockAligned；`severity` 默认 0；`evse` 指定 EVSE 组件，`instance` 指定变量实例。适用与 SetVariableMonitoring 相同的检查（MonitoringCtrlr.Enabled 除外）；监视器为 CustomMonitor，步骤结果为其 id |
+| `cache_token` | `id_tag`, `status` | OCPP 2.0.1 / 2.1：把 `id_tag` 以 `status`（默认 Accepted）放入充电桩的授权缓存（相当于测试人员预先配置测试桩，不发送消息；仅当 AuthCacheCtrlr.Enabled 为 true 时才查缓存） |
 | `power_loss` | `reconnect_after_s` | OCPP 1.6：切断充电桩电源：连接断开，充电桩在 `reconnect_after_s`（默认 `impairments.down_s`）后重启；进行中的交易以原因 `PowerLoss` 结束，其 StopTransaction 在新的 BootNotification 与 StatusNotification（插枪时为 Finishing）之后发送 |
 | `external_limit` | `connector`（0 = 整桩）、`limit_w` | OCPP 2.0.1 / 2.1：设置（`limit_w`，W）或解除（不给 `limit_w`）外部（EMS）充电限值，相当于充电桩的外部控制系统；充电桩发送 NotifyChargingLimit / ClearedChargingLimit。需要 `SmartChargingCtrlr.ExternalControlSignalsEnabled` 为 true（可用 `set_variable` 设置） |
 | `wait` | `duration` | 等待（仿真时间） |
@@ -107,6 +108,24 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
   `from: action` 改为从上一个动作开始处查找，`from: scenario_start` 从场景开始处查找。
 - `await_csms` 未设 `within` 时同样只等 30 秒实际时间；等待操作员时请设长一些。
 - `on_fail: stop`（默认）在步骤失败或被拒绝时结束整个场景；`continue` 则继续。
+
+**运行时引用**（v0.4）。`${param}` 在加载场景时替换；下面两种引用在该步骤运行时才替换（`do: send` 的
+payload，以及 `expect` / `expect_not` / `await_csms` 的 payload matcher）：
+
+```yaml
+- expect: {frame: {dir: tx, action: GetInstalledCertificateIds, message_type: CALLRESULT}}
+  save: {serial: payload.certificateHashDataChain.0.certificateHashData.serialNumber}
+- await_csms: {action: DeleteCertificate, payload: {certificateHashData.serialNumber: "${saved.serial}"}}
+- do: send
+  action: SecurityEventNotification
+  payload: {type: InvalidFirmwareSigningCertificate, timestamp: "${now}"}
+```
+
+- 帧断言（`expect.frame` / `await_csms`）上的 `save: {NAME: path}` 保存匹配帧中的值：`payload.<path>` 是该帧，
+  `reply.<path>` 是 `then:` 匹配到的应答。路径不存在则该步骤失败。同一 track 的后续步骤用 `${saved.NAME}` 引用
+  （未保存的名字是加载错误）；整个字符串就是一个引用时保留值的类型。
+- `${now}` 是充电桩的线上时钟（它自己的时间戳所用的时钟，CSMS 设置时间后亦同），格式 ISO-8601 UTC
+  （`2026-11-30T12:00:00Z`）；`${now+30s}` / `${now-1h30m}` 加减一段时长。
 
 **Matcher**（Q6：内置，不用 JSONPath，不嵌代码）：路径用点分隔，整数段为列表下标
 （`meterValue.0.sampledValue.0.value`）。值为字面量（相等），或须全部成立的运算符：`in: [...]`、

@@ -325,12 +325,23 @@ class MeterOptions(StrictModel):
     - ``tx_data_max_samples``: at most this many sampled and as many clock-aligned readings are kept for one
       transaction's StopTransaction ``transactionData`` / Ended ``meterValue`` (the oldest is dropped first, with
       one warning per transaction).
+    - ``signed`` (OCPP 2.0.1 / 2.1, v0.4): a signed meter value **stub**. The Device Model gets
+      SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings (default true) and every sampled value of a
+      reading whose SignReadings is true carries a ``signedMeterValue`` with ``signing_method``,
+      ``encoding_method``, ``public_key`` and a base64 ``signedMeterData`` that only restates the value (no real
+      signature: a CSMS that verifies signatures rejects it). TxStartPoint ``DataSigned`` then starts the
+      transaction with triggerReason ``SignedDataReceived`` (otherwise it acts as ``PowerPathClosed``).
     """
 
     begin_end_messages: bool = False
     phase_values: Literal["off", "L-N", "L-L"] = "off"
     post_tx_delay_s: float = Field(0.0, ge=0)
     tx_data_max_samples: int = Field(1000, ge=1, le=10000)
+    signed: bool = False
+    signing_method: str = Field("OCPPSim-unsigned", min_length=1, max_length=50)
+    encoding_method: str = Field("OCPPSim", min_length=1, max_length=50)
+    #: Base64 text; the default decodes to ``OCPPSim dummy public key``.
+    public_key: str = Field("T0NQUFNpbSBkdW1teSBwdWJsaWMga2V5", min_length=1, max_length=2500)
 
 
 class MeterImpairment(StrictModel):
@@ -387,6 +398,10 @@ class ImpairmentConfig(StrictModel):
     - ``answer`` (v0.3 M8): CSMS -> CP action -> CALLRESULT payload; that inbound CALL is answered with exactly this
       payload and not handled (e.g. ``UnlockConnector: {status: UnlockFailed}``, a status the simulation would not
       give by itself). Checked against the charger's OCPP version like ``block``; ``block`` wins.
+    - ``hold_queue`` (v0.4, OCPP 2.0.1 / 2.1): the station sends nothing from its message queue (TransactionEvent,
+      StatusNotification, ... ; not BootNotification and not answers) while true; the queue keeps growing and goes
+      out in order once it is false again. Shows queued messages to GetTransactionStatus (E14). Rejected for an
+      OCPP 1.6 charger.
 
     Not part of the charger's restart key: a change is applied to the running charger without a reconnect.
     """
@@ -406,6 +421,7 @@ class ImpairmentConfig(StrictModel):
     response_delay_ms: Dict[Annotated[str, Field(min_length=1)], Annotated[float, Field(ge=0, le=600_000)]] = Field(
         default_factory=dict)
     answer: Dict[Annotated[str, Field(min_length=1)], Dict[str, Any]] = Field(default_factory=dict)
+    hold_queue: bool = False
 
     @model_validator(mode="after")
     def _check_ranges(self) -> "ImpairmentConfig":
@@ -599,6 +615,9 @@ class MiniCsmsAuthorize(StrictModel):
     #: Per id tag overrides, e.g. ``{"BAD-TAG": "Blocked"}``. 1.6 knows only Accepted / Blocked / Expired /
     #: Invalid / ConcurrentTx: another status is answered as Invalid to a 1.6 station.
     tags: Dict[str, Literal[_AUTH_STATUSES]] = Field(default_factory=dict)  # type: ignore[valid-type]
+    #: 2.0.1 / 2.1 (v0.4): the ``groupIdToken`` answered for an id token, e.g. ``{"TAG1": "GROUP1", "TAG2":
+    #: "GROUP1"}`` (C09 group stop) or a master pass group (C16). 1.6 answers carry no parent id tag.
+    groups: Dict[str, str] = Field(default_factory=dict)
 
 
 class MiniCsmsPlanItem(StrictModel):

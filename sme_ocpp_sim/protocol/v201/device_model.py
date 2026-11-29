@@ -111,7 +111,10 @@ Interpretations (not defined by the spec)
   AuthCtrlr.DisableRemoteAuthorization (2.3.8)  boolean    ReadWrite   no Authorize is sent: ``id_tags``
                                                                        tokens accepted, others Invalid
                                                                        (initial: ``local_only``)
-  TxCtrlr.EVConnectionTimeOut (2.6.1)           integer s  ReadWrite   120: a token waiting for the cable
+  AuthCtrlr.MasterPassGroupId                   string    ReadWrite   a token of this group stops every
+                                                                       transaction and starts none (C16, no
+                                                                       UI; default empty = no master pass)
+  TxCtrlr.EVConnectionTimeOut (2.6.1)          integer s  ReadWrite   120: a token waiting for the cable
                                                                        is dropped after it (E03 / F02.FR.07;
                                                                        0 = never; a change applies to the
                                                                        tokens presented afterwards)
@@ -143,7 +146,16 @@ Interpretations (not defined by the spec)
                                                                        most 64"). A new value is
                                                                        ``Accepted``, then the station
                                                                        reconnects with it (A01)
-  DeviceDataCtrlr.ItemsPerMessage               integer    ReadOnly    50 (each instance settable by
+  OCPPSim.WriteOnlyProbe (v0.4)                 string     WriteOnly   ``""``; up to 64 characters, read by
+                                                                       nothing: a harmless write-only value
+                                                                       to monitor (N07.FR.10: its events
+                                                                       carry an empty ``actualValue``)
+  SampledDataCtrlr.SignReadings /               boolean    ReadWrite   only with the charger's
+  AlignedDataCtrlr.SignReadings (v0.4)                                 ``meter.signed`` (default true):
+                                                                       sampled / clock-aligned readings
+                                                                       carry a ``signedMeterValue`` stub
+                                                                       (dummy data, not a real signature)
+  DeviceDataCtrlr.ItemsPerMessage              integer    ReadOnly    50 (each instance settable by
                                                                        ``variables:`` / the scenario op
                                                                        ``set_variable``): GetVariables /
                                                                        SetVariables
@@ -331,6 +343,7 @@ LOCAL_PRE_AUTHORIZE = (AUTH, "LocalPreAuthorize")
 LOCAL_AUTHORIZE_OFFLINE = (AUTH, "LocalAuthorizeOffline")
 OFFLINE_TX_FOR_UNKNOWN_ID = (AUTH, "OfflineTxForUnknownIdEnabled")
 DISABLE_REMOTE_AUTHORIZATION = (AUTH, "DisableRemoteAuthorization")
+MASTER_PASS_GROUP_ID = (AUTH, "MasterPassGroupId")
 SECURITY_PROFILE = (SECURITY, "SecurityProfile")
 AUTH_CACHE_ENABLED = (AUTH_CACHE, "Enabled")
 AUTH_CACHE_LIFETIME = (AUTH_CACHE, "LifeTime")
@@ -382,6 +395,13 @@ DEFAULT_LOCAL_LIST_ITEMS_PER_MESSAGE = 100
 RATE_UNITS = ("A", "W")
 #: v0.4 M3a: SetNetworkProfile slots (B09) and the TariffCostCtrlr (I02).
 NETWORK_CONFIGURATION_PRIORITY = (OCPP_COMM, "NetworkConfigurationPriority")
+#: v0.4 leftovers: the WriteOnly probe on the OCPPSim component (N07.FR.10) and the SignReadings switches, which
+#: exist only with the charger's ``meter.signed`` (J01 / J02 signed meter values, a stub: no real signature).
+OCPPSIM_COMPONENT = "OCPPSim"
+WRITE_ONLY_PROBE = (OCPPSIM_COMPONENT, "WriteOnlyProbe")
+WRITE_ONLY_PROBE_MAX = 64
+SAMPLED_SIGN_READINGS = (SAMPLED_DATA, "SignReadings")
+ALIGNED_SIGN_READINGS = (ALIGNED_DATA, "SignReadings")
 NETWORK_SLOTS = ("1", "2", "3")
 TARIFF_COST = "TariffCostCtrlr"
 INSTANCE_TARIFF = "Tariff"
@@ -927,6 +947,7 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         var(LOCAL_AUTHORIZE_OFFLINE, DT.boolean, _b(local_first)),
         var(OFFLINE_TX_FOR_UNKNOWN_ID, DT.boolean, _b(mode == "accept_all")),
         var(DISABLE_REMOTE_AUTHORIZATION, DT.boolean, _b(mode == "local_only")),
+        var(MASTER_PASS_GROUP_ID, DT.string, "", max_limit=36),
         var(EV_CONNECTION_TIMEOUT, DT.integer, str(DEFAULT_EV_CONNECTION_TIMEOUT_S), unit="s", min_limit=0),
         var(STOP_TX_ON_EV_SIDE_DISCONNECT, DT.boolean, "true", mutability=MU.read_only),
         var(TX_START_POINT, DT.member_list, "PowerPathClosed", mutability=MU.read_only, values_list=TX_POINTS),
@@ -1006,6 +1027,11 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
             ro((CONNECTOR_COMPONENT, "AvailabilityState"), DT.option_list, "Available", evse_id=evse,
                connector_id=1, values_list=AVAILABILITY_STATES, getter=live),
         ]
+    # v0.4: a harmless WriteOnly variable (nothing reads it) so a CSMS can monitor a write-only value (N07.FR.10).
+    out.append(var(WRITE_ONLY_PROBE, DT.string, "", mutability=MU.write_only, max_limit=WRITE_ONLY_PROBE_MAX))
+    meter = getattr(cfg, "meter", None)
+    if getattr(meter, "signed", False):  # v0.4 signed meter value stub (charger ``meter.signed``)
+        out += [var(SAMPLED_SIGN_READINGS, DT.boolean, "true"), var(ALIGNED_SIGN_READINGS, DT.boolean, "true")]
     return out
 
 

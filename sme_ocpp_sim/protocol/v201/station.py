@@ -56,7 +56,8 @@ Interpretations (not defined by the spec)
   (``Authorized`` / ``RemoteStart``, no cable yet; a later plug is an ``Updated`` ``CablePluggedIn``),
   ``PowerPathClosed`` when both are there. Interpretations: there is no parking bay sensor, so
   ``ParkingBayOccupancy`` is reached by the first of plug / authorization (``EVDetected``) and left by the
-  unplug (``EVDeparted``); signed meter values are not modelled, so ``DataSigned`` acts as ``PowerPathClosed``;
+  unplug (``EVDeparted``); ``DataSigned`` acts as ``PowerPathClosed`` (with the ``meter.signed`` stub its Started
+  event has triggerReason ``SignedDataReceived``);
   energy flows as soon as the power path is closed, so ``EnergyTransfer`` starts with it
   (``ChargingStateChanged``). Energy flows only while the EV is connected, the token authorized and no stop was
   asked; else the power model gets 0 W and ``chargingState`` is ``EVConnected`` / ``Idle``. A transaction
@@ -72,8 +73,11 @@ Interpretations (not defined by the spec)
   next plug resumes the energy transfer without a new authorization (``Updated`` ``CablePluggedIn``). The
   operator API's ``unplug`` is the EV-side disconnect. With the defaults: a transaction starts when the EV is
   connected AND the id token is authorized (whichever comes last is the ``triggerReason``: ``CablePluggedIn`` or
-  ``Authorized``) and charging begins at once. It ends on: the same token presented again or the operator
-  stop (``StopAuthorized`` / ``Local``; the token is sent only when one was presented), cable unplugged
+  ``Authorized``) and charging begins at once. It ends on: the same token presented again, another valid token
+  with the same ``groupIdToken`` (C09.FR.03; the groups come from the authorizations, the list or the cache, else
+  an AuthorizeRequest) or the operator stop (``StopAuthorized`` / ``Local``; the token is sent only when one was
+  presented), a token whose group is AuthCtrlr.MasterPassGroupId (C16 without a UI: every transaction of the
+  station ends, ``StopAuthorized`` / ``MasterPass``, and such a token never starts one), cable unplugged
   (``EVCommunicationLost`` / ``EVDisconnected``), an operator fault (``AbnormalCondition`` / the fault code, which
   is a ``ReasonEnumType`` value), or a CSMS that does not accept the token in a TransactionEvent answer
   (``Deauthorized`` / ``DeAuthorized``, the default of ``StopTxOnInvalidId``). With StopTxOnInvalidId ``false``
@@ -153,10 +157,11 @@ Interpretations (not defined by the spec)
   "display"; currency TariffCostCtrlr.Currency). SetNetworkProfile (B09): a slot outside the
   NetworkConfigurationPriority valuesList (``1,2,3``), a url that is not ``ws://`` / ``wss://`` (``wss://`` for
   profile 2 / 3) or a securityProfile lower than the current one is ``Rejected``; interpretation: the slot of
-  the connection in use (the first NetworkConfigurationPriority entry) is ``Failed`` (it cannot be replaced
-  while connected); otherwise the profile is stored (``network_profiles``, a security event is logged) and
-  ``Accepted``. Simplification: the station never switches to a stored profile (not on Reset or reconnect
-  either). CustomerInformation (N09 / N10): exactly one of idToken / customerIdentifier / customerCertificate,
+  the connection in use (``network_slot``) is ``Failed`` (it cannot be replaced while connected); otherwise the
+  profile is stored (``network_profiles``, a security event is logged) and ``Accepted``. B10 (v0.4): at a Reset
+  the station switches to the first NetworkConfigurationPriority slot when it holds a stored profile (its url and
+  securityProfile; SecurityCtrlr.SecurityProfile follows) and goes back to the previous slot when that one cannot
+  connect; no other switching (no round-robin over all slots, none on a plain reconnect). CustomerInformation (N09 / N10): exactly one of idToken / customerIdentifier / customerCertificate,
   else ``Invalid``; ``report`` and ``clear`` both false -> ``Rejected``; otherwise ``Accepted`` and
   NotifyCustomerInformation parts (512 characters each, ``seqNo`` 0.., ``tbc`` on all but the last) follow, also
   for a clear without report (a summary line). The data of an idToken are its Local Authorization List and
@@ -367,6 +372,7 @@ Interpretations (not defined by the spec)
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import logging
 import uuid
@@ -407,6 +413,7 @@ from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeA
                     TriggerReasonEnumType, UnlockStatusEnumType, UpdateEnumType, UpdateFirmwareStatusEnumType,
                     UploadLogStatusEnumType)
 from .enums import GenericStatusEnumType, PublishFirmwareStatusEnumType, UnpublishFirmwareStatusEnumType
+from .enums import OCPPInterfaceEnumType, OCPPTransportEnumType, OCPPVersionEnumType
 from .enums import GenericDeviceModelStatusEnumType as GDM, MonitoringBaseEnumType
 from .enums import (ClearMessageStatusEnumType, DisplayMessageStatusEnumType, GetDisplayMessagesStatusEnumType,
                     MessagePriorityEnumType)
@@ -434,6 +441,8 @@ MAX_TX_QUEUE = 1000
 
 #: Poll step while a Reset waits for the outbox to drain.
 RESET_DRAIN_POLL_S = 0.05
+#: How often a held outbox (impairments.hold_queue) checks whether it may send again.
+HOLD_POLL_S = 0.05
 #: How long an EVSE Reset keeps the EVSE Unavailable (s, wall time).
 EVSE_RESET_S = 1.0
 #: Longest wait of the clock-aligned meter value loop between two looks at the clock (s).
@@ -598,6 +607,8 @@ class Station201(VersionStation):
         cfg = self.cfg = host.cfg
         self.ev, self.supply = host.ev, host.supply
         self._adapter = self.adapter_cls(strict=strict)
+        #: v0.4 signed meter value stub (``meter.signed``): also used for MeterValues outside a transaction.
+        self._adapter.meter_signer = self._sign if cfg.meter.signed else None
         self.evses: Dict[int, _Evse] = {i: _Evse(i) for i in range(1, cfg.connectors + 1)}
         self._meter_faults: Dict[int, MeterFaults] = {}  # impairments.meter per EVSE
         #: Local Authorization List / Authorization Cache / reservations by id (M6).
@@ -706,6 +717,9 @@ class Station201(VersionStation):
         self.last_cost: Optional[Dict[str, Any]] = None
         #: Accepted SetNetworkProfile slots (B09): slot -> NetworkConnectionProfileType; slot 1 is the YAML one.
         self.network_profiles: Dict[int, Any] = {}
+        #: The slot the connection uses (B10, v0.4); a failed switch goes back to ``_slot_fallback``'s slot.
+        self.network_slot = 1
+        self._slot_fallback: Optional[Tuple[int, str]] = None
         self._event_id = 0
         self.dm.on_change(dm.LOCK_PROBLEM, self._lock_problem_changed)
 
@@ -848,6 +862,8 @@ class Station201(VersionStation):
         """Session task: send queued messages strictly in order; stops (head kept) when the connection is lost."""
         while True:
             while self._outq:
+                while impairments_of(self.host).hold_queue:  # held: the queue only grows
+                    await asyncio.sleep(HOLD_POLL_S)
                 item = self._outq[0]
                 self._outq_busy = item
                 try:
@@ -1157,6 +1173,8 @@ class Station201(VersionStation):
         hit = self._points(dm.TX_START_POINT) & reached
         if not hit:
             return None
+        if "DataSigned" in hit and self.cfg.meter.signed and not hit & {"EVConnected", "Authorized", "PowerPathClosed"}:
+            return T.signed_data_received  # the stub: the signed start reading exists once the power path closes
         if hit & {"EVConnected", "Authorized", "PowerPathClosed", "DataSigned"}:
             return event
         if "ParkingBayOccupancy" in hit:
@@ -1216,9 +1234,11 @@ class Station201(VersionStation):
         only build it (its ``seqNo`` is taken) and return it."""
         now = self.host.clock()
         if readings is not None:
-            values = [meter_value(r.timestamp, r.samples, r.context, models=self.models) for r in readings if r.samples] or None
+            values = [meter_value(r.timestamp, r.samples, r.context, models=self.models, signer=self._adapter.meter_signer)
+                      for r in readings if r.samples] or None
         else:
-            values = [meter_value(now, samples, context.value, models=self.models)] if samples and context else None
+            values = ([meter_value(now, samples, context.value, models=self.models, signer=self._adapter.meter_signer)]
+                      if samples and context else None)
         req = self.models.TransactionEventRequest(
             event_type=event, timestamp=now, trigger_reason=trigger, seq_no=tx.seq(),
             offline=True if not self.host.connected else None, transaction_info=info,
@@ -1462,6 +1482,18 @@ class Station201(VersionStation):
         self._remember(tag, res)
         return res.parent_id_token if res is not None else None
 
+    async def _same_group(self, owner: Optional[str], tag: str,
+                          pre: Optional[Tuple[d.IdTokenInfo, bool]] = None) -> bool:
+        """C09.FR.03: ``tag`` (valid) has the groupIdToken of the transaction's token ``owner``; the groups come
+        from the authorizations, the list or the cache, else an AuthorizeRequest (C09.FR.04)."""
+        if owner is None:
+            return False
+        info, asked = pre or await self._authorize_info(tag)
+        if info.status is not A.ACCEPTED:
+            return False
+        group = await self._group_of(tag, info, asked)
+        return group is not None and group == await self._group_of(owner, d.IdTokenInfo(A.ACCEPTED), False)
+
     def _claim(self, e: _Evse, r: Optional[Reservation]) -> None:
         """The token waiting on ``e`` claims ``r`` (H03.FR.09 / FR.10); consumed when the transaction starts
         (:meth:`_consume`), released when the token is dropped (:meth:`_release`)."""
@@ -1662,11 +1694,10 @@ class Station201(VersionStation):
         log.info("%s: total cost of transaction %s: %s %s", self.cfg.id, tx_id, total, currency)
 
     def _set_network_profile(self, req: m.SetNetworkProfileRequest) -> m.SetNetworkProfileResponse:
-        """B09 (see the module docstring): validate, store the slot, answer; no connection switch is modelled."""
+        """B09 (see the module docstring): validate, store the slot, answer; a Reset switches to it (B10)."""
         R, S = self.models.SetNetworkProfileResponse, SetNetworkProfileStatusEnumType
         p, slot = req.connection_data, req.configuration_slot
         url = p.ocpp_csms_url
-        active = self.dm.list_value(dm.NETWORK_CONFIGURATION_PRIORITY)
         if str(slot) not in dm.NETWORK_SLOTS:
             return R(status=S.rejected, status_info=self._info("InvalidSlot"))
         if not (url.startswith("ws://") or url.startswith("wss://")) or (p.security_profile >= 2
@@ -1674,7 +1705,7 @@ class Station201(VersionStation):
             return R(status=S.rejected, status_info=self._info("InvalidURL"))
         if not 0 <= p.security_profile <= 3 or p.security_profile < self.dm.int_value(dm.SECURITY_PROFILE):
             return R(status=S.rejected, status_info=self._info("InvalidProfile"))
-        if active and str(slot) == active[0]:
+        if slot == self.network_slot:
             return R(status=S.failed, status_info=self._info("SlotInUse"))  # the connection now in use
         self.network_profiles[slot] = p
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, f"network profile slot {slot} set",
@@ -2255,6 +2286,7 @@ class Station201(VersionStation):
                 log.info("%s: Reset closes with %d queued message(s)", self.cfg.id, len(self._outq))
             self._end_all_for_reset()  # e.g. a transaction a CSMS answer ended / started meanwhile
             self._adapter.boot_reason = reason
+            self._apply_network_priority()
         finally:
             for e in self.evses.values():  # the reboot supersedes any EVSE Reset
                 self._cancel_evse_reset(e)
@@ -2841,14 +2873,26 @@ class Station201(VersionStation):
         ``Unavailable`` / ``Offline`` / ``Error`` when no transaction could be started."""
         e = self._evse(connector)
         tx = e.tx
+        pre: Optional[Tuple[d.IdTokenInfo, bool]] = None
+        master = self.dm.value(dm.MASTER_PASS_GROUP_ID)
+        if master and (tx is None or tx.id_token != id_tag):
+            # C16 (no UI): a master pass token stops every transaction (FR.02 / FR.08) and starts none (FR.03)
+            pre = await self._authorize_info(id_tag)
+            if pre[0].status is A.ACCEPTED and await self._group_of(id_tag, pre[0], pre[1]) == master:
+                running = [x for x in self.evses.values() if x.tx is not None]
+                for x in running:
+                    self._ask_stop(x, T.stop_authorized, ReasonEnumType.master_pass, token=id_tag)
+                return A.STOPPED if running else A.UNAVAILABLE
         if tx is not None:
             if tx.authorized:
-                if tx.id_token != id_tag:
+                if tx.id_token != id_tag and not await self._same_group(tx.id_token, id_tag, pre):
+                    return A.BUSY
+                if e.tx is not tx:  # the await let the transaction end (or another one start) meanwhile
                     return A.BUSY
                 self._ask_stop(e, T.stop_authorized, ReasonEnumType.local, token=id_tag)
                 return A.STOPPED
             # started before a token (TxStartPoint EVConnected / ParkingBayOccupancy): authorize it now
-            info, _ = await self._authorize_info(id_tag)
+            info, _ = pre or await self._authorize_info(id_tag)
             if info.status is not A.ACCEPTED:
                 return info.status
             if e.tx is not tx or tx.authorized:
@@ -2861,7 +2905,7 @@ class Station201(VersionStation):
             return A.UNAVAILABLE
         if not self._reservation_for(e, id_tag, None)[0] and not self._group_may_help(e):
             return A.RESERVED  # reserved for another token: refused without asking the CSMS
-        info, asked = await self._authorize_info(id_tag)
+        info, asked = pre or await self._authorize_info(id_tag)
         if info.status is not A.ACCEPTED:
             return info.status
         group = None
@@ -2950,6 +2994,81 @@ class Station201(VersionStation):
             where = component + (f"[evse {evse}]" if evse is not None else "") + "." + variable
             raise ValueError(f"set_monitor: {where} {type_}: {status.value}")
         return mid
+
+    def cache_token(self, tag: str, status: str = "Accepted") -> None:
+        """Put ``tag`` into the Authorization Cache with ``status`` (scenario op ``cache_token``, a tester
+        pre-configuring a test station, e.g. a token the CSMS no longer accepts); ``ValueError`` for an unknown
+        status. AuthCacheCtrlr.Enabled is not changed (a disabled cache is not looked up)."""
+        try:
+            result = A(status)
+        except ValueError:
+            raise ValueError(f"cache_token: unknown status {status!r}") from None
+        if self.local_list.get(tag) is not None:
+            raise ValueError(f"cache_token: {tag} is in the Local Authorization List (C13.FR.01: not cached)")
+        self.cache.update(tag, d.IdTokenInfo(result), self.host.clock())
+
+    def _sign(self, ts: datetime, context: str, sv: Any) -> Any:
+        """The signed meter value **stub** of ``meter.signed`` (J01 / J02 / E01 DataSigned): a
+        ``signedMeterValue`` whose ``signedMeterData`` is base64 of a plain text restating the reading, for the
+        readings whose SampledDataCtrlr / AlignedDataCtrlr.SignReadings is true; ``None`` otherwise. It is not a
+        signature: the configured signing / encoding method and public key are reported as they are."""
+        name = dm.ALIGNED_SIGN_READINGS if context == ReadingContextEnumType.sample_clock.value \
+            else dm.SAMPLED_SIGN_READINGS
+        if not self.dm.bool_value(name):
+            return None
+        opts = self.cfg.meter
+        measurand = sv.measurand.value if sv.measurand is not None else "Energy.Active.Import.Register"
+        text = f"OCPPSim-unsigned;{self.cfg.id};{ts.isoformat()};{context};{measurand};{sv.value}"
+        return self.models.SignedMeterValueType(
+            signed_meter_data=base64.b64encode(text.encode("utf-8")).decode("ascii"),
+            signing_method=opts.signing_method, encoding_method=opts.encoding_method, public_key=opts.public_key)
+
+    # ------------------------------------------------------------ network configuration slots (B10, v0.4)
+
+    def _apply_network_priority(self) -> None:
+        """At a reboot (Reset) the station connects with the first NetworkConfigurationPriority slot (B10.FR.02 /
+        A05): a SetNetworkProfile slot other than the one in use switches the shell to its ``ocppCsmsUrl`` and
+        ``securityProfile`` (profile 3 with the installed client certificate). When that connection fails the shell
+        goes back to the previous slot (:meth:`on_security_profile_fallback`), i.e. the next slot of the list in the
+        usual "new slot first, old slot second" order. Slot 1 is the YAML connection; a slot without a stored
+        profile, or a switch the shell refuses (no usable url / certificate), keeps the connection in use."""
+        prio = [int(x) for x in self.dm.list_value(dm.NETWORK_CONFIGURATION_PRIORITY) if x.isdigit()]
+        if not prio or prio[0] == self.network_slot:
+            return
+        slot, p = prio[0], self.network_profiles.get(prio[0])
+        if p is None:
+            log.info("%s: NetworkConfigurationPriority slot %d holds no profile; keeping slot %d", self.cfg.id,
+                     slot, self.network_slot)
+            return
+        cert = (self.security.client_cert_file, self.security.client_key_file) if p.security_profile == 3 else None
+        current = self._current_network_profile()
+        try:
+            self.host.apply_security_profile(p.security_profile, cert, url=p.ocpp_csms_url)
+        except (ValueError, TypeError) as e:
+            log.warning("%s: cannot switch to network slot %d: %s", self.cfg.id, slot, e)
+            return
+        # The connection left behind stays a slot, so a later priority list can switch back to it (slot 1 = YAML).
+        self.network_profiles.setdefault(self.network_slot, current)
+        self._slot_fallback = (self.network_slot, self.dm.value(dm.SECURITY_PROFILE) or "0")
+        self.network_slot = slot
+        self.dm.put(dm.SECURITY_PROFILE, str(p.security_profile))
+        log.info("%s: reconnecting with network slot %d (security profile %d)", self.cfg.id, slot,
+                 p.security_profile)
+
+    def _current_network_profile(self) -> Any:
+        """The connection in use as a NetworkConnectionProfileType (for the slot it occupies, e.g. the YAML slot 1)."""
+        return self.models.NetworkConnectionProfileType.model_construct(
+            ocpp_version=OCPPVersionEnumType.ocpp20, ocpp_transport=OCPPTransportEnumType.json,
+            ocpp_csms_url=self.host.csms_url, message_timeout=30,
+            security_profile=self.dm.int_value(dm.SECURITY_PROFILE), ocpp_interface=OCPPInterfaceEnumType.wired0)
+
+    def on_security_profile_fallback(self, profile: Optional[int]) -> None:
+        """The switched-to slot could not connect: the shell went back to the previous connection (B10)."""
+        if self._slot_fallback is None:
+            return
+        (self.network_slot, previous), self._slot_fallback = self._slot_fallback, None
+        self.dm.put(dm.SECURITY_PROFILE, str(profile) if profile is not None else previous)
+        log.warning("%s: network slot failed to connect, back to slot %d", self.cfg.id, self.network_slot)
 
     def has_transaction(self, connector: int) -> bool:
         return self._evse(connector).tx is not None

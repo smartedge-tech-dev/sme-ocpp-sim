@@ -27,14 +27,15 @@ from pydantic.functional_validators import BeforeValidator
 
 from ..config import TrafficConfig
 from .match import MatcherError, check_matcher
+from .refs import SAVE_SOURCES, saved_names
 
 FORMAT = "ocppsim-scenario/1"
 #: Wall seconds an assertion waits when it gives neither ``within`` nor ``within_sim``.
 DEFAULT_WITHIN_S = 30.0
 
 ACTIONS = ("plug", "unplug", "swipe", "start", "stop", "fault", "clear_fault", "connect", "disconnect", "drop",
-           "impair", "send", "set_ev", "set_variable", "set_monitor", "external_limit", "power_loss", "wait",
-           "log")
+           "impair", "send", "set_ev", "set_variable", "set_monitor", "cache_token", "external_limit", "power_loss",
+           "wait", "log")
 #: Parameters each action takes (``connector`` defaults to 1; 0 = the station only for ``external_limit``).
 ACTION_PARAMS: Dict[str, frozenset] = {
     "plug": frozenset({"connector"}), "unplug": frozenset({"connector"}), "stop": frozenset({"connector"}),
@@ -46,10 +47,11 @@ ACTION_PARAMS: Dict[str, frozenset] = {
     "log": frozenset({"message"}), "set_variable": frozenset({"component", "variable", "value", "instance"}),
     "set_monitor": frozenset({"component", "variable", "evse", "instance", "type", "value", "severity",
                               "transaction"}),
+    "cache_token": frozenset({"id_tag", "status"}),
     "external_limit": frozenset({"connector", "limit_w"}), "power_loss": frozenset({"reconnect_after_s"}),
 }
 _REQUIRED = {"set_variable": ("variable", "value"), "set_monitor": ("component", "variable", "type", "value"),
-             "swipe": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
+             "swipe": ("id_tag",), "cache_token": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
 ASSERTIONS = ("expect", "expect_not", "await_csms")
 _TIMING = frozenset({"id", "at", "after", "on_fail"})
 _ALIASES = {"validate_": "validate", "from_": "from"}
@@ -256,12 +258,17 @@ class Step(_Strict):
     severity: Optional[int] = Field(None, ge=0, le=9)
     evse: Optional[int] = Field(None, ge=1)
     transaction: Optional[bool] = None
+    # cache_token (with id_tag above): the cached authorization status, default Accepted
+    status: Optional[str] = Field(None, min_length=1)
     # assertion
     expect: Optional[Expect] = None
     expect_not: Optional[FrameSpec] = None
     await_csms: Optional[AwaitCsms] = None
     within: Optional[Duration] = None
     within_sim: Optional[Duration] = None
+    #: Capture values of the matched frame for later ``${saved.NAME}`` (frame assertions only, v0.4):
+    #: ``{NAME: "payload.<path>" | "reply.<path>"}``.
+    save: Optional[Dict[str, str]] = None
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -272,7 +279,18 @@ class Step(_Strict):
             raise ValueError("a step has exactly one of do / expect / expect_not / await_csms")
         if self.at is not None and self.after is not None:
             raise ValueError("give at or after, not both")
-        given = {_ALIASES.get(f, f) for f in self.model_fields_set} - _TIMING - {"from"}
+        given = {_ALIASES.get(f, f) for f in self.model_fields_set} - _TIMING - {"from", "save"}
+        if self.save is not None:
+            if self.await_csms is None and (self.expect is None or self.expect.frame is None):
+                raise ValueError("save: only on frame assertions (expect.frame / await_csms)")
+            for name, path in self.save.items():
+                if not re.fullmatch(r"\w+", name):
+                    raise ValueError(f"save: {name!r} is not a name (letters, digits, _)")
+                src, dot, rest = path.partition(".")
+                if src not in SAVE_SOURCES or not dot or not rest:
+                    raise ValueError(f"save.{name}: {path!r} must start with payload. or reply.")
+                if src == "reply" and (self.expect is None or self.expect.then is None):
+                    raise ValueError(f"save.{name}: reply. needs expect.then (the matched answer)")
         if self.from_ is not None and (self.do is not None or (self.expect is not None and self.expect.state)):
             raise ValueError("from: only on frame assertions (expect.frame / expect_not / await_csms)")
         if self.do is not None:
@@ -341,6 +359,14 @@ class Track(_Strict):
             raise ValueError("a track has exactly one of charger / for_each")
         if self.repeat > 1 and any(s.at is not None and parse_time(s.at)[0] != "rel" for s in self.steps):
             raise ValueError("a repeat track takes only relative times (at: +dur from the round start, after)")
+        known: set = set()
+        for i, st in enumerate(self.steps):
+            used = set(saved_names([st.payload, st.expect.model_dump() if st.expect else None,
+                                    st.expect_not.payload if st.expect_not else None,
+                                    st.await_csms.payload if st.await_csms else None]))
+            if used - known:
+                raise ValueError(f"steps.{i}: ${{saved.{sorted(used - known)[0]}}} is not saved by an earlier step")
+            known |= set(st.save or ())
         return self
 
 
@@ -361,6 +387,13 @@ class Scenario(_Strict):
 
     #: The tracks as loaded, before ``${...}`` replacement (:func:`expand` validates the replaced steps).
     _raw_tracks: Optional[List[Any]] = PrivateAttr(default=None)
+
+    @field_validator("params")
+    @classmethod
+    def _reserved_params(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if "now" in v:  # ${now} is the run-time clock reference (.refs)
+            raise ValueError("now is reserved (${now} is the station clock at run time); rename the parameter")
+        return v
 
     @model_validator(mode="after")
     def _until(self, info: ValidationInfo) -> "Scenario":
@@ -421,12 +454,14 @@ _VAR = re.compile(r"\$\{(\w+)\}")
 def _subst(obj: Any, env: Dict[str, Any], loc: str) -> Any:
     if isinstance(obj, str):
         whole = _VAR.fullmatch(obj)
-        if whole:
+        if whole and not (whole.group(1) == "now" and "now" not in env):
             if whole.group(1) not in env:
                 raise ScenarioError(f"{loc}: unknown parameter ${{{whole.group(1)}}} (known: {sorted(env)})")
             return env[whole.group(1)]
 
         def one(m: re.Match) -> str:
+            if m.group(1) == "now" and "now" not in env:
+                return m.group(0)   # run-time clock reference (.refs)
             if m.group(1) not in env:
                 raise ScenarioError(f"{loc}: unknown parameter ${{{m.group(1)}}} (known: {sorted(env)})")
             return str(env[m.group(1)])

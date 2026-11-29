@@ -202,6 +202,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `impairments.drop_every_s` / `drop_jitter_s` | `null` / `0` | 周期切断：接続のたびに、接続から `drop_every_s` ± `drop_jitter_s` 秒後に切断します（`null` = なし。`drop_jitter_s` < `drop_every_s`）。`drop_every_s`・`drop_jitter_s`・`seed` を変更すると進行中の間隔は最初から数え直します（他の項目の変更では数え直しません） |
 | `impairments.drop_mode` / `down_s` | `abort` / `5` | 模擬切断の方法：`abort` は close フレームを送らず TCP 接続を切ります（ケーブル抜け）、`close` はコード 1001 で閉じます。`down_s`：再接続までの待ち時間（`POST /api/chargers/{id}/drop` の既定値も兼ねる）。模擬切断は接続失敗**ではありません**：`reconnect.max_retries` / `boot_max_retries` に数えず、バックオフも使いません。トランザクションと送信待ちメッセージは保持され、次の接続で送られます（`last_error` の kind は `simulated_drop`）。`impairments` の全項目は再接続なしで反映されます |
 | `impairments.remote_start` | `normal` | `accept_no_tx`：RemoteStartTransaction（1.6）/ RequestStartTransaction（2.0.1）に `Accepted` と答えるが何も開始しない（StartTransaction / TransactionEvent `Started` を送らず、コネクター状態も変えない）。CSMS からは受理されたのに始まらない開始に見える |
+| `impairments.hold_queue` | `false` | OCPP 2.0.1 / 2.1：`true` の間、充電器のメッセージキュー（TransactionEvent、StatusNotification など。BootNotification と応答は除く）から何も送らない。キューは溜まり続け、`false` に戻すと順に送る。GetTransactionStatus は `messagesInQueue: true` を返す |
 | `impairments.meter.drop_ratio` | `0` | 周期メーター値（1.6 MeterValues `Sample.Periodic`、2.0.1 TransactionEvent `Updated` / `MeterValuePeriodic`）を送らない割合（0〜1）。2.0.1 で落とした event も `seqNo` を消費する（CSMS には欠番が見える） |
 | `impairments.meter.reorder_window` | `0` | 周期メーター値をこの件数ためてからランダムな順序で送る（タイムスタンプと `seqNo` は元の値のまま）。`0` / `1` = オフ。ためた分はトランザクション終了メッセージの前に送る |
 | `impairments.meter.end_after_stop` | `false` | 最後のメーター値を StopTransaction / Ended event の後に送る（SAP `outOfOrderEndMeterValues`）。1.6 は `Transaction.End` の MeterValues（`meter.begin_end_messages`）か停止時点の `Sample.Periodic` を StopTransaction の後に、2.0.1 は `Updated` event（`seqNo` は Ended の次）を送る |
@@ -241,6 +242,8 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 ファイルには書き戻されません。
 
 ステーション動作の設定（v0.4）。`variables:` またはシナリオ操作 `set_variable` で設定します（CSMS から見て ReadOnly でも可）：`TxCtrlr.TxStartPoint` / `TxStopPoint`（既定 `PowerPathClosed`。ParkingBayOccupancy、EVConnected、Authorized、DataSigned、PowerPathClosed、EnergyTransfer の任意のリスト）と `TxCtrlr.StopTxOnEVSideDisconnect`（既定 `true`。`false` ではケーブルを抜いてもトランザクションを継続）、`AlignedDataCtrlr.Interval`（ReadWrite、秒、既定 `0` = 無効。ステーション時計の UTC 0 時から数えた境界ごとに、evseId 0 と待機中の EVSE には MeterValues、トランザクション中の EVSE には `Updated` `MeterValueClock` を送信。context `Sample.Clock`、計測項目は `AlignedDataCtrlr.Measurands`）と `AlignedDataCtrlr.SendDuringIdle`（既定 `false`。`true` ではトランザクション中は送信しない）、`DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]`（既定 50。超える GetVariables / SetVariables は CALLERROR `OccurrenceConstraintViolation`、レポートはこの件数ごとに分割）。 DisplayMessageCtrlr（v0.4）: `Enabled`（既定 `true`。`false` で SetDisplayMessage は `Rejected`）、`SupportedFormats` / `SupportedPriorities` / `SupportedStates`（既定は全値。狭めると SetDisplayMessage は `NotSupportedMessageFormat` / `NotSupportedPriority` / `NotSupportedState` を返します）。`DisplayMessages` は設定済みメッセージ数（maxLimit 10）。 MonitoringCtrlr（v0.4）: `Enabled`（既定 `true`。`false` でモニターイベントを送らず、SetVariableMonitoring / SetMonitoringBase / SetMonitoringLevel は `Rejected`）、`ItemsPerMessage[SetVariableMonitoring|ClearVariableMonitoring]`（既定 50、ReadOnly）、`OfflineQueuingSeverity`（既定 `0`）、`ActiveMonitoringBase` / `ActiveMonitoringLevel`（CSMS が設定）。`ChargingStation.Problem`（既定 `false`）を設定するとステーション故障とみなし、ハードワイヤードモニターが発火します。
+
+署名付き計量値のスタブ（v0.4、OCPP 2.0.1 / 2.1）：`meter.signed: true` で SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings（既定 true）が加わり、その読み値のすべての sampled value に `signedMeterValue` が付きます：`meter.signing_method`（既定 `OCPPSim-unsigned`）、`meter.encoding_method`（既定 `OCPPSim`）、`meter.public_key`（base64）と、読み値を書き直しただけの base64 `signedMeterData`。署名ではありません。TxStartPoint `DataSigned` は triggerReason `SignedDataReceived` で開始します。`OCPPSim.WriteOnlyProbe`（string、WriteOnly）は何も読まない無害な変数で、WriteOnly 値の監視用です（値は報告されません）。
 
 `variables` の各エントリは 1 つの変数を指します: `component`、任意の `component_instance`・`evse`・`connector`、
 `variable`、任意の `variable_instance`。
@@ -299,6 +302,7 @@ Web UI では、2.0.1 の充電器の **変数（Device Model）** 表にこれ�
 | `auth.credentials` | `[]` | ステーションごとの `{id, password}`。`basic: true` ではそれ以外の ID・パスワードを拒否（HTTP 401）。Web UI ではマスク表示 |
 | `authorize.default` | `Accepted` | ID タグ / ID トークンに返す認可状態 |
 | `authorize.tags` | `{}` | タグごとの上書き（例 `{"BAD": "Blocked"}`。2.0.1 専用の状態は 1.6 には `Invalid` で返す） |
+| `authorize.groups` | `{}` | 2.0.1 / 2.1：トークンごとに返す `groupIdToken`（例 `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`。C09 グループ停止、C16 マスターパス） |
 | `strict` | `false` | スキーマに合わないペイロードに CALLERROR を返す（既定: 応答して警告を記録） |
 | `call_timeout_s` | `30` | ステーションへ送る CALL のタイムアウト |
 | `frame_log_size` | `5000` | Mini CSMS 専用フレームログの保持数 |

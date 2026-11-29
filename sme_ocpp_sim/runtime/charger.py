@@ -193,7 +193,10 @@ class ChargerRuntime:
     # ================================================================== impairments (v0.2.2 A)
 
     def validate_impairments(self, imp: ImpairmentConfig) -> None:
-        """``ValueError`` when ``imp`` names an action this charger's OCPP version does not receive."""
+        """``ValueError`` when ``imp`` names an action this charger's OCPP version does not receive, or sets
+        ``hold_queue`` for an OCPP 1.6 charger (it has no message queue to hold)."""
+        if imp.hold_queue and self.adapter.version == "1.6":
+            raise ValueError(f"charger {self.cfg.id}: impairments.hold_queue is OCPP 2.0.1 / 2.1 only")
         for field, names in (("block", imp.block), ("response_delay_ms", imp.response_delay_ms),
                              ("answer", imp.answer)):
             unknown = sorted(set(names) - set(self.csms_actions))
@@ -641,20 +644,27 @@ class ChargerRuntime:
         url = (getattr(self.cfg, "security_profile_urls", None) or {}).get(profile) or self.transport.csms_url
         return url if url.lower().startswith("wss://" if profile >= 2 else "ws://") else None
 
-    def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None) -> None:
-        """Use ``profile`` (1 / 2 / 3) from the next connection on: its url, Basic Auth for 1 / 2, the client
-        certificate ``client_cert`` (and no Basic Auth) for 3. The previous transport stays as fallback until a
-        connection with the new profile succeeds (A05.FR.08). Kept in memory only."""
-        url = self.security_profile_url(profile)
+    def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None, *,
+                               url: Optional[str] = None) -> None:
+        """Use ``profile`` (0 - 3) from the next connection on: its url (``url``, e.g. a 2.0.1 SetNetworkProfile
+        slot, else :meth:`security_profile_url`), Basic Auth for 1 / 2, the client certificate ``client_cert`` (and
+        no Basic Auth) for 3, neither for 0. The previous transport stays as fallback until a connection with the
+        new profile succeeds (A05.FR.08). Kept in memory only."""
+        given = url is not None
+        if given and not url.lower().startswith("wss://" if profile >= 2 else "ws://"):
+            raise ValueError(f"{url} does not fit security profile {profile}")
+        url = url or self.security_profile_url(profile)
         if url is None:
             raise ValueError(f"no {'wss' if profile >= 2 else 'ws'}:// url for security profile {profile}")
         old = self.transport
         cert, key = client_cert if profile == 3 and client_cert is not None else (None, None)
         if profile == 3 and cert is None:
             raise ValueError("security profile 3 needs a client certificate")
+        password = None if profile in (0, 3) else old.password or self.cfg.password
+        if given and profile in (1, 2) and not password:
+            raise ValueError(f"security profile {profile} needs a Basic Auth password")
         self.transport = dataclasses.replace(
-            old, csms_url=url, client_cert_file=cert, client_key_file=key,
-            password=None if profile == 3 else old.password or self.cfg.password)
+            old, csms_url=url, client_cert_file=cert, client_key_file=key, password=password)
         self.csms_url = url
         self._profile_fallback = old
         self._remember_profile()
@@ -666,6 +676,8 @@ class ChargerRuntime:
         self.csms_url = self.transport.csms_url
         if failed.security_profile is not None:
             self._profile_transports.pop(failed.security_profile, None)
+        # A switch with an unchanged profile (a 2.0.1 network slot) overwrote the entry of the restored transport.
+        self._remember_profile()
         log.warning("%s: security profile %s failed to connect, falling back to %s", self.cfg.id,
                     failed.security_profile, self.transport.security_profile)
         self._lifecycle("security_profile_fallback", {"profile": self.transport.security_profile})

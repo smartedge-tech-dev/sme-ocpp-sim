@@ -1,0 +1,107 @@
+# OCPPSim pre-certification scenario for TC_A_19_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+# OCPPSim switches to the first NetworkConfigurationPriority slot at the Reset (B10) and goes back to the previous
+# slot when it cannot connect; connect security_profile: previous then tries the old profile, which the CSMS must
+# refuse.
+format: ocppsim-scenario/1
+name: TC_A_19_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (security): Upgrade security profile. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  reply_within: 30s
+  operator_within: 10m
+  refuse_within: 30s
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: SetNetworkProfile
+      prompt: 'From the CSMS: send SetNetworkProfile to ${cp} now (a free configurationSlot, e.g. 2, with a
+        securityProfile one level higher than now and its ws:// / wss:// url)'
+      payload:
+        configurationSlot:
+          exists: true
+        connectionData.securityProfile:
+          exists: true
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SetNetworkProfile
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - await_csms:
+      action: SetVariables
+      prompt: 'From the CSMS: send SetVariables to ${cp} now (OCPPCommCtrlr.NetworkConfigurationPriority = the new slot
+        first, e.g. 2,1)'
+      payload:
+        setVariableData.0.variable.name: NetworkConfigurationPriority
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SetVariables
+        message_type: CALLRESULT
+        payload:
+          setVariableResult.0.attributeStatus: Accepted
+    within: ${reply_within}
+  - await_csms:
+      action: Reset
+      prompt: 'From the CSMS: send Reset Immediate to ${cp} now (the reboot)'
+      payload:
+        type: Immediate
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: Reset
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  # The station reconnects with the new slot: the CSMS must accept it.
+  - expect:
+      frame:
+        dir: tx
+        action: BootNotification
+      then:
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: 2m
+  - expect:
+      state:
+        online: true
+    within: 60s
+  # Back with the old profile: the CSMS must refuse the connection.
+  - do: disconnect
+  - do: connect
+    security_profile: previous
+  - expect_not:
+      dir: tx
+      action: BootNotification
+    within: ${refuse_within}
+  - expect:
+      state:
+        connect_failure:
+          in: [unauthorized, forbidden, bad_request, not_found, http_error, client_cert_rejected, client_cert_required]
+    within: ${reply_within}
+  # With the new profile again: the CSMS must accept it.
+  - do: disconnect
+  - do: connect
+  - expect:
+      frame:
+        dir: tx
+        action: BootNotification
+      then:
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: 2m

@@ -80,6 +80,7 @@ parameter's type (number, bool). Quote clock times (`"08:00"`): YAML reads an un
 | `set_ev` | `connector`, `ev_model`, `initial_soc`, `target_soc` | The EV of the connector's next transaction (once) |
 | `set_variable` | `component`, `variable`, `value`, `instance` | The charger's own setting, as a tester configures a test station (no message is sent): a 2.0.1 / 2.1 Device Model variable, also ReadOnly ones such as `TxCtrlr.TxStartPoint`; or a 1.6 configuration key (`variable` = the key, e.g. `ConnectionTimeOut`; `component` is ignored) |
 | `set_monitor` | `component`, `evse`, `variable`, `instance`, `type`, `value`, `severity`, `transaction` | OCPP 2.0.1 / 2.1: install a variable monitor at the station, as a tester pre-configures a test station (no message is sent), for cases where the CSMS does not send SetVariableMonitoring itself. `type` is UpperThreshold, LowerThreshold, Delta, Periodic or PeriodicClockAligned; `severity` defaults to 0; `evse` selects an EVSE component, `instance` the variable instance. The SetVariableMonitoring checks apply (MonitoringCtrlr.Enabled aside); the monitor is a CustomMonitor and the step's result is its id |
+| `cache_token` | `id_tag`, `status` | OCPP 2.0.1 / 2.1: put `id_tag` into the station's Authorization Cache with `status` (default Accepted), as a tester pre-configures a test station (no message is sent; the cache is looked up only while AuthCacheCtrlr.Enabled is true) |
 | `power_loss` | `reconnect_after_s` | OCPP 1.6: cut the charger's power: the connection drops and the charger reboots after `reconnect_after_s` (default `impairments.down_s`); running transactions end with reason `PowerLoss`, their StopTransaction goes out after the new BootNotification and StatusNotifications (Finishing while plugged) |
 | `external_limit` | `connector` (0 = the station), `limit_w` | OCPP 2.0.1 / 2.1: set (`limit_w` in W) or release (no `limit_w`) an external (EMS) charging limit, as the station's external control system would; the station sends NotifyChargingLimit / ClearedChargingLimit. Needs `SmartChargingCtrlr.ExternalControlSignalsEnabled` true (e.g. via `set_variable`) |
 | `wait` | `duration` | Wait (sim time) |
@@ -116,6 +117,26 @@ A rejected action (unknown connector, no transaction to stop ...) is a step **er
   scenario_start` from the scenario start.
 - `await_csms` waits 30 wall seconds like any assertion unless it sets `within`: give an operator more time.
 - `on_fail: stop` (default) ends the whole scenario at a failed or rejected step; `continue` goes on.
+
+**Run-time references** (v0.4). `${param}` is replaced when the scenario is loaded; two references are
+replaced only when their step runs, in the payload of `do: send` and in the payload matchers of `expect` /
+`expect_not` / `await_csms`:
+
+```yaml
+- expect: {frame: {dir: tx, action: GetInstalledCertificateIds, message_type: CALLRESULT}}
+  save: {serial: payload.certificateHashDataChain.0.certificateHashData.serialNumber}
+- await_csms: {action: DeleteCertificate, payload: {certificateHashData.serialNumber: "${saved.serial}"}}
+- do: send
+  action: SecurityEventNotification
+  payload: {type: InvalidFirmwareSigningCertificate, timestamp: "${now}"}
+```
+
+- `save: {NAME: path}` on a frame assertion (`expect.frame` / `await_csms`) keeps a value of the matched frame:
+  `payload.<path>` is the frame, `reply.<path>` the answer `then:` matched. A path that is not there fails the
+  step. `${saved.NAME}` uses it in a later step of the same track (an unknown name is a load error); a string that
+  is exactly the reference keeps the value's type.
+- `${now}` is the charger's wire clock (the clock of its own timestamps, also after a CSMS set it) as ISO-8601 UTC
+  (`2026-11-30T12:00:00Z`); `${now+30s}` / `${now-1h30m}` add or subtract a duration.
 
 **Matchers** (Q6: built in, no JSONPath, no code): a path is dotted, integer parts index lists
 (`meterValue.0.sampledValue.0.value`). The value is a literal (equality) or operators that must all hold:

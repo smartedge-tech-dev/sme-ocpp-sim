@@ -47,7 +47,7 @@ from __future__ import annotations
 import functools
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from ...rpc.errors import OCPP201_ERRORS
 from .. import base as d
@@ -130,9 +130,20 @@ def sampled_values(samples: Sequence[d.Sample], context: str, models: Any = m) -
             for s in samples]
 
 
-def meter_value(ts: datetime, samples: Sequence[d.Sample], context: str, models: Any = m) -> m.MeterValueType:
-    """One ``MeterValueType``; ``samples`` must not be empty (``sampledValue`` has ``minItems`` 1)."""
-    return models.MeterValueType(timestamp=ts, sampled_value=sampled_values(samples, context, models=models))
+#: ``(timestamp, context, sampled value) -> SignedMeterValueType or None``: the signed meter value stub of a station
+#: with ``meter.signed`` (see ``Station201._sign``).
+MeterSigner = Callable[[datetime, str, Any], Any]
+
+
+def meter_value(ts: datetime, samples: Sequence[d.Sample], context: str, models: Any = m,
+                signer: Optional[MeterSigner] = None) -> m.MeterValueType:
+    """One ``MeterValueType``; ``samples`` must not be empty (``sampledValue`` has ``minItems`` 1). ``signer``
+    adds each value's ``signedMeterValue`` (when it returns one)."""
+    values = sampled_values(samples, context, models=models)
+    if signer is not None:
+        for sv in values:
+            sv.signed_meter_value = signer(ts, context, sv)
+    return models.MeterValueType(timestamp=ts, sampled_value=values)
 
 
 def charging_schedule(wire: m.ChargingScheduleType) -> ChargingSchedule:
@@ -268,7 +279,8 @@ class Adapter201(d.VersionAdapter):
     async def send_meter_sample(self, ev: d.MeterSample) -> None:
         """MeterValues outside the transaction flow (2.0.1 sends transaction readings in TransactionEvent)."""
         await self._send("MeterValues", self.models.MeterValuesRequest(
-            evse_id=ev.evse_id, meter_value=[meter_value(ev.timestamp, ev.samples, ev.context, models=self.models)]))
+            evse_id=ev.evse_id, meter_value=[meter_value(ev.timestamp, ev.samples, ev.context, models=self.models,
+                                                         signer=getattr(self, "meter_signer", None))]))
 
     async def send_notify_report(self, req: m.NotifyReportRequest) -> m.NotifyReportResponse:
         """One NotifyReport part of a GetBaseReport (built by ``Station201``)."""

@@ -79,6 +79,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 | `set_ev` | `connector`、`ev_model`、`initial_soc`、`target_soc` | そのコネクターの次のトランザクションの EV（1 回のみ） |
 | `set_variable` | `component`, `variable`, `value`, `instance` | 充電器自身の設定を変更します（テスト用ステーションを設定するのと同じ。メッセージは送りません）。2.0.1 / 2.1 の Device Model 変数で、`TxCtrlr.TxStartPoint` のような ReadOnly の変数も変更できます。1.6 では設定キー（`variable` = キー、例 `ConnectionTimeOut`。`component` は無視）|
 | `set_monitor` | `component`, `evse`, `variable`, `instance`, `type`, `value`, `severity`, `transaction` | OCPP 2.0.1 / 2.1：ステーションに変数モニターを設定します（テスト用ステーションを事前設定するのと同じ。メッセージは送りません）。CSMS 自身が SetVariableMonitoring を送らないケース向けです。`type` は UpperThreshold / LowerThreshold / Delta / Periodic / PeriodicClockAligned、`severity` の既定は 0、`evse` は EVSE コンポーネント、`instance` は変数インスタンスを指定します。SetVariableMonitoring と同じチェックが適用されます（MonitoringCtrlr.Enabled を除く）。モニターは CustomMonitor で、ステップの結果はそのモニター ID です |
+| `cache_token` | `id_tag`, `status` | OCPP 2.0.1 / 2.1：`id_tag` を `status`（既定 Accepted）でステーションの認可キャッシュに入れます（テスト用ステーションの事前設定と同じ。メッセージは送りません。キャッシュは AuthCacheCtrlr.Enabled が true の間だけ参照されます） |
 | `power_loss` | `reconnect_after_s` | OCPP 1.6：充電器の電源を断ちます。接続が切れ、`reconnect_after_s`（既定 `impairments.down_s`）後に再起動します。実行中のトランザクションは理由 `PowerLoss` で終了し、その StopTransaction は新しい BootNotification と StatusNotification（接続中は Finishing）の後に送られます |
 | `external_limit` | `connector`（0 = ステーション全体）、`limit_w` | OCPP 2.0.1 / 2.1：外部（EMS）充電制限を設定（`limit_w`、W）または解除（`limit_w` なし）します。ステーションの外部制御システムの役割で、ステーションは NotifyChargingLimit / ClearedChargingLimit を送ります。`SmartChargingCtrlr.ExternalControlSignalsEnabled` が true であること（`set_variable` で設定可） |
 | `wait` | `duration` | 待機（シミュレーション時間） |
@@ -112,6 +113,25 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
   `from: action` は直前のアクションの開始時点から、`from: scenario_start` はシナリオ開始時点から探します。
 - `await_csms` も `within` を指定しなければ実時間 30 秒で終わります。オペレーター操作には長めに指定してください。
 - `on_fail: stop`（既定）は失敗・拒否されたステップでシナリオ全体を終了し、`continue` は続行します。
+
+**実行時参照**（v0.4）。`${param}` はシナリオ読込時に置換されますが、次の 2 つはそのステップの実行時に
+置換されます（`do: send` の payload と、`expect` / `expect_not` / `await_csms` の payload matcher）：
+
+```yaml
+- expect: {frame: {dir: tx, action: GetInstalledCertificateIds, message_type: CALLRESULT}}
+  save: {serial: payload.certificateHashDataChain.0.certificateHashData.serialNumber}
+- await_csms: {action: DeleteCertificate, payload: {certificateHashData.serialNumber: "${saved.serial}"}}
+- do: send
+  action: SecurityEventNotification
+  payload: {type: InvalidFirmwareSigningCertificate, timestamp: "${now}"}
+```
+
+- フレーム判定（`expect.frame` / `await_csms`）の `save: {NAME: path}` は一致したフレームの値を保存します。
+  `payload.<path>` はそのフレーム、`reply.<path>` は `then:` が一致した応答です。パスが無ければステップは失敗します。
+  同じトラックの後続ステップで `${saved.NAME}` として使えます（未保存の名前は読込エラー）。文字列全体が参照なら
+  値の型をそのまま保ちます。
+- `${now}` は充電器のワイヤー時計（自身のタイムスタンプに使う時計。CSMS が時刻を設定した後も同じ）の ISO-8601 UTC
+  （`2026-11-30T12:00:00Z`）です。`${now+30s}` / `${now-1h30m}` で時間を加減できます。
 
 **matcher**（Q6：組み込み、JSONPath なし、コードなし）：パスはドット区切りで、整数部分はリストの添字です
 （`meterValue.0.sampledValue.0.value`）。値はリテラル（等価）か、すべて満たすべき演算子：`in: [...]`、

@@ -30,29 +30,35 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 （充電器設定 `maintenance.fail_signature: true`。シミュレータは署名を検証しません）。TC_083_CSMS（SecurityProfile の引き上げ）は partial です：SignCertificate で更新したクライアント証明書を持つプロファイル 2 の充電器、ChangeConfiguration SecurityProfile 3 と Hard Reset を送り、その後は古いプロファイルを拒否する CSMS（Mini CSMS の `tls.client_cert: optional`、`refuse_profile_downgrade: true`）が必要です。1 -> 2 の引き上げには充電器の `security_profile_urls` が必要で、Mini CSMS では実行しません。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション（TC_037_1 / TC_037_3 / TC_039、シナリオが `AllowOfflineTxForUnknownId` を設定）は covered です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 191、partial 27、not covered 33。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 207、partial 33、not covered 11。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
 |---|---|---|---|---|
-| A | `security` | 1 | 9 | 3 |
-| B | `provisioning` | 18 | 1 | 3 |
-| C | `authorization` | 5 | 2 | 9 |
+| A | `security` | 1 | 10 | 2 |
+| B | `provisioning` | 18 | 2 | 2 |
+| C | `authorization` | 6 | 2 | 8 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 22 | 0 | 5 |
+| E | `transactions` | 25 | 1 | 1 |
 | F | `remote_control` | 14 | 1 | 0 |
 | G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 2 | 0 | 0 |
-| J | `meter_values` | 5 | 2 | 2 |
-| K | `smart_charging` | 26 | 0 | 6 |
-| L | `firmware` | 9 | 9 | 1 |
+| J | `meter_values` | 5 | 4 | 0 |
+| K | `smart_charging` | 27 | 0 | 5 |
+| L | `firmware` | 10 | 9 | 0 |
 | M | `certificates` | 14 | 3 | 1 |
-| N | `diagnostics` | 28 | 0 | 2 |
+| N | `diagnostics` | 30 | 0 | 0 |
 | O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
-v0.4 の機能ブロック: TC_B_44_CSMS は partial（`Failed` を返すのは使用中のスロット configurationSlot 1 のみ）。TC_I_02_CSMS は Ended イベントに `totalCost` を返す CSMS が必要です（Mini CSMS では `mini_csms.cost_per_kwh`）。TC_E_29/31/33_CSMS（キュー済み TransactionEvent は再接続直後に送信）、TC_A_19_CSMS（プロファイル切り替えなし）、TC_N_29_CSMS は not covered のままです。 v0.4 の表示メッセージと PublishFirmware: TC_O の 21 ケースは covered です（必要なステーション側の設定、例えば DisplayMessageCtrlr.SupportedPriorities や Enabled はシナリオ操作 `set_variable` で設定します）。TC_L_17/21/22_CSMS は covered、TC_L_19/20/23/24_CSMS は partial です（`maintenance.fail_checksum`、`fail_publish`、`fail_download` または長い `download_s` が必要）。TC_J_01/02_CSMS は partial です。このケースは FiscalMetering の NotifyEvent も期待しますが、その変数が規定されていないためシミュレータは送信しません。
+v0.4 残件：TC_E_29/31/33_CSMS は impairment `hold_queue`（再接続後もキュー中の TransactionEvent を送らず、GetTransactionStatus から見える）で covered。TC_N_29_CSMS（`impairments.answer` で CustomerInformation Rejected）、TC_K_15_CSMS（`impairments.block` で SetChargingProfile NotSupported）、TC_L_13_CSMS（取引中の UpdateFirmware：インストールは取引終了を待つ）も covered。TC_B_58_CSMS は partial（充電器 `offered_subprotocols: [ocpp0.12]`）。TC_M_21_CSMS は削除されたハッシュが報告済みのものかを確認します（シナリオ `save:`）。
+
+v0.4 残件（2）：TC_B_30_CSMS（ブートが Pending / Rejected の間にステーション自身が CALL を送り、CSMS は `SecurityError` で応答する必要がある。Mini CSMS は Rejected の間そう応答する、B03.FR.07）と TC_B_31_CSMS（Pending 中の TriggerMessage BootNotification）は covered。TC_C_40/43_CSMS（同じグループの 2 トークン、C09：同じ `groupIdToken` のトークンでトランザクションを停止）、TC_C_47/49_CSMS（マスターパス：AuthCtrlr.MasterPassGroupId。UI がないため全トランザクションを停止、C16.FR.02。コネクタ 2 個のチャージャー）、TC_H_19_CSMS（`groupIdToken` 付き ReserveNow）は covered、TC_C_48_CSMS は partial（1 件を選ぶ UI がない：コネクタ 1 個のチャージャーで実行）。TC_E_38_CSMS は `set_ev`（ほぼ満充電で途中から電力を引かなくなる EV：SuspendedEV）で covered。
+
+v0.4 残件 (3)：TC_C_20_CSMS は covered（シナリオ操作 `cache_token` でトークンを Accepted として認可キャッシュに入れます。LocalPreAuthorize によりステーションは Authorize なしで開始し、CSMS は TransactionEvent に Invalid で応答する必要があります。ステーションはキャッシュを更新します、C10.FR.05）。TC_N_48_CSMS は `OCPPSim.WriteOnlyProbe`（何も読まない無害な WriteOnly 変数。イベントの `actualValue` は空、N07.FR.10）で covered。TC_E_11/J_04/J_11_CSMS は partial：充電器設定 `meter.signed: true`（署名付き計量値の**スタブ**。`signedMeterData` はダミーで実際の署名ではありません。TxStartPoint DataSigned は `SignedDataReceived` で開始）が必要です。TC_A_19_CSMS は partial：Reset 時に NetworkConfigurationPriority 先頭のスロットへ切り替え、接続できなければ前のスロットに戻ります（B10）が、上位プロファイル用のエンドポイントと旧プロファイルを拒否する CSMS が必要です。not covered に残るのは ISO 15118 / V2G（10 件）と TLS 1.2 未満（TC_A_06_CSMS）のみです。
+
+v0.4 の機能ブロック: TC_B_44_CSMS は partial（`Failed` を返すのは使用中のスロット configurationSlot 1 のみ）。TC_I_02_CSMS は Ended イベントに `totalCost` を返す CSMS が必要です（Mini CSMS では `mini_csms.cost_per_kwh`）。 v0.4 の表示メッセージと PublishFirmware: TC_O の 21 ケースは covered です（必要なステーション側の設定、例えば DisplayMessageCtrlr.SupportedPriorities や Enabled はシナリオ操作 `set_variable` で設定します）。TC_L_17/21/22_CSMS は covered、TC_L_19/20/23/24_CSMS は partial です（`maintenance.fail_checksum`、`fail_publish`、`fail_download` または長い `download_s` が必要）。TC_J_01/02_CSMS は partial です。このケースは FiscalMetering の NotifyEvent も期待しますが、その変数が規定されていないためシミュレータは送信しません。
 
 セキュリティ（A）・証明書管理（M）・署名付きファームウェア（L）：Basic 認証 / TLS のケースは partial です（充電器の
 `security_profile`、`password`、`ca_file`、クライアント証明書が必要。各ケースの reason に記載）。証明書の
@@ -63,8 +69,8 @@ Mini CSMS で自己テストするには任意設定の `mini_csms.tls` と `min
 
 2.0.1 で対象外のもの：ISO 15118 のケース、充電器 ID 以外の Basic 認証ユーザー名、TLS 1.2 未満、V2G 証明書チェーン、
 シミュレーターが実装していない機能（GetReport、SetNetworkProfile、GetTransactionStatus、NotifyEvent、変数モニタリング、
-CustomerInformation、表示メッセージ、CostUpdated、PublishFirmware、署名付きメーター値）。このうち残るのは署名付きメーター値のみです。v0.4 の変数モニタリング：TC_N の 16 ケースが covered（ChargingStation.Problem のハードワイヤードモニターと ChargingStation.Power の事前設定モニターがレポート・アラートのケースを支えます。TC_N_17_CSMS は MonitoringCtrlr を無効にして SetMonitoringLevel を `Rejected` にし、TC_N_18_CSMS は ItemsPerMessage[ClearVariableMonitoring] を 2 にし、TC_N_49_CSMS は CSMS の Reset を再起動として使います。TC_N_24/49/50_CSMS には CSMS の SetVariableMonitoring ステップがないため、モニターはシナリオ操作 `set_monitor` でステーション側に事前設定します）。TC_N_48_CSMS は対象外のまま（唯一の WriteOnly 変数 BasicAuthPassword は変更で再接続するため）。
-TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect はステーション側の設定です（v0.4）。開始・終了ポイントのケースはシナリオ操作 `set_variable` で設定します。TC_E_11_CSMS（DataSigned）は署名付き計量値を模擬しないため対象外のままです。v0.4 では時刻同期メーター値（AlignedDataCtrlr.Interval、TC_J_01..03_CSMS）と DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）もステーション側の設定になり、EVSE 単位の Reset（TC_B_25..27_CSMS）に応答し、シナリオ操作 `external_limit` が外部（EMS）制御信号を模擬します（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（署名付き）は対象外のままです。
+CustomerInformation、表示メッセージ、CostUpdated、PublishFirmware、署名付きメーター値）。署名付きメーター値はスタブです（`meter.signed`、v0.4）。v0.4 の変数モニタリング：TC_N の 16 ケースが covered（ChargingStation.Problem のハードワイヤードモニターと ChargingStation.Power の事前設定モニターがレポート・アラートのケースを支えます。TC_N_17_CSMS は MonitoringCtrlr を無効にして SetMonitoringLevel を `Rejected` にし、TC_N_18_CSMS は ItemsPerMessage[ClearVariableMonitoring] を 2 にし、TC_N_49_CSMS は CSMS の Reset を再起動として使います。TC_N_24/49/50_CSMS には CSMS の SetVariableMonitoring ステップがないため、モニターはシナリオ操作 `set_monitor` でステーション側に事前設定します）。TC_N_48_CSMS は対象外のまま（唯一の WriteOnly 変数 BasicAuthPassword は変更で再接続するため）。
+TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect はステーション側の設定です（v0.4）。開始・終了ポイントのケースはシナリオ操作 `set_variable` で設定します。TC_E_11_CSMS（DataSigned）は partial です（`meter.signed` のスタブが必要）。v0.4 では時刻同期メーター値（AlignedDataCtrlr.Interval、TC_J_01..03_CSMS）と DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）もステーション側の設定になり、EVSE 単位の Reset（TC_B_25..27_CSMS）に応答し、シナリオ操作 `external_limit` が外部（EMS）制御信号を模擬します（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（署名付き）は対象外のままです。
 
 `cert/2.0.1` には `auth_mode: csms_only` の OCPP 2.0.1 充電器を 1 台用意し、
 `scenario run --suite cert/2.0.1 -c precheck201.yaml --param cp=CP001` で実行します。partial のケースは事前に

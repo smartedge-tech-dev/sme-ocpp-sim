@@ -1,0 +1,61 @@
+# OCPPSim pre-certification scenario for TC_E_11_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+# Needs the charger's meter.signed: the signed meter values are a stub (dummy signedMeterData, no real signature).
+format: ocppsim-scenario/1
+name: TC_E_11_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (transactions): Start point DataSigned. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - do: set_variable
+    variable: TxStartPoint
+    value: DataSigned
+    component: TxCtrlr
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: swipe
+    id_tag: ${tag}
+  - expect:
+      frame:
+        dir: tx
+        action: Authorize
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
+  - do: plug
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Started
+          triggerReason: SignedDataReceived
+          idToken.idToken: ${tag}
+          meterValue.0.sampledValue.0.context: Transaction.Begin
+          meterValue.0.sampledValue.0.signedMeterValue.signedMeterData:
+            exists: true
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
+  - do: unplug
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Ended
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

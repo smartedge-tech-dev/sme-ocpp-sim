@@ -196,6 +196,7 @@ chargers:
 | `impairments.drop_every_s` / `drop_jitter_s` | `null` / `0` | 周期断线：每次连接后经过 `drop_every_s` ± `drop_jitter_s` 秒断开（`null` = 关；`drop_jitter_s` < `drop_every_s`）。修改 `drop_every_s`、`drop_jitter_s` 或 `seed` 会让当前周期重新计时（修改其他字段不会） |
 | `impairments.drop_mode` / `down_s` | `abort` / `5` | 模拟断线的方式：`abort` 不发 close 帧直接切断 TCP 连接（模拟拔网线），`close` 以代码 1001 正常关闭；`down_s`：断线后到重连前的等待时间（也是 `POST /api/chargers/{id}/drop` 的缺省值）。模拟断线**不算**连接失败：不计入 `reconnect.max_retries` / `boot_max_retries`，也不走 back-off；交易与待发消息保留，在下一次连接时发出（`last_error` 的 kind 为 `simulated_drop`）。`impairments` 的所有字段都不重连即生效 |
 | `impairments.remote_start` | `normal` | `accept_no_tx`：对 RemoteStartTransaction（1.6）/ RequestStartTransaction（2.0.1）回 `Accepted`，但什么都不启动：不发 StartTransaction / TransactionEvent `Started`，connector 状态不变。CSMS 看到的是一个被接受却从未发生的启动 |
+| `impairments.hold_queue` | `false` | OCPP 2.0.1 / 2.1：为 `true` 时不从充电桩的消息队列发送任何东西（TransactionEvent、StatusNotification 等；不含 BootNotification 与应答），队列持续增长，改回 `false` 后按序发出。此时 GetTransactionStatus 回 `messagesInQueue: true` |
 | `impairments.meter.drop_ratio` | `0` | 周期计量消息（1.6 MeterValues `Sample.Periodic`、2.0.1 TransactionEvent `Updated` / `MeterValuePeriodic`）不发送的比例（0–1）。2.0.1 被丢弃的 event 仍占用 `seqNo`：CSMS 能看到缺口 |
 | `impairments.meter.reorder_window` | `0` | 攒够这么多条周期计量消息后按随机顺序发出（时间戳与 `seqNo` 保持原值）；`0` / `1` = 关。攒着的消息在交易结束消息之前发出 |
 | `impairments.meter.end_after_stop` | `false` | 最后一条计量值在 StopTransaction / Ended event 之后才到（SAP `outOfOrderEndMeterValues`）：1.6 把 `Transaction.End` 的 MeterValues（`meter.begin_end_messages`）或停止时刻的一条 `Sample.Periodic` 放到 StopTransaction 之后；2.0.1 发一条 `Updated` event（`seqNo` 紧接 Ended） |
@@ -230,6 +231,8 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 `GET /api/chargers/{id}/configuration` 在 `variables` 中显示它们。SetVariables 的修改不会写回 YAML 文件。
 
 充电桩行为设置（v0.4），通过 `variables:` 或场景操作 `set_variable` 设置（对 CSMS 为 ReadOnly 的也可以）：`TxCtrlr.TxStartPoint` / `TxStopPoint`（默认 `PowerPathClosed`；可为 ParkingBayOccupancy、EVConnected、Authorized、DataSigned、PowerPathClosed、EnergyTransfer 的任意列表）与 `TxCtrlr.StopTxOnEVSideDisconnect`（默认 `true`；`false` 时拔枪后交易继续）；`AlignedDataCtrlr.Interval`（ReadWrite，秒，默认 `0` = 关闭：在按充电桩时钟 UTC 零点起算的每个边界，为 evseId 0 与空闲 EVSE 发送 MeterValues，为交易中的 EVSE 发送 `Updated` `MeterValueClock`，context `Sample.Clock`，测量项取自 `AlignedDataCtrlr.Measurands`）与 `AlignedDataCtrlr.SendDuringIdle`（默认 `false`；`true` 时交易进行中不发送）；`DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]`（默认 50；超出的 GetVariables / SetVariables 以 CALLERROR `OccurrenceConstraintViolation` 应答，报告按此条数分段）。 DisplayMessageCtrlr（v0.4）：`Enabled`（默认 `true`；`false` 时 SetDisplayMessage 返回 `Rejected`）、`SupportedFormats` / `SupportedPriorities` / `SupportedStates`（默认全部取值；缩小后 SetDisplayMessage 返回 `NotSupportedMessageFormat` / `NotSupportedPriority` / `NotSupportedState`）；`DisplayMessages` 为已设置的消息数（maxLimit 10）。 MonitoringCtrlr（v0.4）：`Enabled`（默认 `true`；`false` 时不发送监控事件，SetVariableMonitoring / SetMonitoringBase / SetMonitoringLevel 返回 `Rejected`）、`ItemsPerMessage[SetVariableMonitoring|ClearVariableMonitoring]`（默认 50，ReadOnly）、`OfflineQueuingSeverity`（默认 `0`）、`ActiveMonitoringBase` / `ActiveMonitoringLevel`（由 CSMS 设置）。设置 `ChargingStation.Problem`（默认 `false`）表示充电桩故障，触发硬接线监控。
+
+签名计量值桩实现（v0.4，OCPP 2.0.1 / 2.1）：`meter.signed: true` 会增加 SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings（默认 true），这类读数的每个 sampled value 带 `signedMeterValue`：`meter.signing_method`（默认 `OCPPSim-unsigned`）、`meter.encoding_method`（默认 `OCPPSim`）、`meter.public_key`（base64），以及只是复述读数的 base64 `signedMeterData`。这不是签名；TxStartPoint `DataSigned` 时以 triggerReason `SignedDataReceived` 开始。`OCPPSim.WriteOnlyProbe`（string，WriteOnly）是无读取方的无害变量，用于监控 WriteOnly 值（其值从不被报告）。
 
 `variables` 的每一项指向一个变量：`component`、可选的 `component_instance`、`evse`、`connector`、`variable`、
 可选的 `variable_instance`。
@@ -288,6 +291,7 @@ chargers:
 | `auth.credentials` | `[]` | 每个站点的 `{id, password}`；`basic: true` 时其他 ID 或密码被拒绝（HTTP 401）。Web UI 中掩码显示 |
 | `authorize.default` | `Accepted` | 对 ID 标签 / ID 令牌应答的授权状态 |
 | `authorize.tags` | `{}` | 按标签覆盖，例如 `{"BAD": "Blocked"}`（2.0.1 专有状态对 1.6 应答为 `Invalid`） |
+| `authorize.groups` | `{}` | 2.0.1 / 2.1：按令牌应答的 `groupIdToken`，例如 `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`（C09 同组停止、C16 主卡） |
 | `strict` | `false` | 对不符合 schema 的载荷返回 CALLERROR（默认：照常应答并记录警告） |
 | `call_timeout_s` | `30` | 发往站点的 CALL 超时 |
 | `frame_log_size` | `5000` | Mini CSMS 自有帧日志保留条数 |
