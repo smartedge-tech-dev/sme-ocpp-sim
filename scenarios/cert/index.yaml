@@ -476,7 +476,7 @@ suites:
       title: Upgrade security profile
       profile: security
       status: not_covered
-      reason: SetNetworkProfile is not implemented by the 2.0.1 simulator
+      reason: switching to a SetNetworkProfile slot on Reset / reconnect is not modelled by the simulator
     - id: TC_B_01_CSMS
       title: Cold boot, accepted
       profile: provisioning
@@ -540,8 +540,8 @@ suites:
     - id: TC_B_18_CSMS
       title: Custom report
       profile: provisioning
-      status: not_covered
-      reason: GetReport is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_B_18_CSMS.yaml
     - id: TC_B_20_CSMS
       title: Reset OnIdle, no transaction
       profile: provisioning
@@ -575,13 +575,14 @@ suites:
     - id: TC_B_42_CSMS
       title: Set network profile, accepted
       profile: provisioning
-      status: not_covered
-      reason: SetNetworkProfile is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_B_42_CSMS.yaml
     - id: TC_B_44_CSMS
       title: Set network profile, failed
       profile: provisioning
-      status: not_covered
-      reason: SetNetworkProfile is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_B_44_CSMS.yaml
+      reason: the simulator answers Failed only for the slot of the connection in use, so the CSMS must send the profile for configurationSlot 1
     - id: TC_B_58_CSMS
       title: WebSocket subprotocol check
       profile: provisioning
@@ -808,27 +809,27 @@ suites:
       title: Transaction status, ongoing, queued
       profile: transactions
       status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      reason: the simulator delivers its queued TransactionEvents right after reconnecting, so a queued message cannot be shown to GetTransactionStatus
     - id: TC_E_30_CSMS
       title: Transaction status, ongoing
       profile: transactions
-      status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_E_30_CSMS.yaml
     - id: TC_E_31_CSMS
       title: Transaction status, ended, queued
       profile: transactions
       status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      reason: the simulator delivers its queued TransactionEvents right after reconnecting and in seqNo order, so a queued message cannot be shown to GetTransactionStatus
     - id: TC_E_33_CSMS
       title: Transaction status, no id, queued
       profile: transactions
       status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      reason: the simulator delivers its queued TransactionEvents right after reconnecting, so a queued message cannot be shown to GetTransactionStatus
     - id: TC_E_34_CSMS
       title: Transaction status, no id
       profile: transactions
-      status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_E_34_CSMS.yaml
     - id: TC_E_53_CSMS
       title: New transaction starts at seqNo 0
       profile: transactions
@@ -958,8 +959,8 @@ suites:
     - id: TC_G_20_CSMS
       title: Connector lock failure event
       profile: availability
-      status: not_covered
-      reason: NotifyEvent is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_G_20_CSMS.yaml
     - id: TC_H_01_CSMS
       title: Reserve an EVSE and use it
       profile: reservation
@@ -1008,13 +1009,13 @@ suites:
     - id: TC_I_01_CSMS
       title: Running cost during charging
       profile: tariff_cost
-      status: not_covered
-      reason: CostUpdated is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_I_01_CSMS.yaml
     - id: TC_I_02_CSMS
       title: Final cost after charging
       profile: tariff_cost
-      status: not_covered
-      reason: tariff / cost display is not modelled for 2.0.1
+      status: covered
+      file: 2.0.1/TC_I_02_CSMS.yaml
     - id: TC_J_01_CSMS
       title: Clock-aligned values, idle
       profile: meter_values
@@ -1480,43 +1481,43 @@ suites:
     - id: TC_N_27_CSMS
       title: Customer info with data
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_27_CSMS.yaml
     - id: TC_N_28_CSMS
       title: Customer info, no data
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_28_CSMS.yaml
     - id: TC_N_29_CSMS
       title: Customer info, not accepted
       profile: diagnostics
       status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      reason: the simulator has no switch to refuse a valid CustomerInformation request
     - id: TC_N_30_CSMS
       title: Clear customer info, report with data
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_30_CSMS.yaml
     - id: TC_N_31_CSMS
       title: Clear customer info, report no data
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_31_CSMS.yaml
     - id: TC_N_32_CSMS
       title: Clear customer info, no report
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_32_CSMS.yaml
     - id: TC_N_62_CSMS
       title: Clear customer info by identifier
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_62_CSMS.yaml
     - id: TC_N_63_CSMS
       title: Clear customer info by certificate
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_63_CSMS.yaml
     - id: TC_N_34_CSMS
       title: Log upload rejected
       profile: diagnostics
@@ -1540,8 +1541,8 @@ suites:
     - id: TC_N_46_CSMS
       title: Clear customer info, local list
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_46_CSMS.yaml
     - id: TC_N_47_CSMS
       title: Monitoring report, all
       profile: diagnostics

@@ -1,0 +1,44 @@
+# OCPPSim pre-certification scenario for TC_B_42_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_B_42_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (provisioning): Set network profile, accepted. OCPPSim''s own steps, not an OCA
+  test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+  network_slot: 2
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: SetNetworkProfile
+      prompt: 'From the CSMS: send SetNetworkProfile to ${cp} now (a JSON / OCPP20 profile for configurationSlot ${network_slot})'
+      payload:
+        configurationSlot: ${network_slot}
+        connectionData.ocppTransport: JSON
+        connectionData.ocppVersion: OCPP20
+        connectionData.ocppCsmsUrl:
+          re: ^wss?://
+        connectionData.messageTimeout:
+          exists: true
+        connectionData.securityProfile:
+          exists: true
+        connectionData.ocppInterface:
+          exists: true
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SetNetworkProfile
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}

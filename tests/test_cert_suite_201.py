@@ -32,7 +32,8 @@ TAGS = {"INVALID-TAG": "Invalid", "EXPIRED-TAG": "Expired", "BLOCKED-TAG": "Bloc
 #: Mini CSMS settings a case needs beyond the defaults (the CSMS behaviour the case checks).
 PKI = _pki.make_pki(Path(tempfile.mkdtemp(prefix="ocppsim-pki-")))
 SIGNING = {"signing": {"ca_cert_file": PKI["ca"], "ca_key_file": PKI["ca_key"]}}
-MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14_CSMS": SIGNING}
+MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14_CSMS": SIGNING,
+        "TC_I_02_CSMS": {"cost_per_kwh": 0.3}}
 #: Items per GetVariables the driver sends in TC_B_08_CSMS (the station allows 4; 5 = a CSMS ignoring the limit).
 B08_SPLIT = 4
 OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
@@ -183,7 +184,7 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
     if action == "SendLocalList":
         full = f.get("updateType") == "Full"
         entries = [] if name == "TC_D_04_CSMS" else [{"idToken": tok, "idTokenInfo": {"status": "Accepted"}}]
-        if name == "TC_D_03_CSMS":
+        if name == "TC_D_03_CSMS" or (name == "TC_N_46_CSMS" and not full):  # an entry without idTokenInfo
             entries = [{"idToken": tok}]
         p = {"versionNumber": n + 1, "updateType": "Full" if full else "Differential"}
         if entries:
@@ -238,6 +239,28 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
     if action == "GetLog":
         return {"logType": _lit(f, "logType", "DiagnosticsLog"), "requestId": n + 1,
                 "log": {"remoteLocation": "https://example.invalid/logs"}}
+    if action == "GetTransactionStatus":
+        return {"transactionId": _tx_id(engine)} if _has(f, "transactionId") else {}
+    if action == "GetReport":
+        return {"requestId": n + 1, "componentCriteria": [f["componentCriteria.0"]],
+                "componentVariable": [{"component": {"name": "EVSE", "evse": {"id": 1}},
+                                       "variable": {"name": "AvailabilityState"}}]}
+    if action == "CostUpdated":
+        return {"totalCost": 1.5, "transactionId": _tx_id(engine)}
+    if action == "SetNetworkProfile":
+        return {"configurationSlot": int(_lit(f, "configurationSlot", 2)), "connectionData": {
+            "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "ws://127.0.0.1:9/ocpp",
+            "messageTimeout": 30, "securityProfile": 0, "ocppInterface": "Wired0"}}
+    if action == "CustomerInformation":
+        p = {"requestId": n + 1, "report": f["report"], "clear": f["clear"]}
+        if _has(f, "customerIdentifier"):
+            p["customerIdentifier"] = "OpenChargeAlliance"
+        elif _has(f, "customerCertificate.serialNumber"):
+            p["customerCertificate"] = {"hashAlgorithm": "SHA256", "issuerNameHash": "00", "issuerKeyHash": "00",
+                                        "serialNumber": "01"}
+        else:
+            p["idToken"] = tok
+        return p
     return {}
 
 
@@ -316,6 +339,7 @@ def test_suite_cli_runs_a_201_profile(tmp_path):
     ("TC_F_06_CSMS", False, {}),                                       # the CSMS never sends the UnlockConnector
     ("TC_B_02_CSMS", True, {}),                                        # the CSMS accepts instead of Pending
     ("TC_B_08_CSMS", True, {"b08_split": 5}),                          # the CSMS ignores ItemsPerMessage
+    ("TC_I_02_CSMS", True, {}),                                        # the CSMS sends no final totalCost
 ])
 def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini, monkeypatch):
     mini = dict(mini)
@@ -370,6 +394,15 @@ def test_partial_security_case_runs_green_with_its_settings(tc, settings):
     cert.apply_params(sc, {**FAST, "refuse_within": "5s"}, strict=False)
     port = _free_port()
     v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+def test_partial_b44_runs_green_when_the_csms_sends_the_slot_in_use():
+    case = next(c for c in CASES if c.id == "TC_B_44_CSMS")
+    assert case.status == "partial"
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, FAST, strict=False)
+    v = asyncio.run(_run_case(_free_port())(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
