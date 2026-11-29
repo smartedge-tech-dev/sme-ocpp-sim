@@ -23,6 +23,7 @@ action          function                                 route
 ``send``        :func:`send`                             ``/chargers/{id}/send``
 ``set_ev``      :func:`set_ev`                           (scenario only)
 ``set_variable`` :func:`set_variable`                    (scenario only)
+``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
 ==============  =======================================  ==========================================
 
 ``wait`` and ``log`` belong to the scenario runner (:mod:`.runner`), they do not touch a charger. Request validation (field types, ranges) stays with
@@ -358,6 +359,22 @@ def set_variable(engine: OcppEngine, cid: str, variable: str, value: Any, compon
     except ValueError as e:
         raise OpError("invalid", str(e)) from None
     return {"ok": True, "variable": variable, "value": stored}
+
+
+@_seq
+async def external_limit(engine: OcppEngine, cid: str, connector: int = 1,
+                         limit_w: Optional[float] = None) -> Dict[str, Any]:
+    """Set (``limit_w`` in W) or release (``None``) an external (EMS) charging limit on EVSE ``connector`` (0 = the
+    station), as the external control system of the test station would; 2.0.1 / 2.1 only. The station sends
+    NotifyChargingLimit / ClearedChargingLimit (and ChargingRateChanged for an affected transaction)."""
+    rt = runtime(engine, cid)
+    try:
+        await rt.set_external_limit(connector, limit_w)
+    except NotImplementedError:
+        raise OpError("invalid", f"external_limit: not supported for OCPP {rt.adapter.version}") from None
+    except ValueError as e:
+        raise OpError("invalid", f"external_limit: {e}") from None
+    return {"ok": True, "connector": connector, "limit_w": limit_w}
 
 
 # ------------------------------------------------------------------ vehicle

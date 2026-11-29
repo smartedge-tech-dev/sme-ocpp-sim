@@ -130,9 +130,16 @@ Interpretations (not defined by the spec)
   closes the connection and reconnects (without back-off) with the new password, SecurityProfile updated. The
   password lives in memory only (it is not written to the YAML).
 - Triggered / operator MeterValues (outside the transaction flow) report AlignedDataCtrlr.Measurands
-  (F06.FR.06), a triggered TransactionEvent the TxUpdatedMeasurands (F06.FR.07). Clock-aligned readings are
-  modelled only for the Ended meterValue (AlignedDataCtrlr.TxEndedInterval); no clock-aligned MeterValues /
-  Updated events are sent (AlignedDataCtrlr.Interval is not served).
+  (F06.FR.06), a triggered TransactionEvent the TxUpdatedMeasurands (F06.FR.07).
+- Clock-aligned meter values (J01, v0.4): with AlignedDataCtrlr.Interval > 0 the station sends, at every Interval
+  boundary of the station clock (``host.clock``, aligned to midnight UTC like the Ended readings; wire time, not
+  the scenario SimClock), a MeterValues (``Sample.Clock``, the boundary as timestamp, AlignedDataCtrlr.Measurands)
+  for evseId 0 (the grid meter: summed energy / power / current, the supply voltage) and for every EVSE without a
+  transaction (J01.FR.14), and queues an ``Updated`` ``MeterValueClock`` TransactionEvent for every EVSE with one
+  (J01.FR.22). With AlignedDataCtrlr.SendDuringIdle true nothing is sent while a transaction runs (J01.FR.20; the
+  per-EVSE instance of J01.FR.19 is not modelled). The loop runs while the boot is accepted and wakes at least
+  every :data:`ALIGNED_POLL_S`, so an Interval change applies within that; a boundary passed offline is not sent
+  later. No FiscalMetering NotifyEvent is sent.
 - Operator fault codes are the fault-type values of ``ReasonEnumType`` (:attr:`Station201.fault_codes`): a 2.0.1
   StatusNotification has no error code, so the code is only the ``stoppedReason`` of an interrupted transaction
   (NotifyEvent is not sent).
@@ -181,7 +188,14 @@ Interpretations (not defined by the spec)
   ``OngoingAuthorizedTransaction`` while the EVSE has a transaction (it is not stopped), else ``Unlocked`` (or
   ``UnlockFailed`` when :attr:`Station201.unlock_fails` is set). Unlocking changes no state (the cable stays
   plugged until the operator unplugs it).
-- Reset: an EVSE reset (``evseId`` given) is not supported and ``Rejected``. ``Immediate`` ends every transaction
+- EVSE Reset (``evseId`` given, B11.FR.08 / B12.FR.07 / FR.08, v0.4): an unknown EVSE is ``Rejected``
+  (``UnknownEvse``). Without a transaction it is ``Accepted`` and the EVSE resets after the answer: its waiting
+  token is dropped and it reports ``Unavailable`` for :data:`EVSE_RESET_S`, then its own state again (an
+  Inoperative EVSE stays Unavailable, B12.FR.06); the station does not reboot. ``OnIdle`` with a transaction is
+  ``Scheduled``: the EVSE resets when that transaction has ended. ``Immediate`` with one is ``Accepted``: the
+  transaction ends (``ResetCommand`` / ``ImmediateReset``) and the EVSE resets. No transaction starts on a
+  resetting EVSE.
+- Reset (station): ``Immediate`` ends every transaction
   (``ResetCommand`` / ``ImmediateReset``), lets the queued messages go out (bounded by ``host.call_timeout``) and
   reboots: the session closes and reconnects without back-off, with BootNotification reason ``RemoteReset``.
   ``OnIdle`` does the same at once when no transaction runs, else answers ``Scheduled`` and resets when the last
@@ -306,13 +320,13 @@ import logging
 import uuid
 from collections import deque
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 from ...charging import power
 from ...charging.ev import EvModel, Vehicle
 from ...charging.power import PowerState
-from ...charging.tx_data import TxDataBuffer, TxReading, union
+from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary, union
 from ...rpc import CallError, wait_event
 from ...runtime.local_auth import AuthCache, ListUpdate, LocalAuthList, Reservation
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
@@ -360,6 +374,10 @@ MAX_TX_QUEUE = 1000
 
 #: Poll step while a Reset waits for the outbox to drain.
 RESET_DRAIN_POLL_S = 0.05
+#: How long an EVSE Reset keeps the EVSE Unavailable (s, wall time).
+EVSE_RESET_S = 1.0
+#: Longest wait of the clock-aligned meter value loop between two looks at the clock (s).
+ALIGNED_POLL_S = 1.0
 #: The firmware steps this station reports (M7): every ``FirmwareStatusEnumType`` step the simulation has.
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
@@ -470,6 +488,8 @@ class _Evse:
     vehicle: Optional[Vehicle] = None  # EV of the running session (``host.vehicle``), with ``pw``
     last_mono: Optional[float] = None
     meter_task: Optional[asyncio.Task] = None
+    reset_pending: bool = False  # an OnIdle EVSE Reset waits for the transaction to end
+    resetting: bool = False  # an EVSE Reset runs (Unavailable for EVSE_RESET_S)
 
 
 class _Delivery:
@@ -599,6 +619,7 @@ class Station201(VersionStation):
         self._adapter.boot_reason = BootReasonEnumType.power_up  # a RemoteReset boot has been accepted
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
+        self.host.spawn(self._aligned_loop())
         for e in self.evses.values():
             if e.tx is not None:
                 self._start_meter(e)
@@ -781,7 +802,7 @@ class Station201(VersionStation):
     def _operative(self, e: _Evse) -> bool:
         """The EVSE is operative: its own and the station's availability (a running transaction keeps a station
         ``Inoperative`` scheduled for it, see ChangeAvailability)."""
-        return (e.operative and (self.station_operative or e.tx is not None)
+        return (e.operative and not e.resetting and (self.station_operative or e.tx is not None)
                 and not (self.maint.hold and e.tx is None))  # L02.FR.04: held Unavailable for a firmware install
 
     def _target(self, e: _Evse) -> S:
@@ -1145,7 +1166,10 @@ class Station201(VersionStation):
                               context=ReadingContextEnumType.sample_periodic, not_before=not_before)
         if e.pending_operative is not None:  # a Scheduled ChangeAvailability takes effect now
             self._set_operative(e, e.pending_operative)
-        self._refresh(e)
+        if e.reset_pending:  # a Scheduled (OnIdle) or Immediate EVSE Reset runs now (it refreshes the EVSE)
+            self._reset_evse(e)
+        else:
+            self._refresh(e)
         self._maybe_idle_reset()
         self.maint.wake()
 
@@ -1661,13 +1685,49 @@ class Station201(VersionStation):
 
     def _reset(self, req: m.ResetRequest) -> m.ResetResponse:
         if req.evse_id is not None:
-            return self.models.ResetResponse(status=ResetStatusEnumType.rejected, status_info=self._info(REASON_NOT_SUPPORTED))
+            return self._reset_one(req)
         if req.type is ResetEnumType.on_idle and any(e.tx is not None for e in self.evses.values()):
             self._reset_scheduled = True
             return self.models.ResetResponse(status=ResetStatusEnumType.scheduled)
         self._reset_scheduled = False
         self.host.after_reply(self._do_reset)
         return self.models.ResetResponse(status=ResetStatusEnumType.accepted)
+
+    def _reset_one(self, req: m.ResetRequest) -> m.ResetResponse:
+        """EVSE Reset (B11.FR.08 / B12.FR.07 / B12.FR.08); see the module docstring."""
+        e = self.evses.get(req.evse_id)
+        if e is None:
+            return self.models.ResetResponse(status=ResetStatusEnumType.rejected,
+                                             status_info=self._info(REASON_UNKNOWN_EVSE))
+        if e.tx is not None and req.type is ResetEnumType.on_idle:
+            e.reset_pending = True
+            return self.models.ResetResponse(status=ResetStatusEnumType.scheduled)
+
+        async def run() -> None:
+            if e.tx is not None:
+                e.reset_pending = True  # _end_tx resets the EVSE once the transaction is gone
+                self._end_tx(e, T.reset_command, ReasonEnumType.immediate_reset)
+            else:
+                self._reset_evse(e)
+
+        self.host.after_reply(run)
+        return self.models.ResetResponse(status=ResetStatusEnumType.accepted)
+
+    def _reset_evse(self, e: _Evse) -> None:
+        """Reset one EVSE now: drop its waiting token, Unavailable for EVSE_RESET_S, then its own state again."""
+        e.reset_pending = False
+        if e.resetting:
+            self._refresh(e)
+            return
+        e.resetting = True
+        self._clear_pending(e)
+        self._refresh(e)
+
+        def done() -> None:
+            e.resetting = False
+            self._refresh(e)
+
+        asyncio.get_running_loop().call_later(EVSE_RESET_S, done)
 
     def _maybe_idle_reset(self) -> None:
         """Run a scheduled OnIdle Reset once no transaction is left (when connected; else at the next session)."""
@@ -1922,6 +1982,63 @@ class Station201(VersionStation):
             ev = d.MeterSample(e.id, self.host.clock(), self._samples(e, self.dm.list_value(dm.ALIGNED_MEASURANDS)),
                                ReadingContextEnumType.trigger.value)
             await self.host.safe(self._adapter.send_meter_sample(ev), "MeterValues")
+
+    # ================================================================== clock-aligned meter values (J01)
+
+    async def _aligned_loop(self) -> None:
+        """Session task: the clock-aligned MeterValues / MeterValueClock events (see the module docstring)."""
+        last: Optional[datetime] = None
+        while True:
+            interval = self.dm.int_value(dm.ALIGNED_INTERVAL)
+            if interval <= 0:
+                last = None
+                await asyncio.sleep(ALIGNED_POLL_S)
+                continue
+            boundary = aligned_boundary(self.host.clock(), interval)
+            if last is not None and boundary > last:
+                await self._send_aligned(boundary)
+            last = boundary
+            wait = (boundary + timedelta(seconds=interval) - self.host.clock()).total_seconds()
+            await asyncio.sleep(min(max(wait, 0.0) + 0.01, ALIGNED_POLL_S))
+
+    async def _send_aligned(self, at: datetime) -> None:
+        """One clock-aligned boundary ``at``: Updated MeterValueClock per transaction, MeterValues for the rest."""
+        if self.dm.bool_value(dm.ALIGNED_SEND_DURING_IDLE) and any(e.tx is not None for e in self.evses.values()):
+            return  # J01.FR.20
+        measurands = self.dm.list_value(dm.ALIGNED_MEASURANDS)
+        if not measurands:
+            return
+        clock = ReadingContextEnumType.sample_clock.value
+        idle = []
+        for e in self.evses.values():
+            self._advance(e)
+            tx = e.tx
+            if tx is None:
+                idle.append(e)
+                continue
+            samples = self._samples(e, measurands)
+            if samples:
+                self._queue_event(e, tx, TransactionEventEnumType.updated, T.meter_value_clock,
+                                  self.models.TransactionType(transaction_id=tx.tx_id),
+                                  readings=[TxReading(at, samples, clock)])
+        events = [d.MeterSample(0, at, self._grid_samples(measurands), clock)]
+        events += [d.MeterSample(e.id, at, self._samples(e, measurands), clock) for e in idle]
+        for ev in events:
+            if ev.samples:
+                await self.host.safe(self._adapter.send_meter_sample(ev), "MeterValues")
+
+    def _grid_samples(self, measurands: Sequence[str]) -> List[d.Sample]:
+        """evseId 0 (the grid meter): summed energy / power / current of the EVSEs, the supply voltage."""
+        wanted = [x for x in (ENERGY, POWER, CURRENT) if x in measurands]
+        per = [s for e in self.evses.values() for s in self._samples(e, wanted) if s.phase is None]
+        out: List[d.Sample] = []
+        for name, unit, digits in ((ENERGY, "Wh", None), (POWER, "W", POWER_DECIMALS), (CURRENT, "A", CURRENT_DECIMALS)):
+            if name in wanted:
+                total = sum(s.value for s in per if s.measurand == name)
+                out.append(d.Sample(name, round(total, digits), unit, location=LOCATION))
+        if VOLTAGE in measurands:
+            out.append(d.Sample(VOLTAGE, self.supply.voltage_v, "V", location=LOCATION))
+        return out
 
     def _trigger_tx_events(self, targets: Sequence[_Evse]) -> None:
         for e in targets:

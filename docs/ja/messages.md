@@ -77,7 +77,7 @@ Web UI や HTTP API が「コネクター」と言う場合は EVSE id を指し
 | GetCertificateStatus | Not supported | ISO 15118 |
 | Heartbeat | 対応 | `OCPPCommCtrlr.HeartbeatInterval` ごと（受理された BootNotification でも設定されます） |
 | LogStatusNotification | 対応 | GetLog の進捗（Uploading → Uploaded / UploadFailure。新しい GetLog で取り消した送信には AcceptedCanceled）。TriggerMessage では送信中は `Uploading`、それ以外は `Idle` |
-| MeterValues | 対応 | TriggerMessage で送信します（context `Trigger`、計測項目は `AlignedDataCtrlr.Measurands`）。トランザクション中の計測値は TransactionEvent で送ります |
+| MeterValues | 対応 | TriggerMessage で送信します（context `Trigger`、計測項目は `AlignedDataCtrlr.Measurands`）。トランザクション中の計測値は TransactionEvent で送ります。`AlignedDataCtrlr.Interval` ごとの時刻同期値も送信します（context `Sample.Clock`、evseId 0 とトランザクションのない EVSE。v0.4） |
 | NotifyChargingLimit | 対応 | 外部制限値を設定したとき（`chargingLimitSource` `EMS`。`SmartChargingCtrlr.NotifyChargingLimitWithSchedules` が true ならスケジュール付き）。Boot 受理中のみ。[Smart Charging](smart-charging.md#ocpp-201) を参照 |
 | NotifyCustomerInformation | Not supported |  |
 | NotifyDisplayMessages | Not supported |  |

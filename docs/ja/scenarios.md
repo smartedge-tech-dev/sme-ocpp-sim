@@ -78,6 +78,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 | `send` | `action` + `payload` または `raw`、`validate`、`timeout` | CALL / raw フレームの注入 |
 | `set_ev` | `connector`、`ev_model`、`initial_soc`、`target_soc` | そのコネクターの次のトランザクションの EV（1 回のみ） |
 | `set_variable` | `component`, `variable`, `value`, `instance` | 充電器自身の設定を変更します（テスト用ステーションを設定するのと同じ。メッセージは送りません）。2.0.1 / 2.1 の Device Model 変数で、`TxCtrlr.TxStartPoint` のような ReadOnly の変数も変更できます |
+| `external_limit` | `connector`（0 = ステーション全体）、`limit_w` | OCPP 2.0.1 / 2.1：外部（EMS）充電制限を設定（`limit_w`、W）または解除（`limit_w` なし）します。ステーションの外部制御システムの役割で、ステーションは NotifyChargingLimit / ClearedChargingLimit を送ります。`SmartChargingCtrlr.ExternalControlSignalsEnabled` が true であること（`set_variable` で設定可） |
 | `wait` | `duration` | 待機（シミュレーション時間） |
 | `log` | `message` | イベントログに記録 |
 

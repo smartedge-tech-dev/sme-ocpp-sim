@@ -29,13 +29,13 @@ security（covered 4、partial 6、not covered 5）：证书安装 / 列表与�
 SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `ocpp1.6`）。需要 ConnectionTimeOut、
 断电或离线处理无效 tag 的用例同样未覆盖。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 124、partial 18、not covered 109。
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 135、partial 18、not covered 98。
 按功能块（covered / partial / not covered）：
 
 | 功能块 | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 8 | 4 |
-| B | `provisioning` | 12 | 0 | 10 |
+| B | `provisioning` | 16 | 0 | 6 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
 | E | `transactions` | 20 | 0 | 7 |
@@ -43,8 +43,8 @@ SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `
 | G | `availability` | 9 | 0 | 1 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 0 | 0 | 2 |
-| J | `meter_values` | 4 | 0 | 5 |
-| K | `smart_charging` | 22 | 0 | 10 |
+| J | `meter_values` | 7 | 0 | 2 |
+| K | `smart_charging` | 26 | 0 | 6 |
 | L | `firmware` | 4 | 3 | 12 |
 | M | `certificates` | 13 | 4 | 1 |
 | N | `diagnostics` | 4 | 0 | 26 |
@@ -58,7 +58,7 @@ OCSP / EXI 请求数据而为 partial。要用 Mini CSMS 自测，请使用可�
 
 2.0.1 未覆盖：ISO 15118 用例、与充电桩 ID 不同的 Basic 认证用户名、低于 1.2 的 TLS、V2G 证书链，以及模拟器未实现的功能（GetReport、
 SetNetworkProfile、GetTransactionStatus、NotifyEvent、变量监控、CustomerInformation、显示消息、CostUpdated、
-PublishFirmware、时钟对齐与签名的计量值）。TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect 是充电桩侧的设置（v0.4）：开始 / 结束点的用例通过场景操作 `set_variable` 设置。TC_E_11_CSMS（DataSigned）仍不覆盖：不模拟签名计量值。
+PublishFirmware、签名的计量值）。TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect 是充电桩侧的设置（v0.4）：开始 / 结束点的用例通过场景操作 `set_variable` 设置。TC_E_11_CSMS（DataSigned）仍不覆盖：不模拟签名计量值。v0.4 起时钟对齐计量值（AlignedDataCtrlr.Interval，TC_J_01..03_CSMS）与 DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）也是充电桩侧的设置；EVSE 级 Reset 有应答（TC_B_25..27_CSMS）；场景操作 `external_limit` 模拟外部（EMS）控制信号（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（签名）仍不覆盖。
 
 `cert/2.0.1` 需要一台 `auth_mode: csms_only` 的 OCPP 2.0.1 充电桩，用
 `scenario run --suite cert/2.0.1 -c precheck201.yaml --param cp=CP001` 运行。partial 用例的原因栏写明需事先设置的

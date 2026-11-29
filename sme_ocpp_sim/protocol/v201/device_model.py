@@ -1,4 +1,4 @@
-"""OCPP 2.0.1 Device Model: components, variables and their attributes (plan 搂4 / 搂11.1 Q7 / 搂11.2, M4).
+"""OCPP 2.0.1 Device Model: components, variables and their attributes (plan §4 / §11.1 Q7 / §11.2, M4).
 
 A separate stack from ``protocol/v16``: the 1.6 ``ConfigStore`` and key table are not used. One
 :class:`DeviceModel` per 2.0.1 station holds :class:`Variable` entries addressed by component (name, instance,
@@ -6,7 +6,7 @@ EVSE, connector) and variable (name, instance). It answers GetVariables / SetVar
 (:meth:`DeviceModel.get` / :meth:`DeviceModel.set`) and lists the entries of a GetBaseReport
 (:meth:`DeviceModel.report`); the station sends the NotifyReport parts.
 
-The variable set is minimal (plan 搂11.1 Q7): :func:`standard_variables` holds the variables the station uses,
+The variable set is minimal (plan §11.1 Q7): :func:`standard_variables` holds the variables the station uses,
 and the charger YAML ``variables:`` list overrides their values or adds user-defined variables
 (:func:`apply_config`). Component / variable names of the standard set are the ones the ``ocpp`` library
 (``ocpp.v201.enums``, sourced from OCPP 2.0.1 Part 2 Appendix 3) lists.
@@ -51,7 +51,7 @@ Interpretations (not defined by the spec)
 - Standard variables:
 
   ============================================  =========  ==========  ==================================
-  Component . Variable [instance] (Part 2 搂)    dataType   mutability  value / effect
+  Component . Variable [instance] (Part 2 §)    dataType   mutability  value / effect
   ============================================  =========  ==========  ==================================
   OCPPCommCtrlr.HeartbeatInterval (2.1.5)       integer s  ReadWrite   heartbeat interval, minLimit 1
                                                                        (spec "> 0"); an accepted
@@ -84,8 +84,15 @@ Interpretations (not defined by the spec)
   (2.7.9 ..)                                                           defined) = length of the full list
   AlignedDataCtrlr.Measurands (CSV, required)  MemberList ReadWrite   readings of a triggered / operator
                                                                        MeterValues (F06.FR.06; default as
-                                                                       TxUpdatedMeasurands); no
-                                                                       clock-aligned sampling is modelled
+                                                                       TxUpdatedMeasurands) and of the
+                                                                       clock-aligned values (J01)
+  AlignedDataCtrlr.Interval (2.7.x)             integer s  ReadWrite   clock-aligned MeterValues /
+                                                                       MeterValueClock events every
+                                                                       Interval from midnight UTC (J01;
+                                                                       0 = none, the default)
+  AlignedDataCtrlr.SendDuringIdle               boolean    ReadWrite   true: no clock-aligned values while
+                                                                       a transaction runs (J01.FR.20;
+                                                                       default false)
   AuthCtrlr.Enabled (2.3.1)                     boolean    ReadWrite   false: every token is accepted
                                                                        (initial: ``auth_mode`` is not
                                                                        ``accept_all``)
@@ -133,7 +140,10 @@ Interpretations (not defined by the spec)
                                                                        most 64"). A new value is
                                                                        ``Accepted``, then the station
                                                                        reconnects with it (A01)
-  DeviceDataCtrlr.ItemsPerMessage               integer    ReadOnly    50: GetVariables / SetVariables
+  DeviceDataCtrlr.ItemsPerMessage               integer    ReadOnly    50 (each instance settable by
+                                                                       ``variables:`` / the scenario op
+                                                                       ``set_variable``): GetVariables /
+                                                                       SetVariables
   [GetReport / GetVariables / SetVariables]                            items (more -> CALLERROR
                                                                        OccurrenceConstraintViolation),
                                                                        reportData per NotifyReport
@@ -258,6 +268,8 @@ TX_ENDED_INTERVAL = (SAMPLED_DATA, "TxEndedInterval")
 ALIGNED_TX_ENDED_INTERVAL = (ALIGNED_DATA, "TxEndedInterval")
 ALIGNED_TX_ENDED_MEASURANDS = (ALIGNED_DATA, "TxEndedMeasurands")
 ALIGNED_MEASURANDS = (ALIGNED_DATA, "Measurands")
+ALIGNED_INTERVAL = (ALIGNED_DATA, "Interval")
+ALIGNED_SEND_DURING_IDLE = (ALIGNED_DATA, "SendDuringIdle")
 EV_CONNECTION_TIMEOUT = (TX, "EVConnectionTimeOut")
 TX_START_POINT = (TX, "TxStartPoint")
 TX_STOP_POINT = (TX, "TxStopPoint")
@@ -333,11 +345,11 @@ RATE_UNITS = ("A", "W")
 TX_POINTS = ("ParkingBayOccupancy", "EVConnected", "Authorized", "DataSigned", "PowerPathClosed",
              "EnergyTransfer")
 AVAILABILITY_STATES = ("Available", "Occupied", "Reserved", "Unavailable", "Faulted")
-#: FileTransferProtocols valuesList (Part 2 搂2.1.4).
+#: FileTransferProtocols valuesList (Part 2 §2.1.4).
 FILE_TRANSFER_PROTOCOLS = ("FTP", "FTPS", "HTTP", "HTTPS", "SFTP")
-#: SecurityCtrlr.Identity maxLimit (Part 2 搂2.2.2).
+#: SecurityCtrlr.Identity maxLimit (Part 2 §2.2.2).
 IDENTITY_MAX = 48
-#: SecurityCtrlr.BasicAuthPassword length (Part 2 搂2.2.1: at least 16; maxLimit at least 40, at most 64).
+#: SecurityCtrlr.BasicAuthPassword length (Part 2 §2.2.1: at least 16; maxLimit at least 40, at most 64).
 PASSWORD_MIN, PASSWORD_MAX = 16, 64
 
 #: (component, component instance, EVSE id, connector id, variable, variable instance)
@@ -676,7 +688,7 @@ def _b(flag: bool) -> str:
     return "true" if flag else "false"
 
 
-#: 1 / 2 / 3 as the shell connects; 0 without credentials is a simulator-only value (Part 2 搂2.2.5 / A00).
+#: 1 / 2 / 3 as the shell connects; 0 without credentials is a simulator-only value (Part 2 §2.2.5 / A00).
 security_profile = derived_security_profile
 
 
@@ -741,6 +753,8 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         var(TX_UPDATED_MEASURANDS, DT.member_list, ",".join(updated), values_list=meas, max_limit=meas_max),
         var(TX_ENDED_MEASURANDS, DT.member_list, ",".join(ended), values_list=meas, max_limit=meas_max),
         var(ALIGNED_MEASURANDS, DT.member_list, ",".join(DEFAULT_ALIGNED), values_list=meas, max_limit=meas_max),
+        var(ALIGNED_INTERVAL, DT.integer, "0", unit="s", min_limit=0),
+        var(ALIGNED_SEND_DURING_IDLE, DT.boolean, "false"),
         var(ALIGNED_TX_ENDED_INTERVAL, DT.integer, "0", unit="s", min_limit=0),
         var(ALIGNED_TX_ENDED_MEASURANDS, DT.member_list, "", values_list=meas, max_limit=meas_max),
         var(AUTH_ENABLED, DT.boolean, _b(mode != "accept_all")),

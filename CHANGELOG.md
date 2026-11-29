@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 2.0.1 / 2.1 station: clock-aligned meter values (J01): AlignedDataCtrlr.Interval (default 0 = off) sends
+  MeterValues (`Sample.Clock`) for evseId 0 and idle EVSEs and `Updated` `MeterValueClock` TransactionEvents for
+  EVSEs in a transaction on clock boundaries; AlignedDataCtrlr.SendDuringIdle (default false) is honoured.
+- OCPP 2.0.1 / 2.1 station: EVSE-level Reset (B11 / B12): unknown EVSE `Rejected` (`UnknownEvse`); without a
+  transaction `Accepted` and the EVSE alone resets (Unavailable, then its state again); `OnIdle` with a transaction
+  `Scheduled` until it ends; `Immediate` ends it (`ResetCommand` / `ImmediateReset`). No station reboot.
+- DeviceDataCtrlr.ItemsPerMessage can be set by `variables:` / `set_variable`; new scenario op `external_limit`
+  (`connector`, 0 = the station; `limit_w`, omitted = release).
+- Certification pre-check: 11 more covered 2.0.1 cases (TC_B_08/25/26/27_CSMS, TC_J_01/02/03_CSMS,
+  TC_K_48/50/51/52_CSMS); `cert/2.0.1` is now 135 covered, 18 partial, 98 not covered. TC_J_04_CSMS (signed)
+  stays not covered.
+
 - OCPP 2.0.1 / 2.1 station: TxCtrlr.TxStartPoint / TxStopPoint (any list of ParkingBayOccupancy, EVConnected,
   Authorized, DataSigned, PowerPathClosed, EnergyTransfer; E01 / E06) and TxCtrlr.StopTxOnEVSideDisconnect
   (false keeps the transaction over an unplug and resumes it on the next plug, E10) are honoured; defaults are

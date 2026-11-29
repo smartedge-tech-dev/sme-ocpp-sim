@@ -1,0 +1,162 @@
+"""Station201 v0.4 Part B: clock-aligned meter values (J01), EVSE Reset (B11 / B12), a settable
+DeviceDataCtrlr.ItemsPerMessage (B06) and the scenario op ``external_limit``, against the ``ocpp``-library 2.0.1
+CSMS peer."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+
+import pytest
+from ocpp.v201 import call
+
+from sme_ocpp_sim.scenario.model import Step
+from test_station201 import CP, _events, _online, _scenario, _statuses, _until
+
+TAG = "TAG1"
+
+
+def _vars(component, **values):
+    return [{"component": component, "variable": k, "value": v} for k, v in values.items()]
+
+
+def _aligned(s, evse):
+    return [m["meter_value"][0] for m in s.meter_values if m["evse_id"] == evse
+            and m["meter_value"][0]["sampled_value"][0].get("context") == "Sample.Clock"]
+
+
+def _ts(mv) -> datetime:
+    return datetime.fromisoformat(mv["timestamp"].replace("Z", "+00:00"))
+
+
+# ------------------------------------------------------------------ clock-aligned meter values (J01)
+
+def test_aligned_interval_sends_meter_values_for_the_grid_meter_and_idle_evses_on_boundaries():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        await _until(lambda: len(_aligned(s, 0)) >= 2 and len(_aligned(s, 1)) >= 2, timeout=8)
+        grid = _aligned(s, 0)
+        assert all(_ts(mv).microsecond == 0 for mv in grid)
+        assert (_ts(grid[1]) - _ts(grid[0])).total_seconds() == 1
+        assert {sv["measurand"] for sv in grid[0]["sampled_value"]} >= {"Energy.Active.Import.Register"}
+    _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1")})
+
+
+def test_aligned_interval_sends_meter_value_clock_events_for_a_transaction():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        await rt.station.plug(1)
+        await rt.station.swipe(1, TAG)
+        clock = lambda: [e for e in _events(s) if e["trigger_reason"] == "MeterValueClock"]  # noqa: E731
+        await _until(lambda: len(clock()) >= 2, timeout=8)
+        ev = clock()[0]
+        assert ev["event_type"] == "Updated"
+        assert ev["meter_value"][0]["sampled_value"][0]["context"] == "Sample.Clock"
+        assert _ts(ev["meter_value"][0]).microsecond == 0
+        n = len(_aligned(s, 1))
+        await asyncio.sleep(1.5)
+        assert len(_aligned(s, 1)) == n  # the EVSE in a transaction sends no MeterValues
+    _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1")})
+
+
+def test_send_during_idle_stops_aligned_values_while_a_transaction_runs():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        await _until(lambda: len(_aligned(s, 0)) >= 1, timeout=5)
+        await rt.station.plug(1)
+        await rt.station.swipe(1, TAG)
+        await _until(lambda: rt.station.has_transaction(1))
+        await asyncio.sleep(0.2)
+        n = len(s.meter_values)
+        await asyncio.sleep(2.2)
+        assert len(s.meter_values) == n
+        assert not [e for e in _events(s) if e["trigger_reason"] == "MeterValueClock"]
+    _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1", SendDuringIdle="true")})
+
+
+def test_aligned_values_are_off_by_default():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        await asyncio.sleep(2.2)
+        assert not _aligned(s, 0) and not _aligned(s, 1)
+    _scenario(body)
+
+
+# ------------------------------------------------------------------ EVSE Reset (B11 / B12)
+
+def test_evse_reset_unknown_evse_is_rejected():
+    async def body(peer, rt):
+        await _online(peer, rt)
+        r = await peer.request(CP, call.Reset(type="OnIdle", evse_id=9))
+        assert r.status == "Rejected" and r.status_info["reason_code"] == "UnknownEvse"
+    _scenario(body)
+
+
+def test_evse_reset_without_transaction_resets_only_that_evse():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        r = await peer.request(CP, call.Reset(type="OnIdle", evse_id=1))
+        assert r.status == "Accepted"
+        await _until(lambda: _statuses(s, 1) == ["Available", "Unavailable", "Available"], timeout=5)
+        assert len(peer.history) == 1 and _statuses(s, 2) == ["Available"]  # no reboot, EVSE 2 untouched
+    _scenario(body, cfg_kw={"connectors": 2})
+
+
+def test_evse_reset_on_idle_is_scheduled_until_the_transaction_ends():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        await rt.station.plug(1)
+        await rt.station.swipe(1, TAG)
+        await _until(lambda: len(_events(s)) >= 1)
+        r = await peer.request(CP, call.Reset(type="OnIdle", evse_id=1))
+        assert r.status == "Scheduled"
+        await asyncio.sleep(0.3)
+        assert rt.station.has_transaction(1)
+        await rt.station.unplug(1)
+        await _until(lambda: _statuses(s, 1)[-2:] == ["Unavailable", "Available"], timeout=5)
+        assert _events(s)[-1]["event_type"] == "Ended" and len(peer.history) == 1
+    _scenario(body)
+
+
+def test_evse_reset_immediate_ends_the_transaction_with_reset_command():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        await rt.station.plug(1)
+        await rt.station.swipe(1, TAG)
+        await _until(lambda: len(_events(s)) >= 1)
+        r = await peer.request(CP, call.Reset(type="Immediate", evse_id=1))
+        assert r.status == "Accepted"
+        await _until(lambda: _events(s)[-1]["event_type"] == "Ended")
+        end = _events(s)[-1]
+        assert end["trigger_reason"] == "ResetCommand"
+        assert end["transaction_info"]["stopped_reason"] == "ImmediateReset"
+        assert end["transaction_info"]["charging_state"] == "EVConnected"
+        await _until(lambda: _statuses(s, 1)[-2:] == ["Unavailable", "Occupied"], timeout=5)
+        assert len(peer.history) == 1
+    _scenario(body)
+
+
+# ------------------------------------------------------------------ ItemsPerMessage (B06)
+
+def test_items_per_message_set_by_the_station_limits_get_variables():
+    async def body(peer, rt):
+        await _online(peer, rt)
+        rt.station.set_variable("DeviceDataCtrlr", "ItemsPerMessage", "2", "GetVariables")
+        data = [{"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": v}}
+                for v in ("HeartbeatInterval", "OfflineThreshold", "MessageTimeout")]
+        r = await peer.request(CP, call.GetVariables(get_variable_data=data[:2]))
+        assert len(r.get_variable_result) == 2
+        with pytest.raises(Exception):
+            await peer.request(CP, call.GetVariables(get_variable_data=data), suppress=False)
+    _scenario(body)
+
+
+# ------------------------------------------------------------------ scenario op external_limit
+
+def test_external_limit_step_takes_connector_0_other_actions_do_not():
+    assert Step.model_validate({"do": "external_limit", "connector": 0, "limit_w": 7000}).limit_w == 7000
+    assert Step.model_validate({"do": "external_limit", "connector": 1}).limit_w is None
+    with pytest.raises(ValueError):
+        Step.model_validate({"do": "plug", "connector": 0})
+    with pytest.raises(ValueError):
+        Step.model_validate({"do": "external_limit", "limit_w": -1})

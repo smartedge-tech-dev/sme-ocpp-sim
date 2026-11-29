@@ -33,8 +33,8 @@ FORMAT = "ocppsim-scenario/1"
 DEFAULT_WITHIN_S = 30.0
 
 ACTIONS = ("plug", "unplug", "swipe", "start", "stop", "fault", "clear_fault", "connect", "disconnect", "drop",
-           "impair", "send", "set_ev", "set_variable", "wait", "log")
-#: Parameters each action takes (``connector`` defaults to 1).
+           "impair", "send", "set_ev", "set_variable", "external_limit", "wait", "log")
+#: Parameters each action takes (``connector`` defaults to 1; 0 = the station only for ``external_limit``).
 ACTION_PARAMS: Dict[str, frozenset] = {
     "plug": frozenset({"connector"}), "unplug": frozenset({"connector"}), "stop": frozenset({"connector"}),
     "clear_fault": frozenset({"connector"}), "swipe": frozenset({"connector", "id_tag"}),
@@ -43,6 +43,7 @@ ACTION_PARAMS: Dict[str, frozenset] = {
     "impair": frozenset({"impairments"}), "send": frozenset({"action", "payload", "raw", "validate", "timeout"}),
     "set_ev": frozenset({"connector", "ev_model", "initial_soc", "target_soc"}), "wait": frozenset({"duration"}),
     "log": frozenset({"message"}), "set_variable": frozenset({"component", "variable", "value", "instance"}),
+    "external_limit": frozenset({"connector", "limit_w"}),
 }
 _REQUIRED = {"set_variable": ("variable", "value"), "swipe": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
 ASSERTIONS = ("expect", "expect_not", "await_csms")
@@ -215,7 +216,7 @@ class Step(_Strict):
     on_fail: Literal["stop", "continue"] = "stop"
     # action
     do: Optional[Literal[ACTIONS]] = None  # type: ignore[valid-type]
-    connector: int = Field(1, ge=1)
+    connector: int = Field(1, ge=0)
     id_tag: Optional[str] = Field(None, min_length=1, max_length=36)
     error_code: Optional[str] = None
     mode: Optional[Literal["abort", "close"]] = None
@@ -236,6 +237,7 @@ class Step(_Strict):
     variable: Optional[str] = Field(None, min_length=1)
     value: Union[str, int, float, bool, None] = None
     instance: Optional[str] = Field(None, min_length=1)
+    limit_w: Optional[float] = Field(None, ge=0)  # external_limit: None = release
     # assertion
     expect: Optional[Expect] = None
     expect_not: Optional[FrameSpec] = None
@@ -266,6 +268,8 @@ class Step(_Strict):
                 raise ValueError("do: send needs action (+ payload) or raw")
             if self.do == "send" and self.raw is not None and "payload" in given:
                 raise ValueError("do: send takes raw or action / payload, not both")
+            if self.connector == 0 and self.do != "external_limit":
+                raise ValueError(f"do: {self.do}: connector must be >= 1 (0 = the station only for external_limit)")
             if self.do == "set_ev" and not given & {"ev_model", "initial_soc", "target_soc"}:
                 raise ValueError("do: set_ev needs ev_model, initial_soc or target_soc")
         else:

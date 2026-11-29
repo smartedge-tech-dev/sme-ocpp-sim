@@ -317,6 +317,7 @@ class ScenarioRunner:
             "clear_fault": lambda: ops.clear_fault(eng, cid, s.connector),
             "connect": lambda: ops.connect(eng, cid), "disconnect": lambda: ops.disconnect(eng, cid),
             "impair": lambda: ops.impair(eng, cid, s.impairments or {}),
+            "external_limit": lambda: ops.external_limit(eng, cid, s.connector, s.limit_w),
             "send": lambda: ops.send(eng, cid, action=s.action, raw=s.raw, timeout=s.timeout,
                                      payload=s.payload if "payload" in s.model_fields_set else ops.UNSET,
                                      validate=True if s.validate_ is None else s.validate_),
