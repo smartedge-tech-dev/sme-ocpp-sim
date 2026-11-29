@@ -11,9 +11,16 @@ All 2.0.1 behaviour is inherited unchanged (2.1 = 2.0.1 + optional fields + new 
   - AFRRSignal -> ``Accepted`` (the last signal is kept).
   - NotifyAllowedEnergyTransfer -> ``Accepted`` for an ongoing transaction, else ``Rejected`` (kept per
     transaction).
-  - SetDERControl -> ``Accepted`` (kept by controlId; same controlId replaces); ClearDERControl -> ``Accepted`` /
-    ``NotFound``; GetDERControl -> ``NotFound`` or ``Accepted`` followed by one ReportDERControl with the matching
-    controls (R04). ``isSuperseded`` is always false: priorities are not evaluated.
+
+DER control and periodic event streams (2.1-M4; rules in :mod:`.der` / :mod:`.streams`):
+
+- SetDERControl / GetDERControl / ClearDERControl (R04): controls kept by controlId with the priority /
+  supersede rules; ReportDERControl in parts of 24 controls (``tbc``) with the real ``isSuperseded``. Scheduled
+  controls start / end on the station clock with NotifyDERStartStop. :meth:`Station21.notify_der_alarm` sends a
+  NotifyDERAlarm (R05). The controls do not change the simulated power.
+- SetVariableMonitoring ``periodicEventStream`` opens a stream (OpenPeriodicEventStream); the monitor's events
+  are then sent as NotifyPeriodicEventStream SENDs; GetPeriodicEventStream / AdjustPeriodicEventStream; clearing
+  the monitor closes it (ClosePeriodicEventStream). MonitoringCtrlr.MaxPeriodicEventStreams (ReadOnly, 4).
 
 Smart charging 2.1 and V2X basics (2.1-M2; rules in :mod:`.profiles` / :mod:`.composite`):
 
@@ -84,7 +91,7 @@ import functools
 import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ...charging import power
 from ...rpc import CallError
@@ -98,11 +105,14 @@ from ..v201.enums import (ChargingProfileStatusEnumType, ChargingRateUnitEnumTyp
 from ..v201.profiles import REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT
 from ..v201.station import (CURRENT, CURRENT_DECIMALS, ENERGY, LOCATION, POWER, POWER_DECIMALS,
                             REASON_INVALID_DURATION, REASON_UNKNOWN_EVSE, Station201, _Evse, _Tx)
+from . import der
 from . import models as m
 from .adapter import Adapter21
 from .composite import CompositeSchedule21, Setting, composite_schedule, setting_at
 from .profiles import (DYNAMIC, MODE, PRIORITY, ProfileStore21, UpdateRejected, charging_profile21,
                        reject_reason_21)
+from .der import DerStore
+from .streams import DEFAULT_MAX_STREAMS, StreamStore
 from .tariff import (LIMIT_FIELDS, CostMeter, has_conditions, limits_of, reached, tariff_key, too_many_elements,
                      with_utc)
 
@@ -141,19 +151,15 @@ REASON_TX_NOT_FOUND = "TxNotFound"
 _MEASURAND_LISTS = (dm.TX_STARTED_MEASURANDS, dm.TX_UPDATED_MEASURANDS, dm.TX_ENDED_MEASURANDS,
                     dm.ALIGNED_MEASURANDS, dm.ALIGNED_TX_ENDED_MEASURANDS)
 
-#: SetDERControlRequest field that holds the setting of a controlType (R04), by DERControlEnumType value.
-_DER_FIELD = {
-    "EnterService": "enter_service", "FixedPFAbsorb": "fixed_pf_absorb", "FixedPFInject": "fixed_pf_inject",
-    "FixedVar": "fixed_var", "FreqDroop": "freq_droop", "Gradients": "gradient",
-    "LimitMaxDischarge": "limit_max_discharge",
-}
-
 #: ReportDERControlRequest list item type per SetDERControlRequest field.
 _DER_GET = {
     "curve": "DERCurveGetType", "enter_service": "EnterServiceGetType", "fixed_pf_absorb": "FixedPFGetType",
     "fixed_pf_inject": "FixedPFGetType", "fixed_var": "FixedVarGetType", "freq_droop": "FreqDroopGetType",
     "gradient": "GradientGetType", "limit_max_discharge": "LimitMaxDischargeGetType",
 }
+#: Most controls per ReportDERControl (each of its lists holds at most 24).
+DER_REPORT_MAX = 24
+MAX_STREAMS = (dm.MONITORING, "MaxPeriodicEventStreams")
 
 
 class Station21(Station201):
@@ -182,7 +188,8 @@ class Station21(Station201):
         #: transactionInfo fields sent once in the next TransactionEvent of a transaction (I08.FR.22).
         self._tx_info_once: Dict[str, Dict[str, Any]] = {}
         self._event_id = 0  # NotifyEvent eventId
-        self.der_controls: Dict[str, m.SetDERControlRequest] = {}  # by controlId
+        self.der = DerStore()  # DER controls (R04)
+        self.streams = StreamStore()  # periodic event streams (N11 - N15)
         #: Smart charging 2.1 / V2X state (2.1-M2).
         self.profiles: ProfileStore21 = ProfileStore21(self.cfg.connectors)
         self.priority: Dict[int, str] = {}  # EVSE id -> transactionId using priority charging (K21 / K22)
@@ -205,6 +212,8 @@ class Station21(Station201):
             mm.SetDERControlRequest: self._set_der_control,
             mm.GetDERControlRequest: self._get_der_control,
             mm.ClearDERControlRequest: self._clear_der_control,
+            mm.GetPeriodicEventStreamRequest: self._get_periodic_event_stream,
+            mm.AdjustPeriodicEventStreamRequest: self._adjust_periodic_event_stream,
             mm.UpdateDynamicScheduleRequest: self._update_dynamic_schedule,
             mm.UsePriorityChargingRequest: self._use_priority_charging,
         })
@@ -452,46 +461,60 @@ class Station21(Station201):
         elif res.total_cost is not None:
             self._check_limit(e)
 
-    # ------------------------------------------------------------------ R04 DER control
+    # ------------------------------------------------------------------ R04 / R05 DER control (rules: .der)
 
-    def _der_matches(self, ctl: m.SetDERControlRequest, is_default: Optional[bool], control_type: Any,
-                     control_id: Optional[str]) -> bool:
-        return ((is_default is None or ctl.is_default == is_default)
-                and (control_type is None or ctl.control_type == control_type)
-                and (control_id is None or ctl.control_id == control_id))
+    @property
+    def der_controls(self) -> Dict[str, m.SetDERControlRequest]:
+        """The stored DER controls by controlId (requests as received)."""
+        return {cid: e.request for cid, e in self.der.entries.items()}
 
     def _set_der_control(self, req: m.SetDERControlRequest) -> m.SetDERControlResponse:
-        self.der_controls[req.control_id] = req
-        return self.models.SetDERControlResponse(status="Accepted")
+        status, reason, superseded = self.der.set(req, self.host.clock())
+        if status == "Accepted":
+            self.host.after_reply(self._der_tick)  # a control starting now is reported right after the answer
+        return self.models.SetDERControlResponse(status=status, status_info=self._info(reason),
+                                                 superseded_ids=superseded or None)
 
     def _clear_der_control(self, req: m.ClearDERControlRequest) -> m.ClearDERControlResponse:
-        hits = [k for k, c in self.der_controls.items()
-                if self._der_matches(c, req.is_default, req.control_type, req.control_id)]
-        for k in hits:
-            del self.der_controls[k]
+        hits = self.der.select(req.is_default, req.control_type, req.control_id)
+        self.der.clear(hits)
         return self.models.ClearDERControlResponse(status="Accepted" if hits else "NotFound")
 
     def _get_der_control(self, req: m.GetDERControlRequest) -> m.GetDERControlResponse:
-        hits = [c for c in self.der_controls.values()
-                if self._der_matches(c, req.is_default, req.control_type, req.control_id)]
-        if not hits:
+        hits = self.der.select(req.is_default, req.control_type, req.control_id)
+        if not hits:  # R04.FR.30
             return self.models.GetDERControlResponse(status="NotFound")
         self.host.after_reply(functools.partial(self._send_der_report, req.request_id, hits))
         return self.models.GetDERControlResponse(status="Accepted")
 
-    def _der_report(self, request_id: int, controls: List[m.SetDERControlRequest]) -> m.ReportDERControlRequest:
+    def _der_reports(self, request_id: int, ids: List[str]) -> List[m.ReportDERControlRequest]:
+        """ReportDERControl parts of at most :data:`DER_REPORT_MAX` controls (each list has at most 24 entries),
+        ``tbc`` on all but the last (R04.FR.31 / FR.32)."""
+        entries = [self.der.entries[i] for i in ids if i in self.der.entries]
+        parts = [entries[i:i + DER_REPORT_MAX] for i in range(0, len(entries), DER_REPORT_MAX)] or [[]]
+        out = []
+        for n, part in enumerate(parts):
+            report = self._der_report(request_id, [e.request for e in part],
+                                      superseded={e.request.control_id for e in part if e.superseded})
+            if n < len(parts) - 1:
+                report.tbc = True
+            out.append(report)
+        return out
+
+    def _der_report(self, request_id: int, controls: List[m.SetDERControlRequest], *,
+                    superseded: Set[str] = frozenset()) -> m.ReportDERControlRequest:
         lists: Dict[str, list] = {}
         for c in controls:
-            ctype = getattr(c.control_type, "value", c.control_type)
-            name = _DER_FIELD.get(ctype, "curve")
+            ctype = der.control_type(c)
+            name = der.setting_field(c)
             setting = getattr(c, name)
             if setting is None:
                 log.warning("ReportDERControl: control %s (%s) skipped, its %s setting is None", c.control_id, ctype,
                             name)
                 continue
             get_cls = getattr(self.models, _DER_GET[name])
-            entry: Dict[str, Any] = {"id": c.control_id, "isDefault": c.is_default, "isSuperseded": False,
-                                     "curveType": ctype}
+            entry: Dict[str, Any] = {"id": c.control_id, "isDefault": c.is_default,
+                                     "isSuperseded": c.control_id in superseded, "curveType": ctype}
             keep = {f.alias for f in get_cls.model_fields.values()}
             entry = {k: v for k, v in entry.items() if k in keep}
             setting_key = next(f.alias for k, f in get_cls.model_fields.items()
@@ -501,15 +524,168 @@ class Station21(Station201):
         payload: Dict[str, Any] = {"requestId": request_id, **lists}
         return self.models.ReportDERControlRequest.model_validate(payload)
 
-    async def _send_der_report(self, request_id: int, controls: List[m.SetDERControlRequest]) -> None:
+    async def _send_der_report(self, request_id: int, ids: List[str]) -> None:
         # Built here, after the GetDERControl reply went out: a model error must not turn that reply into a CALLERROR.
         try:
-            report = self._der_report(request_id, controls)
+            reports = self._der_reports(request_id, ids)
         except Exception:  # noqa: BLE001 - the reply is already sent; only the follow-up report is lost
             log.exception("ReportDERControl for request %s could not be built", request_id)
             return
-        await self.host.safe(self._adapter.send_report_der_control(report), "ReportDERControl")
+        for report in reports:
+            await self.host.safe(self._adapter.send_report_der_control(report), "ReportDERControl")
 
+    def _der_tick(self) -> None:
+        """Start / end the scheduled DER controls due now and report it (R04.FR.10, FR.20 - FR.22)."""
+        now = self.host.clock()
+        for control_id, started, superseded in self.der.due(now):
+            req = self.models.NotifyDERStartStopRequest(control_id=control_id, started=started, timestamp=now,
+                                                        superseded_ids=superseded or None)
+            self._notify(functools.partial(self._adapter.send_notify_der_start_stop, req), "NotifyDERStartStop")
+
+    def notify_der_alarm(self, control_type: str, grid_event_fault: Optional[str] = None, *,
+                         alarm_ended: bool = False, extra_info: Optional[str] = None) -> m.NotifyDERAlarmRequest:
+        """Report a DER event (R05; the local stand-in for a grid anomaly): NotifyDERAlarm with ``alarmEnded``
+        only when true. ``ValueError`` for an unknown controlType / gridEventFault. Not sent while offline."""
+        try:
+            req = self.models.NotifyDERAlarmRequest(
+                control_type=control_type, grid_event_fault=grid_event_fault, alarm_ended=alarm_ended or None,
+                timestamp=self.host.clock(), extra_info=extra_info)
+        except ValueError as e:
+            raise ValueError(f"NotifyDERAlarm: {e.errors()[0]['msg'] if hasattr(e, 'errors') else e}") from None
+        self._notify(functools.partial(self._adapter.send_notify_der_alarm, req), "NotifyDERAlarm")
+        return req
+
+    # ------------------------------------------------------------------ N11 - N15 periodic event streams (.streams)
+
+    def _set_variable_monitoring(self, req: m.SetVariableMonitoringRequest) -> m.SetVariableMonitoringResponse:
+        res = super()._set_variable_monitoring(req)
+        now, cap = self.host.clock(), self.dm.int_value(MAX_STREAMS)
+        for item, result in zip(req.set_monitoring_data, res.set_monitoring_result):
+            if getattr(result.status, "value", result.status) != "Accepted" or result.id is None:
+                continue
+            stream, params = self.streams.by_monitor(result.id), item.periodic_event_stream
+            if params is None:
+                if stream is not None:  # N13.FR.06
+                    self.host.after_reply(functools.partial(self._close_stream, stream.id))
+            elif stream is not None:
+                stream.adjust(params.interval, params.values)
+            elif self.streams.valid(params.interval, params.values) and len(self.streams.streams) < cap:
+                stream = self.streams.create(result.id, params.interval, params.values, now)  # N11.FR.01
+                self.host.after_reply(functools.partial(self._open_stream, stream.id))
+        return res
+
+    def _clear_variable_monitoring(self, req: m.ClearVariableMonitoringRequest) -> m.ClearVariableMonitoringResponse:
+        res = super()._clear_variable_monitoring(req)
+        self.host.after_reply(self._close_orphan_streams)  # N13.FR.05
+        return res
+
+    def _set_monitoring_base(self, req: m.SetMonitoringBaseRequest) -> m.SetMonitoringBaseResponse:
+        res = super()._set_monitoring_base(req)
+        self.host.after_reply(self._close_orphan_streams)
+        return res
+
+    def _close_orphan_streams(self) -> None:
+        for s in list(self.streams.streams.values()):
+            if s.monitor_id not in self.monitors.monitors:
+                self._close_stream(s.id)
+
+    def _stream_data(self, s: Any) -> m.ConstantStreamDataType:
+        return self.models.ConstantStreamDataType(id=s.id, variable_monitoring_id=s.monitor_id,
+                                                  params=self.models.PeriodicEventStreamParamsType(
+                                                      interval=s.interval or None, values=s.values or None))
+
+    def _open_stream(self, stream_id: int) -> None:
+        s = self.streams.streams.get(stream_id)
+        if s is None:
+            return
+
+        async def run() -> None:
+            res = await self.host.safe(self._adapter.send_open_periodic_event_stream(
+                self.models.OpenPeriodicEventStreamRequest(constant_stream_data=self._stream_data(s))),
+                "OpenPeriodicEventStream")
+            if res is not None and getattr(res.status, "value", res.status) == "Accepted" \
+                    and self.streams.streams.get(stream_id) is s:
+                s.open, s.last_flush = True, self.host.clock()
+            else:  # N11.FR.07: the monitor keeps reporting by NotifyEvent
+                self.streams.streams.pop(stream_id, None)
+
+        if not self.host.online or self.host.spawn(run()) is None:
+            self.streams.streams.pop(stream_id, None)
+            log.info("%s: OpenPeriodicEventStream not sent (not online); monitor %s uses NotifyEvent", self.cfg.id,
+                     s.monitor_id)
+
+    def _close_stream(self, stream_id: int) -> None:
+        s = self.streams.streams.pop(stream_id, None)
+        if s is None or not s.open:
+            return
+        batches = []
+        while s.buffer:  # N13.FR.03: every buffered value goes out before the close
+            batches.append(self._stream_message(s, s.batch(self.host.clock(), force=True)))
+
+        async def run() -> None:
+            for msg in batches:
+                await self.host.safe(self._adapter.send_notify_periodic_event_stream(msg),
+                                     "NotifyPeriodicEventStream")
+            await self.host.safe(self._adapter.send_close_periodic_event_stream(stream_id),
+                                 "ClosePeriodicEventStream")
+
+        if not self.host.online or self.host.spawn(run()) is None:
+            log.info("%s: ClosePeriodicEventStream %s not sent (not online)", self.cfg.id, stream_id)
+
+    def _stream_message(self, s: Any, values: List[Tuple[datetime, str]]) -> m.NotifyPeriodicEventStream:
+        base = values[0][0]
+        return self.models.NotifyPeriodicEventStream(
+            id=s.id, pending=len(s.buffer), basetime=base,
+            data=[self.models.StreamDataElementType(t=round((t - base).total_seconds(), 3), v=v)
+                  for t, v in values])
+
+    def _emit_monitor_events(self, events: Sequence[Any]) -> None:
+        """Events of a monitor with an open stream go into its buffer (N15 scenario #1), the others as in 2.0.1;
+        then every due stream is flushed (also when no event came, for ``params.interval``)."""
+        rest = list(events)
+        if self.streams.streams:
+            rest = []
+            enabled = self.dm.bool_value(dm.MONITORING_ENABLED)
+            level = self.dm.int_value(dm.ACTIVE_MONITORING_LEVEL)
+            now = self.host.clock()
+            for ev in events:
+                s = self.streams.by_monitor(ev.monitor.id)
+                if s is None or not s.open:
+                    rest.append(ev)
+                elif enabled and ev.monitor.severity <= level:
+                    s.buffer.append((now, ev.actual_value))
+            if self.host.online:
+                self._flush_streams(now)
+        super()._emit_monitor_events(rest)
+
+    def _flush_streams(self, now: datetime) -> None:
+        msgs = []
+        for s in self.streams.streams.values():
+            if not s.open:
+                continue
+            while True:
+                values = s.batch(now)
+                if values is None:
+                    break
+                msgs.append(self._stream_message(s, values))
+                if s.values <= 0 or len(s.buffer) < s.values:
+                    break
+        for msg in msgs:
+            self._notify(functools.partial(self._adapter.send_notify_periodic_event_stream, msg),
+                         "NotifyPeriodicEventStream")
+
+    def _get_periodic_event_stream(self, req: m.GetPeriodicEventStreamRequest) -> m.GetPeriodicEventStreamResponse:
+        data = [self._stream_data(s) for s in self.streams.streams.values() if s.open]  # N12.FR.01
+        return self.models.GetPeriodicEventStreamResponse(constant_stream_data=data or None)
+
+    def _adjust_periodic_event_stream(self, req: m.AdjustPeriodicEventStreamRequest
+                                      ) -> m.AdjustPeriodicEventStreamResponse:
+        s = self.streams.streams.get(req.id)
+        if s is None or not s.open or not self.streams.valid(req.params.interval, req.params.values):  # N14.FR.02
+            return self.models.AdjustPeriodicEventStreamResponse(
+                status="Rejected", status_info=self._info(REASON_NOT_FOUND if s is None else "InvalidValue"))
+        s.adjust(req.params.interval, req.params.values)  # N14.FR.03
+        return self.models.AdjustPeriodicEventStreamResponse(status="Accepted")
 
     # ------------------------------------------------------------------ Device Model (V2XChargingCtrlr)
 
@@ -542,6 +718,8 @@ class Station21(Station201):
                 **ro),
             var((TARIFF, "TariffFallbackMessage"), dm.DT.string, "", variable_instance="en", max_limit=255),
             var((TARIFF, "TotalCostFallbackMessage"), dm.DT.string, "", variable_instance="en", max_limit=255),
+            # N11 (2.1-M4)
+            var(MAX_STREAMS, dm.DT.integer, str(DEFAULT_MAX_STREAMS), min_limit=0, **ro),
         ]
 
     def _bidirectional(self) -> bool:
@@ -593,6 +771,7 @@ class Station21(Station201):
                                   self.models.TransactionType(transaction_id=e.tx.tx_id, operation_mode=mode))
             self._check_limit(e)
         self._pull_dynamic(self.host.clock())
+        self._der_tick()
 
     def _end_tx(self, e: _Evse, *args: Any, **kw: Any) -> None:
         tx = e.tx
