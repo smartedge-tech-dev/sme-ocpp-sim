@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 2.0.1 functional blocks (v0.4 M3a): GetTransactionStatus (E14), GetReport with componentVariable /
+  componentCriteria (B08, `EmptyResultSet`), CostUpdated and the TransactionEvent `totalCost` (I02, stored and
+  shown as `last_cost`; TariffCostCtrlr variables), SetNetworkProfile (B09, slots 1-3 in a now ReadWrite
+  `NetworkConfigurationPriority`, stored without switching), CustomerInformation (N09 / N10, multi-part
+  NotifyCustomerInformation, clear from the local list and the cache) and a reusable NotifyEvent sender
+  (`ConnectorPlugRetentionLock.Problem`, G20). Mini CSMS: `mini_csms.cost_per_kwh` returns a final `totalCost`.
+  Certification pre-check 2.0.1: 150 covered, 19 partial, 82 not covered (15 newly covered; TC_B_44_CSMS
+  partial). No FiscalMetering NotifyEvent is sent with clock-aligned values (J01 / J02).
+
 - OCPP 1.6 station: ConnectionTimeOut (default 60 s, 0 = off) drops an authorized or remotely started id tag when
   no cable comes in time (Preparing, then Available). Offline transactions: an id tag authorized offline (local
   list / cache with LocalAuthorizeOffline, or an unknown tag with AllowOfflineTxForUnknownId) starts charging at

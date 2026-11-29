@@ -79,11 +79,11 @@ specification leaves a point open, the notes below give the simulator's interpre
 | LogStatusNotification | Supported | Progress of GetLog (Uploading → Uploaded / UploadFailure; AcceptedCanceled for an upload a new GetLog cancelled); on TriggerMessage `Uploading` while uploading, else `Idle` |
 | MeterValues | Supported | Sent on TriggerMessage (context `Trigger`, measurands from `AlignedDataCtrlr.Measurands`); transaction readings travel in TransactionEvent; clock-aligned every `AlignedDataCtrlr.Interval` (context `Sample.Clock`, evseId 0 and EVSEs without a transaction; v0.4) |
 | NotifyChargingLimit | Supported | When the external limit is set (`chargingLimitSource` `EMS`; with the schedule when `SmartChargingCtrlr.NotifyChargingLimitWithSchedules` is true); only while the boot is accepted, see [Smart Charging](smart-charging.md#ocpp-201) |
-| NotifyCustomerInformation | Not supported |  |
+| NotifyCustomerInformation | Supported | Answers CustomerInformation in parts (512 characters each, `seqNo` from 0, `tbc` on all but the last) |
 | NotifyDisplayMessages | Not supported |  |
 | NotifyEVChargingNeeds | Not supported | ISO 15118 |
 | NotifyEVChargingSchedule | Not supported | ISO 15118 |
-| NotifyEvent | Not supported | A fault is reported only as the `stoppedReason` of the interrupted transaction |
+| NotifyEvent | Supported | One part per event; sent when `ConnectorPlugRetentionLock.Problem` changes (no variable monitoring yet; a fault is reported only as the `stoppedReason`) |
 | NotifyMonitoringReport | Not supported |  |
 | NotifyReport | Supported | Answers GetBaseReport in parts (`DeviceDataCtrlr.ItemsPerMessage[GetReport]` entries each, `seqNo` from 0, `tbc` on all but the last) |
 | PublishFirmwareStatusNotification | Not supported |  |
@@ -116,8 +116,8 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | ClearChargingProfile | Supported | `chargingProfileId` wins over the criteria, the criteria are ANDed; external constraints are never cleared by the CSMS |
 | ClearDisplayMessage | Not supported |  |
 | ClearVariableMonitoring | Not supported |  |
-| CostUpdated | Not supported |  |
-| CustomerInformation | Not supported |  |
+| CostUpdated | Supported | The cost is stored per transaction and shown as `last_cost` in the station state (also a `totalCost` in a TransactionEvent answer) |
+| CustomerInformation | Supported | By idToken: the Local Authorization List / Authorization Cache entries and a running transaction are reported, `clear` removes the token (list version kept); customerIdentifier / customerCertificate hold no data. Exactly one key, else `Invalid`; neither report nor clear: `Rejected` |
 | DataTransfer | Supported | Default answer `UnknownVendorId` |
 | DeleteCertificate | Supported | `Accepted` / `NotFound` by the hash data (any of SHA256 / SHA384 / SHA512); the client certificate cannot be deleted (`Failed`) |
 | GetBaseReport | Supported | ConfigurationInventory (every variable that is not ReadOnly), FullInventory, SummaryInventory; the NotifyReport parts follow the answer |
@@ -128,8 +128,8 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | GetLocalListVersion | Supported | The stored version; 0 before the first list or while `LocalAuthListCtrlr.Enabled` is false |
 | GetLog | Supported | `Accepted` with `filename` `<id>_<logType>_<time>.log`, or `AcceptedCanceled` when it cancels a running upload; the upload is simulated (`maintenance` settings) |
 | GetMonitoringReport | Not supported |  |
-| GetReport | Not supported | Use GetBaseReport |
-| GetTransactionStatus | Not supported |  |
+| GetReport | Supported | componentVariable / componentCriteria filters (a criterion matches a `true` boolean variable of that name); nothing matches: `EmptyResultSet`; NotifyReport parts as for GetBaseReport |
+| GetTransactionStatus | Supported | `messagesInQueue` from the TransactionEvent outbox; `ongoingIndicator` only with a transactionId |
 | GetVariables | Supported | Attribute types Actual / Target / MinSet / MaxSet; `UnknownComponent` / `UnknownVariable` / `NotSupportedAttributeType`; a WriteOnly variable is `Rejected`. More items than `DeviceDataCtrlr.ItemsPerMessage[GetVariables]` → CALLERROR `OccurrenceConstraintViolation` |
 | InstallCertificate | Supported | One PEM certificate, valid now; `Rejected` for anything else or when 20 CA certificates are installed. Installed CSMS root certificates are trusted for the next TLS connection. Kept in memory only |
 | PublishFirmware | Not supported |  |
@@ -142,7 +142,7 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | SetDisplayMessage | Not supported |  |
 | SetMonitoringBase | Not supported |  |
 | SetMonitoringLevel | Not supported |  |
-| SetNetworkProfile | Not supported |  |
+| SetNetworkProfile | Supported | Slots 1-3 (`NetworkConfigurationPriority` valuesList). Invalid slot / url / a lower securityProfile: `Rejected`; slot of the connection in use: `Failed`; else stored and `Accepted`. The station does not switch to a stored profile |
 | SetVariableMonitoring | Not supported |  |
 | SetVariables | Supported | Values are checked (data type, limits, values list); a ReadOnly variable is `Rejected`; `RebootRequired` for variables marked so. Changes apply at once and are not written back to the YAML file |
 | TriggerMessage | Supported | BootNotification (only while the boot is not accepted), Heartbeat, StatusNotification, MeterValues, TransactionEvent (readings from `TxUpdatedMeasurands`), LogStatusNotification / FirmwareStatusNotification (current status); other requested messages answer `NotImplemented`. All but BootNotification are `Rejected` before a BootNotification answer and served while Accepted or Pending. Unknown EVSE → `Rejected` |

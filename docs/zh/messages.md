@@ -77,11 +77,11 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 充电站
 | LogStatusNotification | 支持 | GetLog 的进度（Uploading → Uploaded / UploadFailure；被新 GetLog 取消的上传发送 AcceptedCanceled）；TriggerMessage 时上传中为 `Uploading`，否则 `Idle` |
 | MeterValues | 支持 | 收到 TriggerMessage 时发送（context `Trigger`，测量项取自 `AlignedDataCtrlr.Measurands`）；交易中的计量值随 TransactionEvent 发送；另按 `AlignedDataCtrlr.Interval` 发送时钟对齐值（context `Sample.Clock`，evseId 0 与无交易的 EVSE；v0.4） |
 | NotifyChargingLimit | 支持 | 设置外部限值时发送（`chargingLimitSource` `EMS`；`SmartChargingCtrlr.NotifyChargingLimitWithSchedules` 为 true 时附带计划）；仅在 Boot 被接受时，见 [Smart Charging](smart-charging.md#ocpp-201) |
-| NotifyCustomerInformation | Not supported |  |
+| NotifyCustomerInformation | 支持 | 分段应答 CustomerInformation（每段 512 字符，`seqNo` 从 0 开始，除最后一段外 `tbc`） |
 | NotifyDisplayMessages | Not supported |  |
 | NotifyEVChargingNeeds | Not supported | ISO 15118 |
 | NotifyEVChargingSchedule | Not supported | ISO 15118 |
-| NotifyEvent | Not supported | 故障只作为被中断交易的 `stoppedReason` 上报 |
+| NotifyEvent | 支持 | 每个事件一段；`ConnectorPlugRetentionLock.Problem` 变化时发送（尚无变量监视；故障只作为 `stoppedReason` 报告） |
 | NotifyMonitoringReport | Not supported |  |
 | NotifyReport | 支持 | 分段应答 GetBaseReport（每段 `DeviceDataCtrlr.ItemsPerMessage[GetReport]` 条，`seqNo` 从 0 开始，除最后一段外 `tbc`） |
 | PublishFirmwareStatusNotification | Not supported |  |
@@ -112,8 +112,8 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | ClearChargingProfile | 支持 | `chargingProfileId` 优先于其他条件，条件之间为 AND；外部约束不会被 CSMS 清除 |
 | ClearDisplayMessage | Not supported |  |
 | ClearVariableMonitoring | Not supported |  |
-| CostUpdated | Not supported |  |
-| CustomerInformation | Not supported |  |
+| CostUpdated | 支持 | 费用按交易保存，并在站点状态的 `last_cost` 中显示（TransactionEvent 应答中的 `totalCost` 同样处理） |
+| CustomerInformation | 支持 | 按 idToken：报告 Local Authorization List / Authorization Cache 条目和进行中的交易，`clear` 删除该令牌（列表版本不变）；customerIdentifier / customerCertificate 无数据。键不是恰好一个则 `Invalid`；report 与 clear 都为 false 则 `Rejected` |
 | DataTransfer | 支持 | 默认应答 `UnknownVendorId` |
 | DeleteCertificate | 支持 | 按哈希数据（SHA256 / SHA384 / SHA512）`Accepted` / `NotFound`；客户端证书不能删除（`Failed`） |
 | GetBaseReport | 支持 | ConfigurationInventory（所有非 ReadOnly 变量）、FullInventory、SummaryInventory；应答之后发送 NotifyReport 各段 |
@@ -124,8 +124,8 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | GetLocalListVersion | 支持 | 保存的版本号；收到第一份列表之前、或 `LocalAuthListCtrlr.Enabled` 为 false 时为 0 |
 | GetLog | 支持 | `Accepted` 并返回 `filename` `<id>_<logType>_<时间>.log`；取消进行中的上传时为 `AcceptedCanceled`；上传为模拟（`maintenance` 设置） |
 | GetMonitoringReport | Not supported |  |
-| GetReport | Not supported | 请使用 GetBaseReport |
-| GetTransactionStatus | Not supported |  |
+| GetReport | 支持 | 支持 componentVariable / componentCriteria 过滤（criterion 匹配同名且为 `true` 的 boolean 变量）；无匹配则 `EmptyResultSet`；NotifyReport 分段同 GetBaseReport |
+| GetTransactionStatus | 支持 | `messagesInQueue` 取自 TransactionEvent 发送队列；`ongoingIndicator` 仅在给出 transactionId 时返回 |
 | GetVariables | 支持 | 属性类型 Actual / Target / MinSet / MaxSet；`UnknownComponent` / `UnknownVariable` / `NotSupportedAttributeType`；WriteOnly 变量 `Rejected`。条目数超过 `DeviceDataCtrlr.ItemsPerMessage[GetVariables]` → CALLERROR `OccurrenceConstraintViolation` |
 | InstallCertificate | 支持 | 仅接受一张当前有效的 PEM 证书；其它内容或已装满 20 张 CA 证书时 `Rejected`。安装的 CSMS 根证书在下一次 TLS 连接中被信任。只保存在内存中 |
 | PublishFirmware | Not supported |  |
@@ -138,7 +138,7 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | SetDisplayMessage | Not supported |  |
 | SetMonitoringBase | Not supported |  |
 | SetMonitoringLevel | Not supported |  |
-| SetNetworkProfile | Not supported |  |
+| SetNetworkProfile | 支持 | 槽位 1-3（`NetworkConfigurationPriority` 的 valuesList）。无效槽位 / URL / 低于当前的 securityProfile 为 `Rejected`；当前连接所用槽位为 `Failed`；否则保存并 `Accepted`。站点不会切换到已保存的配置 |
 | SetVariableMonitoring | Not supported |  |
 | SetVariables | 支持 | 检查取值（数据类型、上下限、取值列表）；ReadOnly 变量 `Rejected`；标记为需重启的变量应答 `RebootRequired`。修改立即生效，不会写回 YAML 文件 |
 | TriggerMessage | 支持 | BootNotification（仅在 Boot 未被接受时）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（测量项取自 `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification（当前 status）；其他请求的消息应答 `NotImplemented`。除 BootNotification 外，收到 BootNotification 应答前 `Rejected`，Accepted 与 Pending 期间发送；未知 EVSE `Rejected` |

@@ -289,6 +289,7 @@ chargers:
 | `frame_log_size` | `5000` | Mini CSMS 自有帧日志保留条数 |
 | `plan` | `[]` | 计划 CALL：`at_s`、`after`（`boot` / `connect`）、`action`、`payload`，可选 `charger`（模式）与 `ocpp_version` |
 | `transaction_limit` | `null` | 仅 OCPP 2.1：`max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`，在每个 TransactionEvent `Started` 的应答中作为 `transactionLimit` 发送（E16 / F07） |
+| `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1：每 kWh 单价；设置后 TransactionEvent `Ended` 的应答带 `totalCost`（交易事件中电能寄存器的增量 × 单价，I02） |
 | `tls` | `null` | `wss://`（安全配置 2 / 3，TLS 1.2 及以上）：`cert_file`、`key_file`（PEM 服务器证书与私钥）；指定 `client_ca_file` 时必须提供由该 CA 签发的客户端证书（配置 3）。启动时读取，修改会重启。仅供测试：除 Python `ssl` 默认值外不限制密码套件 |
 | `signing` | `null` | SignCertificate 用的测试 CA：`ca_cert_file`、`ca_key_file`、`valid_days`（365）。设置后 SignCertificate 为 `Accepted`，随后发送含签发证书链的 CertificateSigned；未设置则 `Rejected`。仅是测试 CA（无 CRL / OCSP，不校验 CSR 的 subject 与 station id） |
 

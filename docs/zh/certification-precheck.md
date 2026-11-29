@@ -29,27 +29,29 @@ security（covered 4、partial 6、not covered 5）：证书安装 / 列表与�
 SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `ocpp1.6`）。ConnectionTimeOut（TC_004_2 / TC_011_2）、
 断电（TC_032_1，场景操作 `power_loss`）与离线交易（TC_037_1 / TC_037_3 / TC_039，场景设置 `AllowOfflineTxForUnknownId`）为 covered。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 135、partial 18、not covered 98。
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 150、partial 19、not covered 82。
 按功能块（covered / partial / not covered）：
 
 | 功能块 | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 8 | 4 |
-| B | `provisioning` | 16 | 0 | 6 |
+| B | `provisioning` | 18 | 1 | 3 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 20 | 0 | 7 |
+| E | `transactions` | 22 | 0 | 5 |
 | F | `remote_control` | 14 | 1 | 0 |
-| G | `availability` | 9 | 0 | 1 |
+| G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 8 | 0 | 1 |
-| I | `tariff_cost` | 0 | 0 | 2 |
+| I | `tariff_cost` | 2 | 0 | 0 |
 | J | `meter_values` | 7 | 0 | 2 |
 | K | `smart_charging` | 26 | 0 | 6 |
 | L | `firmware` | 4 | 3 | 12 |
 | M | `certificates` | 13 | 4 | 1 |
-| N | `diagnostics` | 4 | 0 | 26 |
+| N | `diagnostics` | 12 | 0 | 18 |
 | O | `display` | 0 | 0 | 21 |
 | P | `data_transfer` | 2 | 0 | 0 |
+
+v0.4 功能块：TC_B_44_CSMS 为 partial（仅对当前使用的槽位 configurationSlot 1 应答 `Failed`）；TC_I_02_CSMS 需要 CSMS 在 Ended 事件应答中返回 `totalCost`（Mini CSMS 用 `mini_csms.cost_per_kwh`）。TC_E_29/31/33_CSMS（排队的 TransactionEvent 在重连后立即发送）、TC_A_19_CSMS（不切换配置）和 TC_N_29_CSMS 仍为 not covered。
 
 安全（A）、证书管理（M）与签名固件（L）：Basic 认证 / TLS 用例为 partial（需要充电桩的 `security_profile`、
 `password`、`ca_file` 与客户端证书，各用例的 reason 写明所需设置）；证书安装 / 列表 / 删除与签名固件的应答为

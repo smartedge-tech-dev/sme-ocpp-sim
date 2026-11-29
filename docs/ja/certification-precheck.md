@@ -31,27 +31,29 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 の引き上げ（シミュレータでは読み取り専用）、サブプロトコルのネゴシエーション（シミュレータは `ocpp1.6` のみ提示）。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション（TC_037_1 / TC_037_3 / TC_039、シナリオが `AllowOfflineTxForUnknownId` を設定）は covered です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 135、partial 18、not covered 98。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 150、partial 19、not covered 82。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 8 | 4 |
-| B | `provisioning` | 16 | 0 | 6 |
+| B | `provisioning` | 18 | 1 | 3 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 20 | 0 | 7 |
+| E | `transactions` | 22 | 0 | 5 |
 | F | `remote_control` | 14 | 1 | 0 |
-| G | `availability` | 9 | 0 | 1 |
+| G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 8 | 0 | 1 |
-| I | `tariff_cost` | 0 | 0 | 2 |
+| I | `tariff_cost` | 2 | 0 | 0 |
 | J | `meter_values` | 7 | 0 | 2 |
 | K | `smart_charging` | 26 | 0 | 6 |
 | L | `firmware` | 4 | 3 | 12 |
 | M | `certificates` | 13 | 4 | 1 |
-| N | `diagnostics` | 4 | 0 | 26 |
+| N | `diagnostics` | 12 | 0 | 18 |
 | O | `display` | 0 | 0 | 21 |
 | P | `data_transfer` | 2 | 0 | 0 |
+
+v0.4 の機能ブロック: TC_B_44_CSMS は partial（`Failed` を返すのは使用中のスロット configurationSlot 1 のみ）。TC_I_02_CSMS は Ended イベントに `totalCost` を返す CSMS が必要です（Mini CSMS では `mini_csms.cost_per_kwh`）。TC_E_29/31/33_CSMS（キュー済み TransactionEvent は再接続直後に送信）、TC_A_19_CSMS（プロファイル切り替えなし）、TC_N_29_CSMS は not covered のままです。
 
 セキュリティ（A）・証明書管理（M）・署名付きファームウェア（L）：Basic 認証 / TLS のケースは partial です（充電器の
 `security_profile`、`password`、`ca_file`、クライアント証明書が必要。各ケースの reason に記載）。証明書の

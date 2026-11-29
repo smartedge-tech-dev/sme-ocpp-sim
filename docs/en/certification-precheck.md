@@ -33,27 +33,29 @@ by ChangeConfiguration (read-only in the simulator) and the subprotocol negotiat
 `ocpp1.6`). ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
 offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 135 covered, 18 partial, 98 not covered. Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 150 covered, 19 partial, 82 not covered. Per functional
 block (covered / partial / not covered):
 
 | Block | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 8 | 4 |
-| B | `provisioning` | 16 | 0 | 6 |
+| B | `provisioning` | 18 | 1 | 3 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 20 | 0 | 7 |
+| E | `transactions` | 22 | 0 | 5 |
 | F | `remote_control` | 14 | 1 | 0 |
-| G | `availability` | 9 | 0 | 1 |
+| G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 8 | 0 | 1 |
-| I | `tariff_cost` | 0 | 0 | 2 |
+| I | `tariff_cost` | 2 | 0 | 0 |
 | J | `meter_values` | 7 | 0 | 2 |
 | K | `smart_charging` | 26 | 0 | 6 |
 | L | `firmware` | 4 | 3 | 12 |
 | M | `certificates` | 13 | 4 | 1 |
-| N | `diagnostics` | 4 | 0 | 26 |
+| N | `diagnostics` | 12 | 0 | 18 |
 | O | `display` | 0 | 0 | 21 |
 | P | `data_transfer` | 2 | 0 | 0 |
+
+v0.4 functional blocks: TC_B_44_CSMS is partial (the simulator answers `Failed` only for configurationSlot 1, the slot in use); TC_I_02_CSMS needs a CSMS that returns `totalCost` for the Ended event (the Mini CSMS with `mini_csms.cost_per_kwh`). TC_E_29/31/33_CSMS stay not covered (queued TransactionEvents are delivered right after the reconnect), as do TC_A_19_CSMS (no profile switch) and TC_N_29_CSMS.
 
 Security (A), certificate management (M) and secure firmware (L) cases: the Basic auth / TLS cases are partial,
 since they need the charger's `security_profile`, `password`, `ca_file` and client certificate (each case's reason
