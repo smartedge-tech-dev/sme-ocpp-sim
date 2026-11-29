@@ -100,6 +100,13 @@ from .enums import (
     VPNEnumType,
 )
 from .enums import (
+    ClearMessageStatusEnumType,
+    DisplayMessageStatusEnumType,
+    GetDisplayMessagesStatusEnumType,
+    MessagePriorityEnumType,
+    MessageStateEnumType,
+)
+from .enums import (
     CancelReservationStatusEnumType,
     ClearCacheStatusEnumType,
     ConnectorEnumType,
@@ -1153,6 +1160,68 @@ class NotifyEventResponse(OcppModel):
     custom_data: Optional[CustomDataType] = None
 
 
+# --- v0.4 display messages (O01 - O06) ---------------------------------------------------
+
+
+class MessageInfoType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    display: Optional[ComponentType] = None
+    id: int
+    priority: MessagePriorityEnumType
+    state: Optional[MessageStateEnumType] = None
+    start_date_time: Optional[DateTime] = None
+    end_date_time: Optional[DateTime] = None
+    transaction_id: Optional[String36] = None
+    message: MessageContentType
+
+
+class SetDisplayMessageRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    message: MessageInfoType
+
+
+class SetDisplayMessageResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: DisplayMessageStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class GetDisplayMessagesRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: Optional[Annotated[list[int], Field(min_length=1)]] = None
+    request_id: int
+    priority: Optional[MessagePriorityEnumType] = None
+    state: Optional[MessageStateEnumType] = None
+
+
+class GetDisplayMessagesResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GetDisplayMessagesStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class NotifyDisplayMessagesRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    message_info: Optional[Annotated[list[MessageInfoType], Field(min_length=1)]] = None
+    request_id: int
+    tbc: Optional[bool] = None  # schema default false
+
+
+class NotifyDisplayMessagesResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class ClearDisplayMessageRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: int
+
+
+class ClearDisplayMessageResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: ClearMessageStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
 # --- registry ---------------------------------------------------------------------------
 
 ACTIONS = (
@@ -1211,6 +1280,11 @@ ACTIONS = (
     "CustomerInformation",
     "NotifyCustomerInformation",
     "NotifyEvent",
+    # v0.4 display messages
+    "SetDisplayMessage",
+    "GetDisplayMessages",
+    "NotifyDisplayMessages",
+    "ClearDisplayMessage",
 )
 
 REQUESTS: dict[str, type[OcppModel]] = {a: globals()[f"{a}Request"] for a in ACTIONS}

@@ -33,7 +33,8 @@ def test_registry_holds_the_core_messages():
                          "ReservationStatusUpdate", "UpdateFirmware", "GetLog", "SignCertificate",
                          "CertificateSigned", "InstallCertificate", "DeleteCertificate", "GetInstalledCertificateIds",
                          "SecurityEventNotification", "GetTransactionStatus", "GetReport", "CostUpdated",
-                         "SetNetworkProfile", "CustomerInformation", "NotifyCustomerInformation", "NotifyEvent")
+                         "SetNetworkProfile", "CustomerInformation", "NotifyCustomerInformation", "NotifyEvent",
+                         "SetDisplayMessage", "GetDisplayMessages", "NotifyDisplayMessages", "ClearDisplayMessage")
     assert set(FIXTURES) == {(a, k) for a in m.ACTIONS for k in ("request", "response")}
 
 

@@ -90,7 +90,9 @@ REMOTE_ACTIONS = ("RequestStartTransaction", "RequestStopTransaction", "UnlockCo
                   # M8 certificate management, answered the same way
                   "CertificateSigned", "InstallCertificate", "DeleteCertificate", "GetInstalledCertificateIds",
                   # v0.4 M3a functional blocks, answered the same way
-                  "GetTransactionStatus", "GetReport", "CostUpdated", "SetNetworkProfile", "CustomerInformation")
+                  "GetTransactionStatus", "GetReport", "CostUpdated", "SetNetworkProfile", "CustomerInformation",
+                  # v0.4 display messages, answered the same way
+                  "SetDisplayMessage", "GetDisplayMessages", "ClearDisplayMessage")
 
 _DOMAIN_AUTH = {a.value for a in (d.AuthResult.ACCEPTED, d.AuthResult.BLOCKED, d.AuthResult.EXPIRED,
                                   d.AuthResult.INVALID, d.AuthResult.CONCURRENT_TX)}
@@ -275,6 +277,11 @@ class Adapter201(d.VersionAdapter):
             self, req: m.NotifyCustomerInformationRequest) -> m.NotifyCustomerInformationResponse:
         """One NotifyCustomerInformation part of a CustomerInformation (built by ``Station201``)."""
         return await self._send("NotifyCustomerInformation", req)
+
+    async def send_notify_display_messages(
+            self, req: m.NotifyDisplayMessagesRequest) -> m.NotifyDisplayMessagesResponse:
+        """One NotifyDisplayMessages part of a GetDisplayMessages (built by ``Station201``)."""
+        return await self._send("NotifyDisplayMessages", req)
 
     async def send_report_charging_profiles(
             self, req: m.ReportChargingProfilesRequest) -> m.ReportChargingProfilesResponse:

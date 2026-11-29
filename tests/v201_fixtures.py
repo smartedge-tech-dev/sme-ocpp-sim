@@ -121,6 +121,10 @@ CHARGING_PROFILE_FULL = {
 EVSE_FULL = {"customData": CUSTOM, "id": 1, "connectorId": 1}
 COMPONENT_FULL = {"customData": CUSTOM, "evse": EVSE_FULL, "name": "EVSE", "instance": "Main"}
 VARIABLE_FULL = {"customData": CUSTOM, "name": "AvailabilityState", "instance": "Default"}
+MESSAGE_INFO_MIN = {"id": 1, "priority": "NormalCycle", "message": {"format": "ASCII", "content": ""}}
+MESSAGE_INFO_FULL = {"customData": CUSTOM, "display": COMPONENT_FULL, "id": 2, "priority": "AlwaysFront",
+                     "state": "Charging", "startDateTime": T1, "endDateTime": T1, "transactionId": "t" * 36,
+                     "message": MESSAGE_CONTENT_FULL}
 
 
 FIXTURES: dict = {
@@ -606,4 +610,32 @@ FIXTURES: dict = {
             "eventNotificationType": "CustomMonitor", "variable": VARIABLE_FULL}]},
     },
     ("NotifyEvent", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    # v0.4 display messages
+    ("SetDisplayMessage", "request"): {
+        "min": {"message": MESSAGE_INFO_MIN},
+        "full": {"customData": CUSTOM, "message": MESSAGE_INFO_FULL},
+    },
+    ("SetDisplayMessage", "response"): {
+        "min": {"status": "NotSupportedState"},
+        "full": {"customData": CUSTOM, "status": "UnknownTransaction", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("GetDisplayMessages", "request"): {
+        "min": {"requestId": 1},
+        "full": {"customData": CUSTOM, "id": [1, 2], "requestId": 2, "priority": "InFront", "state": "Idle"},
+    },
+    ("GetDisplayMessages", "response"): {
+        "min": {"status": "Unknown"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("NotifyDisplayMessages", "request"): {
+        "min": {"requestId": 1},
+        "full": {"customData": CUSTOM, "messageInfo": [MESSAGE_INFO_MIN, MESSAGE_INFO_FULL], "requestId": 2,
+                 "tbc": True},
+    },
+    ("NotifyDisplayMessages", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("ClearDisplayMessage", "request"): {"min": {"id": 1}, "full": {"customData": CUSTOM, "id": 2}},
+    ("ClearDisplayMessage", "response"): {
+        "min": {"status": "Unknown"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
 }

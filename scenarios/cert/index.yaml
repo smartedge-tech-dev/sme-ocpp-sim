@@ -1566,108 +1566,108 @@ suites:
     - id: TC_O_01_CSMS
       title: Set message
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_01_CSMS.yaml
     - id: TC_O_02_CSMS
       title: Get all messages
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_02_CSMS.yaml
     - id: TC_O_03_CSMS
       title: Get messages, none
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_03_CSMS.yaml
     - id: TC_O_04_CSMS
       title: Clear message
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_04_CSMS.yaml
     - id: TC_O_05_CSMS
       title: Clear message, unknown
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_05_CSMS.yaml
     - id: TC_O_06_CSMS
       title: Message for a transaction
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_06_CSMS.yaml
     - id: TC_O_07_CSMS
       title: Get message by id
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_07_CSMS.yaml
     - id: TC_O_08_CSMS
       title: Get message by priority
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_08_CSMS.yaml
     - id: TC_O_09_CSMS
       title: Get message by state
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_09_CSMS.yaml
     - id: TC_O_10_CSMS
       title: Message for an unknown transaction
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_10_CSMS.yaml
     - id: TC_O_11_CSMS
       title: Get message, unknown parameters
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_11_CSMS.yaml
     - id: TC_O_12_CSMS
       title: Replace a message
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_12_CSMS.yaml
     - id: TC_O_13_CSMS
       title: Message at start time
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_13_CSMS.yaml
     - id: TC_O_14_CSMS
       title: Message after end time
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_14_CSMS.yaml
     - id: TC_O_17_CSMS
       title: Unsupported priority
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_17_CSMS.yaml
     - id: TC_O_18_CSMS
       title: Unsupported state
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_18_CSMS.yaml
     - id: TC_O_19_CSMS
       title: Unsupported format
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_19_CSMS.yaml
     - id: TC_O_25_CSMS
       title: Message for a state
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_25_CSMS.yaml
     - id: TC_O_26_CSMS
       title: Set message, rejected
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_26_CSMS.yaml
     - id: TC_O_27_CSMS
       title: Transaction message at start time
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_27_CSMS.yaml
     - id: TC_O_28_CSMS
       title: Transaction message after end time
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_28_CSMS.yaml
     - id: TC_P_02_CSMS
       title: Data transfer to the CSMS, unknown vendor
       profile: data_transfer

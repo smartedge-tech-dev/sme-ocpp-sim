@@ -3,6 +3,8 @@ SetNetworkProfile (B09), CustomerInformation (N09 / N10) and NotifyEvent (G20) o
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from ocpp.v201 import call
 from test_station201 import CP, _online, _scenario, _until
 
@@ -154,3 +156,86 @@ def test_lock_problem_sends_notify_event():
                                                    "HardWiredNotification")
         assert rt.station.notify_event("EVSE", "Problem", "false") == 2
     _scenario(body)
+
+
+# --------------------------------------------------------------------------------------------- display messages
+
+
+def _msg(mid, priority="NormalCycle", fmt="UTF8", **kw):
+    return {"id": mid, "priority": priority, "message": {"format": fmt, "content": f"message {mid}"}, **kw}
+
+
+def test_display_messages_set_get_clear():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        st = rt.station
+        r = await peer.request(CP, call.GetDisplayMessages(request_id=1))
+        assert r.status == "Unknown"
+        for i in range(1, 6):
+            assert (await peer.request(CP, call.SetDisplayMessage(message=_msg(i, state="Idle" if i == 2 else None)))
+                    ).status == "Accepted"
+        assert st.dm.value(dm.DISPLAY_MESSAGES) == "5"
+        r = await peer.request(CP, call.GetDisplayMessages(request_id=2))
+        assert r.status == "Accepted"
+        await _until(lambda: len(s.display_reports) == 2)
+        assert [(p["request_id"], len(p["message_info"]), p.get("tbc")) for p in s.display_reports] == [
+            (2, 4, True), (2, 1, None)]
+        r = await peer.request(CP, call.GetDisplayMessages(request_id=3, state="Idle"))
+        assert r.status == "Accepted"
+        await _until(lambda: len(s.display_reports) == 3)
+        assert [m["id"] for m in s.display_reports[2]["message_info"]] == [2]
+        assert (await peer.request(CP, call.GetDisplayMessages(request_id=4, id=[99]))).status == "Unknown"
+        assert (await peer.request(CP, call.GetDisplayMessages(request_id=5, priority="InFront"))).status == "Unknown"
+        # replacement by id, AlwaysFront replaces AlwaysFront
+        await peer.request(CP, call.SetDisplayMessage(message=_msg(1, "InFront")))
+        await peer.request(CP, call.SetDisplayMessage(message=_msg(10, "AlwaysFront")))
+        await peer.request(CP, call.SetDisplayMessage(message=_msg(11, "AlwaysFront")))
+        views = {v["id"]: v for v in st.snapshot()["display_messages"]}
+        assert views[1]["priority"] == "InFront" and 10 not in views and 11 in views
+        assert (await peer.request(CP, call.ClearDisplayMessage(id=11))).status == "Accepted"
+        assert (await peer.request(CP, call.ClearDisplayMessage(id=11))).status == "Unknown"
+    _scenario(body)
+
+
+def test_display_message_rejections():
+    async def body(peer, rt):
+        await _online(peer, rt)
+        st = rt.station
+        st.set_variable("DisplayMessageCtrlr", "SupportedPriorities", "NormalCycle")
+        st.set_variable("DisplayMessageCtrlr", "SupportedStates", "Idle")
+        st.set_variable("DisplayMessageCtrlr", "SupportedFormats", "ASCII")
+
+        async def status(**kw):
+            return (await peer.request(CP, call.SetDisplayMessage(message=_msg(1, **kw)))).status
+        assert await status(priority="InFront", fmt="ASCII") == "NotSupportedPriority"
+        assert await status(state="Charging", fmt="ASCII") == "NotSupportedState"
+        assert await status() == "NotSupportedMessageFormat"
+        assert await status(fmt="ASCII", transaction_id="unknown") == "UnknownTransaction"
+        assert await status(fmt="ASCII", display={"name": "Display"}) == "Rejected"
+        for i in range(dm.DISPLAY_MESSAGES_MAX):
+            assert (await peer.request(CP, call.SetDisplayMessage(message=_msg(100 + i, fmt="ASCII")))
+                    ).status == "Accepted"
+        assert await status(fmt="ASCII") == "Rejected"  # O01.FR.11
+        st.display_messages.clear()
+        st.set_variable("DisplayMessageCtrlr", "Enabled", "false")
+        assert await status(fmt="ASCII") == "Rejected"
+    _scenario(body)
+
+
+def test_display_message_of_a_transaction_ends_with_it_and_end_time_removes():
+    async def body(peer, rt):
+        s, tx_id = await _charging(peer, rt)
+        st = rt.station
+        now = st.host.clock()
+        r = await peer.request(CP, call.SetDisplayMessage(message=_msg(1, transaction_id=tx_id)))
+        assert r.status == "Accepted"
+        await peer.request(CP, call.SetDisplayMessage(message=_msg(
+            2, start_date_time=(now + timedelta(days=1)).isoformat())))
+        await peer.request(CP, call.SetDisplayMessage(message=_msg(
+            3, end_date_time=(now - timedelta(seconds=1)).isoformat())))
+        views = {v["id"]: v for v in st.snapshot()["display_messages"]}
+        assert set(views) == {1, 2} and views[1]["shown"] and not views[2]["shown"]
+        await rt.unplug(1)
+        await _until(lambda: st.evses[1].tx is None)
+        assert [v["id"] for v in st.snapshot()["display_messages"]] == [2]
+    _scenario(body, cfg_kw={"auth_mode": "accept_all"})

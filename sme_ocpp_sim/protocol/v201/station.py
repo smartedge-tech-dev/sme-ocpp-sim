@@ -165,6 +165,21 @@ Interpretations (not defined by the spec)
   empty report, nothing cleared). NotifyEvent (:meth:`Station201.notify_event`, one part, not queued offline):
   sent when ConnectorPlugRetentionLock.Problem changes (G20). No FiscalMetering NotifyEvent is sent with the
   clock-aligned values (J01 / J02): the event's variable is not specified for it, so it is left out.
+- Display messages (v0.4, O01 - O06): SetDisplayMessage checks, in this order: DisplayMessageCtrlr.Enabled false
+  -> ``Rejected`` (interpretation: a disabled feature); a priority / state / format not in
+  DisplayMessageCtrlr.SupportedPriorities / SupportedStates / SupportedFormats -> ``NotSupportedPriority`` /
+  ``NotSupportedState`` / ``NotSupportedMessageFormat`` (O01.FR.01 - FR.03); a ``transactionId`` that is not a
+  running transaction -> ``UnknownTransaction`` (O02.FR.01); a ``display`` component -> ``Rejected`` (no Display
+  component is modelled, O01.FR.22); more than DisplayMessages.maxLimit (10) messages -> ``Rejected``
+  (O01.FR.11). Otherwise the message is stored (``Accepted``): one with a known id replaces it, a new
+  AlwaysFront replaces the other AlwaysFront messages (O01.FR.16). A message bound to a transaction is removed
+  when that transaction ends (O02.FR.02); one past its ``endDateTime`` is removed (O01.FR.07, checked whenever
+  the list is used). Simplification: nothing is rendered; the configured messages (with ``shown``: the start
+  time has passed) are ``display_messages`` in the snapshot; they survive a Reset (O01.FR.10) but not a restart
+  of the simulator. GetDisplayMessages (O03 / O04): ``id`` / ``priority`` / ``state`` all have to match (no
+  filter: every message); no match -> ``Unknown``, else ``Accepted`` and NotifyDisplayMessages parts of
+  :data:`DISPLAY_MESSAGES_PER_PART` messages (``tbc`` on all but the last; interpretation: no variable sets the
+  part size). ClearDisplayMessage (O05): ``Accepted`` when the id is configured (removed), else ``Unknown``.
 - Smart charging (M5, :mod:`.profiles` / :mod:`.composite`, the 2.0.1 copy of the 1.6 rules): the power model of
   a charging EVSE is stepped with ``composite.limit_at`` (the evaluator that also answers GetCompositeSchedule)
   on every tick, as in the 1.6 station. Set / ClearChargingProfile integrate every charging EVSE up to now at the
@@ -374,6 +389,8 @@ from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeA
                     SendLocalListStatusEnumType, TransactionEventEnumType, TriggerMessageStatusEnumType,
                     TriggerReasonEnumType, UnlockStatusEnumType, UpdateEnumType, UpdateFirmwareStatusEnumType,
                     UploadLogStatusEnumType)
+from .enums import (ClearMessageStatusEnumType, DisplayMessageStatusEnumType, GetDisplayMessagesStatusEnumType,
+                    MessagePriorityEnumType)
 from .enums import (CustomerInformationStatusEnumType, EventNotificationEnumType, EventTriggerEnumType,
                     SetNetworkProfileStatusEnumType)
 from .enums import (CertificateSignedStatusEnumType,CertificateSigningUseEnumType, DeleteCertificateStatusEnumType,
@@ -423,6 +440,11 @@ REASON_DISABLED = "Disabled"
 #: NotifyCustomerInformation ``data`` when the station holds nothing about the customer (N09), and the part size.
 NO_CUSTOMER_DATA = "No data held for this customer"
 CUSTOMER_DATA_PART = 512
+#: Messages per NotifyDisplayMessages part (O03 / O04; interpretation, no variable sets it).
+DISPLAY_MESSAGES_PER_PART = 4
+REASON_DISPLAY_DISABLED = REASON_DISABLED
+REASON_UNKNOWN_DISPLAY = "UnknownDisplay"
+REASON_TOO_MANY_MESSAGES = "TooManyMessages"
 REASON_INVALID_EXPIRY = "ExpiryNotInFuture"
 REASON_TOO_MANY_ITEMS = "TooManyItems"
 REASON_INVALID_LIST = "InvalidList"
@@ -555,6 +577,8 @@ class Station201(VersionStation):
         self._meter_faults: Dict[int, MeterFaults] = {}  # impairments.meter per EVSE
         #: Local Authorization List / Authorization Cache / reservations by id (M6).
         self.local_list = LocalAuthList(dm.LOCAL_LIST_MAX)
+        #: Display messages by id (v0.4, O01 - O06): the MessageInfoType the CSMS set.
+        self.display_messages: Dict[int, Any] = {}
         self.cache = AuthCache(dm.AUTH_CACHE_MAX)
         self.reservations: Dict[int, Reservation] = {}
         #: Security log / events, CA certificates, client certificate (M8).
@@ -567,7 +591,8 @@ class Station201(VersionStation):
                            power_w=self._power_w, profile_count=lambda: len(self.profiles.profiles()),
                            list_entries=lambda: len(self.local_list),
                            certificate_entries=lambda: self.security.certificate_entries,
-                           extra=self._extra_variables(cfg))
+                           extra=self._extra_variables(cfg)
+                           + dm.display_message_variables(lambda: len(self._live_messages())))
         self.dm.models = self.models
         self._hb_wake = asyncio.Event()
         self.dm.on_change(dm.HEARTBEAT_INTERVAL, lambda v: self._wake_heartbeat())
@@ -627,6 +652,10 @@ class Station201(VersionStation):
             self.models.CostUpdatedRequest: self._cost_updated,
             self.models.SetNetworkProfileRequest: self._set_network_profile,
             self.models.CustomerInformationRequest: self._customer_information,
+            # v0.4 display messages
+            self.models.SetDisplayMessageRequest: self._set_display_message,
+            self.models.GetDisplayMessagesRequest: self._get_display_messages,
+            self.models.ClearDisplayMessageRequest: self._clear_display_message,
         }
         #: The last cost the CSMS sent (CostUpdated / TransactionEvent answer), shown in the snapshot (I02).
         self.last_cost: Optional[Dict[str, Any]] = None
@@ -728,6 +757,7 @@ class Station201(VersionStation):
             "tx_queue": sum(1 for x in self._outq if x.transactional),
             "local_list_version": self.local_list.version,
             "last_cost": self.last_cost,
+            "display_messages": self._message_views(),
             "network_profiles": {slot: {"url": p.ocpp_csms_url, "security_profile": p.security_profile,
                                         "ocpp_version": p.ocpp_version.value, "interface": p.ocpp_interface.value}
                                  for slot, p in sorted(self.network_profiles.items())},
@@ -1213,6 +1243,8 @@ class Station201(VersionStation):
             self._queue_event(e, tx, TransactionEventEnumType.updated, T.meter_value_periodic,
                               self.models.TransactionType(transaction_id=tx.tx_id), samples=late,
                               context=ReadingContextEnumType.sample_periodic, not_before=not_before)
+        for mid in [i for i, msg in self.display_messages.items() if msg.transaction_id == tx.tx_id]:
+            del self.display_messages[mid]  # O02.FR.02
         if e.pending_operative is not None:  # a Scheduled ChangeAvailability takes effect now
             self._set_operative(e, e.pending_operative)
         if e.reset_pending:  # a Scheduled (OnIdle) or Immediate EVSE Reset runs now (it refreshes the EVSE)
@@ -1639,6 +1671,86 @@ class Station201(VersionStation):
             if await self.host.safe(self._adapter.send_notify_customer_information(req),
                                     "NotifyCustomerInformation") is None:
                 return
+
+    # ================================================================== display messages (v0.4, O01 - O06)
+
+    def _live_messages(self) -> Dict[int, Any]:
+        """The configured messages, after removing those past their endDateTime (O01.FR.07)."""
+        now = self.host.clock()
+        for mid in [i for i, msg in self.display_messages.items()
+                    if msg.end_date_time is not None and _aware(msg.end_date_time) <= now]:
+            del self.display_messages[mid]
+        return self.display_messages
+
+    def _message_views(self) -> List[Dict[str, Any]]:
+        now = self.host.clock()
+        out = []
+        for msg in self._live_messages().values():
+            start, end = _aware(msg.start_date_time), _aware(msg.end_date_time)
+            out.append({"id": msg.id, "priority": msg.priority.value,
+                        "state": msg.state.value if msg.state is not None else None,
+                        "format": msg.message.format.value, "language": msg.message.language,
+                        "content": msg.message.content, "transaction_id": msg.transaction_id,
+                        "start": start.isoformat() if start else None, "end": end.isoformat() if end else None,
+                        "shown": start is None or start <= now})
+        return out
+
+    def _set_display_message(self, req: m.SetDisplayMessageRequest) -> m.SetDisplayMessageResponse:
+        """O01 / O02 (see the module docstring for the order of the checks)."""
+        S = DisplayMessageStatusEnumType
+
+        def answer(status: DisplayMessageStatusEnumType, code: Optional[str] = None) -> m.SetDisplayMessageResponse:
+            return self.models.SetDisplayMessageResponse(status=status, status_info=self._info(code))
+
+        msg = req.message
+        if not self.dm.bool_value(dm.DISPLAY_ENABLED):
+            return answer(S.rejected, REASON_DISPLAY_DISABLED)
+        if msg.priority.value not in self.dm.list_value(dm.DISPLAY_PRIORITIES):
+            return answer(S.not_supported_priority)
+        if msg.state is not None and msg.state.value not in self.dm.list_value(dm.DISPLAY_STATES):
+            return answer(S.not_supported_state)
+        if msg.message.format.value not in self.dm.list_value(dm.DISPLAY_FORMATS):
+            return answer(S.not_supported_message_format)
+        if msg.transaction_id is not None and not any(
+                e.tx is not None and e.tx.tx_id == msg.transaction_id for e in self.evses.values()):
+            return answer(S.unknown_transaction, REASON_UNKNOWN_TX)
+        if msg.display is not None:
+            return answer(S.rejected, REASON_UNKNOWN_DISPLAY)
+        live = self._live_messages()
+        if msg.id not in live and len(live) >= dm.DISPLAY_MESSAGES_MAX:
+            return answer(S.rejected, REASON_TOO_MANY_MESSAGES)
+        if msg.priority.value == MessagePriorityEnumType.always_front.value:  # O01.FR.16
+            for mid in [i for i, old in live.items() if old.priority.value == msg.priority.value]:
+                del live[mid]
+        live[msg.id] = msg
+        return answer(S.accepted)
+
+    def _get_display_messages(self, req: m.GetDisplayMessagesRequest) -> m.GetDisplayMessagesResponse:
+        """O03 / O04: the matching messages in NotifyDisplayMessages parts, ``Unknown`` when none."""
+        found = [msg for msg in self._live_messages().values()
+                 if (req.id is None or msg.id in req.id)
+                 and (req.priority is None or msg.priority.value == req.priority.value)
+                 and (req.state is None or (msg.state is not None and msg.state.value == req.state.value))]
+        if not found:
+            return self.models.GetDisplayMessagesResponse(status=GetDisplayMessagesStatusEnumType.unknown)
+        per = DISPLAY_MESSAGES_PER_PART
+        parts = [found[i:i + per] for i in range(0, len(found), per)]
+        self.host.after_reply(functools.partial(self._send_display_messages, req.request_id, parts))
+        return self.models.GetDisplayMessagesResponse(status=GetDisplayMessagesStatusEnumType.accepted)
+
+    async def _send_display_messages(self, request_id: int, parts: Sequence[Sequence[Any]]) -> None:
+        """NotifyDisplayMessages parts with ``tbc`` on all but the last; stops at a failed part."""
+        for n, part in enumerate(parts):
+            req = self.models.NotifyDisplayMessagesRequest(request_id=request_id, message_info=list(part),
+                                                           tbc=True if n < len(parts) - 1 else None)
+            if await self.host.safe(self._adapter.send_notify_display_messages(req), "NotifyDisplayMessages") is None:
+                return
+
+    def _clear_display_message(self, req: m.ClearDisplayMessageRequest) -> m.ClearDisplayMessageResponse:
+        """O05: remove a configured message (``Accepted``), ``Unknown`` for an id that is not configured."""
+        if self._live_messages().pop(req.id, None) is None:
+            return self.models.ClearDisplayMessageResponse(status=ClearMessageStatusEnumType.unknown)
+        return self.models.ClearDisplayMessageResponse(status=ClearMessageStatusEnumType.accepted)
 
     def notify_event(self, component: str, variable: str, actual_value: str, *,
                      trigger: EventTriggerEnumType = EventTriggerEnumType.delta,

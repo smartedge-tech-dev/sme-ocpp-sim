@@ -215,6 +215,13 @@ Interpretations (not defined by the spec)
   (CSV)                                                                lock stands for all connectors); a
                                                                        ``set_variable`` of Problem sends a
                                                                        NotifyEvent (v0.4, G20)
+  DisplayMessageCtrlr.Available / Enabled (2.8) boolean    ReadOnly /  true / true (v0.4, O01 - O06); Enabled
+                                                           ReadWrite   false: SetDisplayMessage ``Rejected``
+  DisplayMessageCtrlr.DisplayMessages (2.8)     integer    ReadOnly    live: the messages now configured;
+                                                                       maxLimit 10 (O01.FR.11)
+  DisplayMessageCtrlr.SupportedFormats /        MemberList ReadOnly    every MessageFormat / Priority /
+  SupportedPriorities / SupportedStates (2.8)                          State value (``set_variable`` narrows
+                                                                       them for a test)
   ============================================  =========  ==========  ==================================
 
 - GetReport (v0.4, B08): the ``componentVariable`` entries select variables (a component matches on its name,
@@ -368,6 +375,17 @@ TARIFF_CURRENCY = (TARIFF_COST, "Currency")
 #: The cable lock (G20): Problem ``true`` set by the station (scenario op ``set_variable``) sends a NotifyEvent.
 LOCK_COMPONENT = "ConnectorPlugRetentionLock"
 LOCK_PROBLEM = (LOCK_COMPONENT, "Problem")
+#: The DisplayMessageCtrlr (v0.4, O01 - O06).
+DISPLAY = "DisplayMessageCtrlr"
+DISPLAY_ENABLED = (DISPLAY, "Enabled")
+DISPLAY_MESSAGES = (DISPLAY, "DisplayMessages")
+DISPLAY_FORMATS = (DISPLAY, "SupportedFormats")
+DISPLAY_PRIORITIES = (DISPLAY, "SupportedPriorities")
+DISPLAY_STATES = (DISPLAY, "SupportedStates")
+DISPLAY_MESSAGES_MAX = 10
+MESSAGE_FORMATS = ("ASCII", "HTML", "URI", "UTF8")
+MESSAGE_PRIORITIES = ("AlwaysFront", "InFront", "NormalCycle")
+MESSAGE_STATES = ("Charging", "Faulted", "Idle", "Unavailable")
 #: GetReport ``componentCriteria`` values (B08), matched against the component's boolean variables.
 COMPONENT_CRITERIA = ("Active", "Available", "Enabled", "Problem")
 #: ``TxStartPoint`` / ``TxStopPoint`` values (OCPP 2.0.1 E01; the station uses PowerPathClosed only).
@@ -762,6 +780,22 @@ def tariff_cost_variables() -> List[Variable]:
                  max_limit=255),
         Variable(TARIFF_COST, "TotalCostFallbackMessage", DT.string, {AT.actual: "The total cost is not available"},
                  max_limit=255),
+    ]
+
+
+def display_message_variables(count: Callable[[], int]) -> List[Variable]:
+    """The DisplayMessageCtrlr set (O01 - O06; module docstring table); ``count()`` = the configured messages."""
+    def ro(name: str, data_type: DataEnumType, value: str, **kw: Any) -> Variable:
+        return Variable(DISPLAY, name, data_type, {AT.actual: value}, mutability=MU.read_only, **kw)
+
+    return [
+        ro("Available", DT.boolean, "true", derived=True),
+        Variable(DISPLAY, "Enabled", DT.boolean, {AT.actual: "true"}),
+        ro("DisplayMessages", DT.integer, "0", derived=True, max_limit=DISPLAY_MESSAGES_MAX,
+           getter=lambda: str(count())),
+        ro("SupportedFormats", DT.member_list, ",".join(MESSAGE_FORMATS), values_list=MESSAGE_FORMATS),
+        ro("SupportedPriorities", DT.member_list, ",".join(MESSAGE_PRIORITIES), values_list=MESSAGE_PRIORITIES),
+        ro("SupportedStates", DT.member_list, ",".join(MESSAGE_STATES), values_list=MESSAGE_STATES),
     ]
 
 

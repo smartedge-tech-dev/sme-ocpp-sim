@@ -88,9 +88,7 @@ class ChargingProfilePurposeEnumTypeExt21(str, Enum):
     local_generation = 'LocalGeneration'
 
 
-class ClearMessageStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    unknown = 'Unknown'
+class ClearMessageStatusEnumTypeExt21(str, Enum):
     rejected = 'Rejected'
 
 
@@ -166,13 +164,7 @@ class DayOfWeekEnumType(str, Enum):
     sunday = 'Sunday'
 
 
-class DisplayMessageStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    not_supported_message_format = 'NotSupportedMessageFormat'
-    rejected = 'Rejected'
-    not_supported_priority = 'NotSupportedPriority'
-    not_supported_state = 'NotSupportedState'
-    unknown_transaction = 'UnknownTransaction'
+class DisplayMessageStatusEnumTypeExt21(str, Enum):
     language_not_supported = 'LanguageNotSupported'
 
 
@@ -202,11 +194,6 @@ class GetCertificateIdUseEnumTypeExt21(str, Enum):
 class GetCertificateStatusEnumType(str, Enum):
     accepted = 'Accepted'
     failed = 'Failed'
-
-
-class GetDisplayMessagesStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    unknown = 'Unknown'
 
 
 class GridEventFaultEnumType(str, Enum):
@@ -296,17 +283,7 @@ class MessageFormatEnumTypeExt21(str, Enum):
     qrcode = 'QRCODE'
 
 
-class MessagePriorityEnumType(str, Enum):
-    always_front = 'AlwaysFront'
-    in_front = 'InFront'
-    normal_cycle = 'NormalCycle'
-
-
-class MessageStateEnumType(str, Enum):
-    charging = 'Charging'
-    faulted = 'Faulted'
-    idle = 'Idle'
-    unavailable = 'Unavailable'
+class MessageStateEnumTypeExt21(str, Enum):
     suspended = 'Suspended'
     discharging = 'Discharging'
 
@@ -1124,8 +1101,8 @@ class MessageContentType(OcppModel):
 class MessageInfoType(OcppModel):
     display: Optional[ComponentType] = None
     id: int
-    priority: MessagePriorityEnumType
-    state: Optional[MessageStateEnumType] = None
+    priority: e201.MessagePriorityEnumType
+    state: Optional[Union[e201.MessageStateEnumType, MessageStateEnumTypeExt21]] = None
     start_date_time: Optional[DateTime] = None
     end_date_time: Optional[DateTime] = None
     transaction_id: Optional[String36] = None
@@ -1762,7 +1739,7 @@ class ClearDisplayMessageRequest(OcppModel):
 
 
 class ClearDisplayMessageResponse(OcppModel):
-    status: ClearMessageStatusEnumType
+    status: Union[e201.ClearMessageStatusEnumType, ClearMessageStatusEnumTypeExt21]
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
 
@@ -1964,13 +1941,13 @@ class GetDERControlResponse(OcppModel):
 class GetDisplayMessagesRequest(OcppModel):
     id: Optional[Annotated[list[int], Field(min_length=1)]] = None
     request_id: int
-    priority: Optional[MessagePriorityEnumType] = None
-    state: Optional[MessageStateEnumType] = None
+    priority: Optional[e201.MessagePriorityEnumType] = None
+    state: Optional[Union[e201.MessageStateEnumType, MessageStateEnumTypeExt21]] = None
     custom_data: Optional[CustomDataType] = None
 
 
 class GetDisplayMessagesResponse(OcppModel):
-    status: GetDisplayMessagesStatusEnumType
+    status: e201.GetDisplayMessagesStatusEnumType
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
 
@@ -2543,7 +2520,7 @@ class SetDisplayMessageRequest(OcppModel):
 
 
 class SetDisplayMessageResponse(OcppModel):
-    status: DisplayMessageStatusEnumType
+    status: Union[e201.DisplayMessageStatusEnumType, DisplayMessageStatusEnumTypeExt21]
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
 

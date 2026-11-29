@@ -80,6 +80,9 @@ def test_standard_names_are_the_ocpp_library_names():
     enums = pytest.importorskip("ocpp.v201.enums")
     components = {c.value for c in enums.ControllerComponentName} | {"EVSE", "ChargingStation", "Connector"}
     physical = {"ConnectorPlugRetentionLock": {"Enabled", "Problem"}}  # Appendix 3 physical component (v0.4, G20)
+    # Appendix 3 lists DisplayMessageCtrlr.SupportedStates; the ocpp library enum leaves it out (v0.4, O01).
+    physical["DisplayMessageCtrlr"] = {"Available", "Enabled", "DisplayMessages", "SupportedFormats",
+                                       "SupportedPriorities", "SupportedStates"}
     for v in _model().variables():
         if v.component in physical:
             assert v.variable in physical[v.component], v.label()

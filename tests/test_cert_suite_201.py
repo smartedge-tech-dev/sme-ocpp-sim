@@ -261,6 +261,28 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         else:
             p["idToken"] = tok
         return p
+    if action == "SetDisplayMessage":
+        m = {"id": 1, "priority": _lit(f, "message.priority", "NormalCycle"),
+             "message": {"format": _lit(f, "message.message.format", "UTF8"), "content": "OCPPSim pre-check"}}
+        if _lit(f, "message.state") is not None or _has(f, "message.state"):
+            m["state"] = _lit(f, "message.state", "Charging")
+        if _has(f, "message.transactionId"):
+            m["transactionId"] = "unknown-tx-id" if name == "TC_O_10_CSMS" else _tx_id(engine)
+        if _has(f, "message.startDateTime"):
+            m["startDateTime"] = _now(60)
+        if _has(f, "message.endDateTime"):
+            m["endDateTime"] = _now(3600)
+        return {"message": m}
+    if action == "GetDisplayMessages":
+        p = {"requestId": n + 1}
+        if _has(f, "id.0"):
+            p["id"] = [99 if name == "TC_O_11_CSMS" else 1]
+        for k in ("priority", "state"):
+            if _lit(f, k) is not None:
+                p[k] = f[k]
+        return p
+    if action == "ClearDisplayMessage":
+        return {"id": 1}
     return {}
 
 
@@ -325,11 +347,11 @@ def test_suite_cli_runs_a_201_profile(tmp_path):
     cfg = tmp_path / "sim.yaml"
     cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
     out = tmp_path / "v.json"
-    rc = main(["scenario", "run", "--suite", "cert/2.0.1", "--profile", "data_transfer,display", "-c", str(cfg),
+    rc = main(["scenario", "run", "--suite", "cert/2.0.1", "--profile", "data_transfer", "-c", str(cfg),
                "--out", str(out)])
     v = json.loads(out.read_text("utf-8"))
     assert rc == 0 and v["suite"] == "cert/2.0.1" and v["result"] == "pass", v
-    assert v["counts"] == {"pass": 2, "skipped": 21}
+    assert v["counts"] == {"pass": 2}
     assert main(["scenario", "validate", "--suite", "cert/2.0.1", "-c", str(cfg)]) == 0
 
 
@@ -340,6 +362,7 @@ def test_suite_cli_runs_a_201_profile(tmp_path):
     ("TC_B_02_CSMS", True, {}),                                        # the CSMS accepts instead of Pending
     ("TC_B_08_CSMS", True, {"b08_split": 5}),                          # the CSMS ignores ItemsPerMessage
     ("TC_I_02_CSMS", True, {}),                                        # the CSMS sends no final totalCost
+    ("TC_O_01_CSMS", False, {}),                                       # the CSMS never sends the message
 ])
 def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini, monkeypatch):
     mini = dict(mini)

@@ -613,3 +613,38 @@ class VPNEnumType(str, Enum):
     ip_sec = "IPSec"
     l2_tp = "L2TP"
     pptp = "PPTP"
+
+
+# ---------------------------------------------------------------- v0.4 display messages (O01 - O06)
+
+
+class MessagePriorityEnumType(str, Enum):
+    always_front = "AlwaysFront"
+    in_front = "InFront"
+    normal_cycle = "NormalCycle"
+
+
+class MessageStateEnumType(str, Enum):
+    charging = "Charging"
+    faulted = "Faulted"
+    idle = "Idle"
+    unavailable = "Unavailable"
+
+
+class DisplayMessageStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    not_supported_message_format = "NotSupportedMessageFormat"
+    rejected = "Rejected"
+    not_supported_priority = "NotSupportedPriority"
+    not_supported_state = "NotSupportedState"
+    unknown_transaction = "UnknownTransaction"
+
+
+class GetDisplayMessagesStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    unknown = "Unknown"
+
+
+class ClearMessageStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    unknown = "Unknown"
