@@ -670,3 +670,41 @@ class UnpublishFirmwareStatusEnumType(str, Enum):
     download_ongoing = "DownloadOngoing"
     no_firmware = "NoFirmware"
     unpublished = "Unpublished"
+
+
+# ---------------------------------------------------------------- v0.4 variable monitoring (N02 - N08)
+
+
+class MonitorEnumType(str, Enum):
+    upper_threshold = "UpperThreshold"
+    lower_threshold = "LowerThreshold"
+    delta = "Delta"
+    periodic = "Periodic"
+    periodic_clock_aligned = "PeriodicClockAligned"
+
+
+class MonitoringBaseEnumType(str, Enum):
+    all = "All"
+    factory_default = "FactoryDefault"
+    hard_wired_only = "HardWiredOnly"
+
+
+class MonitoringCriterionEnumType(str, Enum):
+    threshold_monitoring = "ThresholdMonitoring"
+    delta_monitoring = "DeltaMonitoring"
+    periodic_monitoring = "PeriodicMonitoring"
+
+
+class SetMonitoringStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    unknown_component = "UnknownComponent"
+    unknown_variable = "UnknownVariable"
+    unsupported_monitor_type = "UnsupportedMonitorType"
+    rejected = "Rejected"
+    duplicate = "Duplicate"
+
+
+class ClearMonitoringStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    rejected = "Rejected"
+    not_found = "NotFound"

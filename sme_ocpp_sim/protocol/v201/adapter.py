@@ -94,7 +94,10 @@ REMOTE_ACTIONS = ("RequestStartTransaction", "RequestStopTransaction", "UnlockCo
                   # v0.4 display messages, answered the same way
                   "SetDisplayMessage", "GetDisplayMessages", "ClearDisplayMessage",
                   # v0.4 publish firmware (the station as a Local Controller), answered the same way
-                  "PublishFirmware", "UnpublishFirmware")
+                  "PublishFirmware", "UnpublishFirmware",
+                  # v0.4 variable monitoring, answered the same way
+                  "SetVariableMonitoring", "GetMonitoringReport", "ClearVariableMonitoring", "SetMonitoringBase",
+                  "SetMonitoringLevel")
 
 _DOMAIN_AUTH = {a.value for a in (d.AuthResult.ACCEPTED, d.AuthResult.BLOCKED, d.AuthResult.EXPIRED,
                                   d.AuthResult.INVALID, d.AuthResult.CONCURRENT_TX)}
@@ -284,6 +287,11 @@ class Adapter201(d.VersionAdapter):
             self, req: m.PublishFirmwareStatusNotificationRequest) -> m.PublishFirmwareStatusNotificationResponse:
         """One step of a PublishFirmware (built by ``Station201``)."""
         return await self._send("PublishFirmwareStatusNotification", req)
+
+    async def send_notify_monitoring_report(
+            self, req: m.NotifyMonitoringReportRequest) -> m.NotifyMonitoringReportResponse:
+        """One NotifyMonitoringReport part of a GetMonitoringReport (built by ``Station201``)."""
+        return await self._send("NotifyMonitoringReport", req)
 
     async def send_notify_display_messages(
             self, req: m.NotifyDisplayMessagesRequest) -> m.NotifyDisplayMessagesResponse:

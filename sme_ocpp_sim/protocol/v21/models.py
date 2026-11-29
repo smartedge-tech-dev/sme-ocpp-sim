@@ -92,12 +92,6 @@ class ClearMessageStatusEnumTypeExt21(str, Enum):
     rejected = 'Rejected'
 
 
-class ClearMonitoringStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    rejected = 'Rejected'
-    not_found = 'NotFound'
-
-
 class ControlModeEnumType(str, Enum):
     scheduled_control = 'ScheduledControl'
     dynamic_control = 'DynamicControl'
@@ -298,26 +292,9 @@ class MobilityNeedsModeEnumType(str, Enum):
     evcc_secc = 'EVCC_SECC'
 
 
-class MonitorEnumType(str, Enum):
-    upper_threshold = 'UpperThreshold'
-    lower_threshold = 'LowerThreshold'
-    delta = 'Delta'
-    periodic = 'Periodic'
-    periodic_clock_aligned = 'PeriodicClockAligned'
+class MonitorEnumTypeExt21(str, Enum):
     target_delta = 'TargetDelta'
     target_delta_relative = 'TargetDeltaRelative'
-
-
-class MonitoringBaseEnumType(str, Enum):
-    all = 'All'
-    factory_default = 'FactoryDefault'
-    hard_wired_only = 'HardWiredOnly'
-
-
-class MonitoringCriterionEnumType(str, Enum):
-    threshold_monitoring = 'ThresholdMonitoring'
-    delta_monitoring = 'DeltaMonitoring'
-    periodic_monitoring = 'PeriodicMonitoring'
 
 
 class NotifyAllowedEnergyTransferStatusEnumType(str, Enum):
@@ -387,15 +364,6 @@ class ReservationUpdateStatusEnumTypeExt21(str, Enum):
 
 class ResetEnumTypeExt21(str, Enum):
     immediate_and_resume = 'ImmediateAndResume'
-
-
-class SetMonitoringStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    unknown_component = 'UnknownComponent'
-    unknown_variable = 'UnknownVariable'
-    unsupported_monitor_type = 'UnsupportedMonitorType'
-    rejected = 'Rejected'
-    duplicate = 'Duplicate'
 
 
 class TariffChangeStatusEnumType(str, Enum):
@@ -683,7 +651,7 @@ class ClearChargingProfileType(OcppModel):
 
 
 class ClearMonitoringResultType(OcppModel):
-    status: ClearMonitoringStatusEnumType
+    status: e201.ClearMonitoringStatusEnumType
     id: int
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
@@ -1251,7 +1219,7 @@ class SetMonitoringDataType(OcppModel):
     periodic_event_stream: Optional[PeriodicEventStreamParamsType] = None
     transaction: Optional[bool] = None
     value: float
-    type: MonitorEnumType
+    type: Union[e201.MonitorEnumType, MonitorEnumTypeExt21]
     severity: int
     component: ComponentType
     variable: VariableType
@@ -1261,8 +1229,8 @@ class SetMonitoringDataType(OcppModel):
 class SetMonitoringResultType(OcppModel):
     id: Optional[int] = None
     status_info: Optional[StatusInfoType] = None
-    status: SetMonitoringStatusEnumType
-    type: MonitorEnumType
+    status: e201.SetMonitoringStatusEnumType
+    type: Union[e201.MonitorEnumType, MonitorEnumTypeExt21]
     component: ComponentType
     variable: VariableType
     severity: int
@@ -1547,7 +1515,7 @@ class VariableMonitoringType(OcppModel):
     id: int
     transaction: bool
     value: float
-    type: MonitorEnumType
+    type: Union[e201.MonitorEnumType, MonitorEnumTypeExt21]
     severity: int
     event_notification_type: e201.EventNotificationEnumType
     custom_data: Optional[CustomDataType] = None
@@ -1973,7 +1941,7 @@ class GetLogResponse(OcppModel):
 class GetMonitoringReportRequest(OcppModel):
     component_variable: Optional[Annotated[list[ComponentVariableType], Field(min_length=1)]] = None
     request_id: int
-    monitoring_criteria: Optional[Annotated[list[MonitoringCriterionEnumType], Field(min_length=1, max_length=3)]] = None
+    monitoring_criteria: Optional[Annotated[list[e201.MonitoringCriterionEnumType], Field(min_length=1, max_length=3)]] = None
     custom_data: Optional[CustomDataType] = None
 
 
@@ -2507,7 +2475,7 @@ class SetDisplayMessageResponse(OcppModel):
 
 
 class SetMonitoringBaseRequest(OcppModel):
-    monitoring_base: MonitoringBaseEnumType
+    monitoring_base: e201.MonitoringBaseEnumType
     custom_data: Optional[CustomDataType] = None
 
 

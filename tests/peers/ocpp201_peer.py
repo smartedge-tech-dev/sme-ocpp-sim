@@ -63,6 +63,7 @@ class Session:
     customer_infos: list = field(default_factory=list)     # dict per NotifyCustomerInformation
     events: list = field(default_factory=list)             # dict per NotifyEvent
     display_reports: list = field(default_factory=list)    # dict per NotifyDisplayMessages
+    monitoring_reports: list = field(default_factory=list)  # dict per NotifyMonitoringReport
     publish_statuses: list = field(default_factory=list)   # dict per PublishFirmwareStatusNotification
     profile_reports: list = field(default_factory=list)    # dict per ReportChargingProfiles
     charging_limits: list = field(default_factory=list)    # dict per NotifyChargingLimit
@@ -172,6 +173,11 @@ class PeerCS(OcppCP201):
     async def on_notify_display_messages(self, request_id, **kw):
         self.session.display_reports.append({"request_id": request_id, **kw})
         return call_result.NotifyDisplayMessages()
+
+    @on("NotifyMonitoringReport")
+    async def on_notify_monitoring_report(self, request_id, seq_no, generated_at, **kw):
+        self.session.monitoring_reports.append({"request_id": request_id, "seq_no": seq_no, **kw})
+        return call_result.NotifyMonitoringReport()
 
     @on("PublishFirmwareStatusNotification")
     async def on_publish_firmware_status(self, status, **kw):

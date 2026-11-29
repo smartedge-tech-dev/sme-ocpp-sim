@@ -108,6 +108,13 @@ from .enums import (
 )
 from .enums import PublishFirmwareStatusEnumType, UnpublishFirmwareStatusEnumType
 from .enums import (
+    ClearMonitoringStatusEnumType,
+    MonitorEnumType,
+    MonitoringBaseEnumType,
+    MonitoringCriterionEnumType,
+    SetMonitoringStatusEnumType,
+)
+from .enums import (
     CancelReservationStatusEnumType,
     ClearCacheStatusEnumType,
     ConnectorEnumType,
@@ -1223,6 +1230,122 @@ class ClearDisplayMessageResponse(OcppModel):
     status_info: Optional[StatusInfoType] = None
 
 
+# --- v0.4 variable monitoring (N02 - N08) -------------------------------------------------
+
+
+class SetMonitoringDataType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: Optional[int] = None
+    transaction: Optional[bool] = None  # schema default false
+    value: float
+    type: MonitorEnumType
+    severity: int
+    component: ComponentType
+    variable: VariableType
+
+
+class SetMonitoringResultType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: Optional[int] = None
+    status_info: Optional[StatusInfoType] = None
+    status: SetMonitoringStatusEnumType
+    type: MonitorEnumType
+    component: ComponentType
+    variable: VariableType
+    severity: int
+
+
+class SetVariableMonitoringRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    set_monitoring_data: Annotated[list[SetMonitoringDataType], Field(min_length=1)]
+
+
+class SetVariableMonitoringResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    set_monitoring_result: Annotated[list[SetMonitoringResultType], Field(min_length=1)]
+
+
+class VariableMonitoringType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: int
+    transaction: bool
+    value: float
+    type: MonitorEnumType
+    severity: int
+
+
+class MonitoringDataType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    component: ComponentType
+    variable: VariableType
+    variable_monitoring: Annotated[list[VariableMonitoringType], Field(min_length=1)]
+
+
+class GetMonitoringReportRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    component_variable: Optional[Annotated[list[ComponentVariableType], Field(min_length=1)]] = None
+    request_id: int
+    monitoring_criteria: Optional[Annotated[list[MonitoringCriterionEnumType], Field(min_length=1, max_length=3)]] = None
+
+
+class GetMonitoringReportResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericDeviceModelStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class NotifyMonitoringReportRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    monitor: Optional[Annotated[list[MonitoringDataType], Field(min_length=1)]] = None
+    request_id: int
+    tbc: Optional[bool] = None  # schema default false
+    seq_no: int
+    generated_at: DateTime
+
+
+class NotifyMonitoringReportResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class ClearMonitoringResultType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: ClearMonitoringStatusEnumType
+    id: int
+    status_info: Optional[StatusInfoType] = None
+
+
+class ClearVariableMonitoringRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: Annotated[list[int], Field(min_length=1)]
+
+
+class ClearVariableMonitoringResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    clear_monitoring_result: Annotated[list[ClearMonitoringResultType], Field(min_length=1)]
+
+
+class SetMonitoringBaseRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    monitoring_base: MonitoringBaseEnumType
+
+
+class SetMonitoringBaseResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericDeviceModelStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class SetMonitoringLevelRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    severity: int
+
+
+class SetMonitoringLevelResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
 # --- v0.4 publish firmware (L03 / L04) ---------------------------------------------------
 
 
@@ -1329,6 +1452,13 @@ ACTIONS = (
     "PublishFirmware",
     "PublishFirmwareStatusNotification",
     "UnpublishFirmware",
+    # v0.4 variable monitoring
+    "SetVariableMonitoring",
+    "GetMonitoringReport",
+    "NotifyMonitoringReport",
+    "ClearVariableMonitoring",
+    "SetMonitoringBase",
+    "SetMonitoringLevel",
 )
 
 REQUESTS: dict[str, type[OcppModel]] = {a: globals()[f"{a}Request"] for a in ACTIONS}

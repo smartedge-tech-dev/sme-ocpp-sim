@@ -44,7 +44,8 @@ Interpretations (not defined by the spec)
   ``ReadOnly`` (B07.FR.07); ``SummaryInventory`` (B07.FR.09) = ChargingStation.AvailabilityState and each
   EVSE's AvailabilityState (the Connector's equals its EVSE's, one connector per EVSE, so it is left out; no
   Problem / Tripped / Overload / Fallback variables are modelled), plus YAML variables with ``summary: true``.
-  ``supportsMonitoring`` is ``false`` (monitoring is not modelled).
+  ``supportsMonitoring`` is ``true`` (v0.4: a monitor may be set on any variable, N04; which monitor types fit
+  is checked by ``monitoring``).
 - "Fixed" variables are required by the spec, but the behaviour they configure is not modelled: they are
   ``ReadOnly`` (where the spec allows ReadWrite, too) with the value that describes what the simulator does, and
   YAML may not override them.
@@ -215,6 +216,20 @@ Interpretations (not defined by the spec)
   (CSV)                                                                lock stands for all connectors); a
                                                                        ``set_variable`` of Problem sends a
                                                                        NotifyEvent (v0.4, G20)
+  ChargingStation.Power (CSV)                   decimal W  ReadOnly    live: the sum of the EVSE powers
+                                                                       (v0.4, N; a pre-configured monitor)
+  ChargingStation.Problem (CSV)                 boolean    ReadOnly    false; ``set_variable`` stands for a
+                                                                       station fault (v0.4, the hard-wired
+                                                                       monitor of N07)
+  MonitoringCtrlr.Available / Enabled (2.10)    boolean    ReadOnly /  true / true (v0.4, N02 - N08); Enabled
+                                                           ReadWrite   false: no monitor events, Set* Rejected
+  MonitoringCtrlr.ItemsPerMessage /             integer    ReadOnly    50 / 65000 per instance
+  BytesPerMessage [SetVariableMonitoring,                              (Items enforced, N04.FR.09 / N06.FR.06)
+  ClearVariableMonitoring]
+  MonitoringCtrlr.ActiveMonitoringBase /        OptionList ReadOnly    All / 9; set by SetMonitoringBase /
+  ActiveMonitoringLevel                         / integer              SetMonitoringLevel
+  MonitoringCtrlr.OfflineQueuingSeverity        integer    ReadWrite   0: monitor events of severity <= it
+                                                                       are queued while offline (N07.FR.04)
   DisplayMessageCtrlr.Available / Enabled (2.8) boolean    ReadOnly /  true / true (v0.4, O01 - O06); Enabled
                                                            ReadWrite   false: SetDisplayMessage ``Rejected``
   DisplayMessageCtrlr.DisplayMessages (2.8)     integer    ReadOnly    live: the messages now configured;
@@ -383,6 +398,18 @@ DISPLAY_FORMATS = (DISPLAY, "SupportedFormats")
 DISPLAY_PRIORITIES = (DISPLAY, "SupportedPriorities")
 DISPLAY_STATES = (DISPLAY, "SupportedStates")
 DISPLAY_MESSAGES_MAX = 10
+#: v0.4 variable monitoring (N02 - N08)
+MONITORING = "MonitoringCtrlr"
+MONITORING_ENABLED = (MONITORING, "Enabled")
+MONITORING_ITEMS = (MONITORING, "ItemsPerMessage")
+ACTIVE_MONITORING_BASE = (MONITORING, "ActiveMonitoringBase")
+ACTIVE_MONITORING_LEVEL = (MONITORING, "ActiveMonitoringLevel")
+OFFLINE_QUEUING_SEVERITY = (MONITORING, "OfflineQueuingSeverity")
+INSTANCE_SET_MONITORING = "SetVariableMonitoring"
+INSTANCE_CLEAR_MONITORING = "ClearVariableMonitoring"
+MONITORING_BASES = ("All", "FactoryDefault", "HardWiredOnly")
+STATION_POWER = (CHARGING_STATION, "Power")
+STATION_PROBLEM = (CHARGING_STATION, "Problem")
 MESSAGE_FORMATS = ("ASCII", "HTML", "URI", "UTF8")
 MESSAGE_PRIORITIES = ("AlwaysFront", "InFront", "NormalCycle")
 MESSAGE_STATES = ("Charging", "Faulted", "Idle", "Unavailable")
@@ -556,6 +583,8 @@ class DeviceModel:
         self._vars: Dict[Key, Variable] = {}
         self._components: Dict[ComponentKey, int] = {}
         self._listeners: Dict[Key, Listener] = {}
+        #: Called with the variable after any stored ``Actual`` changed (SetVariables / ``configure``; monitors).
+        self.watchers: List[Callable[[Variable], None]] = []
         for v in variables:
             self.add(v)
 
@@ -614,12 +643,20 @@ class DeviceModel:
         fn = self._listeners.get(var.key)
         if fn is not None:
             fn(var.values[AT.actual])
+        self._watch(var)
+
+    def _watch(self, var: Variable) -> None:
+        for fn in list(self.watchers):
+            fn(var)
 
     def on_change(self, name: Tuple[str, str], fn: Listener, instance: Optional[str] = None) -> None:
         """Call ``fn(new_actual_value)`` after an accepted SetVariables changed that variable's ``Actual``."""
         self._listeners[self._var(name, instance).key] = fn
 
     # ------------------------------------------------------------------ GetVariables / SetVariables
+
+    def find(self, c: m.ComponentType, v: m.VariableType) -> Tuple[Optional[str], Optional[Variable]]:
+        return self._find(c, v)
 
     def _find(self, c: m.ComponentType, v: m.VariableType) -> Tuple[Optional[str], Optional[Variable]]:
         """``(status, variable)``: status ``None`` when found, else UnknownComponent / UnknownVariable."""
@@ -682,6 +719,8 @@ class DeviceModel:
         listener = self._listeners.get(var.key)
         if changed and attr is AT.actual and listener is not None:
             listener(value)
+        if changed and attr is AT.actual:
+            self._watch(var)
         return result(SS.accepted)
 
     # ------------------------------------------------------------------ GetBaseReport
@@ -751,7 +790,7 @@ def report_data(var: Variable, models: Any = m) -> m.ReportDataType:
              for a in ATTRIBUTE_ORDER if var.value(a) is not None]
     chars = models.VariableCharacteristicsType(
         unit=var.unit, data_type=var.data_type, min_limit=var.min_limit, max_limit=var.max_limit,
-        values_list=",".join(var.values_list) if var.values_list is not None else None, supports_monitoring=False)
+        values_list=",".join(var.values_list) if var.values_list is not None else None, supports_monitoring=True)
     return models.ReportDataType(component=component_type(var, models=models),
                             variable=models.VariableType(name=var.variable, instance=var.variable_instance),
                             variable_attribute=attrs, variable_characteristics=chars)
@@ -797,6 +836,24 @@ def display_message_variables(count: Callable[[], int]) -> List[Variable]:
         ro("SupportedPriorities", DT.member_list, ",".join(MESSAGE_PRIORITIES), values_list=MESSAGE_PRIORITIES),
         ro("SupportedStates", DT.member_list, ",".join(MESSAGE_STATES), values_list=MESSAGE_STATES),
     ]
+
+
+def monitoring_variables() -> List[Variable]:
+    """The MonitoringCtrlr set (v0.4, N02 - N08; module docstring table)."""
+    def ro(name: str, data_type: DataEnumType, value: str, **kw: Any) -> Variable:
+        return Variable(MONITORING, name, data_type, {AT.actual: value}, mutability=MU.read_only, **kw)
+
+    out = [ro("Available", DT.boolean, "true", derived=True),
+           Variable(MONITORING, "Enabled", DT.boolean, {AT.actual: "true"})]
+    for instance in (INSTANCE_SET_MONITORING, INSTANCE_CLEAR_MONITORING):
+        out += [ro("ItemsPerMessage", DT.integer, str(DEFAULT_ITEMS_PER_MESSAGE), variable_instance=instance,
+                   min_limit=1),
+                ro("BytesPerMessage", DT.integer, str(DEFAULT_BYTES_PER_MESSAGE), variable_instance=instance,
+                   min_limit=1)]
+    out += [ro("ActiveMonitoringBase", DT.option_list, "All", values_list=MONITORING_BASES, derived=True),
+            ro("ActiveMonitoringLevel", DT.integer, "9", min_limit=0, max_limit=9, derived=True),
+            Variable(MONITORING, "OfflineQueuingSeverity", DT.integer, {AT.actual: "0"}, min_limit=0, max_limit=9)]
+    return out
 
 
 def _decimal(x: float) -> str:
@@ -930,6 +987,10 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         ro((CHARGING_STATION, "Available"), DT.boolean, "true"),
         ro((CHARGING_STATION, "AvailabilityState"), DT.option_list, "Available", values_list=AVAILABILITY_STATES,
            summary=True, getter=lambda: station_availability([state(i) for i in evses])),
+        # v0.4 variable monitoring: the pre-configured / hard-wired monitors watch these two
+        ro(STATION_POWER, DT.decimal, "0", unit="W", max_limit=cfg.max_power_w * cfg.connectors if cfg.max_power_w else None,
+           getter=(lambda: _decimal(sum(power_w(i) for i in evses))) if power_w is not None else None),
+        var(STATION_PROBLEM, DT.boolean, "false", mutability=MU.read_only),
     ]
     for evse in evses:
         live = (lambda i=evse: state(i))  # type: ignore[misc]

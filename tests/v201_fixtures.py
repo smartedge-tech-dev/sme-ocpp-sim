@@ -656,4 +656,57 @@ FIXTURES: dict = {
     ("UnpublishFirmware", "request"): {"min": {"checksum": ""}, "full": {"customData": CUSTOM, "checksum": "c" * 32}},
     ("UnpublishFirmware", "response"): {"min": {"status": "NoFirmware"},
                                         "full": {"customData": CUSTOM, "status": "DownloadOngoing"}},
+    # v0.4 variable monitoring
+    ("SetVariableMonitoring", "request"): {
+        "min": {"setMonitoringData": [{"value": 1, "type": "Delta", "severity": 8, "component": {"name": "EVSE"},
+                                       "variable": {"name": "AvailabilityState"}}]},
+        "full": {"customData": CUSTOM, "setMonitoringData": [
+            {"customData": CUSTOM, "id": 3, "transaction": True, "value": 1.5, "type": "UpperThreshold",
+             "severity": 0, "component": COMPONENT_FULL, "variable": VARIABLE_FULL}]},
+    },
+    ("SetVariableMonitoring", "response"): {
+        "min": {"setMonitoringResult": [{"status": "Duplicate", "type": "Periodic", "severity": 9,
+                                         "component": {"name": "EVSE"}, "variable": {"name": "Power"}}]},
+        "full": {"customData": CUSTOM, "setMonitoringResult": [
+            {"customData": CUSTOM, "id": 3, "statusInfo": STATUS_INFO_FULL, "status": "Accepted",
+             "type": "PeriodicClockAligned", "component": COMPONENT_FULL, "variable": VARIABLE_FULL,
+             "severity": 1}]},
+    },
+    ("GetMonitoringReport", "request"): {
+        "min": {"requestId": 1},
+        "full": {"customData": CUSTOM, "componentVariable": [{"customData": CUSTOM, "component": COMPONENT_FULL,
+                                                              "variable": VARIABLE_FULL}],
+                 "requestId": 2, "monitoringCriteria": ["ThresholdMonitoring", "DeltaMonitoring",
+                                                        "PeriodicMonitoring"]},
+    },
+    ("GetMonitoringReport", "response"): {
+        "min": {"status": "EmptyResultSet"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("NotifyMonitoringReport", "request"): {
+        "min": {"requestId": 1, "seqNo": 0, "generatedAt": "2026-01-01T00:00:00.000Z"},
+        "full": {"customData": CUSTOM, "monitor": [{"customData": CUSTOM, "component": COMPONENT_FULL,
+                                                    "variable": VARIABLE_FULL, "variableMonitoring": [
+                                                        {"customData": CUSTOM, "id": 1, "transaction": False,
+                                                         "value": 1, "type": "LowerThreshold", "severity": 2}]}],
+                 "requestId": 2, "tbc": True, "seqNo": 1, "generatedAt": "2026-01-01T00:00:00.000Z"},
+    },
+    ("NotifyMonitoringReport", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("ClearVariableMonitoring", "request"): {"min": {"id": [1]}, "full": {"customData": CUSTOM, "id": [1, 2]}},
+    ("ClearVariableMonitoring", "response"): {
+        "min": {"clearMonitoringResult": [{"status": "NotFound", "id": 1}]},
+        "full": {"customData": CUSTOM, "clearMonitoringResult": [
+            {"customData": CUSTOM, "status": "Rejected", "id": 1, "statusInfo": STATUS_INFO_FULL}]},
+    },
+    ("SetMonitoringBase", "request"): {"min": {"monitoringBase": "All"},
+                                       "full": {"customData": CUSTOM, "monitoringBase": "HardWiredOnly"}},
+    ("SetMonitoringBase", "response"): {
+        "min": {"status": "NotSupported"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("SetMonitoringLevel", "request"): {"min": {"severity": 4}, "full": {"customData": CUSTOM, "severity": 9}},
+    ("SetMonitoringLevel", "response"): {
+        "min": {"status": "Rejected"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
 }

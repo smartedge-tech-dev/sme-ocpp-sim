@@ -387,6 +387,8 @@ from ..meter_faults import MeterFaults, impairments_of, meter_faults
 from ..station import StationHost, VersionStation
 from . import device_model as dm
 from . import models as m
+from .monitoring import Event as MonitorEvent
+from .monitoring import MonitorStore
 from .adapter import (LOCAL_TOKEN_TYPE, Adapter201, charging_profile, charging_profile_type, charging_schedule_type,
                       composite_schedule_type, connector_status, id_token, id_token_info, meter_value)
 from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at
@@ -402,6 +404,7 @@ from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeA
                     TriggerReasonEnumType, UnlockStatusEnumType, UpdateEnumType, UpdateFirmwareStatusEnumType,
                     UploadLogStatusEnumType)
 from .enums import GenericStatusEnumType, PublishFirmwareStatusEnumType, UnpublishFirmwareStatusEnumType
+from .enums import GenericDeviceModelStatusEnumType as GDM, MonitoringBaseEnumType
 from .enums import (ClearMessageStatusEnumType, DisplayMessageStatusEnumType, GetDisplayMessagesStatusEnumType,
                     MessagePriorityEnumType)
 from .enums import (CustomerInformationStatusEnumType, EventNotificationEnumType, EventTriggerEnumType,
@@ -432,6 +435,8 @@ RESET_DRAIN_POLL_S = 0.05
 EVSE_RESET_S = 1.0
 #: Longest wait of the clock-aligned meter value loop between two looks at the clock (s).
 ALIGNED_POLL_S = 1.0
+#: How often live values and periodic variable monitors are checked (v0.4, N07 / N08).
+MONITOR_POLL_S = 1.0
 #: The firmware steps this station reports (M7): every ``FirmwareStatusEnumType`` step the simulation has.
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
@@ -605,8 +610,13 @@ class Station201(VersionStation):
                            list_entries=lambda: len(self.local_list),
                            certificate_entries=lambda: self.security.certificate_entries,
                            extra=self._extra_variables(cfg)
-                           + dm.display_message_variables(lambda: len(self._live_messages())))
+                           + dm.display_message_variables(lambda: len(self._live_messages()))
+                           + dm.monitoring_variables())
         self.dm.models = self.models
+        #: Variable monitors (v0.4, N02 - N08; ``monitoring``); events held while offline (N07.FR.04).
+        self.monitors = MonitorStore(self.dm)
+        self._monitor_backlog: List[Callable[[], Optional[int]]] = []
+        self.dm.watchers.append(self._variable_changed)
         self._hb_wake = asyncio.Event()
         self.dm.on_change(dm.HEARTBEAT_INTERVAL, lambda v: self._wake_heartbeat())
         self.dm.on_change(dm.TX_UPDATED_INTERVAL, lambda v: self._restart_meters())
@@ -672,6 +682,12 @@ class Station201(VersionStation):
             # v0.4 publish firmware
             self.models.PublishFirmwareRequest: self._publish_firmware,
             self.models.UnpublishFirmwareRequest: self._unpublish_firmware,
+            # v0.4 variable monitoring
+            self.models.SetVariableMonitoringRequest: self._set_variable_monitoring,
+            self.models.GetMonitoringReportRequest: self._get_monitoring_report,
+            self.models.ClearVariableMonitoringRequest: self._clear_variable_monitoring,
+            self.models.SetMonitoringBaseRequest: self._set_monitoring_base,
+            self.models.SetMonitoringLevelRequest: self._set_monitoring_level,
         }
         #: PublishFirmware (L03 / L04): the running publish, the last sent (status, requestId), the published file.
         self._publish_task: Optional[asyncio.Task] = None
@@ -711,6 +727,10 @@ class Station201(VersionStation):
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
         self.host.spawn(self._aligned_loop())
+        self.host.spawn(self._monitor_loop())
+        backlog, self._monitor_backlog = self._monitor_backlog, []
+        for send in backlog:  # N07.FR.04: the events queued while offline
+            send()
         for e in self.evses.values():
             if e.tx is not None:
                 self._start_meter(e)
@@ -1782,22 +1802,132 @@ class Station201(VersionStation):
                      evse_id: Optional[int] = None, connector_id: Optional[int] = None,
                      component_instance: Optional[str] = None, variable_instance: Optional[str] = None,
                      cleared: Optional[bool] = None, transaction_id: Optional[str] = None,
-                     tech_info: Optional[str] = None) -> Optional[int]:
+                     tech_info: Optional[str] = None, variable_monitoring_id: Optional[int] = None,
+                     timestamp: Optional[datetime] = None) -> Optional[int]:
         """Send one NotifyEvent (N07 shape, one part) for a component / variable; returns its ``eventId``, or
-        ``None`` when it was not sent (not registered: an event is not queued offline). Reusable by a later
-        variable-monitoring milestone (``kind`` / ``trigger``)."""
+        ``None`` when it was not sent (not registered; a monitor event may be queued by ``_emit_monitor_events``).
+        A monitor event gives ``kind`` / ``trigger`` / ``variable_monitoring_id`` (N07.FR.06)."""
         if not self.host.connected or self.host.registration != d.BootStatus.ACCEPTED.value:
             return None
         self._event_id += 1
         evse = self.models.EVSEType(id=evse_id, connector_id=connector_id) if evse_id is not None else None
         event = self.models.EventDataType(
-            event_id=self._event_id, timestamp=self.host.clock(), trigger=trigger, actual_value=actual_value,
+            event_id=self._event_id, timestamp=timestamp or self.host.clock(), trigger=trigger,
+            actual_value=actual_value, variable_monitoring_id=variable_monitoring_id,
             cleared=cleared, transaction_id=transaction_id, tech_info=tech_info, event_notification_type=kind,
             component=self.models.ComponentType(name=component, instance=component_instance, evse=evse),
             variable=self.models.VariableType(name=variable, instance=variable_instance))
         req = self.models.NotifyEventRequest(generated_at=self.host.clock(), seq_no=0, event_data=[event])
         self.host.spawn(self.host.safe(self._adapter.send_notify_event(req), "NotifyEvent"))
         return self._event_id
+
+    # ================================================================== variable monitoring (v0.4, N02 - N08)
+
+    def _monitor_active(self, mon: Any) -> bool:
+        """A ``transaction`` monitor triggers only while a transaction runs on its EVSE (any EVSE at station level)."""
+        if not mon.transaction:
+            return True
+        e = self.evses.get(mon.var.evse_id) if mon.var.evse_id is not None else None
+        return e.tx is not None if e is not None else any(x.tx is not None for x in self.evses.values())
+
+    def _variable_changed(self, var: dm.Variable) -> None:
+        self._emit_monitor_events(self.monitors.changed(var, self._monitor_active))
+
+    async def _monitor_loop(self) -> None:
+        """Session task: live values (power, availability) and periodic monitors, once a second."""
+        while True:
+            self._emit_monitor_events(self.monitors.poll(self.host.clock(), self._monitor_active))
+            await asyncio.sleep(MONITOR_POLL_S)
+
+    def _emit_monitor_events(self, events: Sequence[MonitorEvent]) -> None:
+        """Send the events of the monitors within ActiveMonitoringLevel (N07.FR.15 / N08.FR.03); offline, queue
+        those within OfflineQueuingSeverity (N07.FR.04). Nothing while MonitoringCtrlr.Enabled is false."""
+        if not events or not self.dm.bool_value(dm.MONITORING_ENABLED):
+            return
+        level = self.dm.int_value(dm.ACTIVE_MONITORING_LEVEL)
+        for ev in events:
+            mon, var = ev.monitor, ev.monitor.var
+            if mon.severity > level:
+                continue
+            send = functools.partial(
+                self.notify_event, var.component, var.variable, ev.actual_value, trigger=ev.trigger, kind=mon.kind,
+                evse_id=var.evse_id, connector_id=var.connector_id, component_instance=var.component_instance,
+                variable_instance=var.variable_instance, cleared=ev.cleared, variable_monitoring_id=mon.id,
+                timestamp=self.host.clock())
+            if send() is None and mon.severity <= self.dm.int_value(dm.OFFLINE_QUEUING_SEVERITY):
+                self._monitor_backlog.append(send)
+
+    def _set_variable_monitoring(self, req: m.SetVariableMonitoringRequest) -> m.SetVariableMonitoringResponse:
+        """N04 (checks: ``monitoring``); more items than ItemsPerMessage[SetVariableMonitoring] is a CALLERROR."""
+        self._check_items(len(req.set_monitoring_data), dm.INSTANCE_SET_MONITORING, dm.MONITORING_ITEMS)
+        enabled, now, out = self.dm.bool_value(dm.MONITORING_ENABLED), self.host.clock(), []
+        for item in req.set_monitoring_data:
+            status, mid = self.monitors.set(item, enabled=enabled, now=now)
+            out.append(self.models.SetMonitoringResultType(
+                id=mid, status=status.value, type=item.type.value, severity=item.severity,
+                component=item.component, variable=item.variable))
+        return self.models.SetVariableMonitoringResponse(set_monitoring_result=out)
+
+    def _variable_monitoring(self, mon: Any) -> Any:
+        kw = {}
+        if "event_notification_type" in self.models.VariableMonitoringType.model_fields:  # OCPP 2.1
+            kw["event_notification_type"] = mon.kind.value
+        return self.models.VariableMonitoringType(id=mon.id, transaction=mon.transaction, value=mon.value,
+                                                  type=mon.type.value, severity=mon.severity, **kw)
+
+    def _get_monitoring_report(self, req: m.GetMonitoringReportRequest) -> m.GetMonitoringReportResponse:
+        """N02: the selected monitors in NotifyMonitoringReport parts of ItemsPerMessage[GetReport] variables;
+        ``EmptyResultSet`` when none matches (N02.FR.10)."""
+        self._check_items(len(req.component_variable or ()), dm.INSTANCE_GET_REPORT)  # N02.FR.07
+        groups = self.monitors.select(req.component_variable,
+                                      [c.value for c in req.monitoring_criteria or ()])
+        if not groups:
+            return self.models.GetMonitoringReportResponse(
+                status=GDM.empty_result_set.value)
+        data = [self.models.MonitoringDataType(
+            component=dm.component_type(var, models=self.models),
+            variable=self.models.VariableType(name=var.variable, instance=var.variable_instance),
+            variable_monitoring=[self._variable_monitoring(x) for x in mons]) for var, mons in groups]
+        per = self.dm.int_value(dm.ITEMS_PER_MESSAGE, dm.INSTANCE_GET_REPORT)
+        parts = [data[i:i + per] for i in range(0, len(data), per)]
+        self.host.after_reply(functools.partial(self._send_monitoring_report, req.request_id, parts,
+                                                self.host.clock()))
+        return self.models.GetMonitoringReportResponse(status=GenericDeviceModelStatusEnumType.accepted.value)
+
+    async def _send_monitoring_report(self, request_id: int, parts: Sequence[Sequence[Any]],
+                                      generated_at: datetime) -> None:
+        """NotifyMonitoringReport parts ``seqNo`` 0.. (N02.FR.09) with ``tbc`` on all but the last."""
+        for seq, part in enumerate(parts):
+            req = self.models.NotifyMonitoringReportRequest(request_id=request_id, generated_at=generated_at,
+                                                            seq_no=seq, monitor=list(part),
+                                                            tbc=True if seq < len(parts) - 1 else None)
+            sent = await self.host.safe(self._adapter.send_notify_monitoring_report(req), "NotifyMonitoringReport")
+            if sent is None:
+                return
+
+    def _clear_variable_monitoring(self, req: m.ClearVariableMonitoringRequest) -> m.ClearVariableMonitoringResponse:
+        """N06: one result per id (N06.FR.05); more ids than ItemsPerMessage[ClearVariableMonitoring] is a
+        CALLERROR (N06.FR.06)."""
+        self._check_items(len(req.id), dm.INSTANCE_CLEAR_MONITORING, dm.MONITORING_ITEMS)
+        return self.models.ClearVariableMonitoringResponse(clear_monitoring_result=[
+            self.models.ClearMonitoringResultType(id=i, status=self.monitors.clear(i)) for i in req.id])
+
+    def _set_monitoring_base(self, req: m.SetMonitoringBaseRequest) -> m.SetMonitoringBaseResponse:
+        """N03: every base is supported; ``Rejected`` while monitoring is disabled (AMBIGUOUS)."""
+        if not self.dm.bool_value(dm.MONITORING_ENABLED):
+            return self.models.SetMonitoringBaseResponse(status=GDM.rejected.value)
+        base = MonitoringBaseEnumType(req.monitoring_base.value)
+        self.monitors.set_base(base, self.host.clock())
+        self.dm.put(dm.ACTIVE_MONITORING_BASE, base.value)
+        return self.models.SetMonitoringBaseResponse(status=GenericDeviceModelStatusEnumType.accepted.value)
+
+    def _set_monitoring_level(self, req: m.SetMonitoringLevelRequest) -> m.SetMonitoringLevelResponse:
+        """N05: severity 0 - 9 is ``Accepted`` (N05.FR.01), else ``Rejected`` (FR.02); also ``Rejected`` while
+        monitoring is disabled (AMBIGUOUS)."""
+        if not self.dm.bool_value(dm.MONITORING_ENABLED) or not 0 <= req.severity <= 9:
+            return self.models.SetMonitoringLevelResponse(status=GenericStatusEnumType.rejected.value)
+        self.dm.put(dm.ACTIVE_MONITORING_LEVEL, str(req.severity))
+        return self.models.SetMonitoringLevelResponse(status=GenericStatusEnumType.accepted.value)
 
     def _lock_problem_changed(self, value: str) -> None:
         """ConnectorPlugRetentionLock.Problem changed (the scenario op ``set_variable``, G20): report it."""
@@ -2446,8 +2576,8 @@ class Station201(VersionStation):
 
     # ================================================================== Device Model (M4)
 
-    def _check_items(self, count: int, instance: str) -> None:
-        limit = self.dm.int_value(dm.ITEMS_PER_MESSAGE, instance)
+    def _check_items(self, count: int, instance: str, name: Tuple[str, str] = dm.ITEMS_PER_MESSAGE) -> None:
+        limit = self.dm.int_value(name, instance)
         if count > limit:
             raise CallError(self._adapter.error_codes.occurrence_constraint_violation,
                             f"{count} items, ItemsPerMessage[{instance}] is {limit}")
