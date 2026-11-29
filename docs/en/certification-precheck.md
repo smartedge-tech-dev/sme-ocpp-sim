@@ -33,7 +33,7 @@ by ChangeConfiguration (read-only in the simulator) and the subprotocol negotiat
 `ocpp1.6`). ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
 offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 150 covered, 19 partial, 82 not covered. Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 172 covered, 25 partial, 54 not covered. Per functional
 block (covered / partial / not covered):
 
 | Block | Profile | Covered | Partial | Not covered |
@@ -47,15 +47,15 @@ block (covered / partial / not covered):
 | G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 2 | 0 | 0 |
-| J | `meter_values` | 7 | 0 | 2 |
+| J | `meter_values` | 5 | 2 | 2 |
 | K | `smart_charging` | 26 | 0 | 6 |
-| L | `firmware` | 4 | 3 | 12 |
+| L | `firmware` | 7 | 7 | 5 |
 | M | `certificates` | 13 | 4 | 1 |
 | N | `diagnostics` | 12 | 0 | 18 |
-| O | `display` | 0 | 0 | 21 |
+| O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
-v0.4 functional blocks: TC_B_44_CSMS is partial (the simulator answers `Failed` only for configurationSlot 1, the slot in use); TC_I_02_CSMS needs a CSMS that returns `totalCost` for the Ended event (the Mini CSMS with `mini_csms.cost_per_kwh`). TC_E_29/31/33_CSMS stay not covered (queued TransactionEvents are delivered right after the reconnect), as do TC_A_19_CSMS (no profile switch) and TC_N_29_CSMS.
+v0.4 functional blocks: TC_B_44_CSMS is partial (the simulator answers `Failed` only for configurationSlot 1, the slot in use); TC_I_02_CSMS needs a CSMS that returns `totalCost` for the Ended event (the Mini CSMS with `mini_csms.cost_per_kwh`). TC_E_29/31/33_CSMS stay not covered (queued TransactionEvents are delivered right after the reconnect), as do TC_A_19_CSMS (no profile switch) and TC_N_29_CSMS. v0.4 display messages and publish firmware: the 21 TC_O cases are covered (the station-side settings they need, e.g. DisplayMessageCtrlr.SupportedPriorities or Enabled, are set by the scenario op `set_variable`); TC_L_17/21/22_CSMS are covered and TC_L_19/20/23/24_CSMS partial (they need `maintenance.fail_checksum`, `fail_publish`, `fail_download` or a long `download_s`). TC_J_01/02_CSMS are partial: the case also expects a FiscalMetering NotifyEvent whose variable is not specified, so the simulator does not send it.
 
 Security (A), certificate management (M) and secure firmware (L) cases: the Basic auth / TLS cases are partial,
 since they need the charger's `security_profile`, `password`, `ca_file` and client certificate (each case's reason

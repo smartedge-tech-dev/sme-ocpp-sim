@@ -31,7 +31,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 の引き上げ（シミュレータでは読み取り専用）、サブプロトコルのネゴシエーション（シミュレータは `ocpp1.6` のみ提示）。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション（TC_037_1 / TC_037_3 / TC_039、シナリオが `AllowOfflineTxForUnknownId` を設定）は covered です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 150、partial 19、not covered 82。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 172、partial 25、not covered 54。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
@@ -45,15 +45,15 @@ ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操
 | G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 2 | 0 | 0 |
-| J | `meter_values` | 7 | 0 | 2 |
+| J | `meter_values` | 5 | 2 | 2 |
 | K | `smart_charging` | 26 | 0 | 6 |
-| L | `firmware` | 4 | 3 | 12 |
+| L | `firmware` | 7 | 7 | 5 |
 | M | `certificates` | 13 | 4 | 1 |
 | N | `diagnostics` | 12 | 0 | 18 |
-| O | `display` | 0 | 0 | 21 |
+| O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
-v0.4 の機能ブロック: TC_B_44_CSMS は partial（`Failed` を返すのは使用中のスロット configurationSlot 1 のみ）。TC_I_02_CSMS は Ended イベントに `totalCost` を返す CSMS が必要です（Mini CSMS では `mini_csms.cost_per_kwh`）。TC_E_29/31/33_CSMS（キュー済み TransactionEvent は再接続直後に送信）、TC_A_19_CSMS（プロファイル切り替えなし）、TC_N_29_CSMS は not covered のままです。
+v0.4 の機能ブロック: TC_B_44_CSMS は partial（`Failed` を返すのは使用中のスロット configurationSlot 1 のみ）。TC_I_02_CSMS は Ended イベントに `totalCost` を返す CSMS が必要です（Mini CSMS では `mini_csms.cost_per_kwh`）。TC_E_29/31/33_CSMS（キュー済み TransactionEvent は再接続直後に送信）、TC_A_19_CSMS（プロファイル切り替えなし）、TC_N_29_CSMS は not covered のままです。 v0.4 の表示メッセージと PublishFirmware: TC_O の 21 ケースは covered です（必要なステーション側の設定、例えば DisplayMessageCtrlr.SupportedPriorities や Enabled はシナリオ操作 `set_variable` で設定します）。TC_L_17/21/22_CSMS は covered、TC_L_19/20/23/24_CSMS は partial です（`maintenance.fail_checksum`、`fail_publish`、`fail_download` または長い `download_s` が必要）。TC_J_01/02_CSMS は partial です。このケースは FiscalMetering の NotifyEvent も期待しますが、その変数が規定されていないためシミュレータは送信しません。
 
 セキュリティ（A）・証明書管理（M）・署名付きファームウェア（L）：Basic 認証 / TLS のケースは partial です（充電器の
 `security_profile`、`password`、`ca_file`、クライアント証明書が必要。各ケースの reason に記載）。証明書の

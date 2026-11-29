@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
+  ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
+  bound to a transaction, start / end times, `display_messages` in the charger state), PublishFirmware /
+  UnpublishFirmware and TriggerMessage PublishFirmwareStatusNotification (L03 / L04, the station as a
+  Local Controller; new `maintenance.fail_checksum` / `fail_publish`). Certification pre-check 2.0.1:
+  172 covered, 25 partial, 54 not covered (TC_O all covered; TC_L_17/21/22 covered, TC_L_19/20/23/24
+  partial; TC_J_01/02 now partial: no FiscalMetering NotifyEvent is sent).
 - OCPP 2.0.1 functional blocks (v0.4 M3a): GetTransactionStatus (E14), GetReport with componentVariable /
   componentCriteria (B08, `EmptyResultSet`), CostUpdated and the TransactionEvent `totalCost` (I02, stored and
   shown as `last_cost`; TariffCostCtrlr variables), SetNetworkProfile (B09, slots 1-3 in a now ReadWrite
