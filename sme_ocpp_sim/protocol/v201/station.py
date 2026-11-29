@@ -180,6 +180,18 @@ Interpretations (not defined by the spec)
   filter: every message); no match -> ``Unknown``, else ``Accepted`` and NotifyDisplayMessages parts of
   :data:`DISPLAY_MESSAGES_PER_PART` messages (``tbc`` on all but the last; interpretation: no variable sets the
   part size). ClearDisplayMessage (O05): ``Accepted`` when the id is configured (removed), else ``Unknown``.
+- PublishFirmware / UnpublishFirmware (v0.4, L03 / L04; the station plays a Local Controller): PublishFirmware is
+  ``Accepted`` and the steps are reported (L03.FR.01): ``Downloading``, after ``maintenance.download_s``
+  ``Downloaded``, ``ChecksumVerified``, ``Published`` with the location the station serves the file at
+  (``http://<charger id>.local/firmware/<checksum>``; interpretation: one protocol, L03.FR.04). Failure
+  injection: ``maintenance.fail_download`` -> ``DownloadFailed``, ``fail_checksum`` -> ``InvalidChecksum``,
+  ``fail_publish`` -> ``PublishFailed`` (L03.FR.06 - FR.08). Nothing is downloaded or checked; ``retries`` /
+  ``retryInterval`` are not modelled (one attempt). One file at a time: a new PublishFirmware replaces a publish
+  in progress and the published file. UnpublishFirmware: ``DownloadOngoing`` while the publish has not ended
+  (interpretation of L04.FR.04: the station's own download), ``Unpublished`` for the published file's checksum
+  (L04.FR.01 / FR.02), else ``NoFirmware`` (L04.FR.03). TriggerMessage PublishFirmwareStatusNotification sends
+  the last sent status with its requestId, ``Idle`` when that was ``Published`` or none was sent (L03.FR.10 /
+  FR.11). ``publish_firmware`` in the snapshot.
 - Smart charging (M5, :mod:`.profiles` / :mod:`.composite`, the 2.0.1 copy of the 1.6 rules): the power model of
   a charging EVSE is stepped with ``composite.limit_at`` (the evaluator that also answers GetCompositeSchedule)
   on every tick, as in the 1.6 station. Set / ClearChargingProfile integrate every charging EVSE up to now at the
@@ -261,9 +273,9 @@ Interpretations (not defined by the spec)
   FR.14, N01.FR.13); FirmwareStatusNotification sends the last sent status with its requestId, ``Idle`` when that
   was ``Installed`` or none was sent (L02.FR.16 / FR.17, F06.FR.16; a stopped charger forgets an unfinished
   update, so it answers ``Idle``). An unknown EVSE or a connector other than 1 is ``Rejected``.
-  SignChargingStationCertificate is ``Accepted`` and sends a SignCertificateRequest (M8, below). The other
-  ``requestedMessage`` values (SignV2GCertificate, SignCombinedCertificate: ISO 15118;
-  PublishFirmwareStatusNotification) answer ``NotImplemented``.
+  SignChargingStationCertificate is ``Accepted`` and sends a SignCertificateRequest (M8, below);
+  PublishFirmwareStatusNotification: see PublishFirmware below. The other ``requestedMessage`` values
+  (SignV2GCertificate, SignCombinedCertificate: ISO 15118) answer ``NotImplemented``.
 - Security (M8, A02 / A04 / M03 - M05; ``runtime.security`` has the shared interpretations): the CSR of a
   SignCertificateRequest (``certificateType`` ChargingStationCertificate) has CN = ``serial`` (the charger id
   without one, A00.FR.511) and O = SecurityCtrlr.OrganizationName (A00.FR.509). CertificateSigned is ``Accepted``
@@ -389,6 +401,7 @@ from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeA
                     SendLocalListStatusEnumType, TransactionEventEnumType, TriggerMessageStatusEnumType,
                     TriggerReasonEnumType, UnlockStatusEnumType, UpdateEnumType, UpdateFirmwareStatusEnumType,
                     UploadLogStatusEnumType)
+from .enums import GenericStatusEnumType, PublishFirmwareStatusEnumType, UnpublishFirmwareStatusEnumType
 from .enums import (ClearMessageStatusEnumType, DisplayMessageStatusEnumType, GetDisplayMessagesStatusEnumType,
                     MessagePriorityEnumType)
 from .enums import (CustomerInformationStatusEnumType, EventNotificationEnumType, EventTriggerEnumType,
@@ -474,7 +487,7 @@ REASON_INVALID_CERTIFICATE = "InvalidCertificate"
 #: TriggerMessage values this station serves; every other one is NotImplemented.
 TRIGGERABLE = frozenset({MT.boot_notification, MT.heartbeat, MT.status_notification, MT.meter_values,
                          MT.transaction_event, MT.log_status_notification, MT.firmware_status_notification,
-                         MT.sign_charging_station_certificate})
+                         MT.sign_charging_station_certificate, MT.publish_firmware_status_notification})
 #: idToken types a RequestStartTransaction never authorizes, also with AuthorizeRemoteStart (F01.FR.02).
 NOT_AUTHORIZED_TYPES = frozenset({IdTokenEnumType.central, IdTokenEnumType.no_authorization})
 _ACCEPTED, _PENDING = d.BootStatus.ACCEPTED.value, d.BootStatus.PENDING.value
@@ -656,7 +669,14 @@ class Station201(VersionStation):
             self.models.SetDisplayMessageRequest: self._set_display_message,
             self.models.GetDisplayMessagesRequest: self._get_display_messages,
             self.models.ClearDisplayMessageRequest: self._clear_display_message,
+            # v0.4 publish firmware
+            self.models.PublishFirmwareRequest: self._publish_firmware,
+            self.models.UnpublishFirmwareRequest: self._unpublish_firmware,
         }
+        #: PublishFirmware (L03 / L04): the running publish, the last sent (status, requestId), the published file.
+        self._publish_task: Optional[asyncio.Task] = None
+        self.publish_status: Optional[Tuple[PublishFirmwareStatusEnumType, Optional[int]]] = None
+        self.published_firmware: Optional[Dict[str, Any]] = None
         #: The last cost the CSMS sent (CostUpdated / TransactionEvent answer), shown in the snapshot (I02).
         self.last_cost: Optional[Dict[str, Any]] = None
         #: Accepted SetNetworkProfile slots (B09): slot -> NetworkConnectionProfileType; slot 1 is the YAML one.
@@ -758,6 +778,10 @@ class Station201(VersionStation):
             "local_list_version": self.local_list.version,
             "last_cost": self.last_cost,
             "display_messages": self._message_views(),
+            "publish_firmware": {
+                "status": self.publish_status[0].value if self.publish_status else None,
+                "request_id": self.publish_status[1] if self.publish_status else None,
+                "published": dict(self.published_firmware) if self.published_firmware else None},
             "network_profiles": {slot: {"url": p.ocpp_csms_url, "security_profile": p.security_profile,
                                         "ocpp_version": p.ocpp_version.value, "interface": p.ocpp_interface.value}
                                  for slot, p in sorted(self.network_profiles.items())},
@@ -2136,6 +2160,11 @@ class Station201(VersionStation):
             fw_ev = (d.FirmwareStatus(last, self.maint.firmware_request_id)
                      if last not in (None, d.FirmwareState.INSTALLED) else d.FirmwareStatus(d.FirmwareState.IDLE))
             self.host.after_reply(functools.partial(self._send_firmware_status, fw_ev, triggered=True))
+        elif what is MT.publish_firmware_status_notification:  # L03.FR.10 / FR.11
+            last = self.publish_status
+            status, rid = ((PublishFirmwareStatusEnumType.idle, None)
+                           if last is None or last[0] is PublishFirmwareStatusEnumType.published else last)
+            self.host.after_reply(functools.partial(self._send_publish_status, status, rid, triggered=True))
         elif what is MT.sign_charging_station_certificate:  # A02.FR.02: after the TriggerMessageResponse
             self.host.after_reply(self._sign_certificate)
         elif what is MT.heartbeat:
@@ -2263,6 +2292,63 @@ class Station201(VersionStation):
         self.host.after_reply(go)
         return self.models.GetLogResponse(status=LogStatusEnumType.accepted_canceled if canceled else LogStatusEnumType.accepted,
                                 filename=name)
+
+    def _publishing(self) -> bool:
+        return self._publish_task is not None and not self._publish_task.done()
+
+    def _publish_firmware(self, req: m.PublishFirmwareRequest) -> m.PublishFirmwareResponse:
+        """L03 (see the module docstring): accept, then report the publishing steps."""
+        if self._publishing():
+            self._publish_task.cancel()
+        self.published_firmware = None
+        job = {"location": req.location, "checksum": req.checksum, "request_id": req.request_id}
+
+        def start() -> None:
+            self._publish_task = self.host.spawn(self._run_publish(job))
+
+        self.host.after_reply(start)
+        return self.models.PublishFirmwareResponse(status=GenericStatusEnumType.accepted)
+
+    async def _run_publish(self, job: Dict[str, Any]) -> None:
+        P, mc, rid = PublishFirmwareStatusEnumType, self.cfg.maintenance, job["request_id"]
+        await self._send_publish_status(P.downloading, rid)
+        await asyncio.sleep(mc.download_s)
+        if mc.fail_download:
+            await self._send_publish_status(P.download_failed, rid)
+            return
+        await self._send_publish_status(P.downloaded, rid)
+        if mc.fail_checksum:
+            await self._send_publish_status(P.invalid_checksum, rid)
+            return
+        await self._send_publish_status(P.checksum_verified, rid)
+        if mc.fail_publish:
+            await self._send_publish_status(P.publish_failed, rid)
+            return
+        locations = [f"http://{self.cfg.id}.local/firmware/{job['checksum']}"]
+        self.published_firmware = {"checksum": job["checksum"], "source": job["location"], "locations": locations}
+        await self._send_publish_status(P.published, rid, locations)
+
+    async def _send_publish_status(self, status: PublishFirmwareStatusEnumType, request_id: Optional[int],
+                                   locations: Optional[List[str]] = None, *, triggered: bool = False) -> None:
+        if not triggered:
+            self.publish_status = (status, request_id)
+        req = self.models.PublishFirmwareStatusNotificationRequest(status=status, location=locations,
+                                                                    request_id=request_id)
+        if self.host.connected if triggered else self.host.online:
+            await self.host.safe(self._adapter.send_publish_firmware_status_notification(req),
+                                 "PublishFirmwareStatusNotification")
+        else:
+            log.info("%s: PublishFirmwareStatusNotification %s not sent (not online)", self.cfg.id, status.value)
+
+    def _unpublish_firmware(self, req: m.UnpublishFirmwareRequest) -> m.UnpublishFirmwareResponse:
+        """L04 (see the module docstring)."""
+        U = UnpublishFirmwareStatusEnumType
+        if self._publishing():
+            return self.models.UnpublishFirmwareResponse(status=U.download_ongoing)
+        if self.published_firmware is None or self.published_firmware["checksum"] != req.checksum:
+            return self.models.UnpublishFirmwareResponse(status=U.no_firmware)
+        self.published_firmware = None
+        return self.models.UnpublishFirmwareResponse(status=U.unpublished)
 
     async def _trigger_send(self, what: str, send: Callable[[], Awaitable[Any]]) -> None:
         await self.host.safe(send(), what)

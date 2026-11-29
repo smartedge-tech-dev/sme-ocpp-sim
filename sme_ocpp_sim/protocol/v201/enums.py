@@ -648,3 +648,25 @@ class GetDisplayMessagesStatusEnumType(str, Enum):
 class ClearMessageStatusEnumType(str, Enum):
     accepted = "Accepted"
     unknown = "Unknown"
+
+
+# ---------------------------------------------------------------- v0.4 publish firmware (L03 / L04)
+
+
+class PublishFirmwareStatusEnumType(str, Enum):
+    idle = "Idle"
+    download_scheduled = "DownloadScheduled"
+    downloading = "Downloading"
+    downloaded = "Downloaded"
+    published = "Published"
+    download_failed = "DownloadFailed"
+    download_paused = "DownloadPaused"
+    invalid_checksum = "InvalidChecksum"
+    checksum_verified = "ChecksumVerified"
+    publish_failed = "PublishFailed"
+
+
+class UnpublishFirmwareStatusEnumType(str, Enum):
+    download_ongoing = "DownloadOngoing"
+    no_firmware = "NoFirmware"
+    unpublished = "Unpublished"

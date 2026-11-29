@@ -638,4 +638,22 @@ FIXTURES: dict = {
         "min": {"status": "Unknown"},
         "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
     },
+    # v0.4 publish firmware
+    ("PublishFirmware", "request"): {
+        "min": {"location": "", "checksum": "", "requestId": 1},
+        "full": {"customData": CUSTOM, "location": "l" * 512, "retries": 2, "checksum": "c" * 32, "requestId": 2,
+                 "retryInterval": 30},
+    },
+    ("PublishFirmware", "response"): {
+        "min": {"status": "Rejected"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("PublishFirmwareStatusNotification", "request"): {
+        "min": {"status": "Idle"},
+        "full": {"customData": CUSTOM, "status": "Published", "location": ["l" * 512, "ftp://x"], "requestId": 3},
+    },
+    ("PublishFirmwareStatusNotification", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("UnpublishFirmware", "request"): {"min": {"checksum": ""}, "full": {"customData": CUSTOM, "checksum": "c" * 32}},
+    ("UnpublishFirmware", "response"): {"min": {"status": "NoFirmware"},
+                                        "full": {"customData": CUSTOM, "status": "DownloadOngoing"}},
 }

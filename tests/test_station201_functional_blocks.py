@@ -239,3 +239,52 @@ def test_display_message_of_a_transaction_ends_with_it_and_end_time_removes():
         await _until(lambda: st.evses[1].tx is None)
         assert [v["id"] for v in st.snapshot()["display_messages"]] == [2]
     _scenario(body, cfg_kw={"auth_mode": "accept_all"})
+
+
+# --------------------------------------------------------------------------------------------- publish firmware
+
+CHECKSUM = "0123456789abcdef0123456789abcdef"
+
+
+def _publish(**kw):
+    return call.PublishFirmware(location="https://example.invalid/fw.bin", checksum=CHECKSUM, request_id=5, **kw)
+
+
+def test_publish_and_unpublish_firmware():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        assert (await peer.request(CP, call.UnpublishFirmware(checksum=CHECKSUM))).status == "NoFirmware"
+        r = await peer.request(CP, call.TriggerMessage(requested_message="PublishFirmwareStatusNotification"))
+        assert r.status == "Accepted"
+        await _until(lambda: s.publish_statuses)
+        assert s.publish_statuses.pop() == {"status": "Idle"}
+        assert (await peer.request(CP, _publish())).status == "Accepted"
+        await _until(lambda: s.publish_statuses)
+        assert (await peer.request(CP, call.UnpublishFirmware(checksum=CHECKSUM))).status == "DownloadOngoing"
+        await _until(lambda: len(s.publish_statuses) == 4)
+        assert [p["status"] for p in s.publish_statuses] == ["Downloading", "Downloaded", "ChecksumVerified",
+                                                             "Published"]
+        assert {p.get("request_id") for p in s.publish_statuses} == {5}
+        assert s.publish_statuses[-1]["location"] == [f"http://{CP}.local/firmware/{CHECKSUM}"]
+        assert rt.station.snapshot()["publish_firmware"]["published"]["checksum"] == CHECKSUM
+        await peer.request(CP, call.TriggerMessage(requested_message="PublishFirmwareStatusNotification"))
+        await _until(lambda: len(s.publish_statuses) == 5)
+        assert s.publish_statuses[-1] == {"status": "Idle"}  # L03.FR.10
+        assert (await peer.request(CP, call.UnpublishFirmware(checksum="f" * 32))).status == "NoFirmware"
+        assert (await peer.request(CP, call.UnpublishFirmware(checksum=CHECKSUM))).status == "Unpublished"
+        assert (await peer.request(CP, call.UnpublishFirmware(checksum=CHECKSUM))).status == "NoFirmware"
+    _scenario(body, cfg_kw={"maintenance": {"download_s": 0.3}})
+
+
+def test_publish_firmware_failures():
+    for knob, last in (("fail_download", "DownloadFailed"), ("fail_checksum", "InvalidChecksum"),
+                       ("fail_publish", "PublishFailed")):
+        async def body(peer, rt, last=last):
+            s = await _online(peer, rt)
+            assert (await peer.request(CP, _publish())).status == "Accepted"
+            await _until(lambda: s.publish_statuses and s.publish_statuses[-1]["status"] == last)
+            assert rt.station.published_firmware is None
+            await peer.request(CP, call.TriggerMessage(requested_message="PublishFirmwareStatusNotification"))
+            await _until(lambda: len([p for p in s.publish_statuses if p["status"] == last]) == 2)  # L03.FR.11
+            assert (await peer.request(CP, call.UnpublishFirmware(checksum=CHECKSUM))).status == "NoFirmware"
+        _scenario(body, cfg_kw={"maintenance": {"download_s": 0.05, knob: True}})

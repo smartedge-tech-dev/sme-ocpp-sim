@@ -36,6 +36,7 @@ MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14
         "TC_I_02_CSMS": {"cost_per_kwh": 0.3}}
 #: Items per GetVariables the driver sends in TC_B_08_CSMS (the station allows 4; 5 = a CSMS ignoring the limit).
 B08_SPLIT = 4
+FW_CHECKSUM = "0123456789abcdef0123456789abcdef"
 OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
 BLOCKS = {"A": 13, "B": 22, "C": 16, "D": 6, "E": 27, "F": 15, "G": 10, "H": 9, "I": 2, "J": 9, "K": 32, "L": 19,
           "M": 18, "N": 30, "O": 21, "P": 2}
@@ -283,6 +284,10 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         return p
     if action == "ClearDisplayMessage":
         return {"id": 1}
+    if action == "PublishFirmware":
+        return {"location": "https://example.invalid/fw.bin", "checksum": FW_CHECKSUM, "requestId": n + 1}
+    if action == "UnpublishFirmware":
+        return {"checksum": FW_CHECKSUM}
     return {}
 
 
@@ -426,6 +431,24 @@ def test_partial_b44_runs_green_when_the_csms_sends_the_slot_in_use():
     sc = cert.scenario_of(case, CERT)
     cert.apply_params(sc, FAST, strict=False)
     v = asyncio.run(_run_case(_free_port())(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+#: Partial publish-firmware cases and the charger ``maintenance`` settings their reason names.
+PUBLISH = [("TC_L_24_CSMS", {"fail_download": True}), ("TC_L_19_CSMS", {"fail_checksum": True}),
+           ("TC_L_20_CSMS", {"fail_publish": True}), ("TC_L_23_CSMS", {"download_s": 600})]
+
+
+@pytest.mark.parametrize("tc, maintenance", PUBLISH, ids=[p[0] for p in PUBLISH])
+def test_partial_publish_firmware_case_runs_green_with_its_settings(tc, maintenance):
+    case = next(c for c in CASES if c.id == tc)
+    assert case.status == "partial" and all(k in case.reason for k in maintenance)
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, FAST, strict=False)
+    port = _free_port()
+    cfg = _cfg(port)
+    cfg["chargers"][0]["maintenance"].update(maintenance)
+    v = asyncio.run(_run_case(port, cfg=cfg)(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 

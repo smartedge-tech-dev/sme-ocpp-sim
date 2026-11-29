@@ -377,19 +377,6 @@ class PriorityChargingStatusEnumType(str, Enum):
     no_profile = 'NoProfile'
 
 
-class PublishFirmwareStatusEnumType(str, Enum):
-    idle = 'Idle'
-    download_scheduled = 'DownloadScheduled'
-    downloading = 'Downloading'
-    downloaded = 'Downloaded'
-    published = 'Published'
-    download_failed = 'DownloadFailed'
-    download_paused = 'DownloadPaused'
-    invalid_checksum = 'InvalidChecksum'
-    checksum_verified = 'ChecksumVerified'
-    publish_failed = 'PublishFailed'
-
-
 class ReasonEnumTypeExt21(str, Enum):
     req_energy_transfer_rejected = 'ReqEnergyTransferRejected'
 
@@ -460,12 +447,6 @@ class TriggerReasonEnumTypeExt21(str, Enum):
     tariff_changed = 'TariffChanged'
     tariff_not_accepted = 'TariffNotAccepted'
     tx_resumed = 'TxResumed'
-
-
-class UnpublishFirmwareStatusEnumType(str, Enum):
-    download_ongoing = 'DownloadOngoing'
-    no_firmware = 'NoFirmware'
-    unpublished = 'Unpublished'
 
 
 class ACChargingParametersType(OcppModel):
@@ -2313,7 +2294,7 @@ class PublishFirmwareResponse(OcppModel):
 
 
 class PublishFirmwareStatusNotificationRequest(OcppModel):
-    status: PublishFirmwareStatusEnumType
+    status: e201.PublishFirmwareStatusEnumType
     location: Optional[Annotated[list[String2000], Field(min_length=1)]] = None
     request_id: Optional[int] = None
     status_info: Optional[StatusInfoType] = None
@@ -2665,7 +2646,7 @@ class UnpublishFirmwareRequest(OcppModel):
 
 
 class UnpublishFirmwareResponse(OcppModel):
-    status: UnpublishFirmwareStatusEnumType
+    status: e201.UnpublishFirmwareStatusEnumType
     custom_data: Optional[CustomDataType] = None
 
 

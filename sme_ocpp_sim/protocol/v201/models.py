@@ -106,6 +106,7 @@ from .enums import (
     MessagePriorityEnumType,
     MessageStateEnumType,
 )
+from .enums import PublishFirmwareStatusEnumType, UnpublishFirmwareStatusEnumType
 from .enums import (
     CancelReservationStatusEnumType,
     ClearCacheStatusEnumType,
@@ -1222,6 +1223,45 @@ class ClearDisplayMessageResponse(OcppModel):
     status_info: Optional[StatusInfoType] = None
 
 
+# --- v0.4 publish firmware (L03 / L04) ---------------------------------------------------
+
+
+class PublishFirmwareRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    location: String512
+    retries: Optional[int] = None
+    checksum: String32
+    request_id: int
+    retry_interval: Optional[int] = None
+
+
+class PublishFirmwareResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class PublishFirmwareStatusNotificationRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: PublishFirmwareStatusEnumType
+    location: Optional[Annotated[list[String512], Field(min_length=1)]] = None
+    request_id: Optional[int] = None
+
+
+class PublishFirmwareStatusNotificationResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class UnpublishFirmwareRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    checksum: String32
+
+
+class UnpublishFirmwareResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: UnpublishFirmwareStatusEnumType
+
+
 # --- registry ---------------------------------------------------------------------------
 
 ACTIONS = (
@@ -1285,6 +1325,10 @@ ACTIONS = (
     "GetDisplayMessages",
     "NotifyDisplayMessages",
     "ClearDisplayMessage",
+    # v0.4 publish firmware
+    "PublishFirmware",
+    "PublishFirmwareStatusNotification",
+    "UnpublishFirmware",
 )
 
 REQUESTS: dict[str, type[OcppModel]] = {a: globals()[f"{a}Request"] for a in ACTIONS}

@@ -1019,13 +1019,15 @@ suites:
     - id: TC_J_01_CSMS
       title: Clock-aligned values, idle
       profile: meter_values
-      status: covered
+      status: partial
       file: 2.0.1/TC_J_01_CSMS.yaml
+      reason: the case also expects a FiscalMetering NotifyEvent with the clock-aligned values; its variable is not specified, so the simulator does not send it
     - id: TC_J_02_CSMS
       title: Clock-aligned values, transaction
       profile: meter_values
-      status: covered
+      status: partial
       file: 2.0.1/TC_J_02_CSMS.yaml
+      reason: the case also expects a FiscalMetering NotifyEvent with the clock-aligned values; its variable is not specified, so the simulator does not send it
     - id: TC_J_03_CSMS
       title: Clock-aligned values at end
       profile: meter_values
@@ -1287,38 +1289,42 @@ suites:
     - id: TC_L_17_CSMS
       title: Publish firmware
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_L_17_CSMS.yaml
     - id: TC_L_24_CSMS
       title: Publish firmware, download failed
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_L_24_CSMS.yaml
+      reason: 'needs maintenance.fail_download: true in the charger config'
     - id: TC_L_19_CSMS
       title: Publish firmware, bad checksum
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_L_19_CSMS.yaml
+      reason: 'needs maintenance.fail_checksum: true in the charger config'
     - id: TC_L_20_CSMS
       title: Publish firmware, failed
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_L_20_CSMS.yaml
+      reason: 'needs maintenance.fail_publish: true in the charger config'
     - id: TC_L_21_CSMS
       title: Unpublish firmware
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_L_21_CSMS.yaml
     - id: TC_L_22_CSMS
       title: Unpublish firmware, none
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_L_22_CSMS.yaml
     - id: TC_L_23_CSMS
       title: Unpublish firmware, download ongoing
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_L_23_CSMS.yaml
+      reason: needs maintenance.download_s longer than the CSMS takes to send UnpublishFirmware (for example 600) in the charger config
     - id: TC_M_01_CSMS
       title: Install CSMS root
       profile: certificates

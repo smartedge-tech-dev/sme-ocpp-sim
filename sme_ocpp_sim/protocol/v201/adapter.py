@@ -92,7 +92,9 @@ REMOTE_ACTIONS = ("RequestStartTransaction", "RequestStopTransaction", "UnlockCo
                   # v0.4 M3a functional blocks, answered the same way
                   "GetTransactionStatus", "GetReport", "CostUpdated", "SetNetworkProfile", "CustomerInformation",
                   # v0.4 display messages, answered the same way
-                  "SetDisplayMessage", "GetDisplayMessages", "ClearDisplayMessage")
+                  "SetDisplayMessage", "GetDisplayMessages", "ClearDisplayMessage",
+                  # v0.4 publish firmware (the station as a Local Controller), answered the same way
+                  "PublishFirmware", "UnpublishFirmware")
 
 _DOMAIN_AUTH = {a.value for a in (d.AuthResult.ACCEPTED, d.AuthResult.BLOCKED, d.AuthResult.EXPIRED,
                                   d.AuthResult.INVALID, d.AuthResult.CONCURRENT_TX)}
@@ -277,6 +279,11 @@ class Adapter201(d.VersionAdapter):
             self, req: m.NotifyCustomerInformationRequest) -> m.NotifyCustomerInformationResponse:
         """One NotifyCustomerInformation part of a CustomerInformation (built by ``Station201``)."""
         return await self._send("NotifyCustomerInformation", req)
+
+    async def send_publish_firmware_status_notification(
+            self, req: m.PublishFirmwareStatusNotificationRequest) -> m.PublishFirmwareStatusNotificationResponse:
+        """One step of a PublishFirmware (built by ``Station201``)."""
+        return await self._send("PublishFirmwareStatusNotification", req)
 
     async def send_notify_display_messages(
             self, req: m.NotifyDisplayMessagesRequest) -> m.NotifyDisplayMessagesResponse:

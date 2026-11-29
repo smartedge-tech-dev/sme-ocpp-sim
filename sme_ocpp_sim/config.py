@@ -296,6 +296,9 @@ class MaintenanceConfig(StrictModel):
     fail_download: bool = False
     fail_install: bool = False
     fail_upload: bool = False
+    #: OCPP 2.0.1 PublishFirmware (L03, the station as a Local Controller): the MD5 check / the publishing fails.
+    fail_checksum: bool = False
+    fail_publish: bool = False
 
 
 class MeterOptions(StrictModel):
