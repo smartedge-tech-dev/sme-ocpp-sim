@@ -8,7 +8,7 @@ by the RPC layer with CALLERROR NotImplemented. The answers that carry a decisio
   ``mini_csms.authorize`` (default status, per tag overrides);
 * StartTransaction (1.6) - a transactionId from one counter per Mini CSMS;
 * DataTransfer - ``UnknownVendorId`` (the Mini CSMS knows no vendor extension);
-* SignCertificate - ``Rejected`` (it has no CA to sign with);
+* SignCertificate - ``Rejected``, or ``Accepted`` + a CertificateSigned with ``mini_csms.signing`` (a test CA);
 * 2.0.1 Get15118EVCertificate / GetCertificateStatus - ``Failed``; NotifyEVChargingNeeds - ``Rejected`` (no
   charging schedule will follow); NotifyEVChargingSchedule - ``Accepted``.
 * 2.1 TransactionEvent - also ``mini_csms.transaction_limit`` in the answer to a Started event; 2.1 NotifyEvent
@@ -209,6 +209,26 @@ def _answers16(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], dic
     }
 
 
+def _sign(session: "CpSession", ctx: Ctx, p: dict) -> dict:
+    """SignCertificate (2.0.1 / 2.1): ``Rejected`` without ``mini_csms.signing``; with it ``Accepted`` and a
+    CertificateSigned with the issued chain follows (A02 / A03)."""
+    signing = getattr(ctx.cfg, "signing", None)
+    if signing is None:
+        return {"status": "Rejected"}
+    from .signing import sign_csr  # lazy: cryptography is needed only with signing configured
+
+    try:
+        chain = sign_csr(signing, str(p.get("csr", "")))
+    except (OSError, ValueError) as e:
+        session.warn(f"SignCertificate: cannot sign the CSR: {e}")
+        return {"status": "Rejected"}
+    signed = {"certificateChain": chain}
+    if p.get("certificateType"):
+        signed["certificateType"] = p["certificateType"]
+    ctx.send_later(session.cp_id, "CertificateSigned", signed)
+    return {"status": "Accepted"}
+
+
 def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], dict]]:
     def token(p: dict) -> dict:
         tok = p.get("idToken")
@@ -249,7 +269,7 @@ def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], di
         "StatusNotification": status,
         "MeterValues": meter,
         "DataTransfer": lambda p: {"status": "UnknownVendorId"},
-        "SignCertificate": lambda p: {"status": "Rejected"},
+        "SignCertificate": lambda p: _sign(session, ctx, p),
         "Get15118EVCertificate": lambda p: {"status": "Failed", "exiResponse": ""},
         "GetCertificateStatus": lambda p: {"status": "Failed"},
         "NotifyEVChargingNeeds": lambda p: {"status": "Rejected"},

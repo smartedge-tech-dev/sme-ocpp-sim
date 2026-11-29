@@ -307,7 +307,7 @@ class OcppEngine(BaseEngine):
         """Bring the Mini CSMS in line with ``cfg`` (start / stop / restart / update in place); never raises for a
         port that cannot be bound (``csms_error``)."""
         cur = self.csms
-        if cur is not None and cfg.enabled and cur.running and cur.listen_key == (cfg.host, cfg.port):
+        if cur is not None and cfg.enabled and cur.running and cur.listen_key == MiniCsms.listen_key_of(cfg):
             cur.update(cfg)
             return
         if cur is not None:

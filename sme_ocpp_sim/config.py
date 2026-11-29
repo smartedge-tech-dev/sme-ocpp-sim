@@ -598,8 +598,28 @@ class MiniCsmsTxLimit(StrictModel):
     max_soc: Optional[int] = Field(None, ge=0, le=100)
 
 
+class MiniCsmsTls(StrictModel):
+    """Optional TLS of the Mini CSMS (``wss://``, security profile 2 / 3; TLS 1.2 or newer). Read when the Mini
+    CSMS starts. With ``client_ca_file`` a station must present a client certificate signed by that CA (profile 3)."""
+
+    cert_file: QuotedStr = Field(min_length=1)  # server certificate (PEM, chain allowed)
+    key_file: QuotedStr = Field(min_length=1)   # its private key (PEM, not encrypted)
+    client_ca_file: Optional[QuotedStr] = None
+
+
+class MiniCsmsSigning(StrictModel):
+    """Optional CA of the Mini CSMS for SignCertificate (A02 / A03): with it, SignCertificate is ``Accepted`` and a
+    CertificateSigned with a certificate issued from the CSR (plus this CA certificate) follows. Without it,
+    SignCertificate is ``Rejected``."""
+
+    ca_cert_file: QuotedStr = Field(min_length=1)
+    ca_key_file: QuotedStr = Field(min_length=1)
+    valid_days: int = Field(365, ge=1, le=3650)
+
+
 class MiniCsmsConfig(StrictModel):
-    """Built-in simple CSMS (``mini_csms:``, plan M9): a WebSocket server in the same process, Security Profile 0 / 1.
+    """Built-in simple CSMS (``mini_csms:``, plan M9): a WebSocket server in the same process, Security Profile 0 / 1
+    (2 / 3 with ``tls``).
     ``host`` / ``port`` / ``enabled`` changes restart it (stations reconnect); the other fields apply at once."""
 
     enabled: bool = False
@@ -618,6 +638,8 @@ class MiniCsmsConfig(StrictModel):
     plan: List[MiniCsmsPlanItem] = Field(default_factory=list)
     #: OCPP 2.1 only (E16.FR.02 / F07.FR.02): limits sent in the TransactionEventResponse to every Started event.
     transaction_limit: Optional["MiniCsmsTxLimit"] = None
+    tls: Optional[MiniCsmsTls] = None
+    signing: Optional[MiniCsmsSigning] = None
 
     @model_validator(mode="after")
     def _check_plan(self) -> "MiniCsmsConfig":

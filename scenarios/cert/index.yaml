@@ -418,68 +418,76 @@ suites:
     - id: TC_A_01_CSMS
       title: Basic auth, valid credentials
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_A_01_CSMS.yaml
+      reason: needs security_profile 1 or 2 and the charger's password configured at the CSMS
     - id: TC_A_02_CSMS
       title: Basic auth, wrong username
       profile: security
       status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      reason: the simulator always sends its charger id as the Basic auth username
     - id: TC_A_03_CSMS
       title: Basic auth, wrong password
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_A_03_CSMS.yaml
+      reason: needs security_profile 1 or 2 with a charger password the CSMS does not accept
     - id: TC_A_04_CSMS
       title: TLS server certificate, valid
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_A_04_CSMS.yaml
+      reason: 'needs security_profile 2 or 3: a wss:// url and ca_file trusting the CSMS server certificate'
     - id: TC_A_06_CSMS
       title: TLS version too low
       profile: security
       status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      reason: the simulator's TLS client cannot offer a TLS version below 1.2
     - id: TC_A_07_CSMS
       title: TLS client certificate, valid
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_A_07_CSMS.yaml
+      reason: 'needs security_profile 3: client_cert_file / client_key_file the CSMS trusts'
     - id: TC_A_08_CSMS
       title: TLS client certificate, invalid
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_A_08_CSMS.yaml
+      reason: needs security_profile 3 with a client certificate the CSMS must refuse (unknown CA, expired or wrong CN); the reconnect with a valid certificate is TC_A_07_CSMS
     - id: TC_A_09_CSMS
       title: Update Basic auth password
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_A_09_CSMS.yaml
+      reason: needs security_profile 1 or 2 (a charger password)
     - id: TC_A_10_CSMS
       title: Update Basic auth password, rejected
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_A_10_CSMS.yaml
+      reason: needs security_profile 1 or 2 (a charger password)
     - id: TC_A_11_CSMS
       title: Renew station certificate (1)
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_A_11_CSMS.yaml
+      reason: needs security_profile 3; the CSMS signs the CSR and must accept the renewed certificate
     - id: TC_A_12_CSMS
       title: Renew station certificate (2)
       profile: security
       status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      reason: 'V2G certificate: the simulator has no ISO 15118 stack (V2GCertificate is rejected)'
     - id: TC_A_14_CSMS
       title: Renew station certificate (3)
       profile: security
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_A_14_CSMS.yaml
     - id: TC_A_19_CSMS
       title: Upgrade security profile
       profile: security
       status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      reason: SetNetworkProfile is not implemented by the 2.0.1 simulator
     - id: TC_B_01_CSMS
       title: Cold boot, accepted
       profile: provisioning
@@ -1241,18 +1249,19 @@ suites:
     - id: TC_L_04_CSMS
       title: Firmware, revoked certificate
       profile: firmware
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_L_04_CSMS.yaml
     - id: TC_L_05_CSMS
       title: Firmware, invalid certificate
       profile: firmware
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_L_05_CSMS.yaml
     - id: TC_L_06_CSMS
       title: Firmware, invalid signature
       profile: firmware
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_L_06_CSMS.yaml
+      reason: 'the scenario sends the FirmwareStatusNotifications itself: pass the CSMS''s UpdateFirmware requestId as --param request_id'
     - id: TC_L_07_CSMS
       title: Firmware download failed
       profile: firmware
@@ -1323,93 +1332,96 @@ suites:
     - id: TC_M_01_CSMS
       title: Install CSMS root
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_01_CSMS.yaml
     - id: TC_M_02_CSMS
       title: Install manufacturer root
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_02_CSMS.yaml
     - id: TC_M_03_CSMS
       title: Install V2G root
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_03_CSMS.yaml
     - id: TC_M_04_CSMS
       title: Install MO root
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_04_CSMS.yaml
     - id: TC_M_05_CSMS
       title: Install root, failed
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_05_CSMS.yaml
     - id: TC_M_12_CSMS
       title: List CSMS roots
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_12_CSMS.yaml
     - id: TC_M_13_CSMS
       title: List manufacturer roots
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_13_CSMS.yaml
     - id: TC_M_14_CSMS
       title: List V2G roots
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_14_CSMS.yaml
     - id: TC_M_15_CSMS
       title: List V2G chain
       profile: certificates
       status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      reason: the simulator holds no V2G certificate chain (always NotFound)
     - id: TC_M_16_CSMS
       title: List MO roots
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_16_CSMS.yaml
     - id: TC_M_17_CSMS
       title: List CSMS and manufacturer roots
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_17_CSMS.yaml
     - id: TC_M_18_CSMS
       title: List all certificates
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_18_CSMS.yaml
     - id: TC_M_19_CSMS
       title: List, no match
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_19_CSMS.yaml
     - id: TC_M_20_CSMS
       title: Delete a certificate
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_20_CSMS.yaml
     - id: TC_M_21_CSMS
       title: Delete a certificate, failed
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: covered
+      file: 2.0.1/TC_M_21_CSMS.yaml
     - id: TC_M_24_CSMS
       title: Certificate status (OCSP)
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_M_24_CSMS.yaml
+      reason: 'needs the OCSP request data of a (V2G) sub-CA the CSMS can check: --param issuer_name_hash, issuer_key_hash, serial_number, responder_url'
     - id: TC_M_26_CSMS
       title: EV certificate install
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_M_26_CSMS.yaml
+      reason: 'needs a real EXI CertificateInstallationReq of an EV (base64): --param exi_request'
     - id: TC_M_28_CSMS
       title: EV certificate update
       profile: certificates
-      status: not_covered
-      reason: 'security profile / TLS / certificate case: not part of this pre-check set'
+      status: partial
+      file: 2.0.1/TC_M_28_CSMS.yaml
+      reason: 'needs a real EXI CertificateUpdateReq of an EV (base64): --param exi_request'
     - id: TC_N_01_CSMS
       title: Monitoring report by criteria
       profile: diagnostics

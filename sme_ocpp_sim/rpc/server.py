@@ -126,9 +126,10 @@ class OcppServer:
         self._server: Optional[Server] = None
         self.port: Optional[int] = None
 
-    async def start(self, host: str, port: int) -> int:
-        """Bind and listen; returns the bound port (``port`` 0 = any free port). ``OSError`` when it cannot bind."""
-        self._server = await serve(self._handler, host, port, process_request=self._process_request,
+    async def start(self, host: str, port: int, ssl: Any = None) -> int:
+        """Bind and listen; returns the bound port (``port`` 0 = any free port). ``OSError`` when it cannot bind.
+        ``ssl`` (an ``ssl.SSLContext``) = serve ``wss://``."""
+        self._server = await serve(self._handler, host, port, process_request=self._process_request, ssl=ssl,
                                    select_subprotocol=lambda _conn, offered: self._select(offered),
                                    ping_interval=self._ping_interval, max_size=self._max_size, logger=ws_log)
         self.port = self._server.sockets[0].getsockname()[1]

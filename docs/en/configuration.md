@@ -297,6 +297,8 @@ The built-in simple CSMS, see [Mini CSMS](mini-csms.md). Off by default.
 | `frame_log_size` | `5000` | Frames kept by the Mini CSMS's own frame log |
 | `plan` | `[]` | Scheduled CALLs: `at_s`, `after` (`boot` / `connect`), `action`, `payload`, optional `charger` (pattern) and `ocpp_version` |
 | `transaction_limit` | `null` | OCPP 2.1 only: `max_energy_wh`, `max_time_s`, `max_cost`, `max_soc`, sent as `transactionLimit` in the answer to every TransactionEvent `Started` (E16 / F07) |
+| `tls` | `null` | `wss://` (security profile 2 / 3, TLS 1.2+): `cert_file`, `key_file` (PEM server certificate and key); with `client_ca_file` a client certificate signed by that CA is required (profile 3). Read when the Mini CSMS starts; a change restarts it |
+| `signing` | `null` | Test CA for SignCertificate: `ca_cert_file`, `ca_key_file`, `valid_days` (365). With it SignCertificate is `Accepted` and a CertificateSigned with the issued chain follows; without it `Rejected` |
 
 Changing `enabled`, `host` or `port` restarts the Mini CSMS (stations reconnect); other changes apply at once (a
 changed plan from the next connection). A port that cannot be bound is reported in the event log and the panel.
