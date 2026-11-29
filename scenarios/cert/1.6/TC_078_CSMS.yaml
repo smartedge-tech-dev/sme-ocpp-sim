@@ -1,0 +1,53 @@
+# OCPPSim pre-certification scenario for TC_078_CSMS (OCPP 1.6, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_078_CSMS
+description: 'OCPP 1.6 CSMS pre-check (security): Invalid central system certificate. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: impair
+    impairments:
+      answer:
+        InstallCertificate:
+          status: Rejected
+  - await_csms:
+      action: InstallCertificate
+      prompt: 'From the CSMS: send InstallCertificate to ${cp} now (certificateType CentralSystemRootCertificate)'
+      payload:
+        certificateType: CentralSystemRootCertificate
+        certificate:
+          re: '\S'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: InstallCertificate
+        message_type: CALLRESULT
+        payload:
+          status: Rejected
+    within: ${reply_within}
+  - do: send
+    action: SecurityEventNotification
+    payload:
+      type: InvalidCentralSystemCertificate
+      timestamp: '2026-01-01T00:00:00Z'
+  - expect:
+      frame:
+        dir: tx
+        action: SecurityEventNotification
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - do: impair
+    impairments: {}

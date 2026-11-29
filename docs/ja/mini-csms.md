@@ -34,7 +34,7 @@ sme-ocpp-sim run -c configs/mini-csms-demo.yaml
 | 許容性 | スキーマに合わないペイロードにも応答し、警告として記録。`strict: true` では CALLERROR を返す |
 | 再接続 | 同じ ID で再接続したステーションは古い接続を置き換える |
 
-判断を伴う固定応答: DataTransfer → `UnknownVendorId`、SignCertificate → `Rejected`（CA なし）、2.0.1 の
+判断を伴う固定応答: DataTransfer → `UnknownVendorId`、SignCertificate → `Rejected`（CA なし。`mini_csms.signing` があれば `Accepted` と CertificateSigned）、2.0.1 の
 Get15118EVCertificate / GetCertificateStatus → `Failed`、NotifyEVChargingNeeds → `Rejected`、
 NotifyEVChargingSchedule → `Accepted`。その他の応答は空オブジェクトです。すべての応答はテストで `ocpp` ライブラリの
 レスポンススキーマに対して検証しています。

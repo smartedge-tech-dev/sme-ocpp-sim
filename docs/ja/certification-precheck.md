@@ -21,17 +21,22 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 | `partial` | シナリオはあるが、特別な充電器設定が必要か一部のみ。ファイル指定で実行する |
 | `not_covered` | シナリオなし（理由を記載） |
 
-スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 51、partial 7、not covered 19。プロファイル：`core`、
-`cache`、`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`。
-`security` プロファイル（TLS、Basic 認証、証明書、署名付きファームウェア、セキュリティログ）は対象外です。
+スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 55、partial 13、not covered 9。プロファイル：`core`、
+`cache`、`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、
+`security`。security（covered 4、partial 6、not covered 5）：証明書のインストール / 一覧と無効証明書の
+セキュリティイベントは covered です（TC_077_CSMS は CSR に署名する CSMS が必要）。AuthorizationKey の更新、
+証明書の更新、Basic 認証、TLS のケースは充電器の `security_profile`、`password`、`ca_file` またはクライアント
+証明書が必要なため partial、TC_076_CSMS は SHA256 のハッシュしか報告しないため partial です。対象外：GetLog
+（セキュリティログ）と SignedUpdateFirmware（1.6 シミュレータ未実装）、ChangeConfiguration による SecurityProfile
+の引き上げ（シミュレータでは読み取り専用）、サブプロトコルのネゴシエーション（シミュレータは `ocpp1.6` のみ提示）。
 ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケースも対象外です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 96、partial 5、not covered 150。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 112、partial 18、not covered 121。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
 |---|---|---|---|---|
-| A | `security` | 0 | 0 | 13 |
+| A | `security` | 1 | 8 | 4 |
 | B | `provisioning` | 12 | 0 | 10 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
@@ -42,14 +47,21 @@ ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケ
 | I | `tariff_cost` | 0 | 0 | 2 |
 | J | `meter_values` | 4 | 0 | 5 |
 | K | `smart_charging` | 22 | 0 | 10 |
-| L | `firmware` | 2 | 2 | 15 |
-| M | `certificates` | 0 | 0 | 18 |
+| L | `firmware` | 4 | 3 | 12 |
+| M | `certificates` | 13 | 4 | 1 |
 | N | `diagnostics` | 4 | 0 | 26 |
 | O | `display` | 0 | 0 | 21 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
-2.0.1 で対象外のもの：ブロック A（セキュリティ）と M（証明書管理）、ISO 15118 のケース、シミュレーターが実装して
-いない機能（GetReport、SetNetworkProfile、GetTransactionStatus、NotifyEvent、変数モニタリング、
+セキュリティ（A）・証明書管理（M）・署名付きファームウェア（L）：Basic 認証 / TLS のケースは partial です（充電器の
+`security_profile`、`password`、`ca_file`、クライアント証明書が必要。各ケースの reason に記載）。証明書の
+インストール / 一覧 / 削除と署名付きファームウェアの応答は covered です（TC_M_20_CSMS は
+GetInstalledCertificateIds が常に SHA256 のハッシュを返し、SHA384 / SHA512 の回が実行されないため partial。TC_M_24/26/28_CSMS も partial、後述）。TC_L_06_CSMS は `--param request_id`
+（CSMS の UpdateFirmware の requestId）、TC_M_24/26/28_CSMS は実際の OCSP / EXI リクエストデータが必要なため partial です。
+Mini CSMS で自己テストするには任意設定の `mini_csms.tls` と `mini_csms.signing` を使います。
+
+2.0.1 で対象外のもの：ISO 15118 のケース、充電器 ID 以外の Basic 認証ユーザー名、TLS 1.2 未満、V2G 証明書チェーン、
+シミュレーターが実装していない機能（GetReport、SetNetworkProfile、GetTransactionStatus、NotifyEvent、変数モニタリング、
 CustomerInformation、表示メッセージ、CostUpdated、PublishFirmware、時刻同期・署名付きメーター値）。
 TxStartPoint / TxStopPoint は `PowerPathClosed` 固定のため、ほかの開始・終了ポイントのケースも対象外です。
 

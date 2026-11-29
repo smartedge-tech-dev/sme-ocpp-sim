@@ -1,0 +1,78 @@
+# OCPPSim pre-certification scenario for TC_A_14_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_A_14_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (security): Renew station certificate (3). OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: impair
+    impairments:
+      answer:
+        CertificateSigned:
+          status: Rejected
+  - await_csms:
+      action: TriggerMessage
+      prompt: 'From the CSMS: send TriggerMessage to ${cp} now (requestedMessage SignChargingStationCertificate)'
+      payload:
+        requestedMessage: SignChargingStationCertificate
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TriggerMessage
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SignCertificate
+      then:
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: rx
+        action: CertificateSigned
+        message_type: CALL
+        payload:
+          certificateChain:
+            re: '\S'
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: CertificateSigned
+        message_type: CALLRESULT
+        payload:
+          status: Rejected
+    within: ${reply_within}
+  - do: impair
+    impairments: {}
+  - do: send
+    action: SecurityEventNotification
+    payload:
+      type: InvalidChargingStationCertificate
+      timestamp: '2026-01-01T00:00:00Z'
+      techInfo: OCPPSim pre-check
+  - expect:
+      frame:
+        dir: tx
+        action: SecurityEventNotification
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

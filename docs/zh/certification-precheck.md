@@ -20,17 +20,21 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 | `partial` | 有场景，但需要特殊的充电桩配置或只覆盖一部分；按文件单独运行 |
 | `not_covered` | 无场景（附原因） |
 
-套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 51、partial 7、not covered 19。Profile：`core`、`cache`、
-`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`；
-`security` profile（TLS、Basic 认证、证书、签名固件、安全日志）不在范围内。需要 ConnectionTimeOut、
+套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 55、partial 13、not covered 9。Profile：`core`、`cache`、
+`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
+security（covered 4、partial 6、not covered 5）：证书安装 / 列表与无效证书的安全事件为 covered（TC_077_CSMS
+需要能为 CSR 签发证书的 CSMS）；AuthorizationKey 更新、证书更新、Basic 认证与 TLS 用例需要充电桩的
+`security_profile`、`password`、`ca_file` 或客户端证书，为 partial；TC_076_CSMS 只报告 SHA256 哈希，为 partial。
+未覆盖：GetLog（安全日志）与 SignedUpdateFirmware（1.6 模拟器未实现）、用 ChangeConfiguration 提升
+SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `ocpp1.6`）。需要 ConnectionTimeOut、
 断电或离线处理无效 tag 的用例同样未覆盖。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 96、partial 5、not covered 150。
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 112、partial 18、not covered 121。
 按功能块（covered / partial / not covered）：
 
 | 功能块 | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
-| A | `security` | 0 | 0 | 13 |
+| A | `security` | 1 | 8 | 4 |
 | B | `provisioning` | 12 | 0 | 10 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
@@ -41,13 +45,18 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 | I | `tariff_cost` | 0 | 0 | 2 |
 | J | `meter_values` | 4 | 0 | 5 |
 | K | `smart_charging` | 22 | 0 | 10 |
-| L | `firmware` | 2 | 2 | 15 |
-| M | `certificates` | 0 | 0 | 18 |
+| L | `firmware` | 4 | 3 | 12 |
+| M | `certificates` | 13 | 4 | 1 |
 | N | `diagnostics` | 4 | 0 | 26 |
 | O | `display` | 0 | 0 | 21 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
-2.0.1 未覆盖：A 块（安全）与 M 块（证书管理）、ISO 15118 用例，以及模拟器未实现的功能（GetReport、
+安全（A）、证书管理（M）与签名固件（L）：Basic 认证 / TLS 用例为 partial（需要充电桩的 `security_profile`、
+`password`、`ca_file` 与客户端证书，各用例的 reason 写明所需设置）；证书安装 / 列表 / 删除与签名固件的应答为
+covered（TC_M_20_CSMS 为 partial：GetInstalledCertificateIds 总是报告 SHA256 哈希，SHA384 / SHA512 轮次未被执行；TC_M_24/26/28_CSMS 同为 partial，见下文）。TC_L_06_CSMS 需要 `--param request_id`（CSMS 的 UpdateFirmware requestId），TC_M_24/26/28_CSMS 因需要真实的
+OCSP / EXI 请求数据而为 partial。要用 Mini CSMS 自测，请使用可选的 `mini_csms.tls` 与 `mini_csms.signing`。
+
+2.0.1 未覆盖：ISO 15118 用例、与充电桩 ID 不同的 Basic 认证用户名、低于 1.2 的 TLS、V2G 证书链，以及模拟器未实现的功能（GetReport、
 SetNetworkProfile、GetTransactionStatus、NotifyEvent、变量监控、CustomerInformation、显示消息、CostUpdated、
 PublishFirmware、时钟对齐与签名的计量值）。TxStartPoint / TxStopPoint 固定为 `PowerPathClosed`，
 其他起止点的用例同样未覆盖。

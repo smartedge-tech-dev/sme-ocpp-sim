@@ -1,0 +1,56 @@
+# OCPPSim pre-certification scenario for TC_M_20_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_M_20_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (certificates): Delete a certificate. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: InstallCertificate
+      prompt: 'From the CSMS: send InstallCertificate to ${cp} now (certificateType CSMSRootCertificate)'
+      payload:
+        certificateType: CSMSRootCertificate
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: InstallCertificate
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - await_csms:
+      action: GetInstalledCertificateIds
+      prompt: 'From the CSMS: send GetInstalledCertificateIds to ${cp} now (certificateType CSMSRootCertificate or none)'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetInstalledCertificateIds
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - await_csms:
+      action: DeleteCertificate
+      prompt: 'From the CSMS: send DeleteCertificate to ${cp} now (the certificateHashData just reported)'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: DeleteCertificate
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}

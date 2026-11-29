@@ -27,6 +27,7 @@ Dependencies: ``rpc``, ``protocol.<version>.models / codec`` (through ``handlers
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import time
@@ -40,6 +41,7 @@ from ..rpc.server import Handshake, OcppServer, Reject, parse_basic_auth
 from .handlers import BY_SUBPROTOCOL, SPECS, build_handlers, check_outbound, remember_dynamic
 from .plan import PlanRunner, matching_items
 from .session import CpSession
+from .signing import server_context
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +54,10 @@ MAX_SESSIONS = 200
 _INT32_MAX = 2 ** 31 - 1
 BASIC_REALM = "SME OCPPSim Mini CSMS"
 _UNAUTHORIZED = "unauthorized"
+
+
+class TlsConfigError(Exception):
+    """``mini_csms.tls`` cannot be used (unreadable or mismatched certificate / key / CA files)."""
 
 
 class _Conn:
@@ -72,28 +78,49 @@ class MiniCsms:
         self._tx_seq = int(clock()) % 1_000_000_000
         self._server: Optional[OcppServer] = None
         self.port: Optional[int] = None
+        #: Basic Auth passwords a station accepted through SetVariables SecurityCtrlr.BasicAuthPassword (A01);
+        #: they override ``auth.credentials`` until the Mini CSMS is recreated.
+        self._passwords: Dict[str, str] = {}
+        self._tasks: set = set()
 
     # ------------------------------------------------------------ lifecycle
 
     @property
     def listen_key(self) -> tuple:
-        return (self.cfg.host, self.cfg.port)
+        return self.listen_key_of(self.cfg)
+
+    @staticmethod
+    def listen_key_of(cfg: Any) -> tuple:
+        """What needs a restart when it changes: host, port and the TLS settings."""
+        tls = getattr(cfg, "tls", None)
+        return (cfg.host, cfg.port, None if tls is None else tuple(sorted(tls.model_dump().items())))
 
     @property
     def running(self) -> bool:
         return self._server is not None
 
     def update(self, cfg: Any) -> None:
-        """Apply a changed config with the same ``host`` / ``port`` (no restart, connections stay)."""
+        """Apply a changed config with the same ``host`` / ``port`` (no restart, connections stay). A password a station
+        took over (see :meth:`_remember_password`) is dropped when its ``auth.credentials`` entry changes."""
+        old = {c.id: c.password for c in self.cfg.auth.credentials}
+        new = {c.id: c.password for c in cfg.auth.credentials}
+        for cp_id in [k for k in self._passwords if old.get(k) != new.get(k)]:
+            del self._passwords[cp_id]
         self.cfg = cfg
         self.frame_log.resize(cfg.frame_log_size)
 
     async def start(self) -> int:
-        """Listen; returns the bound port. ``OSError`` when the port cannot be bound."""
+        """Listen; returns the bound port. :class:`TlsConfigError` for unusable ``tls`` files, ``OSError`` when the
+        port cannot be bound."""
         server = OcppServer(self._on_connection, select=self._select, check=self._check, on_reject=self._rejected)
-        self.port = await server.start(self.cfg.host, self.cfg.port)
+        tls = getattr(self.cfg, "tls", None)
+        try:
+            ctx = server_context(tls) if tls is not None else None
+        except (OSError, ValueError) as e:  # ssl.SSLError is an OSError
+            raise TlsConfigError(str(e)) from e
+        self.port = await server.start(self.cfg.host, self.cfg.port, ssl_context=ctx)
         self._server = server
-        log.info("Mini CSMS listening on ws://%s:%s", self.cfg.host, self.port)
+        log.info("Mini CSMS listening on %s://%s:%s", "ws" if ctx is None else "wss", self.cfg.host, self.port)
         return self.port
 
     async def stop(self) -> None:
@@ -102,6 +129,11 @@ class MiniCsms:
             await server.stop()
         for c in list(self._conns.values()):
             c.runner.cancel()
+        pending = list(self._tasks)  # send_later CALLs not sent yet
+        for t in pending:
+            t.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        self._tasks.clear()
 
     def next_tx_id(self) -> int:
         self._tx_seq = self._tx_seq + 1 if self._tx_seq < _INT32_MAX else 1
@@ -121,6 +153,7 @@ class MiniCsms:
             return
         creds = parse_basic_auth(hs.authorization)
         known = {c.id: c.password for c in auth.credentials}
+        known.update((k, v) for k, v in self._passwords.items() if k in known)
         if creds is None:
             detail = "no or malformed Basic Authorization header"
         elif hs.station_id not in known:
@@ -205,6 +238,49 @@ class MiniCsms:
             raise ConnectionError(f"station {cp_id!r} is not connected")
         return await self._send(conn, action, payload, timeout, "manual")
 
+    def send_later(self, cp_id: str, action: str, payload: Any, delay_s: float = 0.2) -> None:
+        """Send ``action`` to ``cp_id`` shortly after the current answer went out (e.g. CertificateSigned after
+        SignCertificate); failures are logged. ``payload`` may be a coroutine function: it is awaited first (e.g. to
+        sign off the event loop) and nothing is sent when it fails."""
+        async def go() -> None:
+            await asyncio.sleep(delay_s)
+            body = payload
+            if callable(body):
+                try:
+                    body = await body()
+                except Exception as e:  # noqa: BLE001 - logged, like a failed send
+                    log.warning("%s for %s not sent: %s", action, cp_id, e)
+                    return
+            conn = self._conns.get(cp_id)
+            if conn is None:
+                log.warning("%s for %s not sent: not connected", action, cp_id)
+                return
+            try:
+                await self._send(conn, action, body, None, "auto")
+            except Exception as e:  # noqa: BLE001 - a background CALL must not break the server
+                log.warning("%s for %s failed: %r", action, cp_id, e)
+        task = asyncio.get_running_loop().create_task(go())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _remember_password(self, cp_id: str, action: str, payload: Any, result: Any) -> None:
+        """Take over a BasicAuthPassword (2.0.1 / 2.1 SetVariables) or AuthorizationKey (1.6 ChangeConfiguration,
+        Security Whitepaper A01) the station accepted (A01.FR.03): the next connection must use it."""
+        if not isinstance(payload, dict) or not isinstance(result, dict):
+            return
+        if action == "ChangeConfiguration":
+            if payload.get("key") == "AuthorizationKey" and result.get("status") == "Accepted":
+                self._passwords[cp_id] = str(payload.get("value"))
+            return
+        if action != "SetVariables":
+            return
+        accepted = {(r.get("component", {}).get("name"), r.get("variable", {}).get("name"))
+                    for r in result.get("setVariableResult", []) if r.get("attributeStatus") == "Accepted"}
+        for d in payload.get("setVariableData", []):
+            key = (d.get("component", {}).get("name"), d.get("variable", {}).get("name"))
+            if key == ("SecurityCtrlr", "BasicAuthPassword") and key in accepted:
+                self._passwords[cp_id] = str(d.get("attributeValue"))
+
     async def _send(self, conn: _Conn, action: str, payload: Any, timeout: Optional[float],
                     source: str) -> Dict[str, Any]:
         session = conn.session
@@ -223,6 +299,7 @@ class MiniCsms:
         else:
             out = {"ok": True, "result": result}
             remember_dynamic(session, action, payload, result)
+            self._remember_password(session.cp_id, action, payload, result)
             try:
                 SPECS[session.version].codec.parse(action, result, "response", strict=False)
             except CallError as e:

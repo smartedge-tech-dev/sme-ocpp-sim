@@ -1,0 +1,42 @@
+# OCPPSim pre-certification scenario for TC_M_24_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_M_24_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (certificates): Certificate status (OCSP). OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+  issuer_name_hash: '00'
+  issuer_key_hash: '00'
+  serial_number: '01'
+  responder_url: http://ocsp.example.invalid
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: send
+    action: GetCertificateStatus
+    payload:
+      ocspRequestData:
+        hashAlgorithm: SHA256
+        issuerNameHash: ${issuer_name_hash}
+        issuerKeyHash: ${issuer_key_hash}
+        serialNumber: ${serial_number}
+        responderURL: ${responder_url}
+  - expect:
+      frame:
+        dir: tx
+        action: GetCertificateStatus
+      then:
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+          ocspResult:
+            exists: true
+    within: ${reply_within}

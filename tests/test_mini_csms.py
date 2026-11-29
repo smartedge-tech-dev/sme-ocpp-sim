@@ -689,3 +689,66 @@ def test_is_loopback():
     from sme_ocpp_sim.engine import _is_loopback
     assert _is_loopback("127.0.0.1") and _is_loopback("::1") and _is_loopback("localhost")
     assert not _is_loopback("0.0.0.0") and not _is_loopback("::") and not _is_loopback("192.168.1.2")
+
+
+# --------------------------------------------------------------------------------------- review fixes (v0.4)
+
+def test_remembered_password_is_dropped_when_its_credentials_change():
+    auth = {"basic": True, "credentials": [{"id": "CP1", "password": "secret-1"},
+                                           {"id": "CP2", "password": "secret-2"}]}
+    csms = MiniCsms(MiniCsmsConfig(enabled=True, auth=auth))
+    for cp_id in ("CP1", "CP2"):
+        csms._remember_password(cp_id, "ChangeConfiguration", {"key": "AuthorizationKey", "value": SECRET16},
+                                {"status": "Accepted"})
+    assert csms._passwords == {"CP1": SECRET16, "CP2": SECRET16}
+    csms.update(MiniCsmsConfig(enabled=True, auth=auth))  # same credentials: both kept
+    assert set(csms._passwords) == {"CP1", "CP2"}
+    changed = {"basic": True, "credentials": [{"id": "CP1", "password": "secret-1b"},
+                                              {"id": "CP2", "password": "secret-2"}]}
+    csms.update(MiniCsmsConfig(enabled=True, auth=changed))
+    assert csms._passwords == {"CP2": SECRET16}
+    csms.update(MiniCsmsConfig(enabled=True, auth={"basic": True, "credentials": []}))  # CP2 removed
+    assert csms._passwords == {}
+
+
+def test_engine_tls_config_error_is_reported_as_such(tmp_path):
+    bad = tmp_path / "bad.pem"
+    bad.write_text("not a certificate", encoding="utf-8")
+
+    async def main():
+        engine = OcppEngine(SimConfig.model_validate({"mini_csms": {
+            "enabled": True, "port": _free_port(), "tls": {"cert_file": str(bad), "key_file": str(bad)}}}))
+        await engine.start()
+        try:
+            assert engine.csms is None and engine.csms_error.startswith("TLS config error"), engine.csms_error
+            assert "cannot listen" not in engine.csms_error
+        finally:
+            await engine.stop()
+    asyncio.run(main())
+
+
+def test_engine_logs_wss_with_tls(tmp_path):
+    import _pki
+    pki = _pki.make_pki(tmp_path / "pki")
+
+    async def main():
+        engine = OcppEngine(SimConfig.model_validate({"mini_csms": {
+            "enabled": True, "port": 0, "tls": {"cert_file": pki["server"], "key_file": pki["server_key"]}}}))
+        await engine.start()
+        try:
+            assert engine.csms is not None and engine.csms_error is None
+            assert any(e["message"].startswith("Mini CSMS listening on wss://") for e in engine.events)
+        finally:
+            await engine.stop()
+    asyncio.run(main())
+
+
+def test_stop_cancels_pending_send_later():
+    async def main():
+        csms = MiniCsms(MiniCsmsConfig(enabled=True, port=0))
+        await csms.start()
+        csms.send_later("CP1", "CertificateSigned", {"certificateChain": "x"}, delay_s=30)
+        (task,) = list(csms._tasks)
+        await csms.stop()
+        assert task.cancelled() and not csms._tasks
+    asyncio.run(main())

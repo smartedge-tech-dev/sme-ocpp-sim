@@ -8,10 +8,13 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
+import _pki
 import pytest
 import yaml
 
@@ -28,6 +31,11 @@ CASES_16 = cert.cases("cert/1.6", root=CERT)
 COVERED_16 = [c for c in CASES_16 if c.status == "covered"]
 TAGS = {"INVALID-TAG": "Invalid", "EXPIRED-TAG": "Expired", "BLOCKED-TAG": "Blocked"}
 P = "csChargingProfiles.chargingProfilePurpose"
+PKI = _pki.make_pki(Path(tempfile.mkdtemp(prefix="ocppsim-pki-")))
+SIGNING = {"signing": {"ca_cert_file": PKI["ca"], "ca_key_file": PKI["ca_key"]}}
+#: Mini CSMS settings a case needs beyond the defaults (the CSMS behaviour the case checks).
+MINI = {"TC_077_CSMS": SIGNING}
+OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
 
 
 def _free_port() -> int:
@@ -65,8 +73,9 @@ def test_index_matches_the_files():
         sc = cert.scenario_of(c, CERT)
         assert sc.name == c.id and "cp" in sc.params
         expand(sc, ["CP1"])
-    assert {c.profile for c in CASES_16 if c.status == "not_covered"} >= {"security"}
-    assert all(c.status == "not_covered" for c in CASES_16 if c.profile == "security")
+    # every security case has a scenario or a specific reason (v0.4)
+    assert not [c.id for c in CASES_16 if "not part of this pre-check" in (c.reason or "")]
+    assert all(c.file and c.reason for c in CASES_16 if c.status == "partial")
     raw = (CERT / "index.yaml").read_text("utf-8")
     assert "mandatory" not in raw.lower()
 
@@ -119,6 +128,19 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         return {"type": f["type"], **({"connectorId": 1} if action == "ChangeAvailability" else {})}
     if action == "GetConfiguration":
         return {"key": ["HeartbeatInterval"]} if "key" in f else {}
+    if action == "ChangeConfiguration" and f.get("key") == "AuthorizationKey":
+        return {"key": "AuthorizationKey", "value": NEW_PASSWORD}
+    if action == "ExtendedTriggerMessage":
+        return {"requestedMessage": f["requestedMessage"]}
+    if action == "InstallCertificate":
+        return {"certificateType": f["certificateType"], "certificate": _pki.root_pem()}
+    if action == "GetInstalledCertificateIds":
+        return {"certificateType": f["certificateType"]}
+    if action == "DeleteCertificate":
+        last = engine.precheck_results.get("GetInstalledCertificateIds", {})
+        chain = last.get("certificateHashData") or [{"hashAlgorithm": "SHA256", "issuerNameHash": "00",
+                                                     "issuerKeyHash": "00", "serialNumber": "01"}]
+        return {"certificateHashData": chain[0]}
     if action == "ChangeConfiguration":
         return {"key": "MeterValueSampleInterval", "value": "60"}
     if action == "SendLocalList":
@@ -164,17 +186,19 @@ async def _drive(engine, runner) -> None:
                 counts[a.action] = n + 1
                 await asyncio.sleep(0.1)
                 try:
-                    await engine.csms.call("CP1", a.action, _payload(runner.scenario.name, a.action, a.payload,
-                                                                      engine, n), timeout=10)
+                    r = await engine.csms.call("CP1", a.action, _payload(runner.scenario.name, a.action, a.payload,
+                                                                          engine, n), timeout=10)
+                    engine.precheck_results[a.action] = r.get("result") or {}
                 except Exception:  # noqa: BLE001 - the scenario's own verdict reports what went wrong
                     pass
         await asyncio.sleep(0.05)
 
 
-def _run_case(port: int, drive: bool = True, **mini):
+def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, **mini):
     async def run_case(sc) -> dict:
-        engine = OcppEngine(SimConfig.model_validate(_cfg(port, **mini)))
+        engine = OcppEngine(SimConfig.model_validate(cfg or _cfg(port, **mini)))
         engine.stop_grace_s = 0.2
+        engine.precheck_results = {}
         runner = engine.scenario = ScenarioRunner(engine, sc)
         await engine.start()
         try:
@@ -194,7 +218,7 @@ def test_covered_case_runs_green_against_mini_csms(case):
     sc = cert.scenario_of(case, CERT)
     cert.apply_params(sc, {"operator_within": "20s", "heartbeat_within": "20s", "firmware_within": "20s",
                            "expire_within": "20s"}, strict=False)
-    v = asyncio.run(_run_case(_free_port())(sc))
+    v = asyncio.run(_run_case(_free_port(), **MINI.get(case.id, {}))(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
@@ -205,19 +229,43 @@ def test_suite_cli_verdict_and_junit(tmp_path, capsys):
     cfg = tmp_path / "sim.yaml"
     cfg.write_text(yaml.safe_dump(_cfg(port)), encoding="utf-8")
     out, junit = tmp_path / "v.json", tmp_path / "j.xml"
-    rc = main(["scenario", "run", "--suite", "cert/1.6", "--profile", "data_transfer,security", "-c", str(cfg),
+    rc = main(["scenario", "run", "--suite", "cert/1.6", "--profile", "data_transfer", "-c", str(cfg),
                "--param", "cp=CP1", "--out", str(out), "--junit", str(junit)])
     v = json.loads(out.read_text("utf-8"))
     assert rc == 0 and v["format"] == "ocppsim-suite-verdict/1" and v["result"] == "pass", v
-    assert v["counts"] == {"pass": 1, "skipped": 15}
+    assert v["counts"] == {"pass": 1}
     assert "not a certification" in capsys.readouterr().err
     root = ET.parse(junit).getroot()
     tcs = root.findall("testsuite/testcase")
-    assert len(tcs) == 16 and {t.get("name") for t in tcs} >= {"TC_064_CSMS", "TC_086_CSMS"}
-    assert root.find("testsuite").get("skipped") == "15" and root.get("failures") == "0"
+    assert [t.get("name") for t in tcs] == ["TC_064_CSMS"]
+    assert root.find("testsuite").get("skipped") == "0" and root.get("failures") == "0"
     assert main(["scenario", "validate", "--suite", "cert/1.6", "-c", str(cfg)]) == 0
     assert main(["scenario", "run", "--suite", "cert/1.6", "--profile", "nope", "-c", str(cfg)]) == 2
     assert main(["scenario", "run", "-c", str(cfg)]) == 2  # neither FILE nor --suite
+
+
+def test_suite_cli_counts_skipped_cases_in_verdict_and_junit(tmp_path, monkeypatch):
+    """Through the CLI: a profile mixing a covered case (no CSMS CALL needed) with partial / not_covered ones."""
+    root = tmp_path / "cert"
+    (root / "1.6").mkdir(parents=True)
+    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS", "TC_004_2_CSMS")]
+    assert sorted(c.status for c in picked) == ["covered", "not_covered", "partial"]
+    for c in picked:
+        if c.file:
+            (root / c.file).write_bytes((CERT / c.file).read_bytes())
+    index = {"format": "ocppsim-cert-index/1", "suites": {"1.6": {"title": "mixed", "cases": [
+        {**c.model_dump(exclude_none=True), "profile": "mixed"} for c in picked]}}}
+    (root / "index.yaml").write_text(yaml.safe_dump(index), encoding="utf-8")
+    monkeypatch.setattr(cert, "folder", lambda: root)
+    cfg = tmp_path / "sim.yaml"
+    cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
+    out, junit = tmp_path / "v.json", tmp_path / "j.xml"
+    rc = main(["scenario", "run", "--suite", "cert/1.6", "--profile", "mixed", "-c", str(cfg),
+               "--out", str(out), "--junit", str(junit)])
+    v = json.loads(out.read_text("utf-8"))
+    assert rc == 0 and v["result"] == "pass" and v["counts"] == {"pass": 1, "skipped": 2}, v
+    suite = ET.parse(junit).getroot().find("testsuite")
+    assert suite.get("skipped") == "2" and suite.get("tests") == "3" and suite.get("failures") == "0"
 
 
 def test_suite_failure_is_reported():
@@ -256,6 +304,7 @@ def test_partial_cases_load_and_expand_but_are_not_run():
     v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["cache"], root=CERT))
     assert ran == ["TC_061_CSMS"]
     assert next(c for c in v["cases"] if c["id"] == "TC_007_CSMS")["result"] == "skipped"
+    assert ET.fromstring(cert.suite_junit(v)).find("testsuite").get("skipped") == "1"
 
 
 def test_param_values_stay_text_unless_typed():
@@ -285,7 +334,7 @@ def test_a_case_that_raises_is_an_error_and_the_suite_goes_on():
 def test_no_covered_case_in_selection(tmp_path, capsys):
     cfg = tmp_path / "sim.yaml"
     cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
-    assert main(["scenario", "run", "--suite", "cert/1.6", "--profile", "security", "-c", str(cfg)]) == 2
+    assert main(["scenario", "run", "--suite", "cert/2.0.1", "--profile", "display", "-c", str(cfg)]) == 2
     assert "no covered case in selection" in capsys.readouterr().err
 
 
@@ -322,3 +371,54 @@ def test_a_wrong_csms_makes_the_case_fail(tc, drive, mini):
     cert.apply_params(sc, {"operator_within": "2s", "reply_within": "5s"}, strict=False)
     v = asyncio.run(_run_case(_free_port(), drive, **mini)(sc))
     assert v["result"] == "fail", v["result"]
+
+
+# ------------------------------------------------------------------ security profile cases (partial: they need settings)
+
+def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client: Optional[str] = None,
+             csms_password: str = OLD_PASSWORD, client_ca: bool = False, **mini) -> dict:
+    """The charger and Mini CSMS settings a security profile case names in its reason."""
+    cfg = _cfg(port, **mini)
+    tls = profile >= 2
+    cfg["csms_defaults"].update(security_profile=profile,
+                                url=f"{'wss' if tls else 'ws'}://127.0.0.1:{port}/ocpp")
+    ch = cfg["chargers"][0]
+    if password is not None:
+        ch["password"] = password
+        cfg["mini_csms"]["auth"] = {"basic": True, "credentials": [{"id": "CP1", "password": csms_password}]}
+    if tls:
+        ch["ca_file"] = PKI["ca"]
+        cfg["mini_csms"]["tls"] = {"cert_file": PKI["server"], "key_file": PKI["server_key"],
+                                   **({"client_ca_file": PKI["ca"]} if client_ca else {})}
+    if client is not None:
+        ch["client_cert_file"], ch["client_key_file"] = PKI[client], PKI[f"{client}_key"]
+    return cfg
+
+
+SECURITY = [
+    ("TC_073_CSMS", dict(profile=1, password=OLD_PASSWORD)),
+    ("TC_074_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
+    ("TC_076_CSMS", dict(profile=0)),
+    ("TC_085_CSMS", dict(profile=1, password=OLD_PASSWORD)),
+    ("TC_086_CSMS", dict(profile=2, password=OLD_PASSWORD)),
+    ("TC_087_CSMS", dict(profile=3, client="client", client_ca=True)),
+]
+
+
+@pytest.mark.parametrize("tc, settings", SECURITY, ids=[s[0] for s in SECURITY])
+def test_partial_security_case_runs_green_with_its_settings(tc, settings):
+    case = next(c for c in CASES_16 if c.id == tc)
+    assert case.status == "partial"
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, {"operator_within": "20s"}, strict=False)
+    port = _free_port()
+    v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+def test_mini_csms_without_signing_makes_077_fail():
+    """Without mini_csms.signing the CSMS rejects SignCertificate, so TC_077_CSMS fails."""
+    sc = cert.scenario_of(next(c for c in CASES_16 if c.id == "TC_077_CSMS"), CERT)
+    cert.apply_params(sc, {"operator_within": "5s", "reply_within": "5s"}, strict=False)
+    v = asyncio.run(_run_case(_free_port())(sc))
+    assert v["result"] == "fail"
