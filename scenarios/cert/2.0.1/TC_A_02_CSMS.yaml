@@ -17,3 +17,9 @@ tracks:
       dir: tx
       action: BootNotification
     within: ${refuse_within}
+  # The CSMS refused the credentials (HTTP 401 / 403), not a network failure.
+  - expect:
+      state:
+        connect_failure:
+          in: [unauthorized, forbidden]
+    within: ${reply_within}

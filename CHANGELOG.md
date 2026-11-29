@@ -15,7 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a fitting url; new charger setting `security_profile_urls`), else Rejected; the new profile is applied at the
   next Reset and falls back to the old one when it cannot connect. Mini CSMS: `tls.client_cert: optional`
   (profile 2 and 3 on one endpoint) and `refuse_profile_downgrade` (A05.FR.09). Scenario op `connect` takes
-  `security_profile` (e.g. `previous`) to come back with an earlier profile. TC_083_CSMS is partial.
+  `security_profile` (e.g. `previous`) to come back with an earlier profile. TC_083_CSMS is partial. New scenario
+  state field `expect.state.connect_failure` (kind of the last failed connection attempt, e.g. `unauthorized`): TC_083 /
+  TC_088 / TC_A_02_CSMS now tell a refused handshake from a network failure.
 - Firmware update knobs (v0.4): `maintenance.fail_install_verification` ends the install of a secure update
   (OCPP 2.0.1 UpdateFirmware, 1.6 SignedUpdateFirmware) with InstallVerificationFailed (a legacy 1.6 update:
   InstallationFailed); `maintenance.uncancellable` makes a running update impossible to cancel, so a new
@@ -105,8 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Tests: `test_16_transaction_data_cap_keeps_the_newest_readings` waits for two periodic samples instead of a
-  fixed sleep (flaky on slow CI runners).
+- OCPP 1.6 station: SecurityProfile is now read-write (was read-only): ChangeConfiguration SecurityProfile is Accepted
+  or Rejected by the A05 prerequisites and the new profile is applied at the next Reset (GetConfiguration reports the
+  profile in use until then).
+- Mini CSMS: a verified TLS client certificate replaces the Basic Auth password only with `tls.client_cert: optional`;
+  with `required` and `auth.basic` a station needs both. The certificate's CN is not compared with the station id.
 - OCPP 1.6 station: ConnectionTimeOut is now enforced by default (60 s): an authorized or remotely started id tag
   is dropped when no cable is plugged in within that time.
 - OCPP 1.6 station: a start with an id tag authorized offline (local list / cache) now starts a transaction (the

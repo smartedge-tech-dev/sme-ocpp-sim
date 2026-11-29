@@ -130,6 +130,8 @@ class ChargerRuntime:
         self.connected = False
         self.registration: Optional[str] = None
         self.last_error: Optional[Dict[str, str]] = None
+        #: Kind of the last failed connection attempt of the current run (`rpc.transport` HandshakeError kind, e.g.`n        #: `unauthorized` for HTTP 401); `None` after a successful handshake. Scenario `expect.state.connect_failure`.
+        self.last_connect_failure: Optional[str] = None
         self.connect_attempts = 0
         self.boots = 0
         #: Set when a retry limit stopped the run (``reason`` ``max_retries`` / ``boot_max_retries``, ``attempts``,
@@ -355,15 +357,18 @@ class ChargerRuntime:
             await asyncio.gather(timer, return_exceptions=True)
             if self._run_restore is not None:
                 self.transport, self._run_restore = self._run_restore, None
+            self._profile_fallback = None  # a fallback belongs to the run that applied the upgrade
             self.station.close()  # station timers (reservation expiry, ...) do not outlive the run
 
     async def _run(self, stop: asyncio.Event) -> None:
+        self.last_connect_failure = None  # a failure of an earlier run is not this run's
         while not stop.is_set():
             self.connect_attempts += 1
             try:
                 ws = await self._connect(self.transport)
             except HandshakeError as e:
                 self.last_error = {"kind": e.kind, "message": str(e)}
+                self.last_connect_failure = e.kind
                 log.warning("%s: connect failed (%s)", self.cfg.id, e.kind)
                 self._lifecycle("connect_failed", {"kind": e.kind})
                 try:
@@ -377,6 +382,7 @@ class ChargerRuntime:
                 if await wait_or_stop(stop, self._backoff.next()):
                     break
                 continue
+            self.last_connect_failure = None
             self._profile_fallback = None  # connected with the new security profile: no way back (A05.FR.09)
             # The back-off is reset only after an accepted boot (see _boot): a CSMS that accepts the socket and
             # then drops it must still be backed off.
@@ -686,6 +692,14 @@ class ChargerRuntime:
         if t is not self.transport:
             self._run_restore = self.transport
             self.transport = t
+
+    def dispose(self) -> None:
+        """This runtime is discarded (its charger was removed or rebuilt by a reload; it is not running): release
+        what a stop keeps on purpose, e.g. the client certificate a SecurityProfile upgrade to 3 uses."""
+        try:
+            self.station.dispose()
+        except Exception:  # noqa: BLE001 - a cleanup problem must not fail the reload
+            log.exception("%s: station dispose failed", self.cfg.id)
 
     def set_trusted_roots(self, pem: Optional[str]) -> None:
         self.transport = dataclasses.replace(self.transport, ca_data=pem)

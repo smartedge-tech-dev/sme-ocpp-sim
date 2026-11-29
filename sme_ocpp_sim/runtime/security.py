@@ -439,13 +439,15 @@ class Security:
         """The charger stops: delete the temporary directory (renewed certificates and keys) and forget the
         outstanding CSR keys. When the client certificate lived there, the configured one is used again; returns
         it as ``(cert, key)`` files when it changed and one is configured. ``keep_client``: keep the current client
-        certificate (a 1.6 SecurityProfile upgrade to 3 made it the connection identity, which outlives a stop)."""
+        certificate (a 1.6 SecurityProfile upgrade to 3 made it the connection identity, which outlives a stop).
+        Then the temporary directory with that certificate and its private key is kept on purpose, so the next
+        run connects with it; :meth:`dispose` deletes it when the charger is removed or rebuilt."""
         self._pending.clear()
         if self._tmp is None:
             return None
         reverted = self._own(self.client_cert_file)
         if reverted and keep_client:
-            return None
+            return None  # intentionally kept (see above)
         self._tmp.cleanup()
         self._tmp = None
         if not reverted:
@@ -455,6 +457,16 @@ class Security:
         if self.client_cert_file and self.client_key_file:
             return self.client_cert_file, self.client_key_file
         return None
+
+    def dispose(self) -> None:
+        """The store is never used again (its charger was removed or rebuilt): delete the temporary directory,
+        also one :meth:`close` kept for ``keep_client``, and forget the outstanding CSR keys."""
+        self._pending.clear()
+        if self._tmp is not None:
+            self._tmp.cleanup()
+            self._tmp = None
+        self._previous = None
+        self.client_cert_file, self.client_key_file = self._configured
 
     # ------------------------------------------------------------------ view
 

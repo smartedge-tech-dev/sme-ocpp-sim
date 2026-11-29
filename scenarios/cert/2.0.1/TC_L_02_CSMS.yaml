@@ -20,6 +20,10 @@ tracks:
   - await_csms:
       action: UpdateFirmware
       prompt: 'From the CSMS: send UpdateFirmware to ${cp} now (a signed firmware, retrieve now, installDateTime a little in the future)'
+      # The InstallScheduled step below shows that installDateTime lies in the future.
+      payload:
+        firmware.installDateTime:
+          exists: true
     within: ${operator_within}
   - expect:
       frame:

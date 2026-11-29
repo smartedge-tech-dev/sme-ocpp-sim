@@ -104,7 +104,7 @@ A rejected action (unknown connector, no transaction to stop ...) is a step **er
   id): `message_type` and `payload` (a CALLERROR's payload is `errorCode` / `errorDescription` /
   `errorDetails`).
 - `expect.state`: `connector`, `status`, `has_transaction`, `power_w`, `soc_pct`, `meter_wh`, `online`,
-  `connected`.
+  `connected`, `connect_failure` (the kind of the last failed connection attempt of the charger's current run:`n  `unauthorized` = HTTP 401, `forbidden` / `bad_request` / `not_found` / `http_error`, `subprotocol`,`n  `client_cert_rejected`, `network`, `timeout`, ...; absent after a successful handshake, so `exists: false`). It tells`n  a CSMS that refused the handshake from one that could not be reached.
 - `expect_not`: a frame filter; the step fails as soon as a match appears in the window.
 - `await_csms`: waits for a CALL from the CSMS (an operator action on the CSMS side); `prompt` is shown in the
   status and the event log while it waits.

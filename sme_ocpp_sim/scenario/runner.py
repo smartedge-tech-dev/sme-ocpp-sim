@@ -364,9 +364,13 @@ class ScenarioRunner:
         rt = ops.runtime(self.engine, cid)
         ops.connector_ok(rt, connector)
         conn = next((c for c in rt.snapshot().get("connectors", []) if c.get("id") == connector), {})
-        return {"status": conn.get("status"), "power_w": conn.get("power_w"), "soc_pct": conn.get("soc_pct"),
-                "meter_wh": conn.get("meter_wh"), "has_transaction": rt.has_transaction(connector),
-                "online": rt.online, "connected": rt.connected}
+        values = {"status": conn.get("status"), "power_w": conn.get("power_w"), "soc_pct": conn.get("soc_pct"),
+                  "meter_wh": conn.get("meter_wh"), "has_transaction": rt.has_transaction(connector),
+                  "online": rt.online, "connected": rt.connected}
+        failure = getattr(rt, "last_connect_failure", None)
+        if failure is not None:  # absent = no failed attempt in this run (`exists: false`)
+            values["connect_failure"] = failure
+        return values
 
     async def _expect_state(self, cid: str, ps: PlannedStep, rec: StepRecord) -> bool:
         spec = ps.step.expect.state

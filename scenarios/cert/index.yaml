@@ -402,7 +402,7 @@ suites:
       profile: security
       status: partial
       file: 1.6/TC_088_CSMS.yaml
-      reason: 'needs offered_subprotocols: [ocpp0.1] in the charger config (the CSMS must refuse it); the listed-subprotocols round (ocpp0.1 then ocpp1.6) is the charger''s normal connection'
+      reason: 'needs offered_subprotocols: [ocpp0.1] in the charger config (the CSMS must refuse it); the listed-subprotocols round (ocpp0.1 then ocpp1.6) is the charger''s normal connection, a separate run without offered_subprotocols (the scenario cannot change the charger config, so it has no positive control of its own); the refusal is told from a network failure by expect.state.connect_failure'
   2.0.1:
     title: OCPP 2.0.1 CSMS pre-certification (OCTT test case IDs)
     cases:
@@ -417,7 +417,7 @@ suites:
       profile: security
       status: partial
       file: 2.0.1/TC_A_02_CSMS.yaml
-      reason: needs security_profile 1 or 2 and basic_auth_user set to a username other than the charger id
+      reason: 'needs security_profile 1 or 2 and basic_auth_user set to a username other than the charger id; the positive control (the right username is accepted) is a separate run, e.g. TC_A_01_CSMS (the scenario cannot change the charger config); the refusal is told from a network failure by expect.state.connect_failure'
     - id: TC_A_03_CSMS
       title: Basic auth, wrong password
       profile: security

@@ -17,3 +17,9 @@ tracks:
       dir: tx
       action: BootNotification
     within: ${refuse_within}
+  # The CSMS refused the handshake itself (an HTTP refusal or no accepted subprotocol), not a network failure.
+  - expect:
+      state:
+        connect_failure:
+          in: [subprotocol, bad_request, not_found, forbidden, http_error]
+    within: ${reply_within}

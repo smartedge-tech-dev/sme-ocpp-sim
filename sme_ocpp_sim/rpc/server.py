@@ -56,7 +56,9 @@ class Handshake:
     @property
     def security_profile(self) -> int:
         """The security profile the connection uses: 3 = client certificate, 2 / 1 = Basic Auth over wss:// /
-        ws://, 0 = neither (wss:// without credentials counts as 0 here)."""
+        ws://, 0 = neither. wss:// without an Authorization header counts as 0 (3 with a client certificate), so
+        the profile a server tracks per station (Mini CSMS ``refuse_profile_downgrade``) is meaningful only with
+        ``auth.basic``: without it a profile 2 station need not send a password and looks like profile 0."""
         if self.client_cert:
             return 3
         if self.authorization is None:

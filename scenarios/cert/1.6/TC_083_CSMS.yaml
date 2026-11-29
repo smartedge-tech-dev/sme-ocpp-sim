@@ -71,6 +71,12 @@ tracks:
       dir: tx
       action: BootNotification
     within: ${refuse_within}
+  # Refused by the CSMS (HTTP 401 / 403 / 400 / 404 or the TLS client certificate), not a network failure.
+  - expect:
+      state:
+        connect_failure:
+          in: [unauthorized, forbidden, bad_request, not_found, http_error, client_cert_rejected, client_cert_required]
+    within: ${reply_within}
   # With the new profile again: the CSMS must accept it.
   - do: disconnect
   - do: connect

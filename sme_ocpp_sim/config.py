@@ -633,7 +633,8 @@ class MiniCsmsTls(StrictModel):
     client_ca_file: Optional[QuotedStr] = None
     #: With ``client_ca_file``: ``required`` = every station must present a client certificate (profile 3 only);
     #: ``optional`` = profile 2 (Basic Auth, no certificate) and profile 3 share this endpoint (a station that
-    #: presents a valid certificate skips the Basic Auth check).
+    #: presents a valid certificate skips the Basic Auth check). With ``required`` and ``auth.basic`` a station needs
+    #: both the certificate and a valid password. The certificate's CN is not compared with the station id.
     client_cert: Literal["required", "optional"] = "required"
 
 

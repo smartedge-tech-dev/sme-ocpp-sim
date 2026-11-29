@@ -153,7 +153,8 @@ CentralSystemRootCertificate or the configured ``ca_file``, A05.FR.03), 3 withou
 signed through A02, A05.FR.04), and when no CSMS url fits the new profile (``security_profile_urls``, a simulator
 limit); else Accepted (A05.FR.05). The new profile is applied at the next Reset (the OCTT sequence:
 ChangeConfiguration, then Reset Hard), not at once (A05.FR.06 asks for an immediate reconnect); when it cannot connect, the charger falls
-back to the previous profile settings (A05.FR.08) and SecurityProfile shows the old value again.
+back to the previous profile settings (A05.FR.08) and SecurityProfile shows the old value again. Until that Reset
+GetConfiguration reports the profile in use; a stop of the charger before it drops the accepted value.
 
 Secure firmware update / log upload (v0.4, WP §4, §5.6, §5.11; ``runtime.maintenance`` runs the steps):
 SignedUpdateFirmware is Accepted, or AcceptedCanceled when it replaces an update that has not started installing
@@ -858,6 +859,7 @@ class Station16(VersionStation):
                 c.pending_timer.cancel()
                 c.pending_timer = None
         self.maint.close()
+        self._pending_profile = None  # an accepted SecurityProfile not applied by a Reset is dropped with the run
         # Renewed certificates do not outlive the run (runtime.security), except the one an upgrade to profile 3 uses.
         files = self.security.close(keep_client=self._upgraded_to_3)
         if files is not None and self.cfg.client_cert_file is not None:
@@ -1320,7 +1322,7 @@ class Station16(VersionStation):
             return d.ConfigStatus.REJECTED
         if self.host.security_profile_url(new) is None:
             return d.ConfigStatus.REJECTED
-        self.store.put(SECURITY_PROFILE_KEY, str(new))
+        # GetConfiguration keeps reporting the profile in use until the Reset applies the new one.
         self._pending_profile = new
         return d.ConfigStatus.ACCEPTED  # A05.FR.05
 
@@ -1337,6 +1339,7 @@ class Station16(VersionStation):
         try:
             self.host.apply_security_profile(new, cert)
             self._upgraded_to_3 = new == 3
+            self.store.put(SECURITY_PROFILE_KEY, str(new))
         except ValueError as e:  # the url / certificate went away since the ChangeConfiguration
             log.warning("%s: SecurityProfile %s not applied: %s", self.cfg.id, new, e)
             self.on_security_profile_fallback(getattr(getattr(self.host, "transport", None), "security_profile",

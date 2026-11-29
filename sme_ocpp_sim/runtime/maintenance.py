@@ -154,6 +154,7 @@ class Maintenance:
         task.cancel()
         self.firmware_status, self.firmware_request_id = None, None
         self.installing = False
+        self._states = self._default_states  # a signed job's message set ends with it
         self._set_hold(False)
         return True
 
@@ -232,6 +233,7 @@ class Maintenance:
         finally:
             self.installing = False
             if self._fw_task is asyncio.current_task():
+                self._states = self._default_states  # back to the legacy message set
                 self._set_hold(False)
 
     async def _download(self, job: FirmwareJob) -> bool:

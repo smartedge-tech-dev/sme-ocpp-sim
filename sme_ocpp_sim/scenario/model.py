@@ -170,13 +170,18 @@ class StateSpec(_Strict):
     meter_wh: Any = None
     online: Optional[bool] = None
     connected: Optional[bool] = None
+    #: Kind of the last failed connection attempt of the charger's current run (`unauthorized` = HTTP 401,
+    #: `forbidden` / `bad_request` / `not_found` / `http_error` = another HTTP refusal, `subprotocol`,
+    #: `client_cert_rejected` / `client_cert_required`, or `network` / `timeout` / `tls_verify` / ...); a
+    #: missing value (no failure, or a successful handshake since) matches only `exists: false`.
+    connect_failure: Any = None
 
     @model_validator(mode="after")
     def _some(self) -> "StateSpec":
         given = self.checks()
         if not given:
             raise ValueError("state: give at least one of status / has_transaction / power_w / soc_pct / "
-                             "meter_wh / online / connected")
+                             "meter_wh / online / connected / connect_failure")
         for k, m in given.items():
             try:
                 check_matcher(m)
@@ -186,7 +191,8 @@ class StateSpec(_Strict):
 
     def checks(self) -> Dict[str, Any]:
         return {k: getattr(self, k) for k in ("status", "has_transaction", "power_w", "soc_pct", "meter_wh",
-                                              "online", "connected") if getattr(self, k) is not None}
+                                              "online", "connected", "connect_failure")
+                if getattr(self, k) is not None}
 
 
 class Expect(_Strict):

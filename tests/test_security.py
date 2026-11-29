@@ -390,6 +390,11 @@ def test_16_security_profile_3_needs_a_client_certificate():
         r = await peer.request(CP, call16.ChangeConfiguration(key="SecurityProfile", value="2"))
         assert r.status == "Accepted"
         assert len(peer.history) == 1  # applied at the next Reset, not at once
+        r = await peer.request(CP, call16.GetConfiguration(key=["SecurityProfile"]))
+        assert r.configuration_key[0]["value"] == "1"  # the profile in use until the Reset applies 2
+        assert rt.station._pending_profile == 2
+        rt.station.close()  # the charger stops before a Reset: the accepted value is dropped
+        assert rt.station._pending_profile is None
     _scenario(body, version="1.6", cfg_kw={"password": "the-old-password-01", "ca_file": "missing-ca.pem",
                                             "security_profile_urls": {2: "wss://127.0.0.1:1/ocpp"}})
 
@@ -402,7 +407,7 @@ def test_16_security_profile_upgrade_falls_back_when_the_new_profile_cannot_conn
         r = await peer.request(CP, call16.ChangeConfiguration(key="SecurityProfile", value="2"))
         assert r.status == "Accepted"
         r = await peer.request(CP, call16.GetConfiguration(key=["SecurityProfile"]))
-        assert r.configuration_key[0]["value"] == "2"
+        assert r.configuration_key[0]["value"] == "1"  # not applied before the Reset
         await peer.request(CP, call16.Reset(type="Hard"))
         await _until(lambda: len(peer.history) == 2 and rt.online)
         assert rt.transport.security_profile == 1 and rt.transport.csms_url == peer.url
@@ -429,6 +434,56 @@ def test_handshake_security_profile():
     assert dataclasses.replace(hs, authorization="Basic x").security_profile == 1
     assert dataclasses.replace(hs, authorization="Basic x", tls=True).security_profile == 2
     assert dataclasses.replace(hs, tls=True, client_cert=True).security_profile == 3
+    # wss:// without Authorization (and no client certificate) counts as profile 0
+    assert dataclasses.replace(hs, tls=True).security_profile == 0
+
+
+def test_kept_client_certificate_is_deleted_by_dispose():
+    """``close(keep_client=True)`` keeps the temporary directory (a 1.6 upgrade to profile 3 connects with its
+    certificate); ``dispose`` (charger removed / rebuilt) deletes it and goes back to the configured files."""
+    import tempfile
+    s = sec.Security(clock=_clock)
+    s._tmp = tempfile.TemporaryDirectory(prefix="sme-ocpp-sim-test-")
+    d = Path(s._tmp.name)
+    s.client_cert_file, s.client_key_file = str(d / "client-1.pem"), str(d / "client-1.key")
+    assert s.close(keep_client=True) is None and d.exists() and s.client_cert_file.startswith(str(d))
+    s.dispose()
+    assert not d.exists() and s._tmp is None and s.client_cert_file is None and s.client_key_file is None
+    s.dispose()  # idempotent
+
+
+def test_runtime_dispose_disposes_the_security_store():
+    rt =ChargerRuntime(_cfg(), "ws://127.0.0.1:1/ocpp", "1.6")
+    called = []
+    rt.station.security.dispose = lambda: called.append(True)
+    rt.dispose()
+    assert called == [True]
+
+
+@pytest.mark.parametrize("mode", ["optional", "required"])
+def test_mini_csms_client_cert_skips_basic_auth_only_when_optional(mode):
+    """``tls.client_cert: optional``: a verified client certificate replaces the Basic Auth password; with
+    ``required`` (and ``auth.basic``) the station needs both."""
+    import base64
+    from sme_ocpp_sim.config import MiniCsmsConfig
+    from sme_ocpp_sim.csms.server import MiniCsms
+    from sme_ocpp_sim.rpc.server import Handshake, Reject
+    password = "the-csms-password-01"
+    cfg = MiniCsmsConfig.model_validate({
+        "auth": {"basic": True, "credentials": [{"id": "CP1", "password": password}]},
+        "tls": {"cert_file": "s.pem", "key_file": "s.key", "client_ca_file": "ca.pem", "client_cert": mode}})
+    csms = MiniCsms(cfg)
+    hs = Handshake("/ocpp/CP1", "CP1", (), None, tls=True, client_cert=True)
+    if mode == "optional":
+        csms._check(hs)
+    else:
+        with pytest.raises(Reject):
+            csms._check(hs)
+    auth = "Basic " + base64.b64encode(f"CP1:{password}".encode()).decode()
+    csms._check(dataclasses.replace(hs, authorization=auth))  # certificate and password: accepted in both modes
+    with pytest.raises(Reject):  # no certificate and no password: refused in both modes
+        csms._check(dataclasses.replace(hs, client_cert=False))
+
 
 def test_16_extended_trigger_firmware_status_is_accepted():
     """WP ed.4 §6.16: it triggers a SignedFirmwareStatusNotification (Idle without an update; v0.4)."""

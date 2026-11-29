@@ -444,6 +444,24 @@ def test_maintenance_skips_unsupported_states_and_reboots_once():
     asyncio.run(main())
 
 
+def test_maintenance_job_states_end_with_the_job():
+    """A signed job's own message set applies to it only: after it ends or is cancelled, the default one is back."""
+    async def main():
+        h = _Host()
+        legacy = frozenset({F.DOWNLOADING, F.DOWNLOADED, F.INSTALLING, F.INSTALLED})
+        m = _make(h, states=legacy)
+        m.start_firmware(FirmwareJob("x", datetime.now(timezone.utc), request_id=1, signed=True,
+                                     states=frozenset(F)))
+        assert m._states == frozenset(F)
+        await asyncio.wait_for(m._fw_task, 3)
+        assert m._states == legacy
+        m.start_firmware(FirmwareJob("x", datetime.now(timezone.utc) + timedelta(seconds=30), request_id=2,
+                                     signed=True, states=frozenset(F)))
+        await asyncio.sleep(0)
+        assert m._states == frozenset(F) and m.cancel_firmware() and m._states == legacy
+    asyncio.run(main())
+
+
 def test_maintenance_cancel_and_close():
     async def main():
         h = _Host(busy=True)

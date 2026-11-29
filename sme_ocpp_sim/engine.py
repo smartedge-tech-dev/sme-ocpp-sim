@@ -294,6 +294,8 @@ class OcppEngine(BaseEngine):
             raise
         self.frame_log.resize(new_config.frame_log.size)  # last: a rollback never loses frames
         self._install(merged)
+        for cid in gone:  # removed or rebuilt: the old runtime is never run again (halted above)
+            old[cid].runtime.dispose()
         if gone or fresh:
             self.log_event("config", f"chargers restarted: {sorted(set(gone) | set(fresh))}")
             self.trace_event(None, "chargers", {"chargers": self.trace_chargers()})

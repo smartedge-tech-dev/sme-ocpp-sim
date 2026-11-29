@@ -170,6 +170,14 @@ class VersionStation(ABC):
         """The shell's run loop has ended (the charger is stopped): cancel the station's own timers. The station
         object may run again afterwards (``on_online`` re-arms what it needs). Default: nothing."""
 
+    def dispose(self) -> None:
+        """The station will never run again (its charger was removed or rebuilt by a reload): release what
+        :meth:`close` keeps on purpose (the temporary certificate directory of a ``security`` store). Default:
+        that, when the station has one."""
+        security = getattr(self, "security", None)
+        if security is not None:
+            security.dispose()
+
     @abstractmethod
     async def wait_heartbeat(self) -> bool:
         """Wait one heartbeat interval; ``True`` when the interval was changed meanwhile (wait again)."""

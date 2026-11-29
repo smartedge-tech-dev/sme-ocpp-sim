@@ -2,8 +2,9 @@
 
 :class:`MiniCsms` listens on ``mini_csms.host:port`` (``rpc.OcppServer``), negotiates the subprotocol among
 ``mini_csms.versions`` (the first one the station offers that is enabled; none -> the connection is closed),
-optionally checks HTTP Basic Auth (Security Profile 1; 2 / 3 with ``tls``; a station presenting a verified client
-certificate skips the Basic Auth check; ``refuse_profile_downgrade`` refuses a station that comes back with a lower
+optionally checks HTTP Basic Auth (Security Profile 1; 2 / 3 with ``tls``; with ``tls.client_cert: optional`` a
+station presenting a verified client certificate skips the Basic Auth check, with ``required`` it needs both; the
+certificate's CN is not compared with the station id; ``refuse_profile_downgrade`` refuses a station that comes back with a lower
 profile than it was accepted with before, 1.6 Security Whitepaper A05.FR.09) and runs one
 ``rpc.RpcConnection`` per station with the version's answers (``handlers.py``). What it learns is kept per
 connection in a :class:`CpSession`; the newest session of every station id stays visible after it disconnects.
@@ -158,7 +159,9 @@ class MiniCsms:
                          detail=f"security profile {hs.security_profile} is lower than profile {highest} the "
                                 "station was accepted with before (A05.FR.09)")
         auth = self.cfg.auth
-        if not auth.basic or hs.client_cert:  # profile 3: the verified client certificate authenticates
+        tls = self.cfg.tls
+        cert_only = hs.client_cert and tls is not None and tls.client_cert == "optional"
+        if not auth.basic or cert_only:  # profile 3 on a shared endpoint: the verified client certificate authenticates
             return
         creds = parse_basic_auth(hs.authorization)
         known = {c.id: c.password for c in auth.credentials}
