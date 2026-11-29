@@ -36,7 +36,7 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 充电站
 | RemoteStartTransaction | 可携带 `chargingProfile`（不带 `transactionId` 的 TxProfile）。Boot 被接受之前应答 Rejected |
 | RemoteStopTransaction | |
 | GetConfiguration | `key` 为空时返回全部键；未知键放入 `unknownKey`。Boot 被接受之前也会应答。只写的 `AuthorizationKey` 不返回值 |
-| ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported。`AuthorizationKey`（Security Whitepaper A01）：16〜40 个字符，之后用新的 Basic 认证密码重连；Profile 3 时为 `Rejected` |
+| ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported。`AuthorizationKey`（Security Whitepaper A01）：16〜40 个字符，之后用新的 Basic 认证密码重连；Profile 3 时为 `Rejected`。`SecurityProfile`（A05）：仅当高于当前 Profile 且满足前提（1 / 2 需 AuthorizationKey，2 / 3 需 CSMS 根证书，3 需客户端证书，以及合适的 url）时 `Accepted`；在下次 Reset 时生效，无法连接时回退到原 Profile |
 | Reset | Soft / Hard：结束交易、断开、重连并重新 Boot |
 | TriggerMessage | BootNotification / Heartbeat / MeterValues / StatusNotification / FirmwareStatusNotification / DiagnosticsStatusNotification（更新 / 上传进行中时为当前步骤，否则 `Idle`） |
 | UnlockConnector | 始终应答 `Unlocked`（其他应答暂不可配置）；该 connector 上进行中的 transaction 以 reason `UnlockCommand` 结束 |

@@ -168,6 +168,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `ca_file` | システムの信頼ストア | `wss://` で CSMS の証明書を検証する追加の CA バンドル（PEM） |
 | `client_cert_file` | なし | セキュリティプロファイル 3：充電器の TLS クライアント証明書（PEM、チェーン可） |
 | `client_key_file` | なし | セキュリティプロファイル 3：その秘密鍵（PEM、暗号化なし） |
+| `security_profile_urls` | `{}` | OCPP 1.6 の SecurityProfile 引き上げ（Security Whitepaper A05）：新しいプロファイルごとの CSMS URL（例 `{2: "wss://csms.example/ocpp"}`）。指定がなければスキームが合う場合（1 は ws://、2 / 3 は wss://）現在の URL を使い、合わなければ ChangeConfiguration SecurityProfile は `Rejected`。メモリ上のみ |
 | `verify_tls` | `true` | `false` で証明書の検証を省略します（試験専用。警告をログに出力します） |
 | `require_subprotocol` | `true` | `false` にすると、CSMS が `ocpp1.6` / `ocpp2.0.1` サブプロトコルを返さなくても接続を続けます |
 | `basic_auth_user` | （充電器 ID） | Basic 認証のユーザー名。別の値は事前認証用（2.0.1 TC_A_02：CSMS が拒否すべき） |
@@ -178,7 +179,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `serial` | なし | `chargePointSerialNumber`（最大 25 文字） |
 | `firmware` | `"0.1.0"` | `firmwareVersion`（最大 50 文字） |
 | `connectors` | `1` | コネクター数（1〜32）。すべてのコネクターが以下の電源設定と `max_power_w` を共有します。OCPP 2.0.1 では EVSE の数（各 1 コネクター） |
-| `config_keys` | `{}` | OCPP 1.6: 設定キーの初期値（例: `HeartbeatInterval: 300`）。数値と真偽値は引用符なしで書けます。2.0.1 の充電器では使いません（`variables` を参照）。`AuthorizationKey` はここでは設定できません（`password` を使います）。Security Whitepaper のキー `SecurityProfile`（読取専用、使用中のプロファイル）、`CpoName`（既定は `vendor`）、`CertificateStoreMaxLength`、`AdditionalRootCertificateCheck`（`false`）もあります |
+| `config_keys` | `{}` | OCPP 1.6: 設定キーの初期値（例: `HeartbeatInterval: 300`）。数値と真偽値は引用符なしで書けます。2.0.1 の充電器では使いません（`variables` を参照）。`AuthorizationKey` はここでは設定できません（`password` を使います）。Security Whitepaper のキー `SecurityProfile`（使用中のプロファイル。ChangeConfiguration で引き上げ、次の Reset で適用）、`CpoName`（既定は `vendor`）、`CertificateStoreMaxLength`、`AdditionalRootCertificateCheck`（`false`）もあります |
 | `auth_mode` | `local_then_csms` | `local_only`（`id_tags` のみ）、`csms_only`（常に Authorize）、`local_then_csms`（まず `id_tags`、次に Authorize）、`accept_all` |
 | `id_tags` | `[]` | ローカルで受け付ける ID タグ（各最大 20 文字、重複不可） |
 | `boot_retry_s` | `60.0` | CSMS が interval 0 で Pending / Rejected を返したときの Boot 再送間隔 |
@@ -304,8 +305,9 @@ Web UI では、2.0.1 の充電器の **変数（Device Model）** 表にこれ�
 | `plan` | `[]` | 予定 CALL: `at_s`、`after`（`boot` / `connect`）、`action`、`payload`、任意で `charger`（パターン）と `ocpp_version` |
 | `transaction_limit` | `null` | OCPP 2.1 のみ: `max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`。TransactionEvent `Started` への応答ごとに `transactionLimit` として送信（E16 / F07） |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1: kWh 単価。設定すると TransactionEvent `Ended` への応答に `totalCost`（トランザクションのイベントで見た電力量レジスタの増分 × 単価、I02）を含めます |
-| `tls` | `null` | `wss://`（セキュリティプロファイル 2 / 3、TLS 1.2 以上）: `cert_file`、`key_file`（PEM のサーバー証明書と鍵）。`client_ca_file` を指定するとその CA が署名したクライアント証明書が必須（プロファイル 3）。起動時に読み込み、変更すると再起動。テスト用の設定で、Python の `ssl` の既定値以上の暗号スイート制限はしない |
+| `tls` | `null` | `wss://`（セキュリティプロファイル 2 / 3、TLS 1.2 以上）: `cert_file`、`key_file`（PEM のサーバー証明書と鍵）。`client_ca_file` を指定するとその CA が署名したクライアント証明書が必須（プロファイル 3）。`client_cert: optional` なら任意（プロファイル 2 と 3 を同じエンドポイントで受け付け、検証済みの証明書があれば Basic 認証を省略）。起動時に読み込み、変更すると再起動。テスト用の設定で、Python の `ssl` の既定値以上の暗号スイート制限はしない |
 | `signing` | `null` | SignCertificate 用のテスト CA: `ca_cert_file`、`ca_key_file`、`valid_days`（365）。指定すると SignCertificate は `Accepted` になり、発行したチェーンで CertificateSigned を送信。未指定なら `Rejected`。テスト用 CA に過ぎない（CRL / OCSP なし、CSR の subject と station id の照合なし） |
+| `refuse_profile_downgrade` | `false` | 以前に受け付けた最高のセキュリティプロファイルより低いプロファイルで接続したステーションを拒否（HTTP 401。1.6 A05.FR.09、station id ごとにメモリ上で保持） |
 
 `enabled`、`host`、`port` を変えると Mini CSMS は再起動します（ステーションは再接続）。その他の変更は即時反映されます
 （計画の変更は次の接続から）。ポートを確保できない場合はイベントログとパネルに表示されます。

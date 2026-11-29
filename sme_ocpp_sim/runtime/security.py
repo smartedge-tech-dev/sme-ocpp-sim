@@ -435,14 +435,17 @@ class Security:
         self._previous = None
         return self.client_cert_file, self.client_key_file
 
-    def close(self) -> Optional[Tuple[str, str]]:
+    def close(self, *, keep_client: bool = False) -> Optional[Tuple[str, str]]:
         """The charger stops: delete the temporary directory (renewed certificates and keys) and forget the
         outstanding CSR keys. When the client certificate lived there, the configured one is used again; returns
-        it as ``(cert, key)`` files when it changed and one is configured."""
+        it as ``(cert, key)`` files when it changed and one is configured. ``keep_client``: keep the current client
+        certificate (a 1.6 SecurityProfile upgrade to 3 made it the connection identity, which outlives a stop)."""
         self._pending.clear()
         if self._tmp is None:
             return None
         reverted = self._own(self.client_cert_file)
+        if reverted and keep_client:
+            return None
         self._tmp.cleanup()
         self._tmp = None
         if not reverted:

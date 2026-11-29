@@ -315,7 +315,7 @@ class ScenarioRunner:
             "stop": lambda: ops.stop(eng, cid, s.connector),
             "fault": lambda: ops.fault(eng, cid, s.connector, s.error_code or "OtherError"),
             "clear_fault": lambda: ops.clear_fault(eng, cid, s.connector),
-            "connect": lambda: ops.connect(eng, cid), "disconnect": lambda: ops.disconnect(eng, cid),
+            "connect": lambda: ops.connect(eng, cid, s.security_profile), "disconnect": lambda: ops.disconnect(eng, cid),
             "impair": lambda: ops.impair(eng, cid, s.impairments or {}),
             "external_limit": lambda: ops.external_limit(eng, cid, s.connector, s.limit_w),
             "send": lambda: ops.send(eng, cid, action=s.action, raw=s.raw, timeout=s.timeout,

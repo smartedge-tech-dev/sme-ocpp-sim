@@ -172,6 +172,7 @@ charger's `session.target_soc`):
 | `ca_file` | system trust store | Extra CA bundle (PEM) to verify the CSMS certificate on `wss://` |
 | `client_cert_file` | none | Security profile 3: the charger's TLS client certificate (PEM, a chain is allowed) |
 | `client_key_file` | none | Security profile 3: its private key (PEM, not encrypted) |
+| `security_profile_urls` | `{}` | OCPP 1.6 SecurityProfile upgrade (Security Whitepaper A05): the CSMS url per new profile, e.g. `{2: "wss://csms.example/ocpp"}`; without an entry the current url is kept when its scheme fits (ws:// for 1, wss:// for 2 / 3), else ChangeConfiguration SecurityProfile is `Rejected`. Memory only |
 | `verify_tls` | `true` | `false` skips certificate verification (testing only; a warning is logged) |
 | `require_subprotocol` | `true` | `false` keeps the connection when the CSMS does not echo the `ocpp1.6` / `ocpp2.0.1` subprotocol |
 | `basic_auth_user` | (charger id) | Basic Auth username; another value is a pre-certification knob (2.0.1 TC_A_02: the CSMS must refuse it) |
@@ -182,7 +183,7 @@ charger's `session.target_soc`):
 | `serial` | none | `chargePointSerialNumber` (max. 25) |
 | `firmware` | `"0.1.0"` | `firmwareVersion` (max. 50) |
 | `connectors` | `1` | Number of connectors (1–32); all share the supply settings and `max_power_w` below. OCPP 2.0.1: the number of EVSEs, each with one connector |
-| `config_keys` | `{}` | OCPP 1.6: initial configuration keys, e.g. `HeartbeatInterval: 300`; numbers and booleans may be unquoted. Not used by a 2.0.1 charger (see `variables`). `AuthorizationKey` cannot be set here (it is the `password`); the Security Whitepaper keys `SecurityProfile` (read-only, the profile in use), `CpoName` (default `vendor`), `CertificateStoreMaxLength` and `AdditionalRootCertificateCheck` (`false`) are |
+| `config_keys` | `{}` | OCPP 1.6: initial configuration keys, e.g. `HeartbeatInterval: 300`; numbers and booleans may be unquoted. Not used by a 2.0.1 charger (see `variables`). `AuthorizationKey` cannot be set here (it is the `password`); the Security Whitepaper keys `SecurityProfile` (the profile in use; ChangeConfiguration raises it, applied at the next Reset), `CpoName` (default `vendor`), `CertificateStoreMaxLength` and `AdditionalRootCertificateCheck` (`false`) are |
 | `auth_mode` | `local_then_csms` | `local_only` (only `id_tags`), `csms_only` (always Authorize), `local_then_csms` (`id_tags` first, then Authorize), `accept_all` |
 | `id_tags` | `[]` | Locally accepted id tags (max. 20 characters each, no duplicates) |
 | `boot_retry_s` | `60.0` | Boot retry delay when the CSMS answers Pending / Rejected with interval 0 |
@@ -312,8 +313,9 @@ The built-in simple CSMS, see [Mini CSMS](mini-csms.md). Off by default.
 | `plan` | `[]` | Scheduled CALLs: `at_s`, `after` (`boot` / `connect`), `action`, `payload`, optional `charger` (pattern) and `ocpp_version` |
 | `transaction_limit` | `null` | OCPP 2.1 only: `max_energy_wh`, `max_time_s`, `max_cost`, `max_soc`, sent as `transactionLimit` in the answer to every TransactionEvent `Started` (E16 / F07) |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1: a price per kWh; the answer to a TransactionEvent `Ended` then carries `totalCost` (the energy register increase seen in the transaction's events times the price, I02) |
-| `tls` | `null` | `wss://` (security profile 2 / 3, TLS 1.2+): `cert_file`, `key_file` (PEM server certificate and key); with `client_ca_file` a client certificate signed by that CA is required (profile 3). Read when the Mini CSMS starts; a change restarts it. A test setup: no cipher-suite restriction beyond Python's `ssl` defaults |
+| `tls` | `null` | `wss://` (security profile 2 / 3, TLS 1.2+): `cert_file`, `key_file` (PEM server certificate and key); with `client_ca_file` a client certificate signed by that CA is required (profile 3), or with `client_cert: optional` optional (profile 2 and 3 on one endpoint; a verified certificate skips Basic Auth). Read when the Mini CSMS starts; a change restarts it. A test setup: no cipher-suite restriction beyond Python's `ssl` defaults |
 | `signing` | `null` | Test CA for SignCertificate: `ca_cert_file`, `ca_key_file`, `valid_days` (365). With it SignCertificate is `Accepted` and a CertificateSigned with the issued chain follows; without it `Rejected`. A test CA only: no CRL / OCSP, no check of the CSR subject against the station id |
+| `refuse_profile_downgrade` | `false` | Refuse (HTTP 401) a station that connects with a lower security profile than the highest one it was accepted with before (1.6 A05.FR.09; in memory per station id) |
 
 Changing `enabled`, `host` or `port` restarts the Mini CSMS (stations reconnect); other changes apply at once (a
 changed plan from the next connection). A port that cannot be bound is reported in the event log and the panel.

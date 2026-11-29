@@ -454,6 +454,10 @@ class ChargerConfig(StrictModel):
     #: encrypted). A certificate signed later through SignCertificate / CertificateSigned replaces them in memory.
     client_cert_file: Optional[QuotedStr] = None
     client_key_file: Optional[QuotedStr] = None
+    #: 1.6 SecurityProfile upgrade (Security Whitepaper A05): the CSMS url to use after ChangeConfiguration
+    #: SecurityProfile raised the profile to the key (1 / 2 / 3), e.g. ``{2: "wss://csms.example/ocpp"}``. A profile
+    #: without an entry keeps the current url when its scheme fits (ws:// for 1, wss:// for 2 / 3).
+    security_profile_urls: Dict[Annotated[int, Field(ge=1, le=3)], WsUrl] = Field(default_factory=dict)
     verify_tls: bool = True
     require_subprotocol: bool = True
     #: Basic Auth username (security profile 1 / 2); ``None`` = the charger id (the OCPP rule). Pre-certification
@@ -627,6 +631,10 @@ class MiniCsmsTls(StrictModel):
     cert_file: QuotedStr = Field(min_length=1)  # server certificate (PEM, chain allowed)
     key_file: QuotedStr = Field(min_length=1)   # its private key (PEM, not encrypted)
     client_ca_file: Optional[QuotedStr] = None
+    #: With ``client_ca_file``: ``required`` = every station must present a client certificate (profile 3 only);
+    #: ``optional`` = profile 2 (Basic Auth, no certificate) and profile 3 share this endpoint (a station that
+    #: presents a valid certificate skips the Basic Auth check).
+    client_cert: Literal["required", "optional"] = "required"
 
 
 class MiniCsmsSigning(StrictModel):
@@ -665,6 +673,9 @@ class MiniCsmsConfig(StrictModel):
     cost_per_kwh: Optional[float] = Field(None, ge=0)
     tls: Optional[MiniCsmsTls] = None
     signing: Optional[MiniCsmsSigning] = None
+    #: 1.6 Security Whitepaper A05.FR.09: refuse (HTTP 401) a station that connects with a lower security profile
+    #: than the highest one it was accepted with before (kept in memory per station id, until a restart of OCPPSim).
+    refuse_profile_downgrade: bool = False
 
     @model_validator(mode="after")
     def _check_plan(self) -> "MiniCsmsConfig":

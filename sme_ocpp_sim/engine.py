@@ -65,7 +65,7 @@ import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from sme_sim_common.engine import BaseEngine
 
@@ -477,7 +477,8 @@ class OcppEngine(BaseEngine):
                         "connectors": e.runtime.connector_count if e is not None else c.connectors,
                         "csms_url": strip_credentials(url),
                         "vendor": c.vendor, "model": c.model, "serial": c.serial,
-                        "security_profile": derived_security_profile(c.password, url, bool(c.client_cert_file)),
+                        "security_profile": e.runtime.transport.security_profile if e is not None
+                        else derived_security_profile(c.password, url, bool(c.client_cert_file)),
                         "subprotocol": sub,
                         "path": url_path(f"{url.rstrip('/')}/{quote(c.id, safe='')}"),
                         "ev_model": c.session.ev_model, "seed": self.config.traffic.seed,
@@ -673,8 +674,10 @@ class OcppEngine(BaseEngine):
         """The runtime of charger ``cid``; ``KeyError`` when there is none."""
         return self.state[cid].runtime
 
-    async def connect(self, cid: str) -> bool:
+    async def connect(self, cid: str, security_profile: Optional[Union[int, str]] = None) -> bool:
         """Start the connection loop of ``cid`` again after :meth:`disconnect`. ``False`` = it was already running.
+        ``security_profile``: this run connects with an earlier security profile of the charger (an int, or
+        ``"previous"``; 1.6 A05 pre-check), :class:`OperationNotPossible` for one it never used.
         Serialised against reloads (engine lock). :class:`OperationNotPossible` while the engine is not started,
         ``KeyError`` for an unknown charger (also one removed by a reload while waiting for the lock)."""
         self.charger(cid)
@@ -685,6 +688,11 @@ class OcppEngine(BaseEngine):
             self._held.discard(cid)
             if cid in self._runs:
                 return False
+            if security_profile is not None:  # 1.6 A05 pre-check: come back with an earlier profile
+                try:
+                    entry.runtime.connect_with_profile(security_profile)
+                except ValueError as e:
+                    raise OperationNotPossible(str(e)) from None
             self._launch(cid, entry.runtime)
         self.log_event("info", f"charger {cid} connect requested")
         self.wake()

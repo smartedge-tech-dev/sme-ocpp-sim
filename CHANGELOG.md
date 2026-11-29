@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 1.6 SecurityProfile upgrade (Security Whitepaper A05, v0.4): ChangeConfiguration SecurityProfile is
+  Accepted for a higher profile whose prerequisites are met (AuthorizationKey, CSMS root, client certificate,
+  a fitting url; new charger setting `security_profile_urls`), else Rejected; the new profile is applied at the
+  next Reset and falls back to the old one when it cannot connect. Mini CSMS: `tls.client_cert: optional`
+  (profile 2 and 3 on one endpoint) and `refuse_profile_downgrade` (A05.FR.09). Scenario op `connect` takes
+  `security_profile` (e.g. `previous`) to come back with an earlier profile. TC_083_CSMS is partial.
 - Firmware update knobs (v0.4): `maintenance.fail_install_verification` ends the install of a secure update
   (OCPP 2.0.1 UpdateFirmware, 1.6 SignedUpdateFirmware) with InstallVerificationFailed (a legacy 1.6 update:
   InstallationFailed); `maintenance.uncancellable` makes a running update impossible to cancel, so a new
@@ -38,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
   queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
   (TC_N_48_CSMS not covered); `cert/2.0.1` is now 191 covered, 27 partial, 33 not covered and `cert/1.6` 64
-  covered, 12 partial, 1 not covered.
+  covered, 13 partial, 0 not covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
   bound to a transaction, start / end times, `display_messages` in the charger state), PublishFirmware /

@@ -37,7 +37,7 @@ messages are retried `TransactionMessageAttempts` times at `TransactionMessageRe
 | RemoteStartTransaction | May carry a `chargingProfile` (TxProfile without `transactionId`). Rejected before the boot is accepted |
 | RemoteStopTransaction | |
 | GetConfiguration | An empty `key` list returns all keys; unknown keys go to `unknownKey`. Answered even before the boot is accepted. The write-only `AuthorizationKey` is listed without a value |
-| ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported. `AuthorizationKey` (Security Whitepaper A01): 16 - 40 characters, then a reconnect with the new Basic Auth password; `Rejected` with profile 3 |
+| ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported. `AuthorizationKey` (Security Whitepaper A01): 16 - 40 characters, then a reconnect with the new Basic Auth password; `Rejected` with profile 3. `SecurityProfile` (A05): `Rejected` unless higher than the current profile with its prerequisites (AuthorizationKey for 1 / 2, a CSMS root for 2 / 3, a client certificate for 3, a fitting url); `Accepted` applies it at the next Reset, falling back to the old profile when it cannot connect |
 | Reset | Soft / Hard: ends transactions, disconnects, reconnects and boots again |
 | TriggerMessage | BootNotification / Heartbeat / MeterValues / StatusNotification / FirmwareStatusNotification / DiagnosticsStatusNotification (the current step while an update / upload runs, else `Idle`) |
 | UnlockConnector | Always answers `Unlocked` (other answers are not configurable yet); a running transaction on the connector ends with reason `UnlockCommand` |

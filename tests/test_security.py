@@ -354,6 +354,82 @@ def test_16_authorization_key_is_rejected_with_profile_3(tmp_path):
     _p3(body, "1.6", tmp_path)
 
 
+def test_16_security_profile_upgrade_prerequisites_are_checked():
+    """WP ed.4 A05.FR.01 - FR.04: equal / lower / invalid values and missing prerequisites are Rejected."""
+    async def body(peer, rt):
+        await _until(lambda: rt.online and peer.history and peer.history[-1].booted.is_set())
+        r = await peer.request(CP, call16.GetConfiguration(key=["SecurityProfile"]))
+        assert r.configuration_key[0]["readonly"] is False and r.configuration_key[0]["value"] == "1"
+        for bad in ("0", "1", "4", "two"):  # FR.01: not higher than 1, or no profile
+            r = await peer.request(CP, call16.ChangeConfiguration(key="SecurityProfile", value=bad))
+            assert r.status == "Rejected", bad
+        for bad in ("2", "3"):  # FR.03: no CSMS root (no ca_file, nothing installed)
+            r = await peer.request(CP, call16.ChangeConfiguration(key="SecurityProfile", value=bad))
+            assert r.status == "Rejected", bad
+        r = await peer.request(CP, call16.GetConfiguration(key=["SecurityProfile"]))
+        assert r.configuration_key[0]["value"] == "1" and len(peer.history) == 1
+    _scenario(body, version="1.6", cfg_kw={"password": "the-old-password-01"})
+
+
+def test_16_security_profile_1_needs_an_authorization_key():
+    """A05.FR.02: profile 0 -> 1 without an AuthorizationKey is Rejected."""
+    async def body(peer, rt):
+        await _until(lambda: rt.online and peer.history and peer.history[-1].booted.is_set())
+        r = await peer.request(CP, call16.ChangeConfiguration(key="SecurityProfile", value="1"))
+        assert r.status == "Rejected"
+    _scenario(body, version="1.6")
+
+
+def test_16_security_profile_3_needs_a_client_certificate():
+    """A05.FR.04: with a CSMS root (ca_file) and a wss:// url, 3 is still Rejected without a client certificate;
+    2 is Accepted."""
+    async def body(peer, rt):
+        await _until(lambda: rt.online and peer.history and peer.history[-1].booted.is_set())
+        r = await peer.request(CP, call16.ChangeConfiguration(key="SecurityProfile", value="3"))
+        assert r.status == "Rejected"
+        r = await peer.request(CP, call16.ChangeConfiguration(key="SecurityProfile", value="2"))
+        assert r.status == "Accepted"
+        assert len(peer.history) == 1  # applied at the next Reset, not at once
+    _scenario(body, version="1.6", cfg_kw={"password": "the-old-password-01", "ca_file": "missing-ca.pem",
+                                            "security_profile_urls": {2: "wss://127.0.0.1:1/ocpp"}})
+
+
+def test_16_security_profile_upgrade_falls_back_when_the_new_profile_cannot_connect():
+    """A05.FR.06 - FR.08: the Reset applies the new profile; it cannot connect, so the charger goes back to the
+    previous settings and SecurityProfile shows the old value again."""
+    async def body(peer, rt):
+        await _until(lambda: rt.online and peer.history and peer.history[-1].booted.is_set())
+        r = await peer.request(CP, call16.ChangeConfiguration(key="SecurityProfile", value="2"))
+        assert r.status == "Accepted"
+        r = await peer.request(CP, call16.GetConfiguration(key=["SecurityProfile"]))
+        assert r.configuration_key[0]["value"] == "2"
+        await peer.request(CP, call16.Reset(type="Hard"))
+        await _until(lambda: len(peer.history) == 2 and rt.online)
+        assert rt.transport.security_profile == 1 and rt.transport.csms_url == peer.url
+        r = await peer.request(CP, call16.GetConfiguration(key=["SecurityProfile"]))
+        assert r.configuration_key[0]["value"] == "1"
+    _scenario(body, version="1.6", cfg_kw={"password": "the-old-password-01", "ca_file": "missing-ca.pem",
+                                            "security_profile_urls": {2: "wss://127.0.0.1:1/ocpp"}})
+
+
+def test_16_connect_with_an_unused_security_profile_is_refused():
+    rt = ChargerRuntime(_cfg(password="the-old-password-01"), "ws://127.0.0.1:1/ocpp", "1.6")
+    with pytest.raises(ValueError, match="no earlier security profile"):
+        rt.connect_with_profile("previous")
+    with pytest.raises(ValueError, match="never used"):
+        rt.connect_with_profile(3)
+    rt.connect_with_profile(1)  # the current one: nothing changes
+    assert rt.transport.security_profile == 1
+
+
+def test_handshake_security_profile():
+    from sme_ocpp_sim.rpc.server import Handshake
+    hs = Handshake("/ocpp/CP1", "CP1", (), None)
+    assert hs.security_profile == 0
+    assert dataclasses.replace(hs, authorization="Basic x").security_profile == 1
+    assert dataclasses.replace(hs, authorization="Basic x", tls=True).security_profile == 2
+    assert dataclasses.replace(hs, tls=True, client_cert=True).security_profile == 3
+
 def test_16_extended_trigger_firmware_status_is_accepted():
     """WP ed.4 §6.16: it triggers a SignedFirmwareStatusNotification (Idle without an update; v0.4)."""
     async def body(peer, rt):

@@ -50,6 +50,18 @@ class Handshake:
     offered: tuple                      # subprotocols offered by the client, in its order
     authorization: Optional[str]        # raw header value (never logged)
     remote: Optional[str] = None        # "host:port" of the peer
+    tls: bool = False                   # the connection is wss://
+    client_cert: bool = False           # the peer presented a TLS client certificate the server verified
+
+    @property
+    def security_profile(self) -> int:
+        """The security profile the connection uses: 3 = client certificate, 2 / 1 = Basic Auth over wss:// /
+        ws://, 0 = neither (wss:// without credentials counts as 0 here)."""
+        if self.client_cert:
+            return 3
+        if self.authorization is None:
+            return 0
+        return 2 if self.tls else 1
 
 
 class Reject(Exception):
@@ -95,12 +107,21 @@ def _remote(ws: Any) -> Optional[str]:
     return None
 
 
+def _tls_of(conn: Any) -> tuple:
+    """``(tls, client_cert)`` of a server connection."""
+    transport = getattr(conn, "transport", None)
+    ssl_object = transport.get_extra_info("ssl_object") if transport is not None else None
+    if ssl_object is None:
+        return False, False
+    return True, bool(ssl_object.getpeercert(binary_form=True))
+
+
 def handshake_of(ws: Any) -> Handshake:
     req = ws.request
     offered = tuple(s.strip() for h in req.headers.get_all("Sec-WebSocket-Protocol") for s in h.split(",")
                     if s.strip())
     return Handshake(req.path, station_id_from_path(req.path), offered, req.headers.get("Authorization"),
-                     _remote(ws))
+                     _remote(ws), *_tls_of(ws))
 
 
 #: ``on_connection(ws, handshake, subprotocol)``: runs for the lifetime of an accepted connection.
@@ -160,7 +181,7 @@ class OcppServer:
 
     def _process_request(self, connection: ServerConnection, request: Any):
         hs = Handshake(request.path, station_id_from_path(request.path), (), request.headers.get("Authorization"),
-                       _remote(connection))
+                       _remote(connection), *_tls_of(connection))
         if not hs.station_id:
             return self._reject(connection, hs, 404, "no charging station id in the URL path")
         if self._check is not None:

@@ -139,13 +139,21 @@ reboot), FirmwareUpdated (Installed), InvalidCentralSystemCertificate (TLS serve
 FailedToAuthenticateAtCentralSystem (HTTP 401 / client certificate refused), InvalidChargePointCertificate,
 ReconfigurationOfSecurityParameters (a new client certificate or AuthorizationKey), DiscardedRenewedClientCertificate
 InvalidFirmwareSignature (a signed update with ``maintenance.fail_signature``)
-(names and the critical flag as in WP §8). The security keys (WP §7: SecurityProfile R, derived; AuthorizationKey
-W; CpoName RW; CertificateStoreMaxLength R; AdditionalRootCertificateCheck R false) are in ``config_keys``.
+(names and the critical flag as in WP §8). The security keys (WP §7: SecurityProfile RW, derived and raised by A05;
+AuthorizationKey W; CpoName RW; CertificateStoreMaxLength R; AdditionalRootCertificateCheck R false) are in ``config_keys``.
 ChangeConfiguration of AuthorizationKey (A01) is Accepted for 16 - 40 characters (WP §7.2: at least 16 bytes, at
 most 40 hexadecimal digits; the characters are not checked) while profile 0 - 2 is in use, else Rejected (A01
 prerequisite: profile 1 or 2; profile 3 sends no Basic Auth); the charger then reconnects with the new password
 (A01 steps 3 - 4) and logs ReconfigurationOfSecurityParameters without the password (A01: "log the change of
 AuthorizationKey in the Security log", not its content).
+ChangeConfiguration of SecurityProfile (A05, WP ed.4 section 7.6: RW) is Rejected for a value that is not higher
+than the current one (A05.FR.01; AllowSecurityProfileDowngrade is not served), above 3, 1 / 2 without an
+AuthorizationKey of 16 - 40 characters (A05.FR.02), 2 / 3 without a CSMS root (an installed
+CentralSystemRootCertificate or the configured ``ca_file``, A05.FR.03), 3 without a client certificate (configured or
+signed through A02, A05.FR.04), and when no CSMS url fits the new profile (``security_profile_urls``, a simulator
+limit); else Accepted (A05.FR.05). The new profile is applied at the next Reset (the OCTT sequence:
+ChangeConfiguration, then Reset Hard), not at once (A05.FR.06 asks for an immediate reconnect); when it cannot connect, the charger falls
+back to the previous profile settings (A05.FR.08) and SecurityProfile shows the old value again.
 
 Secure firmware update / log upload (v0.4, WP §4, §5.6, §5.11; ``runtime.maintenance`` runs the steps):
 SignedUpdateFirmware is Accepted, or AcceptedCanceled when it replaces an update that has not started installing
@@ -371,6 +379,10 @@ class Station16(VersionStation):
         overrides = {k: v for k, v in derived.items() if k in names}
         overrides.update(cfg.config_keys)
         self.store = ConfigStore(self._adapter.config_keys, overrides)
+        #: SecurityProfile accepted by ChangeConfiguration, applied at the next Reset (A05).
+        self._pending_profile: Optional[int] = None
+        #: A SecurityProfile upgrade to 3 is in use (its client certificate is the connection identity).
+        self._upgraded_to_3 = False
 
         self.cp_state = ConnectorState(0)  # connectorId 0: the charge point as a whole
         self._station_operative = True
@@ -846,7 +858,8 @@ class Station16(VersionStation):
                 c.pending_timer.cancel()
                 c.pending_timer = None
         self.maint.close()
-        files = self.security.close()  # renewed certificates do not outlive the run (runtime.security)
+        # Renewed certificates do not outlive the run (runtime.security), except the one an upgrade to profile 3 uses.
+        files = self.security.close(keep_client=self._upgraded_to_3)
         if files is not None and self.cfg.client_cert_file is not None:
             self.host.use_client_certificate(*files, reconnect=False)
 
@@ -1275,6 +1288,8 @@ class Station16(VersionStation):
         return d.GetConfigResult(known, unknown)
 
     def _set_config(self, cmd: d.SetConfig) -> d.ConfigStatus:
+        if cmd.key == SECURITY_PROFILE_KEY:
+            return self._set_security_profile(cmd.value)
         if cmd.key != AUTH_KEY_KEY:
             return self.store.set(cmd.key, cmd.value)
         # A01 / WP ed.4 §7.2: see the module docstring.
@@ -1288,6 +1303,44 @@ class Station16(VersionStation):
                                  connected=self.host.connected)
             self.host.reconnect_with_password(cmd.value)
         return st
+
+    def _set_security_profile(self, value: str) -> d.ConfigStatus:
+        """A05 (see the module docstring): check the prerequisites of the new profile; apply it at the next Reset."""
+        try:
+            new = int(value.strip())
+        except ValueError:
+            return d.ConfigStatus.REJECTED
+        if not self.store.get_int(SECURITY_PROFILE_KEY) < new <= 3:  # A05.FR.01
+            return d.ConfigStatus.REJECTED
+        if new <= 2 and not AUTH_KEY_MIN <= len(self.store.value(AUTH_KEY_KEY) or "") <= AUTH_KEY_MAX:  # FR.02
+            return d.ConfigStatus.REJECTED
+        if new >= 2 and not (self.security.installed([d.CertUse.CSMS_ROOT]) or self.cfg.ca_file):  # FR.03
+            return d.ConfigStatus.REJECTED
+        if new == 3 and not (self.security.client_cert_file and self.security.client_key_file):  # FR.04
+            return d.ConfigStatus.REJECTED
+        if self.host.security_profile_url(new) is None:
+            return d.ConfigStatus.REJECTED
+        self.store.put(SECURITY_PROFILE_KEY, str(new))
+        self._pending_profile = new
+        return d.ConfigStatus.ACCEPTED  # A05.FR.05
+
+    def on_security_profile_fallback(self, profile: Optional[int]) -> None:
+        self._upgraded_to_3 = False
+        if profile is not None:
+            self.store.put(SECURITY_PROFILE_KEY, str(profile))
+
+    def _apply_pending_profile(self) -> None:
+        new, self._pending_profile = self._pending_profile, None
+        if new is None:
+            return
+        cert = (self.security.client_cert_file, self.security.client_key_file) if new == 3 else None
+        try:
+            self.host.apply_security_profile(new, cert)
+            self._upgraded_to_3 = new == 3
+        except ValueError as e:  # the url / certificate went away since the ChangeConfiguration
+            log.warning("%s: SecurityProfile %s not applied: %s", self.cfg.id, new, e)
+            self.on_security_profile_fallback(getattr(getattr(self.host, "transport", None), "security_profile",
+                                                      None))
 
     def _reset(self, cmd: d.Reset) -> d.CommandStatus:
         self.host.after_reply(functools.partial(self._do_reset, cmd.kind))
@@ -1367,6 +1420,7 @@ class Station16(VersionStation):
             except TimeoutError:
                 log.info("%s: Reset closes with %d queued message(s)", self.cfg.id, len(self._outq))
         finally:
+            self._apply_pending_profile()  # A05: the reboot connects with the new SecurityProfile
             self.host.end_session_for_reset()
 
     def _trigger(self, cmd: d.Trigger) -> d.CommandStatus:

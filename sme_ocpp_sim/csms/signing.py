@@ -1,7 +1,8 @@
 """TLS and certificate signing helpers of the Mini CSMS (``mini_csms.tls`` / ``mini_csms.signing``).
 
 * :func:`server_context` - the ``wss://`` server context: TLS 1.2 or newer, the server certificate, and with
-  ``client_ca_file`` a required client certificate signed by that CA (security profile 3).
+  ``client_ca_file`` a client certificate signed by that CA (security profile 3), required or (``client_cert:
+  optional``) optional so profile 2 and 3 stations share the endpoint.
 * :func:`sign_csr` - issue a certificate for a PEM CSR (SignCertificate, A02 / A03) with the configured CA; the
   answer to send in CertificateSigned is the issued certificate followed by the CA certificate (PEM chain).
 
@@ -29,7 +30,8 @@ def server_context(tls: Any) -> ssl.SSLContext:
     ctx.load_cert_chain(tls.cert_file, tls.key_file)
     if tls.client_ca_file:
         ctx.load_verify_locations(cafile=tls.client_ca_file)
-        ctx.verify_mode = ssl.CERT_REQUIRED
+        optional = getattr(tls, "client_cert", "required") == "optional"
+        ctx.verify_mode = ssl.CERT_OPTIONAL if optional else ssl.CERT_REQUIRED
     return ctx
 
 

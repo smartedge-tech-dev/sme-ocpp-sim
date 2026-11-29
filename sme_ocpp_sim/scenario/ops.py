@@ -173,9 +173,12 @@ async def _engine_op(fn, cid: str) -> bool:
 
 
 @_seq
-async def connect(engine: OcppEngine, cid: str) -> Dict[str, Any]:
-    """Start the connection loop again; ``changed`` = it was not running."""
-    return {"ok": True, "changed": await _engine_op(engine.connect, cid)}
+async def connect(engine: OcppEngine, cid: str, security_profile: Any = None) -> Dict[str, Any]:
+    """Start the connection loop again; ``changed`` = it was not running. ``security_profile``: this run uses an
+    earlier security profile of the charger (see :meth:`OcppEngine.connect`)."""
+    fn = engine.connect if security_profile is None else functools.partial(engine.connect,
+                                                                          security_profile=security_profile)
+    return {"ok": True, "changed": await _engine_op(fn, cid)}
 
 
 @_seq

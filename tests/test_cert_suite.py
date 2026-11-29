@@ -130,6 +130,8 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         return {"key": ["HeartbeatInterval"]} if "key" in f else {}
     if action == "ChangeConfiguration" and f.get("key") == "AuthorizationKey":
         return {"key": "AuthorizationKey", "value": NEW_PASSWORD}
+    if action == "ChangeConfiguration" and f.get("key") == "SecurityProfile":
+        return {"key": "SecurityProfile", "value": str(engine.state["CP1"].runtime.transport.security_profile + 1)}
     if action == "ExtendedTriggerMessage":
         return {"requestedMessage": f["requestedMessage"]}
     if action == "InstallCertificate":
@@ -176,8 +178,10 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
     return {}
 
 
-async def _drive(engine, runner) -> None:
-    """Send the CALL each running await_csms step waits for, once."""
+async def _drive(engine, runner, pre=None) -> None:
+    """Send the CALL each running await_csms step waits for, once (after ``pre(engine)``, a preparation)."""
+    if pre is not None:
+        await pre(engine)
     sent = set()
     counts: dict = {}
     while runner.state != "done":
@@ -199,7 +203,7 @@ async def _drive(engine, runner) -> None:
         await asyncio.sleep(0.05)
 
 
-def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, **mini):
+def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, pre=None, **mini):
     async def run_case(sc) -> dict:
         engine = OcppEngine(SimConfig.model_validate(cfg or _cfg(port, **mini)))
         engine.stop_grace_s = 0.2
@@ -208,7 +212,7 @@ def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, **mini)
         await engine.start()
         try:
             runner.start()
-            driver = asyncio.create_task(_drive(engine, runner) if drive else asyncio.sleep(0))
+            driver = asyncio.create_task(_drive(engine, runner, pre) if drive else asyncio.sleep(0))
             try:
                 return await asyncio.wait_for(runner.wait(), 60)
             finally:
@@ -253,13 +257,15 @@ def test_suite_cli_counts_skipped_cases_in_verdict_and_junit(tmp_path, monkeypat
     """Through the CLI: a profile mixing a covered case (no CSMS CALL needed) with partial / not_covered ones."""
     root = tmp_path / "cert"
     (root / "1.6").mkdir(parents=True)
-    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS", "TC_083_CSMS")]
-    assert sorted(c.status for c in picked) == ["covered", "not_covered", "partial"]
+    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS")]
+    assert sorted(c.status for c in picked) == ["covered", "partial"]
     for c in picked:
         if c.file:
             (root / c.file).write_bytes((CERT / c.file).read_bytes())
+    gap = {"id": "TC_999_CSMS", "title": "Not covered", "profile": "mixed", "status": "not_covered",
+           "reason": "a case the simulator cannot play"}
     index = {"format": "ocppsim-cert-index/1", "suites": {"1.6": {"title": "mixed", "cases": [
-        {**c.model_dump(exclude_none=True), "profile": "mixed"} for c in picked]}}}
+        {**c.model_dump(exclude_none=True), "profile": "mixed"} for c in picked] + [gap]}}}
     (root / "index.yaml").write_text(yaml.safe_dump(index), encoding="utf-8")
     monkeypatch.setattr(cert, "folder", lambda: root)
     cfg = tmp_path / "sim.yaml"
@@ -486,3 +492,36 @@ def test_secure_maintenance_answers_and_triggers():
     assert r1["status"] == "Accepted" and r1["filename"].startswith("CP1_DiagnosticsLog_")
     assert r2["status"] == "AcceptedCanceled"
     assert t1 == {"status": "Accepted"} and f1 == {"status": "Accepted"} and t2 == {"status": "Accepted"}
+
+# ------------------------------------------------------------------ TC_083_CSMS: SecurityProfile upgrade (A05)
+
+async def _renew_client_cert(engine) -> None:
+    """Memory state of a profile 2 upgrade: the charger first gets a client certificate through A02."""
+    rt = engine.state["CP1"].runtime
+    while not rt.online:
+        await asyncio.sleep(0.05)
+    await engine.csms.call("CP1", "ExtendedTriggerMessage", {"requestedMessage": "SignChargePointCertificate"},
+                           timeout=10)
+    async with asyncio.timeout(10):
+        while not rt.station.security.client_cert_file:
+            await asyncio.sleep(0.05)
+
+
+def _upgrade_cfg(port: int, refuse: bool = True) -> dict:
+    cfg = _sec_cfg(port, profile=2, password=OLD_PASSWORD, client_ca=True, refuse_profile_downgrade=refuse,
+                   **SIGNING)
+    cfg["mini_csms"]["tls"]["client_cert"] = "optional"
+    return cfg
+
+
+@pytest.mark.parametrize("refuse, result", [(True, "pass"), (False, "fail")])
+def test_083_upgrade_from_profile_2_to_3(refuse, result):
+    """Green against a Mini CSMS that refuses the old profile after the upgrade (A05.FR.09); a CSMS that still
+    accepts profile 2 makes the case fail."""
+    case = next(c for c in CASES_16 if c.id == "TC_083_CSMS")
+    assert case.status == "partial"
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, {"operator_within": "20s", "refuse_within": "3s"}, strict=False)
+    port = _free_port()
+    v = asyncio.run(_run_case(port, cfg=_upgrade_cfg(port, refuse), pre=_renew_client_cert)(sc))
+    assert v["result"] == result, json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)

@@ -22,16 +22,16 @@ each case really checks.
 | `partial` | A scenario exists but needs a special charger config or covers only part of the case; run it by file |
 | `not_covered` | No scenario (the reason says why) |
 
-Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 64 covered, 12 partial, 1 not covered. Profiles: `core`, `cache`,
+Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 64 covered, 13 partial, 0 not covered. Profiles: `core`, `cache`,
 `local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`, `security`.
-Security (7 covered, 7 partial, 1 not covered): certificate install / list and the invalid certificate security
+Security (7 covered, 8 partial): certificate install / list and the invalid certificate security
 events are covered (TC_077_CSMS needs a CSMS that signs the CSR); the AuthorizationKey update, certificate
 renewal, Basic auth and TLS cases are partial, since they need the charger's `security_profile`, `password`,
 `ca_file` or client certificate; TC_076_CSMS runs its SHA256 / SHA384 / SHA512 rounds (scenario op
 `set_variable` OCPPSim.CertificateHashAlgorithm); TC_088_CSMS is partial (charger
 `offered_subprotocols: [ocpp0.1]`, the CSMS must refuse the connection). TC_079_CSMS (GetLog) and TC_080_CSMS (SignedUpdateFirmware) are covered; TC_081_CSMS is partial (charger
-`maintenance.fail_signature: true`: the simulator checks no signature). Not covered: raising SecurityProfile
-by ChangeConfiguration (read-only in the simulator). ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
+`maintenance.fail_signature: true`: the simulator checks no signature). TC_083_CSMS (SecurityProfile upgrade) is partial: a profile 2 charger with a client certificate renewed through SignCertificate, a CSMS that sends ChangeConfiguration SecurityProfile 3 and a Hard Reset, then refuses the old profile (Mini CSMS `tls.client_cert: optional`, `refuse_profile_downgrade: true`); the 1 -> 2 upgrade needs the charger's `security_profile_urls` and is not run against the Mini CSMS.
+ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
 offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
 Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 191 covered, 27 partial, 33 not covered. Per functional

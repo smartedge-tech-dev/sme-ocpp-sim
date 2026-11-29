@@ -40,7 +40,7 @@ ACTION_PARAMS: Dict[str, frozenset] = {
     "plug": frozenset({"connector"}), "unplug": frozenset({"connector"}), "stop": frozenset({"connector"}),
     "clear_fault": frozenset({"connector"}), "swipe": frozenset({"connector", "id_tag"}),
     "start": frozenset({"connector", "id_tag"}), "fault": frozenset({"connector", "error_code"}),
-    "connect": frozenset(), "disconnect": frozenset(), "drop": frozenset({"mode", "reconnect_after_s"}),
+    "connect": frozenset({"security_profile"}), "disconnect": frozenset(), "drop": frozenset({"mode", "reconnect_after_s"}),
     "impair": frozenset({"impairments"}), "send": frozenset({"action", "payload", "raw", "validate", "timeout"}),
     "set_ev": frozenset({"connector", "ev_model", "initial_soc", "target_soc"}), "wait": frozenset({"duration"}),
     "log": frozenset({"message"}), "set_variable": frozenset({"component", "variable", "value", "instance"}),
@@ -225,6 +225,9 @@ class Step(_Strict):
     error_code: Optional[str] = None
     mode: Optional[Literal["abort", "close"]] = None
     reconnect_after_s: Optional[float] = Field(None, ge=0, le=86400)
+    #: ``do: connect``: connect with an earlier security profile of the charger (0 - 3, or ``previous`` = the one
+    #: before the last SecurityProfile upgrade) for this connection run only (1.6 A05.FR.09 pre-check).
+    security_profile: Optional[Union[Literal["previous"], Annotated[int, Field(ge=0, le=3)]]] = None
     impairments: Optional[Dict[str, Any]] = None
     action: Optional[str] = Field(None, min_length=1)
     payload: Any = None
