@@ -67,7 +67,7 @@ tracks:
     action: SecurityEventNotification
     payload:
       type: InvalidChargingStationCertificate
-      timestamp: '2026-01-01T00:00:00Z'
+      timestamp: ${now}
       techInfo: OCPPSim pre-check
   - expect:
       frame:

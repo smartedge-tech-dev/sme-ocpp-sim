@@ -108,6 +108,24 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 - `await_csms` 未设 `within` 时同样只等 30 秒实际时间；等待操作员时请设长一些。
 - `on_fail: stop`（默认）在步骤失败或被拒绝时结束整个场景；`continue` 则继续。
 
+**运行时引用**（v0.4）。`${param}` 在加载场景时替换；下面两种引用在该步骤运行时才替换（`do: send` 的
+payload，以及 `expect` / `expect_not` / `await_csms` 的 payload matcher）：
+
+```yaml
+- expect: {frame: {dir: tx, action: GetInstalledCertificateIds, message_type: CALLRESULT}}
+  save: {serial: payload.certificateHashDataChain.0.certificateHashData.serialNumber}
+- await_csms: {action: DeleteCertificate, payload: {certificateHashData.serialNumber: "${saved.serial}"}}
+- do: send
+  action: SecurityEventNotification
+  payload: {type: InvalidFirmwareSigningCertificate, timestamp: "${now}"}
+```
+
+- 帧断言（`expect.frame` / `await_csms`）上的 `save: {NAME: path}` 保存匹配帧中的值：`payload.<path>` 是该帧，
+  `reply.<path>` 是 `then:` 匹配到的应答。路径不存在则该步骤失败。同一 track 的后续步骤用 `${saved.NAME}` 引用
+  （未保存的名字是加载错误）；整个字符串就是一个引用时保留值的类型。
+- `${now}` 是充电桩的线上时钟（它自己的时间戳所用的时钟，CSMS 设置时间后亦同），格式 ISO-8601 UTC
+  （`2026-11-30T12:00:00Z`）；`${now+30s}` / `${now-1h30m}` 加减一段时长。
+
 **Matcher**（Q6：内置，不用 JSONPath，不嵌代码）：路径用点分隔，整数段为列表下标
 （`meterValue.0.sampledValue.0.value`）。值为字面量（相等），或须全部成立的运算符：`in: [...]`、
 `gt` / `ge` / `lt` / `le: n`（数字字符串按数值比较）、`re: "正则"`（search）、`exists: true|false`。

@@ -45,7 +45,8 @@ from .. import __version__
 from ..framelog import FrameEntry
 from . import ops
 from . import traffic as _traffic
-from .match import frame_payload, match_all
+from . import refs
+from .match import frame_payload, get_path, is_missing, match_all
 from .model import (DEFAULT_WITHIN_S, FrameSpec, PlannedStep, PlannedTrack, Scenario, ScenarioError, expand,
                     parse_time)
 
@@ -135,6 +136,7 @@ class ScenarioRunner:
         self._trace: Optional[Any] = None
         self._bufs: Dict[str, _Buf] = {c: _Buf() for c in self._frame_chargers}
         self._payloads: Dict[int, Any] = {}
+        self._saved: Dict[str, Dict[str, Any]] = {}   # track -> its save: values (${saved.NAME})
         self._events: Dict[str, asyncio.Event] = {}
         self._floors: Dict[str, Tuple[str, int]] = {}   # track -> (charger, lowest seq it may still search after)
         self._task: Optional[asyncio.Task] = None
@@ -298,7 +300,22 @@ class ScenarioRunner:
 
     # ------------------------------------------------------------ steps
 
-    async def _do(self, cid: str, ps: PlannedStep, rec: StepRecord) -> None:
+    def _resolve(self, cid: str, track: str, obj: Any) -> Any:
+        """``obj`` with ``${saved.NAME}`` / ``${now..}`` replaced (``now`` = the station's wire clock)."""
+        if not refs.has_refs(obj):
+            return obj
+        try:
+            return refs.resolve(obj, self._saved.get(track, {}), lambda: ops.runtime(self.engine, cid).clock())
+        except refs.RefError as e:
+            raise ops.OpError("invalid", e) from None
+
+    def _resolved(self, cid: str, track: str, spec: Any) -> Any:
+        """A frame / reply / await_csms spec with its payload matchers resolved."""
+        if spec is None or not refs.has_refs(spec.payload):
+            return spec
+        return spec.model_copy(update={"payload": self._resolve(cid, track, spec.payload)})
+
+    async def _do(self, cid: str, ps: PlannedStep, rec: StepRecord, track: str = "") -> None:
         s, eng = ps.step, self.engine
         if s.do == "wait":
             await self.clock.sleep_sim(s.duration or 0.0)
@@ -319,7 +336,8 @@ class ScenarioRunner:
             "impair": lambda: ops.impair(eng, cid, s.impairments or {}),
             "external_limit": lambda: ops.external_limit(eng, cid, s.connector, s.limit_w),
             "send": lambda: ops.send(eng, cid, action=s.action, raw=s.raw, timeout=s.timeout,
-                                     payload=s.payload if "payload" in s.model_fields_set else ops.UNSET,
+                                     payload=self._resolve(cid, track, s.payload)
+                                     if "payload" in s.model_fields_set else ops.UNSET,
                                      validate=True if s.validate_ is None else s.validate_),
         }
         sync = {"drop": lambda: ops.drop(eng, cid, s.mode, s.reconnect_after_s),
@@ -333,7 +351,7 @@ class ScenarioRunner:
         rec.message = _short(out)
 
     async def _expect_frame(self, cid: str, since: int, ps: PlannedStep, rec: StepRecord, *,
-                            spec: FrameSpec, then=None, what: str) -> bool:
+                            spec: FrameSpec, then=None, what: str, hit: Optional[list] = None) -> bool:
         deadline = self._deadline(ps.step)
         why = ""
         while True:
@@ -341,6 +359,8 @@ class ScenarioRunner:
                 if then is None:
                     rec.evidence = [e.seq]
                     rec.message = f"{what}: seq {e.seq}"
+                    if hit is not None:
+                        hit[:] = [e, None]
                     return True
                 r = self._reply(e)
                 if r is None:
@@ -354,6 +374,8 @@ class ScenarioRunner:
                 if miss is None:
                     rec.evidence = [e.seq, r.seq]
                     rec.message = f"{what}: seq {e.seq}, answer seq {r.seq}"
+                    if hit is not None:
+                        hit[:] = [e, r]
                     return True
                 why, rec.evidence = f"answer seq {r.seq}: {miss}", [e.seq, r.seq]
             if not await self._until(deadline, cid):
@@ -385,8 +407,8 @@ class ScenarioRunner:
                 rec.message = f"state of connector {spec.connector} within {self._window(ps.step)}: {miss}"
                 return False
 
-    async def _expect_not(self, cid: str, since: int, ps: PlannedStep, rec: StepRecord) -> bool:
-        spec = ps.step.expect_not
+    async def _expect_not(self, cid: str, since: int, ps: PlannedStep, rec: StepRecord, track: str = "") -> bool:
+        spec = self._resolved(cid, track, ps.step.expect_not)
         deadline = self._deadline(ps.step)
         while True:
             hit = self._find(cid, since, spec)
@@ -399,15 +421,16 @@ class ScenarioRunner:
                 rec.message = f"no such frame within {self._window(ps.step)}"
                 return True
 
-    async def _await_csms(self, cid: str, since: int, ps: PlannedStep, rec: StepRecord, track: str) -> bool:
-        a = ps.step.await_csms
+    async def _await_csms(self, cid: str, since: int, ps: PlannedStep, rec: StepRecord, track: str,
+                          hit: Optional[list] = None) -> bool:
+        a = self._resolved(cid, track, ps.step.await_csms)
         if a.prompt:
             self.prompts[track] = a.prompt
             self.engine.log_event("scenario", f"{self.scenario.name} [{track}]: {a.prompt}")
         try:
             return await self._expect_frame(cid, since, ps, rec, what=f"CSMS {a.action}",
                                             spec=FrameSpec(dir="rx", message_type="CALL", action=a.action,
-                                                           payload=a.payload))
+                                                           payload=a.payload), hit=hit)
         finally:
             self.prompts.pop(track, None)
 
@@ -431,22 +454,34 @@ class ScenarioRunner:
                 await self.clock.sleep_sim(s.after)
             rec.status, rec.t_wall, rec.t_sim = "running", round(self._wall(), 3), round(self._sim(), 3)
             since = {"action": action_mark, "scenario_start": self._seq0}.get(s.from_ or "prev_step", cursor)
+            hit: list = []
             try:
                 if s.do is not None:
                     if s.do not in ("wait", "log"):
                         action_mark = self.engine.frame_log.last_seq
                         cursor = max(cursor, action_mark)
-                    await self._do(tr.charger, ps, rec)
+                    await self._do(tr.charger, ps, rec, tr.name)
                     ok = True
                 elif s.expect is not None and s.expect.frame is not None:
-                    ok = await self._expect_frame(tr.charger, since, ps, rec, spec=s.expect.frame,
-                                                  then=s.expect.then, what=s.expect.frame.action or "frame")
+                    ok = await self._expect_frame(tr.charger, since, ps, rec,
+                                                  spec=self._resolved(tr.charger, tr.name, s.expect.frame),
+                                                  then=self._resolved(tr.charger, tr.name, s.expect.then),
+                                                  what=s.expect.frame.action or "frame", hit=hit)
                 elif s.expect is not None:
                     ok = await self._expect_state(tr.charger, ps, rec)
                 elif s.expect_not is not None:
-                    ok = await self._expect_not(tr.charger, since, ps, rec)
+                    ok = await self._expect_not(tr.charger, since, ps, rec, tr.name)
                 else:
-                    ok = await self._await_csms(tr.charger, since, ps, rec, tr.name)
+                    ok = await self._await_csms(tr.charger, since, ps, rec, tr.name, hit=hit)
+                if ok and s.save and hit:
+                    try:
+                        got = refs.capture(s.save, self._payload(hit[0]),
+                                           self._payload(hit[1]) if hit[1] is not None else {}, get_path, is_missing)
+                    except refs.RefError as e:
+                        ok, rec.message = False, f"{rec.message}; {e}"
+                    else:
+                        self._saved.setdefault(tr.name, {}).update(got)
+                        rec.message = f"{rec.message}; saved {_short(got, 120)}"
                 if ok and s.do is None and s.expect_not is None and rec.evidence:
                     cursor = max(cursor, *rec.evidence)
                 rec.status = "pass" if ok else "fail"

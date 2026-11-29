@@ -113,6 +113,25 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 - `await_csms` も `within` を指定しなければ実時間 30 秒で終わります。オペレーター操作には長めに指定してください。
 - `on_fail: stop`（既定）は失敗・拒否されたステップでシナリオ全体を終了し、`continue` は続行します。
 
+**実行時参照**（v0.4）。`${param}` はシナリオ読込時に置換されますが、次の 2 つはそのステップの実行時に
+置換されます（`do: send` の payload と、`expect` / `expect_not` / `await_csms` の payload matcher）：
+
+```yaml
+- expect: {frame: {dir: tx, action: GetInstalledCertificateIds, message_type: CALLRESULT}}
+  save: {serial: payload.certificateHashDataChain.0.certificateHashData.serialNumber}
+- await_csms: {action: DeleteCertificate, payload: {certificateHashData.serialNumber: "${saved.serial}"}}
+- do: send
+  action: SecurityEventNotification
+  payload: {type: InvalidFirmwareSigningCertificate, timestamp: "${now}"}
+```
+
+- フレーム判定（`expect.frame` / `await_csms`）の `save: {NAME: path}` は一致したフレームの値を保存します。
+  `payload.<path>` はそのフレーム、`reply.<path>` は `then:` が一致した応答です。パスが無ければステップは失敗します。
+  同じトラックの後続ステップで `${saved.NAME}` として使えます（未保存の名前は読込エラー）。文字列全体が参照なら
+  値の型をそのまま保ちます。
+- `${now}` は充電器のワイヤー時計（自身のタイムスタンプに使う時計。CSMS が時刻を設定した後も同じ）の ISO-8601 UTC
+  （`2026-11-30T12:00:00Z`）です。`${now+30s}` / `${now-1h30m}` で時間を加減できます。
+
 **matcher**（Q6：組み込み、JSONPath なし、コードなし）：パスはドット区切りで、整数部分はリストの添字です
 （`meterValue.0.sampledValue.0.value`）。値はリテラル（等価）か、すべて満たすべき演算子：`in: [...]`、
 `gt` / `ge` / `lt` / `le: n`（数値文字列は数値として比較）、`re: "正規表現"`（search）、`exists: true|false`。

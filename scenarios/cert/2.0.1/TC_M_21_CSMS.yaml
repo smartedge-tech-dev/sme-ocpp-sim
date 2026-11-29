@@ -47,9 +47,15 @@ tracks:
         payload:
           status: Accepted
     within: ${reply_within}
+    save:
+      serial: payload.certificateHashDataChain.0.certificateHashData.serialNumber
+      issuer_key: payload.certificateHashDataChain.0.certificateHashData.issuerKeyHash
   - await_csms:
       action: DeleteCertificate
       prompt: 'From the CSMS: send DeleteCertificate to ${cp} now (the certificateHashData just reported)'
+      payload:
+        certificateHashData.serialNumber: ${saved.serial}
+        certificateHashData.issuerKeyHash: ${saved.issuer_key}
     within: ${operator_within}
   - expect:
       frame:

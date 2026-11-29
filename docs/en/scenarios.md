@@ -117,6 +117,26 @@ A rejected action (unknown connector, no transaction to stop ...) is a step **er
 - `await_csms` waits 30 wall seconds like any assertion unless it sets `within`: give an operator more time.
 - `on_fail: stop` (default) ends the whole scenario at a failed or rejected step; `continue` goes on.
 
+**Run-time references** (v0.4). `${param}` is replaced when the scenario is loaded; two references are
+replaced only when their step runs, in the payload of `do: send` and in the payload matchers of `expect` /
+`expect_not` / `await_csms`:
+
+```yaml
+- expect: {frame: {dir: tx, action: GetInstalledCertificateIds, message_type: CALLRESULT}}
+  save: {serial: payload.certificateHashDataChain.0.certificateHashData.serialNumber}
+- await_csms: {action: DeleteCertificate, payload: {certificateHashData.serialNumber: "${saved.serial}"}}
+- do: send
+  action: SecurityEventNotification
+  payload: {type: InvalidFirmwareSigningCertificate, timestamp: "${now}"}
+```
+
+- `save: {NAME: path}` on a frame assertion (`expect.frame` / `await_csms`) keeps a value of the matched frame:
+  `payload.<path>` is the frame, `reply.<path>` the answer `then:` matched. A path that is not there fails the
+  step. `${saved.NAME}` uses it in a later step of the same track (an unknown name is a load error); a string that
+  is exactly the reference keeps the value's type.
+- `${now}` is the charger's wire clock (the clock of its own timestamps, also after a CSMS set it) as ISO-8601 UTC
+  (`2026-11-30T12:00:00Z`); `${now+30s}` / `${now-1h30m}` add or subtract a duration.
+
 **Matchers** (Q6: built in, no JSONPath, no code): a path is dotted, integer parts index lists
 (`meterValue.0.sampledValue.0.value`). The value is a literal (equality) or operators that must all hold:
 `in: [...]`, `gt` / `ge` / `lt` / `le: n` (numeric strings compare as numbers), `re: "regex"` (search),
