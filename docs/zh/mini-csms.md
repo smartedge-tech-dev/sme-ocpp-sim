@@ -33,7 +33,7 @@ sme-ocpp-sim run -c configs/mini-csms-demo.yaml
 | 容错 | 不符合 schema 的载荷照常应答并记录为警告；`strict: true` 时改为返回 CALLERROR |
 | 重连 | 同一 ID 再次连接时替换旧连接 |
 
-带有决策的固定应答：DataTransfer → `UnknownVendorId`，SignCertificate → `Rejected`（无 CA），2.0.1 的
+带有决策的固定应答：DataTransfer → `UnknownVendorId`，SignCertificate → `Rejected`（无 CA；配置 `mini_csms.signing` 时为 `Accepted` 并发送 CertificateSigned），2.0.1 的
 Get15118EVCertificate / GetCertificateStatus → `Failed`，NotifyEVChargingNeeds → `Rejected`，
 NotifyEVChargingSchedule → `Accepted`。其余应答均为空对象。所有应答都在测试中用 `ocpp` 库的响应 schema 校验。
 

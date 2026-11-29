@@ -238,8 +238,15 @@ class MiniCsms:
         task.add_done_callback(self._tasks.discard)
 
     def _remember_password(self, cp_id: str, action: str, payload: Any, result: Any) -> None:
-        """Take over a BasicAuthPassword the station accepted (A01.FR.03): the next connection must use it."""
-        if action != "SetVariables" or not isinstance(payload, dict) or not isinstance(result, dict):
+        """Take over a BasicAuthPassword (2.0.1 / 2.1 SetVariables) or AuthorizationKey (1.6 ChangeConfiguration,
+        Security Whitepaper A01) the station accepted (A01.FR.03): the next connection must use it."""
+        if not isinstance(payload, dict) or not isinstance(result, dict):
+            return
+        if action == "ChangeConfiguration":
+            if payload.get("key") == "AuthorizationKey" and result.get("status") == "Accepted":
+                self._passwords[cp_id] = str(payload.get("value"))
+            return
+        if action != "SetVariables":
             return
         accepted = {(r.get("component", {}).get("name"), r.get("variable", {}).get("name"))
                     for r in result.get("setVariableResult", []) if r.get("attributeStatus") == "Accepted"}

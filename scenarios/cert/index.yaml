@@ -325,93 +325,84 @@ suites:
     - id: TC_073_CSMS
       title: Update basic auth password
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: partial
+      file: 1.6/TC_073_CSMS.yaml
+      reason: needs security_profile 1 or 2 (a charger password); the CSMS must accept the new AuthorizationKey on the reconnect
     - id: TC_074_CSMS
       title: Update charge point certificate
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: partial
+      file: 1.6/TC_074_CSMS.yaml
+      reason: needs security_profile 3; the CSMS signs the CSR and must accept the renewed client certificate on the reconnect
     - id: TC_075_1_CSMS
       title: Install manufacturer root certificate
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: covered
+      file: 1.6/TC_075_1_CSMS.yaml
     - id: TC_075_2_CSMS
       title: Install central system root certificate
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: covered
+      file: 1.6/TC_075_2_CSMS.yaml
     - id: TC_076_CSMS
       title: Delete a certificate
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: partial
+      file: 1.6/TC_076_CSMS.yaml
+      reason: GetInstalledCertificateIds always reports SHA256 hashes, so the SHA384 / SHA512 rounds are not exercised
     - id: TC_077_CSMS
       title: Invalid charge point certificate
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: covered
+      file: 1.6/TC_077_CSMS.yaml
     - id: TC_078_CSMS
       title: Invalid central system certificate
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: covered
+      file: 1.6/TC_078_CSMS.yaml
     - id: TC_079_CSMS
       title: Get security log
       profile: security
       status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      reason: GetLog (security log) is not implemented by the 1.6 simulator
     - id: TC_080_CSMS
       title: Signed firmware update
       profile: security
       status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      reason: SignedUpdateFirmware is not implemented by the 1.6 simulator
     - id: TC_081_CSMS
       title: Signed firmware, invalid signature
       profile: security
       status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      reason: SignedUpdateFirmware is not implemented by the 1.6 simulator
     - id: TC_083_CSMS
       title: Upgrade security profile
       profile: security
       status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      reason: SecurityProfile is read-only in the 1.6 simulator (derived from the url and password), so it cannot be raised by ChangeConfiguration
     - id: TC_085_CSMS
       title: Basic authentication
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: partial
+      file: 1.6/TC_085_CSMS.yaml
+      reason: needs security_profile 1 or 2 and the charger's password configured at the CSMS; the simulator does not first try a connection without an Authorization header
     - id: TC_086_CSMS
       title: TLS, server certificate
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: partial
+      file: 1.6/TC_086_CSMS.yaml
+      reason: 'needs security_profile 2 or 3: a wss:// url and ca_file trusting the CSMS server certificate'
     - id: TC_087_CSMS
       title: TLS, client certificate
       profile: security
-      status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      status: partial
+      file: 1.6/TC_087_CSMS.yaml
+      reason: 'needs security_profile 3: client_cert_file / client_key_file the CSMS trusts'
     - id: TC_088_CSMS
       title: WebSocket subprotocol negotiation
       profile: security
       status: not_covered
-      reason: Security profile cases (TLS, Basic auth, certificates, signed firmware, security log) are not part of this pre-check
-        set
+      reason: the simulator offers only its own subprotocol (ocpp1.6); it cannot offer ocpp0.1 alone or in a list
   2.0.1:
     title: OCPP 2.0.1 CSMS pre-certification (OCTT test case IDs)
     cases:
@@ -1397,8 +1388,9 @@ suites:
     - id: TC_M_20_CSMS
       title: Delete a certificate
       profile: certificates
-      status: covered
+      status: partial
       file: 2.0.1/TC_M_20_CSMS.yaml
+      reason: GetInstalledCertificateIds always reports SHA256 hashes, so the SHA384 / SHA512 rounds are not exercised
     - id: TC_M_21_CSMS
       title: Delete a certificate, failed
       profile: certificates

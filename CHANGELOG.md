@@ -12,11 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Certification pre-check, OCPP 2.0.1 security cases: 29 more scenarios for blocks A (security profiles, Basic auth
   password update, station certificate renewal), L (secure firmware answers) and M (install / list / delete
-  certificates). `cert/2.0.1` is now 113 covered, 17 partial, 121 not covered; the Basic auth / TLS cases are
+  certificates). `cert/2.0.1` is now 112 covered, 18 partial, 121 not covered (TC_M_20_CSMS is partial: only SHA256 hashes); the Basic auth / TLS cases are
   partial because they need the charger's security settings. Still a pre-check, not a certification.
 - Mini CSMS: optional `mini_csms.tls` (`wss://`, TLS 1.2+, optional client certificate check) and
   `mini_csms.signing` (a test CA that answers SignCertificate `Accepted` and sends CertificateSigned). A
   BasicAuthPassword the station accepts through SetVariables is used for its next connection.
+- Certification pre-check, OCPP 1.6 security cases: 10 scenarios for the `security` profile (AuthorizationKey
+  update, certificate renewal / install / list / delete, invalid certificate security events, Basic auth, TLS).
+  `cert/1.6` is now 55 covered, 13 partial, 9 not covered; GetLog, SignedUpdateFirmware, a SecurityProfile
+  upgrade and the subprotocol negotiation stay not covered. The 1.6 Mini CSMS signs a CSR with
+  `mini_csms.signing` and uses an AuthorizationKey the station accepts for its next connection.
 
 ## [0.3.3] - 2026-11-29
 

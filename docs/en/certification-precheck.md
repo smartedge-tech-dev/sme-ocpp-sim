@@ -22,12 +22,18 @@ each case really checks.
 | `partial` | A scenario exists but needs a special charger config or covers only part of the case; run it by file |
 | `not_covered` | No scenario (the reason says why) |
 
-Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 51 covered, 7 partial, 19 not covered. Profiles: `core`, `cache`,
-`local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`; the `security`
-profile (TLS, Basic auth, certificates, signed firmware, security log) is not covered. Also not covered: cases
-that need ConnectionTimeOut, a power loss or offline handling of an invalid tag.
+Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 55 covered, 13 partial, 9 not covered. Profiles: `core`, `cache`,
+`local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`, `security`.
+Security (4 covered, 6 partial, 5 not covered): certificate install / list and the invalid certificate security
+events are covered (TC_077_CSMS needs a CSMS that signs the CSR); the AuthorizationKey update, certificate
+renewal, Basic auth and TLS cases are partial, since they need the charger's `security_profile`, `password`,
+`ca_file` or client certificate; TC_076_CSMS is partial because only SHA256 hashes are reported. Not covered:
+GetLog (security log) and SignedUpdateFirmware (not implemented by the 1.6 simulator), raising SecurityProfile
+by ChangeConfiguration (read-only in the simulator) and the subprotocol negotiation (the simulator offers only
+`ocpp1.6`). Also not covered: cases that need ConnectionTimeOut, a power loss or offline handling of an invalid
+tag.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 113 covered, 17 partial, 121 not covered. Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 112 covered, 18 partial, 121 not covered. Per functional
 block (covered / partial / not covered):
 
 | Block | Profile | Covered | Partial | Not covered |
@@ -44,14 +50,14 @@ block (covered / partial / not covered):
 | J | `meter_values` | 4 | 0 | 5 |
 | K | `smart_charging` | 22 | 0 | 10 |
 | L | `firmware` | 4 | 3 | 12 |
-| M | `certificates` | 14 | 3 | 1 |
+| M | `certificates` | 13 | 4 | 1 |
 | N | `diagnostics` | 4 | 0 | 26 |
 | O | `display` | 0 | 0 | 21 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
 Security (A), certificate management (M) and secure firmware (L) cases: the Basic auth / TLS cases are partial,
 since they need the charger's `security_profile`, `password`, `ca_file` and client certificate (each case's reason
-names what); certificate install / list / delete and the signed firmware answers are covered. TC_L_06_CSMS needs
+names what); certificate install / list / delete and the signed firmware answers are covered, except TC_M_20_CSMS (partial: GetInstalledCertificateIds always reports SHA256 hashes, so the SHA384 / SHA512 rounds are not exercised). TC_L_06_CSMS needs
 `--param request_id` (the CSMS's UpdateFirmware requestId); TC_M_24/26/28_CSMS need real OCSP / EXI request data.
 To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mini_csms.signing`.
 

@@ -205,12 +205,12 @@ def _answers16(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], dic
         "StatusNotification": status,
         "MeterValues": meter,
         "DataTransfer": lambda p: {"status": "UnknownVendorId"},
-        "SignCertificate": lambda p: {"status": "Rejected"},
+        "SignCertificate": lambda p: _sign(session, ctx, p),
     }
 
 
 def _sign(session: "CpSession", ctx: Ctx, p: dict) -> dict:
-    """SignCertificate (2.0.1 / 2.1): ``Rejected`` without ``mini_csms.signing``; with it ``Accepted`` and a
+    """SignCertificate (1.6 Security Whitepaper, 2.0.1, 2.1): ``Rejected`` without ``mini_csms.signing``; with it ``Accepted`` and a
     CertificateSigned with the issued chain follows (A02 / A03)."""
     signing = getattr(ctx.cfg, "signing", None)
     if signing is None:

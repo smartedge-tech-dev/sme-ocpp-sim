@@ -36,7 +36,7 @@ to see the stations.
 | Tolerance | A payload that does not match the schema is answered anyway and recorded as a warning; `strict: true` answers it with CALLERROR instead |
 | Reconnect | A station that connects again replaces its old connection |
 
-Fixed answers that carry a decision: DataTransfer → `UnknownVendorId`, SignCertificate → `Rejected` (no CA),
+Fixed answers that carry a decision: DataTransfer → `UnknownVendorId`, SignCertificate → `Rejected` (no CA; `Accepted` and a CertificateSigned with `mini_csms.signing`),
 2.0.1 Get15118EVCertificate / GetCertificateStatus → `Failed`, NotifyEVChargingNeeds → `Rejected`,
 NotifyEVChargingSchedule → `Accepted`. All other answers are empty objects. Every answer is checked in the test
 suite against the response schemas of the `ocpp` library.

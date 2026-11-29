@@ -345,6 +345,7 @@ SECURITY = [
     ("TC_A_10_CSMS", dict(profile=1, password=OLD_PASSWORD)),
     ("TC_A_11_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
     ("TC_L_06_CSMS", dict(profile=0)),
+    ("TC_M_20_CSMS", dict(profile=0)),
 ]
 
 
