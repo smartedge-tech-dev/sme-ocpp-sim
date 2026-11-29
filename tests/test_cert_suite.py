@@ -331,7 +331,15 @@ def test_a_case_that_raises_is_an_error_and_the_suite_goes_on():
     assert ET.fromstring(cert.suite_junit(v)).get("errors") == "1"
 
 
-def test_no_covered_case_in_selection(tmp_path, capsys):
+def test_no_covered_case_in_selection(tmp_path, capsys, monkeypatch):
+    # every shipped profile has a covered case (v0.4), so the selection comes from an index of not covered cases
+    root = tmp_path / "cert"
+    root.mkdir()
+    index = {"format": "ocppsim-cert-index/1", "suites": {"2.0.1": {"title": "none covered", "cases": [
+        {"id": "TC_O_01_CSMS", "title": "Set message", "profile": "display", "status": "not_covered",
+         "reason": "test"}]}}}
+    (root / "index.yaml").write_text(yaml.safe_dump(index), encoding="utf-8")
+    monkeypatch.setattr(cert, "folder", lambda: root)
     cfg = tmp_path / "sim.yaml"
     cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
     assert main(["scenario", "run", "--suite", "cert/2.0.1", "--profile", "display", "-c", str(cfg)]) == 2
