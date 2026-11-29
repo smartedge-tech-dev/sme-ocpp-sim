@@ -1422,63 +1422,63 @@ suites:
     - id: TC_N_01_CSMS
       title: Monitoring report by criteria
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_01_CSMS.yaml
     - id: TC_N_02_CSMS
       title: Monitoring report by variable
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_02_CSMS.yaml
     - id: TC_N_03_CSMS
       title: Monitoring report by criteria and variable
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_03_CSMS.yaml
     - id: TC_N_60_CSMS
       title: Monitoring report, several
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_60_CSMS.yaml
     - id: TC_N_05_CSMS
       title: Set monitoring base
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_05_CSMS.yaml
     - id: TC_N_08_CSMS
       title: Set one monitor
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_08_CSMS.yaml
     - id: TC_N_09_CSMS
       title: Set several monitors
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_09_CSMS.yaml
     - id: TC_N_16_CSMS
       title: Set monitoring level
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_16_CSMS.yaml
     - id: TC_N_17_CSMS
       title: Set monitoring level, out of range
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_17_CSMS.yaml
     - id: TC_N_18_CSMS
       title: Clear monitors, too many
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_18_CSMS.yaml
     - id: TC_N_21_CSMS
       title: Hard-wired monitor alert
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_21_CSMS.yaml
     - id: TC_N_24_CSMS
       title: Periodic monitor
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_24_CSMS.yaml
     - id: TC_N_25_CSMS
       title: Diagnostics log upload
       profile: diagnostics
@@ -1542,8 +1542,8 @@ suites:
     - id: TC_N_44_CSMS
       title: Clear monitors, rejected
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_44_CSMS.yaml
     - id: TC_N_46_CSMS
       title: Clear customer info, local list
       profile: diagnostics
@@ -1552,23 +1552,23 @@ suites:
     - id: TC_N_47_CSMS
       title: Monitoring report, all
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_47_CSMS.yaml
     - id: TC_N_48_CSMS
       title: Alert on a write-only variable
       profile: diagnostics
       status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      reason: the station's only WriteOnly variable is SecurityCtrlr.BasicAuthPassword, whose change reconnects it
     - id: TC_N_49_CSMS
       title: Threshold alert after reboot
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_49_CSMS.yaml
     - id: TC_N_50_CSMS
       title: Periodic alert
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_50_CSMS.yaml
     - id: TC_O_01_CSMS
       title: Set message
       profile: display

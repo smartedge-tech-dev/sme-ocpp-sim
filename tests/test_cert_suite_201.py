@@ -36,6 +36,8 @@ MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14
         "TC_I_02_CSMS": {"cost_per_kwh": 0.3}}
 #: Items per GetVariables the driver sends in TC_B_08_CSMS (the station allows 4; 5 = a CSMS ignoring the limit).
 B08_SPLIT = 4
+#: Ids per ClearVariableMonitoring the driver sends in TC_N_18_CSMS (the station allows 2; 3 = a CSMS ignoring it).
+N18_SPLIT = 2
 FW_CHECKSUM = "0123456789abcdef0123456789abcdef"
 OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
 BLOCKS = {"A": 13, "B": 22, "C": 16, "D": 6, "E": 27, "F": 15, "G": 10, "H": 9, "I": 2, "J": 9, "K": 32, "L": 19,
@@ -148,6 +150,9 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         part = wanted[n * per:(n + 1) * per]
         return {"getVariableData": [{"component": {"name": c}, "variable": {"name": v, **({"instance": i} if i else {})}}
                                     for c, v, i in part]}
+    if action == "GetVariables" and name == "TC_N_18_CSMS":
+        return {"getVariableData": [{"component": {"name": "MonitoringCtrlr"},
+                                     "variable": {"name": "ItemsPerMessage", "instance": "ClearVariableMonitoring"}}]}
     if action == "GetVariables":
         names = ["OfflineThreshold", "HeartbeatInterval"][: 2 if "getVariableData.1" in f else 1]
         return {"getVariableData": [{"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": v}}
@@ -288,6 +293,43 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         return {"location": "https://example.invalid/fw.bin", "checksum": FW_CHECKSUM, "requestId": n + 1}
     if action == "UnpublishFirmware":
         return {"checksum": FW_CHECKSUM}
+    if action == "GetMonitoringReport":
+        p = {"requestId": n + 1}
+        if _lit(f, "monitoringCriteria.0") is not None:
+            p["monitoringCriteria"] = [f["monitoringCriteria.0"]]
+        cvs = []
+        for i in range(3):
+            if _lit(f, f"componentVariable.{i}.component.name") is None:
+                break
+            c = {"name": f[f"componentVariable.{i}.component.name"]}
+            if _lit(f, f"componentVariable.{i}.component.evse.id") is not None:
+                c["evse"] = {"id": f[f"componentVariable.{i}.component.evse.id"]}
+            cvs.append({"component": c, "variable": {"name": f[f"componentVariable.{i}.variable.name"]}})
+        if cvs:
+            p["componentVariable"] = cvs
+        return p
+    if action == "SetVariableMonitoring":
+        data = []
+        for i in range(3):
+            if _lit(f, f"setMonitoringData.{i}.type") is None:
+                break
+            mtype = f[f"setMonitoringData.{i}.type"]
+            c = {"name": f[f"setMonitoringData.{i}.component.name"]}
+            if _lit(f, f"setMonitoringData.{i}.component.evse.id") is not None:
+                c["evse"] = {"id": f[f"setMonitoringData.{i}.component.evse.id"]}
+            data.append({"type": mtype, "value": _lit(f, f"setMonitoringData.{i}.value", 1),
+                         "severity": _lit(f, f"setMonitoringData.{i}.severity", 8), "component": c,
+                         "variable": {"name": f[f"setMonitoringData.{i}.variable.name"]}})
+        return {"setMonitoringData": data}
+    if action == "ClearVariableMonitoring":
+        if name == "TC_N_18_CSMS":  # 3 ids, split by ItemsPerMessage[ClearVariableMonitoring] (2)
+            ids = [101, 102, 103]
+            return {"id": ids[n * N18_SPLIT:(n + 1) * N18_SPLIT]}
+        return {"id": [_lit(f, "id.0", 1)]}
+    if action == "SetMonitoringBase":
+        return {"monitoringBase": f["monitoringBase"]}
+    if action == "SetMonitoringLevel":
+        return {"severity": f["severity"]}
     return {}
 
 
@@ -366,12 +408,14 @@ def test_suite_cli_runs_a_201_profile(tmp_path):
     ("TC_F_06_CSMS", False, {}),                                       # the CSMS never sends the UnlockConnector
     ("TC_B_02_CSMS", True, {}),                                        # the CSMS accepts instead of Pending
     ("TC_B_08_CSMS", True, {"b08_split": 5}),                          # the CSMS ignores ItemsPerMessage
+    ("TC_N_18_CSMS", True, {"n18_split": 3}),                          # the CSMS ignores ItemsPerMessage
     ("TC_I_02_CSMS", True, {}),                                        # the CSMS sends no final totalCost
     ("TC_O_01_CSMS", False, {}),                                       # the CSMS never sends the message
 ])
 def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini, monkeypatch):
     mini = dict(mini)
     monkeypatch.setattr(sys.modules[__name__], "B08_SPLIT", mini.pop("b08_split", B08_SPLIT))
+    monkeypatch.setattr(sys.modules[__name__], "N18_SPLIT", mini.pop("n18_split", N18_SPLIT))
     sc = cert.scenario_of(next(c for c in CASES if c.id == tc), CERT)
     cert.apply_params(sc, {"operator_within": "2s", "reply_within": "5s"}, strict=False)
     v = asyncio.run(_run_case(_free_port(), drive, **mini)(sc))
