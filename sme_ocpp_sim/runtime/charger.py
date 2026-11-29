@@ -255,8 +255,8 @@ class ChargerRuntime:
         if not self.connected:
             self.station.power_loss()
             return
+        self._power_lost = True  # consumed (and cleared) by the _close_session of this session
         self.drop("abort", reconnect_after_s)
-        self._power_lost = True
 
     async def _drop_timer(self, stop: asyncio.Event) -> None:
         """Periodic drops (``impairments.drop_every_s`` +- ``drop_jitter_s``), counted from each session start.
@@ -450,14 +450,16 @@ class ChargerRuntime:
     async def _close_session(self, rpc: RpcConnection, rx: asyncio.Task, waits: List[asyncio.Task]) -> Optional[str]:
         """Tear one session down; returns why the receive loop failed, if it did."""
         self.connected = False  # from here on _spawn refuses: the task set below is final
+        # Taken in the same step as ``connected`` goes False: a power_loss() of this session cannot leak into a
+        # later one, whatever happens below.
+        power_lost, self._power_lost = self._power_lost, False
         self.adapter.bind(None)
         self._rpc = None
         for w in waits:
             w.cancel()
         await self._cancel_tasks()
         self.station.on_session_ended()
-        if self._power_lost:
-            self._power_lost = False
+        if power_lost:
             self.station.power_loss()  # offline now: nothing goes out before the reboot
         await rpc.close()
         try:

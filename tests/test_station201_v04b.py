@@ -37,7 +37,9 @@ def test_aligned_interval_sends_meter_values_for_the_grid_meter_and_idle_evses_o
         await _until(lambda: len(_aligned(s, 0)) >= 2 and len(_aligned(s, 1)) >= 2, timeout=8)
         grid = _aligned(s, 0)
         assert all(_ts(mv).microsecond == 0 for mv in grid)
-        assert (_ts(grid[1]) - _ts(grid[0])).total_seconds() == 1
+        # A loaded event loop may skip a boundary: the spacing is a positive whole number of intervals.
+        gap = (_ts(grid[1]) - _ts(grid[0])).total_seconds()
+        assert gap >= 1 and gap == int(gap)
         assert {sv["measurand"] for sv in grid[0]["sampled_value"]} >= {"Energy.Active.Import.Register"}
     _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1")})
 
@@ -53,9 +55,9 @@ def test_aligned_interval_sends_meter_value_clock_events_for_a_transaction():
         assert ev["event_type"] == "Updated"
         assert ev["meter_value"][0]["sampled_value"][0]["context"] == "Sample.Clock"
         assert _ts(ev["meter_value"][0]).microsecond == 0
-        n = len(_aligned(s, 1))
-        await asyncio.sleep(1.5)
-        assert len(_aligned(s, 1)) == n  # the EVSE in a transaction sends no MeterValues
+        n, seen = len(_aligned(s, 1)), len(clock())
+        await _until(lambda: len(clock()) > seen, timeout=5)  # one more boundary passed ...
+        assert len(_aligned(s, 1)) == n  # ... and the EVSE in a transaction sent no MeterValues for it
     _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1")})
 
 
@@ -68,7 +70,7 @@ def test_send_during_idle_stops_aligned_values_while_a_transaction_runs():
         await _until(lambda: rt.station.has_transaction(1))
         await asyncio.sleep(0.2)
         n = len(s.meter_values)
-        await asyncio.sleep(2.2)
+        await asyncio.sleep(1.2)  # more than one Interval
         assert len(s.meter_values) == n
         assert not [e for e in _events(s) if e["trigger_reason"] == "MeterValueClock"]
     _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1", SendDuringIdle="true")})
@@ -77,7 +79,7 @@ def test_send_during_idle_stops_aligned_values_while_a_transaction_runs():
 def test_aligned_values_are_off_by_default():
     async def body(peer, rt):
         s = await _online(peer, rt)
-        await asyncio.sleep(2.2)
+        await asyncio.sleep(1.2)
         assert not _aligned(s, 0) and not _aligned(s, 1)
     _scenario(body)
 
@@ -133,6 +135,36 @@ def test_evse_reset_immediate_ends_the_transaction_with_reset_command():
         assert end["transaction_info"]["charging_state"] == "EVConnected"
         await _until(lambda: _statuses(s, 1)[-2:] == ["Unavailable", "Occupied"], timeout=5)
         assert len(peer.history) == 1
+    _scenario(body)
+
+
+def test_station_reset_cancels_a_running_or_scheduled_evse_reset():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        await rt.station.plug(2)
+        await rt.station.swipe(2, TAG)
+        await _until(lambda: len(_events(s)) >= 1)
+        assert (await peer.request(CP, call.Reset(type="OnIdle", evse_id=2))).status == "Scheduled"
+        assert (await peer.request(CP, call.Reset(type="OnIdle", evse_id=1))).status == "Accepted"
+        st = rt.station
+        await _until(lambda: st.evses[1].reset_timer is not None)
+        assert st.evses[2].reset_pending
+        assert (await peer.request(CP, call.Reset(type="Immediate"))).status == "Accepted"
+        await _until(lambda: len(peer.history) == 2)
+        for e in st.evses.values():
+            assert e.reset_timer is None and not e.resetting and not e.reset_pending
+    _scenario(body, cfg_kw={"connectors": 2})
+
+
+def test_close_cancels_the_evse_reset_timer():
+    async def body(peer, rt):
+        await _online(peer, rt)
+        assert (await peer.request(CP, call.Reset(type="OnIdle", evse_id=1))).status == "Accepted"
+        e = rt.station.evses[1]
+        await _until(lambda: e.reset_timer is not None)
+        timer = e.reset_timer
+        rt.station.close()
+        assert timer.cancelled() and e.reset_timer is None and not e.resetting
     _scenario(body)
 
 

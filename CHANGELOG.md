@@ -40,20 +40,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the new scenario op `set_variable` (the station's own setting, also for ReadOnly variables). A transaction
   started before the cable ends after EVConnectionTimeOut (EVConnectTimeout / Timeout).
 - Certification pre-check: 12 more covered 2.0.1 cases (TC_E_02/08/09/10/12/16/17/19/22/26/39_CSMS,
-  TC_F_04_CSMS); `cert/2.0.1` is now 124 covered, 18 partial, 109 not covered. TC_E_11_CSMS (DataSigned) stays
-  not covered: signed meter values are not modelled.
+  TC_F_04_CSMS). TC_E_11_CSMS (DataSigned) stays not covered: signed meter values are not modelled.
 - Certification pre-check, OCPP 2.0.1 security cases: 29 more scenarios for blocks A (security profiles, Basic auth
   password update, station certificate renewal), L (secure firmware answers) and M (install / list / delete
-  certificates). `cert/2.0.1` is now 112 covered, 18 partial, 121 not covered (TC_M_20_CSMS is partial: only SHA256 hashes); the Basic auth / TLS cases are
-  partial because they need the charger's security settings. Still a pre-check, not a certification.
+  certificates). TC_M_20_CSMS is partial (only SHA256 hashes); the Basic auth / TLS cases are partial because they
+  need the charger's security settings. Still a pre-check, not a certification.
 - Mini CSMS: optional `mini_csms.tls` (`wss://`, TLS 1.2+, optional client certificate check) and
   `mini_csms.signing` (a test CA that answers SignCertificate `Accepted` and sends CertificateSigned). A
   BasicAuthPassword the station accepts through SetVariables is used for its next connection.
 - Certification pre-check, OCPP 1.6 security cases: 10 scenarios for the `security` profile (AuthorizationKey
   update, certificate renewal / install / list / delete, invalid certificate security events, Basic auth, TLS).
-  `cert/1.6` is now 55 covered, 13 partial, 9 not covered; GetLog, SignedUpdateFirmware, a SecurityProfile
+  GetLog, SignedUpdateFirmware, a SecurityProfile
   upgrade and the subprotocol negotiation stay not covered. The 1.6 Mini CSMS signs a CSR with
   `mini_csms.signing` and uses an AuthorizationKey the station accepts for its next connection.
+
+### Changed
+
+- OCPP 1.6 station: ConnectionTimeOut is now enforced by default (60 s): an authorized or remotely started id tag
+  is dropped when no cable is plugged in within that time.
+- OCPP 1.6 station: a start with an id tag authorized offline (local list / cache) now starts a transaction (the
+  StartTransaction is queued until the reconnect) instead of being refused with `Offline`.
+- OCPP 2.0.1 / 2.1 station: an EVSE-level Reset is now answered `Accepted` / `Scheduled` instead of `Rejected`
+  (`NotSupported`).
 
 ## [0.3.3] - 2026-11-29
 

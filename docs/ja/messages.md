@@ -14,7 +14,7 @@ SME OCPPSim は OCPP 1.6J の Charge Point と OCPP 2.0.1 の Charging Station �
 |---|---|
 | BootNotification | Accepted / Pending / Rejected。Pending / Rejected のときは `interval`（0 の場合は `boot_retry_s`）後に再送し、その間は CSMS からの要求にのみ応答します |
 | Heartbeat | `currentTime` から時刻のずれを記録します |
-| StatusNotification | コネクター 0 と各コネクター。`errorCode`、`info`、`vendorErrorCode` |
+| StatusNotification | コネクター 0 と各コネクター。`errorCode`、`info`、`vendorErrorCode`。再接続時は StatusNotification（再接続時刻）をキュー内のトランザクションメッセージ（元のタイムスタンプのまま）より先に送信します |
 | Authorize | `auth_mode` に従います（[設定](configuration.md) を参照） |
 | StartTransaction | `transactionId` を取得します。`idTagInfo` が Accepted 以外ならトランザクションを停止します |
 | StopTransaction | `reason`、`transactionData`：トランザクション開始から `MeterValueSampleInterval` ごとの `StopTxnSampledData` の測定項目（`Sample.Periodic`）と終了時の値（`Transaction.End`）、`ClockAlignedDataInterval` の時刻境界ごとの `StopTxnAlignedData` の測定項目（`Sample.Clock`）。両キーが空なら含めません。メーターが報告しない測定項目（Energy.Active.Import.Register、Power.Active.Import、Current.Import、Voltage、SoC 以外）や `*MaxLength` キーより長いリストは ChangeConfiguration で `Rejected` |

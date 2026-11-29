@@ -24,6 +24,8 @@ tracks:
   - do: external_limit
     connector: 0
     limit_w: ${limit_w}
+  # NotifyChargingLimitResponse has no fields: the CSMS has nothing to decide beyond answering with a CALLRESULT,
+  # so that answer is the whole CSMS-side check of this case.
   - expect:
       frame:
         dir: tx

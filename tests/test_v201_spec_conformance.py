@@ -162,7 +162,9 @@ def test_required_variables_exist_with_their_characteristics():
         var = model.lookup(c, v, variable_instance=vi, evse_id=evse, connector_id=conn)
         assert var is not None, (c, v)
         assert (var.data_type.value, var.mutability.value, var.unit) == (data_type, mutability, unit), var.label()
-        # YAML may not override them; v0.4: StopTxOnEVSideDisconnect is a station setting (still ReadOnly to the CSMS)
+        # YAML may not override them. Exempt: TxCtrlr.StopTxOnEVSideDisconnect is ReadOnly to the CSMS but, since
+        # v0.4, the charger's own setting (`variables:` / the `set_variable` op choose E10 suspend vs. end), so it
+        # is a stored variable, not one derived from the config.
         assert var.derived or (c, v) == ("TxCtrlr", "StopTxOnEVSideDisconnect"), var.label()
     assert model.lookup("EVSE", "Power", evse_id=1).max_limit == 7400.0
     assert model.lookup("EVSE", "SupplyPhases", evse_id=1).value() == "3"

@@ -41,6 +41,8 @@ tracks:
       then:
         message_type: CALLRESULT
     within: ${meter_within}
+  # A frame step only matches frames after the previous step's evidence, and the station sends evseId 0 first on
+  # each boundary: this second evseId 0 MeterValues is therefore the next clock boundary (a later timestamp).
   - expect:
       frame:
         dir: tx

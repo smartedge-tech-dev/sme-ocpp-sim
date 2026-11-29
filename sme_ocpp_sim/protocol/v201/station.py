@@ -490,6 +490,7 @@ class _Evse:
     meter_task: Optional[asyncio.Task] = None
     reset_pending: bool = False  # an OnIdle EVSE Reset waits for the transaction to end
     resetting: bool = False  # an EVSE Reset runs (Unavailable for EVSE_RESET_S)
+    reset_timer: Optional[asyncio.TimerHandle] = None  # ends ``resetting`` after EVSE_RESET_S
 
 
 class _Delivery:
@@ -1365,6 +1366,7 @@ class Station201(VersionStation):
             if e.pending_timer is not None:
                 e.pending_timer.cancel()
                 e.pending_timer = None
+            self._cancel_evse_reset(e)
         self.maint.close()
         files = self.security.close()  # renewed certificates do not outlive the run (runtime.security)
         if files is not None and self.cfg.client_cert_file is not None:
@@ -1724,10 +1726,20 @@ class Station201(VersionStation):
         self._refresh(e)
 
         def done() -> None:
+            e.reset_timer = None
             e.resetting = False
             self._refresh(e)
 
-        asyncio.get_running_loop().call_later(EVSE_RESET_S, done)
+        e.reset_timer = asyncio.get_running_loop().call_later(EVSE_RESET_S, done)
+
+    @staticmethod
+    def _cancel_evse_reset(e: _Evse) -> None:
+        """Forget a running or scheduled EVSE Reset (the station stops or reboots)."""
+        if e.reset_timer is not None:
+            e.reset_timer.cancel()
+            e.reset_timer = None
+        e.resetting = False
+        e.reset_pending = False
 
     def _maybe_idle_reset(self) -> None:
         """Run a scheduled OnIdle Reset once no transaction is left (when connected; else at the next session)."""
@@ -1765,6 +1777,8 @@ class Station201(VersionStation):
             self._end_all_for_reset()  # e.g. a transaction a CSMS answer ended / started meanwhile
             self._adapter.boot_reason = reason
         finally:
+            for e in self.evses.values():  # the reboot supersedes any EVSE Reset
+                self._cancel_evse_reset(e)
             self._resetting = False
             self.host.end_session_for_reset()
 

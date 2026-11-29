@@ -38,8 +38,11 @@ tracks:
         action: TransactionEvent
         payload:
           eventType: Started
+          idToken.idToken: ${tag}
       then:
         message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
     within: ${reply_within}
   - do: unplug
   - expect:

@@ -14,7 +14,7 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 充电站
 |---|---|
 | BootNotification | Accepted / Pending / Rejected。Pending / Rejected 时在 `interval`（为 0 时用 `boot_retry_s`）后重试，期间只应答 CSMS 的请求 |
 | Heartbeat | 用 `currentTime` 记录时钟偏差 |
-| StatusNotification | connector 0 及各 connector；`errorCode`、`info`、`vendorErrorCode` |
+| StatusNotification | connector 0 及各 connector；`errorCode`、`info`、`vendorErrorCode`；重连时 StatusNotification（重连时刻）先于排队的交易消息（保留原时间戳）发送 |
 | Authorize | 取决于 `auth_mode`（见 [配置](configuration.md)） |
 | StartTransaction | 取得 `transactionId`；`idTagInfo` 不是 Accepted 时停止交易 |
 | StopTransaction | `reason`、`transactionData`：从交易开始起每隔 `MeterValueSampleInterval` 采样的 `StopTxnSampledData` measurand（`Sample.Periodic`）及结束值（`Transaction.End`），每个 `ClockAlignedDataInterval` 时钟边界的 `StopTxnAlignedData` measurand（`Sample.Clock`）；两个 key 都为空时不带。电表不报告的 measurand（Energy.Active.Import.Register、Power.Active.Import、Current.Import、Voltage、SoC 以外）或超过其 `*MaxLength` key 的列表，ChangeConfiguration 回 `Rejected` |
