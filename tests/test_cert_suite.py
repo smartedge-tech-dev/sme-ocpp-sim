@@ -384,9 +384,11 @@ def test_a_wrong_csms_makes_the_case_fail(tc, drive, mini):
 # ------------------------------------------------------------------ security profile cases (partial: they need settings)
 
 def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client: Optional[str] = None,
-             csms_password: str = OLD_PASSWORD, client_ca: bool = False, **mini) -> dict:
+             csms_password: str = OLD_PASSWORD, client_ca: bool = False, charger: Optional[dict] = None,
+             **mini) -> dict:
     """The charger and Mini CSMS settings a security profile case names in its reason."""
     cfg = _cfg(port, **mini)
+    cfg["chargers"][0].update(charger or {})
     tls = profile >= 2
     cfg["csms_defaults"].update(security_profile=profile,
                                 url=f"{'wss' if tls else 'ws'}://127.0.0.1:{port}/ocpp")
@@ -406,10 +408,10 @@ def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client:
 SECURITY = [
     ("TC_073_CSMS", dict(profile=1, password=OLD_PASSWORD)),
     ("TC_074_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
-    ("TC_076_CSMS", dict(profile=0)),
     ("TC_085_CSMS", dict(profile=1, password=OLD_PASSWORD)),
     ("TC_086_CSMS", dict(profile=2, password=OLD_PASSWORD)),
     ("TC_087_CSMS", dict(profile=3, client="client", client_ca=True)),
+    ("TC_088_CSMS", dict(profile=0, charger={"offered_subprotocols": ["ocpp0.1"]})),
 ]
 
 
@@ -418,7 +420,7 @@ def test_partial_security_case_runs_green_with_its_settings(tc, settings):
     case = next(c for c in CASES_16 if c.id == tc)
     assert case.status == "partial"
     sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, {"operator_within": "20s"}, strict=False)
+    cert.apply_params(sc, {"operator_within": "20s", "refuse_within": "5s"}, strict=False)
     port = _free_port()
     v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)

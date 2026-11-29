@@ -164,6 +164,9 @@ chargers:
 | `client_key_file` | 无 | Security Profile 3：其私钥（PEM，不加密） |
 | `verify_tls` | `true` | `false` 跳过证书校验（仅限测试；日志中会输出警告） |
 | `require_subprotocol` | `true` | `false` 时即使 CSMS 未回显 `ocpp1.6` / `ocpp2.0.1` 子协议也保持连接 |
+| `basic_auth_user` | （充电桩 ID） | Basic 认证用户名；其它值是预检用开关（2.0.1 TC_A_02：CSMS 必须拒绝） |
+| `offered_subprotocols` | （仅自身） | 按顺序提供的 Sec-WebSocket-Protocol（1.6 TC_088：`[ocpp0.1]`）；CSMS 仍须选择充电桩自身的子协议 |
+| `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`：GetInstalledCertificateIds 报告的哈希算法；场景操作 `set_variable` 的 OCPPSim.CertificateHashAlgorithm 可修改 |
 | `vendor` | `"SmartEdge"` | BootNotification 的 `chargePointVendor`（最多 20 个字符） |
 | `model` | `"SIM-AC6"` | `chargePointModel`（最多 20） |
 | `serial` | 无 | `chargePointSerialNumber`（最多 25） |

@@ -171,7 +171,7 @@ from ...rpc import CallError, wait_event
 from ...rpc.transport import derived_security_profile
 from ...runtime.local_auth import AuthCache, LocalAuthList, Reservation
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
-from ...runtime.security import Security
+from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
 from ..base import AuthResult as A
 from ..base import DomainStatus as S
@@ -373,7 +373,8 @@ class Station16(VersionStation):
         #: Security log / events, CA certificates, client certificate (M8).
         self.security = Security(clock=lambda: self.host.clock(), client_cert_file=cfg.client_cert_file,
                                  client_key_file=cfg.client_key_file,
-                                 max_certificates=self.store.get_int(CERT_STORE_MAX_KEY))
+                                 max_certificates=self.store.get_int(CERT_STORE_MAX_KEY),
+                                 hash_algorithm=cfg.certificate_hash_algorithm)
         self.security.record(SE.STARTUP_OF_THE_DEVICE, connected=False)
 
         self._outq: Deque[_OutMsg] = deque()
@@ -1623,6 +1624,8 @@ class Station16(VersionStation):
         configuring a test station before a case); also read-only keys. ``component`` is ignored (1.6 has none);
         the keys the charger derives itself (NumberOfConnectors, SecurityProfile, AuthorizationKey) are refused.
         Returns the stored value; ``ValueError`` when the key does not exist or the value does not fit."""
+        if variable == HASH_SETTING and component in (None, SIM_COMPONENT):  # simulator-only setting
+            return self.security.set_hash_algorithm(value)
         if instance:
             raise ValueError("set_variable: a 1.6 configuration key has no instance")
         if variable not in self.store:

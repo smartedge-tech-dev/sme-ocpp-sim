@@ -345,9 +345,8 @@ suites:
     - id: TC_076_CSMS
       title: Delete a certificate
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_076_CSMS.yaml
-      reason: GetInstalledCertificateIds always reports SHA256 hashes, so the SHA384 / SHA512 rounds are not exercised
     - id: TC_077_CSMS
       title: Invalid charge point certificate
       profile: security
@@ -399,8 +398,9 @@ suites:
     - id: TC_088_CSMS
       title: WebSocket subprotocol negotiation
       profile: security
-      status: not_covered
-      reason: the simulator offers only its own subprotocol (ocpp1.6); it cannot offer ocpp0.1 alone or in a list
+      status: partial
+      file: 1.6/TC_088_CSMS.yaml
+      reason: 'needs offered_subprotocols: [ocpp0.1] in the charger config (the CSMS must refuse it); the listed-subprotocols round (ocpp0.1 then ocpp1.6) is the charger''s normal connection'
   2.0.1:
     title: OCPP 2.0.1 CSMS pre-certification (OCTT test case IDs)
     cases:
@@ -413,8 +413,9 @@ suites:
     - id: TC_A_02_CSMS
       title: Basic auth, wrong username
       profile: security
-      status: not_covered
-      reason: the simulator always sends its charger id as the Basic auth username
+      status: partial
+      file: 2.0.1/TC_A_02_CSMS.yaml
+      reason: needs security_profile 1 or 2 and basic_auth_user set to a username other than the charger id
     - id: TC_A_03_CSMS
       title: Basic auth, wrong password
       profile: security
@@ -1393,9 +1394,8 @@ suites:
     - id: TC_M_20_CSMS
       title: Delete a certificate
       profile: certificates
-      status: partial
+      status: covered
       file: 2.0.1/TC_M_20_CSMS.yaml
-      reason: GetInstalledCertificateIds always reports SHA256 hashes, so the SHA384 / SHA512 rounds are not exercised
     - id: TC_M_21_CSMS
       title: Delete a certificate, failed
       profile: certificates

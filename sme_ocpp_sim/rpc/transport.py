@@ -31,7 +31,7 @@ import random
 import re
 import ssl
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 from urllib.parse import quote, urlsplit
 
 from websockets.asyncio.client import ClientConnection, connect
@@ -73,6 +73,12 @@ class TransportConfig:
     client_key_file: Optional[str] = None
     #: Extra trusted CA certificates (PEM text), e.g. CSMS roots installed with InstallCertificate.
     ca_data: Optional[str] = field(default=None, repr=False)
+    #: Basic Auth username; ``None`` = the charger identity (the OCPP rule). Another value is a pre-certification
+    #: knob (a CSMS must refuse a username that is not the identity).
+    username: Optional[str] = None
+    #: Sec-WebSocket-Protocol values offered, in order; ``None`` = only :attr:`subprotocol`. The CSMS must still
+    #: select :attr:`subprotocol` (the only one the station speaks), else the connection fails.
+    offered_subprotocols: Optional[List[str]] = None
 
     @property
     def url(self) -> str:
@@ -256,16 +262,18 @@ async def open_connection(cfg: TransportConfig) -> ClientConnection:
     """Open the WebSocket to ``cfg.url``; raise :class:`HandshakeError` on any failure."""
     headers = {}
     if cfg.password is not None:
-        headers["Authorization"] = basic_auth_header(cfg.charger_id, cfg.password)
+        headers["Authorization"] = basic_auth_header(
+            cfg.username if cfg.username is not None else cfg.charger_id, cfg.password)
+    offered = list(cfg.offered_subprotocols) if cfg.offered_subprotocols else [cfg.subprotocol]
     log.info("connecting %s (profile %s, subprotocol %s)", cfg.url, cfg.security_profile,
-             cfg.subprotocol)
+             ", ".join(offered))
     if cfg.is_tls and not cfg.verify_tls:
         log.warning("%s: TLS certificate verification is OFF (testing only)", cfg.charger_id)
     try:
         ctx = make_ssl_context(cfg)
         ws = await connect(
             cfg.url,
-            subprotocols=[cfg.subprotocol],
+            subprotocols=offered,
             additional_headers=headers,
             ssl=ctx,
             open_timeout=cfg.open_timeout,

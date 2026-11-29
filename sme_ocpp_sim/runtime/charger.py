@@ -153,7 +153,8 @@ class ChargerRuntime:
         self.transport = TransportConfig(
             csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password, ca_file=cfg.ca_file,
             verify_tls=cfg.verify_tls, require_subprotocol=cfg.require_subprotocol,
-            client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file)
+            client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file,
+            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols)
         rc = reconnect or ReconnectConfig()
         self._max_retries: Optional[int] = rc.max_retries
         self._backoff = backoff or Backoff(rc.min_s, BACKOFF_FACTOR, rc.max_s, rc.jitter)

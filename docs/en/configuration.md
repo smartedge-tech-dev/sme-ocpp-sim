@@ -174,6 +174,9 @@ charger's `session.target_soc`):
 | `client_key_file` | none | Security profile 3: its private key (PEM, not encrypted) |
 | `verify_tls` | `true` | `false` skips certificate verification (testing only; a warning is logged) |
 | `require_subprotocol` | `true` | `false` keeps the connection when the CSMS does not echo the `ocpp1.6` / `ocpp2.0.1` subprotocol |
+| `basic_auth_user` | (charger id) | Basic Auth username; another value is a pre-certification knob (2.0.1 TC_A_02: the CSMS must refuse it) |
+| `offered_subprotocols` | (own only) | Sec-WebSocket-Protocol values offered, in order (1.6 TC_088: `[ocpp0.1]`); the CSMS must still select the charger's own subprotocol |
+| `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`: hash algorithm GetInstalledCertificateIds reports; scenario op `set_variable` OCPPSim.CertificateHashAlgorithm changes it |
 | `vendor` | `"SmartEdge"` | BootNotification `chargePointVendor` (max. 20 characters) |
 | `model` | `"SIM-AC6"` | `chargePointModel` (max. 20) |
 | `serial` | none | `chargePointSerialNumber` (max. 25) |

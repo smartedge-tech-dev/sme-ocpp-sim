@@ -425,9 +425,11 @@ def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini, monkeypatch):
 # ------------------------------------------------------------------ security profile cases (partial: they need settings)
 
 def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client: Optional[str] = None,
-             csms_password: str = OLD_PASSWORD, client_ca: bool = False, **mini) -> dict:
+             csms_password: str = OLD_PASSWORD, client_ca: bool = False, charger: Optional[dict] = None,
+             **mini) -> dict:
     """The charger and Mini CSMS settings a security profile case names in its reason."""
     cfg = _cfg(port, **mini)
+    cfg["chargers"][0].update(charger or {})
     tls = profile >= 2
     cfg["csms_defaults"].update(security_profile=profile,
                                 url=f"{'wss' if tls else 'ws'}://127.0.0.1:{port}/ocpp")
@@ -446,6 +448,7 @@ def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client:
 
 SECURITY = [
     ("TC_A_01_CSMS", dict(profile=1, password=OLD_PASSWORD)),
+    ("TC_A_02_CSMS", dict(profile=1, password=OLD_PASSWORD, charger={"basic_auth_user": "NotTheChargerId"})),
     ("TC_A_03_CSMS", dict(profile=1, password="WrongPassword-0123456789")),
     ("TC_A_04_CSMS", dict(profile=2, password=OLD_PASSWORD)),
     ("TC_A_07_CSMS", dict(profile=3, client="client", client_ca=True)),
@@ -454,7 +457,6 @@ SECURITY = [
     ("TC_A_10_CSMS", dict(profile=1, password=OLD_PASSWORD)),
     ("TC_A_11_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
     ("TC_L_06_CSMS", dict(profile=0)),
-    ("TC_M_20_CSMS", dict(profile=0)),
 ]
 
 

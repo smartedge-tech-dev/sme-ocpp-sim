@@ -59,6 +59,10 @@ Interpretations (not defined by the spec)
   key is unknown and the certificate's own key stands in, so such an issuerKeyHash differs from the CSMS's
   (AuthorityKeyIdentifier cannot replace it: it is no SHA-256 of the issuer key). A
   DeleteCertificate matches with the algorithm it names; the serial number is compared case-insensitively.
+- GetInstalledCertificateIds reports every certificate with one algorithm, :attr:`Security.hash_algorithm`
+  (charger setting ``certificate_hash_algorithm``, default SHA256; the station picks it, M03 / WP §6.1 give the
+  three choices and no rule). The scenario op ``set_variable`` changes it at run time (component ``OCPPSim``,
+  variable :data:`HASH_SETTING`), so a pre-check can run its SHA384 / SHA512 rounds.
 - DeleteCertificate of the client certificate is ``Failed`` (M04.FR.06; WP M04.FR.05). CertificateEntries
   counts the installed CA certificates plus the client certificate. WP ed.4 M04.FR.06 says a DeleteCertificate
   of "the CentralSystemRootCertificate" is ``Failed``, but its M04 remarks allow deleting every installed
@@ -104,6 +108,10 @@ CERT_MAX = 20
 TECH_INFO_MAX = 255  # SecurityEventNotification techInfo maxLength (both versions)
 
 _HASHES = {"SHA256": hashlib.sha256, "SHA384": hashlib.sha384, "SHA512": hashlib.sha512}
+HASH_ALGORITHMS = tuple(_HASHES)
+#: Simulator-only settings of the scenario op ``set_variable`` (no OCPP key / variable): ``OCPPSim.<name>``.
+SIM_COMPONENT = "OCPPSim"
+HASH_SETTING = "CertificateHashAlgorithm"
 
 #: Connection failure kind (``rpc.transport``) -> event (2.0.1 A00.FR.310 / FR.316: InvalidCsmsCertificate /
 #: InvalidTLSVersion; a refused Basic Auth password or client certificate: FailedToAuthenticateAtCsms).
@@ -191,9 +199,12 @@ class Security:
     certificate (Security Profile 3), ``None`` without one."""
 
     def __init__(self, *, clock: Callable[[], dt.datetime], client_cert_file: Optional[str] = None,
-                 client_key_file: Optional[str] = None, max_certificates: int = CERT_MAX) -> None:
+                 client_key_file: Optional[str] = None, max_certificates: int = CERT_MAX,
+                 hash_algorithm: str = "SHA256") -> None:
         self._clock = clock
         self.max_certificates = max_certificates
+        self.hash_algorithm = hash_algorithm
+        self.set_hash_algorithm(hash_algorithm)
         #: The security log (A04.FR.04), oldest first.
         self.events: Deque[SecurityEvent] = deque(maxlen=LOG_MAX)
         self._queue: Deque[SecurityEvent] = deque()
@@ -300,8 +311,16 @@ class Security:
         stored.append(cert)
         return CertStatus.ACCEPTED
 
+    def set_hash_algorithm(self, algorithm: str) -> str:
+        """Use ``algorithm`` (SHA256 / SHA384 / SHA512, case-insensitive) for GetInstalledCertificateIds."""
+        name = algorithm.upper()
+        if name not in _HASHES:
+            raise ValueError(f"hash algorithm {algorithm!r} is not one of {', '.join(_HASHES)}")
+        self.hash_algorithm = name
+        return name
+
     def installed(self, uses: Sequence[CertUse] = ()) -> List[Tuple[CertUse, CertificateHashData]]:
-        return [(use, self._hash(c)) for use, c in self._all_roots() if not uses or use in uses]
+        return [(use, self._hash(c, self.hash_algorithm)) for use, c in self._all_roots() if not uses or use in uses]
 
     def delete(self, wanted: CertificateHashData) -> CertStatus:
         algorithm = wanted.hash_algorithm

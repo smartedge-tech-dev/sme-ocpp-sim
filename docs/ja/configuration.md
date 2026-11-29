@@ -170,6 +170,9 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `client_key_file` | なし | セキュリティプロファイル 3：その秘密鍵（PEM、暗号化なし） |
 | `verify_tls` | `true` | `false` で証明書の検証を省略します（試験専用。警告をログに出力します） |
 | `require_subprotocol` | `true` | `false` にすると、CSMS が `ocpp1.6` / `ocpp2.0.1` サブプロトコルを返さなくても接続を続けます |
+| `basic_auth_user` | （充電器 ID） | Basic 認証のユーザー名。別の値は事前認証用（2.0.1 TC_A_02：CSMS が拒否すべき） |
+| `offered_subprotocols` | （自身のみ） | 提示する Sec-WebSocket-Protocol（順序どおり、1.6 TC_088：`[ocpp0.1]`）。CSMS は充電器自身のサブプロトコルを選ぶ必要があります |
+| `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`：GetInstalledCertificateIds が報告するハッシュ。シナリオ操作 `set_variable` の OCPPSim.CertificateHashAlgorithm で変更可 |
 | `vendor` | `"SmartEdge"` | BootNotification の `chargePointVendor`（最大 20 文字） |
 | `model` | `"SIM-AC6"` | `chargePointModel`（最大 20 文字） |
 | `serial` | なし | `chargePointSerialNumber`（最大 25 文字） |

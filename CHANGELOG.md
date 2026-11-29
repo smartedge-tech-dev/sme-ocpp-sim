@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Pre-certification knobs (v0.4 M4a): charger settings `basic_auth_user` (Basic Auth username, default the
+  charger id; TC_A_02_CSMS partial), `offered_subprotocols` (Sec-WebSocket-Protocol values offered; TC_088_CSMS
+  partial) and `certificate_hash_algorithm` (SHA256 / SHA384 / SHA512 for GetInstalledCertificateIds, also set at run
+  time by the scenario op `set_variable` OCPPSim.CertificateHashAlgorithm): TC_076_CSMS and TC_M_20_CSMS now run
+  their three hash rounds and are covered.
 - OCPP 2.0.1 variable monitoring (v0.4, N02 - N08): SetVariableMonitoring (threshold / delta / periodic /
   clock-aligned monitors, per-item statuses, id replacement), GetMonitoringReport with NotifyMonitoringReport
   parts, ClearVariableMonitoring, SetMonitoringBase, SetMonitoringLevel and MonitoringCtrlr variables. Triggered
@@ -19,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
   queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
-  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 188 covered, 25 partial, 38 not covered and `cert/1.6` 61
-  covered, 11 partial, 5 not covered.
+  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 189 covered, 25 partial, 37 not covered and `cert/1.6` 62
+  covered, 11 partial, 4 not covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
   bound to a transaction, start / end times, `display_messages` in the charger state), PublishFirmware /
@@ -81,6 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Tests: `test_16_transaction_data_cap_keeps_the_newest_readings` waits for two periodic samples instead of a
+  fixed sleep (flaky on slow CI runners).
 - OCPP 1.6 station: ConnectionTimeOut is now enforced by default (60 s): an authorized or remotely started id tag
   is dropped when no cable is plugged in within that time.
 - OCPP 1.6 station: a start with an id tag authorized offline (local list / cache) now starts a transaction (the

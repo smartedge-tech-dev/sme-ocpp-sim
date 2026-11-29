@@ -379,7 +379,7 @@ from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary, union
 from ...rpc import CallError, wait_event
 from ...runtime.local_auth import AuthCache, ListUpdate, LocalAuthList, Reservation
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
-from ...runtime.security import Security
+from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
 from ..base import AuthResult as A
 from ..base import DomainStatus as S
@@ -603,7 +603,8 @@ class Station201(VersionStation):
         self.reservations: Dict[int, Reservation] = {}
         #: Security log / events, CA certificates, client certificate (M8).
         self.security = Security(clock=lambda: self.host.clock(), client_cert_file=cfg.client_cert_file,
-                                 client_key_file=cfg.client_key_file, max_certificates=dm.CERTIFICATE_ENTRIES_MAX)
+                                 client_key_file=cfg.client_key_file, max_certificates=dm.CERTIFICATE_ENTRIES_MAX,
+                                 hash_algorithm=cfg.certificate_hash_algorithm)
         self.security.record(SE.STARTUP_OF_THE_DEVICE, connected=False)
         #: The Device Model (M4); ``ValueError`` when the charger's ``variables`` do not apply.
         self.dm = dm.build(cfg, message_timeout_s=host.call_timeout, url=getattr(host, "csms_url", "") or "",
@@ -2915,6 +2916,8 @@ class Station201(VersionStation):
         Returns the stored value; ``ValueError`` when the variable does not exist or the value does not fit."""
         if not component:
             raise ValueError("set_variable: a 2.0.1 / 2.1 charger needs component")
+        if (component, variable) == (SIM_COMPONENT, HASH_SETTING):  # simulator-only setting
+            return self.security.set_hash_algorithm(value)
         try:
             self.dm.configure((component, variable), value, instance)
         except KeyError:

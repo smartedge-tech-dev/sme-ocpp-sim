@@ -447,6 +447,16 @@ class ChargerConfig(StrictModel):
     client_key_file: Optional[QuotedStr] = None
     verify_tls: bool = True
     require_subprotocol: bool = True
+    #: Basic Auth username (security profile 1 / 2); ``None`` = the charger id (the OCPP rule). Pre-certification
+    #: knob: a CSMS must refuse any other username (2.0.1 TC_A_02).
+    basic_auth_user: Optional[QuotedStr] = Field(None, min_length=1)
+    #: Sec-WebSocket-Protocol values the charger offers, in order; ``None`` = only its own (``ocpp1.6`` /
+    #: ``ocpp2.0.1`` / ``ocpp2.1``). Pre-certification knob (1.6 TC_088): offer e.g. ``[ocpp0.1]`` and the CSMS
+    #: must refuse; the CSMS must always select the charger's own subprotocol, else the connection fails.
+    offered_subprotocols: Optional[List[Annotated[QuotedStr, Field(min_length=1)]]] = Field(None, min_length=1)
+    #: Hash algorithm of the CertificateHashData GetInstalledCertificateIds reports (the station picks one; the
+    #: scenario op ``set_variable`` OCPPSim.CertificateHashAlgorithm changes it at run time).
+    certificate_hash_algorithm: Literal["SHA256", "SHA384", "SHA512"] = "SHA256"
     # BootNotification identity; lengths are the 1.6 CiString limits (chargePointVendor/Model 20,
     # chargePointSerialNumber 25, firmwareVersion 50).
     vendor: QuotedStr = Field("SmartEdge", min_length=1, max_length=20)

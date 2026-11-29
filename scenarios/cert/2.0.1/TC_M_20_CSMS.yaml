@@ -16,6 +16,10 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_variable
+    component: OCPPSim
+    variable: CertificateHashAlgorithm
+    value: SHA256
   - await_csms:
       action: InstallCertificate
       prompt: 'From the CSMS: send InstallCertificate to ${cp} now (certificateType CSMSRootCertificate)'
@@ -32,7 +36,7 @@ tracks:
     within: ${reply_within}
   - await_csms:
       action: GetInstalledCertificateIds
-      prompt: 'From the CSMS: send GetInstalledCertificateIds to ${cp} now (certificateType CSMSRootCertificate or none)'
+      prompt: 'From the CSMS: send GetInstalledCertificateIds to ${cp} now (the station reports SHA256 hashes)'
     within: ${operator_within}
   - expect:
       frame:
@@ -41,10 +45,103 @@ tracks:
         message_type: CALLRESULT
         payload:
           status: Accepted
+          certificateHashDataChain.0.certificateHashData.hashAlgorithm: SHA256
     within: ${reply_within}
   - await_csms:
       action: DeleteCertificate
-      prompt: 'From the CSMS: send DeleteCertificate to ${cp} now (the certificateHashData just reported)'
+      prompt: 'From the CSMS: send DeleteCertificate to ${cp} now (the SHA256 certificateHashData just reported)'
+      payload:
+        certificateHashData.hashAlgorithm: SHA256
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: DeleteCertificate
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - do: set_variable
+    component: OCPPSim
+    variable: CertificateHashAlgorithm
+    value: SHA384
+  - await_csms:
+      action: InstallCertificate
+      prompt: 'From the CSMS: send InstallCertificate to ${cp} now (certificateType CSMSRootCertificate)'
+      payload:
+        certificateType: CSMSRootCertificate
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: InstallCertificate
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - await_csms:
+      action: GetInstalledCertificateIds
+      prompt: 'From the CSMS: send GetInstalledCertificateIds to ${cp} now (the station reports SHA384 hashes)'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetInstalledCertificateIds
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+          certificateHashDataChain.0.certificateHashData.hashAlgorithm: SHA384
+    within: ${reply_within}
+  - await_csms:
+      action: DeleteCertificate
+      prompt: 'From the CSMS: send DeleteCertificate to ${cp} now (the SHA384 certificateHashData just reported)'
+      payload:
+        certificateHashData.hashAlgorithm: SHA384
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: DeleteCertificate
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - do: set_variable
+    component: OCPPSim
+    variable: CertificateHashAlgorithm
+    value: SHA512
+  - await_csms:
+      action: InstallCertificate
+      prompt: 'From the CSMS: send InstallCertificate to ${cp} now (certificateType CSMSRootCertificate)'
+      payload:
+        certificateType: CSMSRootCertificate
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: InstallCertificate
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - await_csms:
+      action: GetInstalledCertificateIds
+      prompt: 'From the CSMS: send GetInstalledCertificateIds to ${cp} now (the station reports SHA512 hashes)'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetInstalledCertificateIds
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+          certificateHashDataChain.0.certificateHashData.hashAlgorithm: SHA512
+    within: ${reply_within}
+  - await_csms:
+      action: DeleteCertificate
+      prompt: 'From the CSMS: send DeleteCertificate to ${cp} now (the SHA512 certificateHashData just reported)'
+      payload:
+        certificateHashData.hashAlgorithm: SHA512
     within: ${operator_within}
   - expect:
       frame:
