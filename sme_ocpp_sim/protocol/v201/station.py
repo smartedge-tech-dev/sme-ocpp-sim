@@ -413,6 +413,7 @@ from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeA
                     TriggerReasonEnumType, UnlockStatusEnumType, UpdateEnumType, UpdateFirmwareStatusEnumType,
                     UploadLogStatusEnumType)
 from .enums import GenericStatusEnumType, PublishFirmwareStatusEnumType, UnpublishFirmwareStatusEnumType
+from .enums import OCPPInterfaceEnumType, OCPPTransportEnumType, OCPPVersionEnumType
 from .enums import GenericDeviceModelStatusEnumType as GDM, MonitoringBaseEnumType
 from .enums import (ClearMessageStatusEnumType, DisplayMessageStatusEnumType, GetDisplayMessagesStatusEnumType,
                     MessagePriorityEnumType)
@@ -2886,6 +2887,8 @@ class Station201(VersionStation):
             if tx.authorized:
                 if tx.id_token != id_tag and not await self._same_group(tx.id_token, id_tag, pre):
                     return A.BUSY
+                if e.tx is not tx:  # the await let the transaction end (or another one start) meanwhile
+                    return A.BUSY
                 self._ask_stop(e, T.stop_authorized, ReasonEnumType.local, token=id_tag)
                 return A.STOPPED
             # started before a token (TxStartPoint EVConnected / ParkingBayOccupancy): authorize it now
@@ -3038,16 +3041,26 @@ class Station201(VersionStation):
                      slot, self.network_slot)
             return
         cert = (self.security.client_cert_file, self.security.client_key_file) if p.security_profile == 3 else None
+        current = self._current_network_profile()
         try:
             self.host.apply_security_profile(p.security_profile, cert, url=p.ocpp_csms_url)
         except (ValueError, TypeError) as e:
             log.warning("%s: cannot switch to network slot %d: %s", self.cfg.id, slot, e)
             return
+        # The connection left behind stays a slot, so a later priority list can switch back to it (slot 1 = YAML).
+        self.network_profiles.setdefault(self.network_slot, current)
         self._slot_fallback = (self.network_slot, self.dm.value(dm.SECURITY_PROFILE) or "0")
         self.network_slot = slot
         self.dm.put(dm.SECURITY_PROFILE, str(p.security_profile))
         log.info("%s: reconnecting with network slot %d (security profile %d)", self.cfg.id, slot,
                  p.security_profile)
+
+    def _current_network_profile(self) -> Any:
+        """The connection in use as a NetworkConnectionProfileType (for the slot it occupies, e.g. the YAML slot 1)."""
+        return self.models.NetworkConnectionProfileType.model_construct(
+            ocpp_version=OCPPVersionEnumType.ocpp20, ocpp_transport=OCPPTransportEnumType.json,
+            ocpp_csms_url=self.host.csms_url, message_timeout=30,
+            security_profile=self.dm.int_value(dm.SECURITY_PROFILE), ocpp_interface=OCPPInterfaceEnumType.wired0)
 
     def on_security_profile_fallback(self, profile: Optional[int]) -> None:
         """The switched-to slot could not connect: the shell went back to the previous connection (B10)."""

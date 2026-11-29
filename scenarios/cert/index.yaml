@@ -1117,6 +1117,8 @@ suites:
       profile: smart_charging
       status: covered
       file: 2.0.1/TC_K_15_CSMS.yaml
+      reason: The station's NotSupported CALLERROR is canned (impairments.block); what is checked of the CSMS is
+        the SetChargingProfile request payload and that the session continues after the error.
     - id: TC_K_19_CSMS
       title: Recurring profile
       profile: smart_charging
@@ -1511,6 +1513,8 @@ suites:
       profile: diagnostics
       status: covered
       file: 2.0.1/TC_N_29_CSMS.yaml
+      reason: The station's Rejected answer is canned (impairments.answer); what is checked of the CSMS is the
+        CustomerInformation request payload and that the session continues after the refusal.
     - id: TC_N_30_CSMS
       title: Clear customer info, report with data
       profile: diagnostics

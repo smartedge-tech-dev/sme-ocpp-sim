@@ -10,7 +10,8 @@ Unlike ``${param}`` (replaced when the scenario is loaded), these are replaced w
   ``YYYY-MM-DDTHH:MM:SSZ``; ``${now+30s}`` / ``${now-1h30m}`` add or subtract a duration.
 
 They are replaced in the payload of ``do: send`` and in the payload matchers of ``expect`` / ``expect_not`` /
-``await_csms`` (evaluated once, when the step starts).
+``await_csms`` (evaluated once, when the step starts). In a matcher a value stays data: inside ``re:`` it is
+escaped (matched literally), and a whole-string reference standing for a matcher must be a scalar or a list.
 """
 
 from __future__ import annotations
@@ -83,6 +84,29 @@ def resolve(obj: Any, saved: Mapping[str, Any], now: Callable[[], datetime]) -> 
     if isinstance(obj, list):
         return [resolve(v, saved, now) for v in obj]
     return obj
+
+
+def resolve_matchers(checks: Mapping[str, Any], saved: Mapping[str, Any], now: Callable[[], datetime]) -> Any:
+    """Payload matchers (``{path: matcher}``) with their references replaced as data, never as matcher syntax: a
+    reference inside ``re:`` is inserted ``re.escape``-d (it matches its value literally), and a whole-string
+    reference in the place of a matcher must give a scalar or a list (a saved object would be read as operators)."""
+    def text(s: Any) -> Any:  # a re: pattern: every reference is literal text
+        if not isinstance(s, str):
+            return resolve(s, saved, now)
+        return REF.sub(lambda m: re.escape(str(resolve(m.group(0), saved, now))), s)
+
+    out: Dict[str, Any] = {}
+    for path, m in checks.items():
+        path = resolve(path, saved, now)
+        if isinstance(m, Mapping):
+            out[path] = {op: text(v) if op == "re" else resolve(v, saved, now) for op, v in m.items()}
+            continue
+        v = resolve(m, saved, now)
+        if isinstance(m, str) and isinstance(v, Mapping):
+            raise RefError(f"{path}: {m} is an object; a matcher reference must be a scalar or a list "
+                           f"(save the field to compare instead)")
+        out[path] = v
+    return out
 
 
 def capture(spec: Mapping[str, str], payload: Any, reply: Any, get_path: Callable[[Any, str], Any],

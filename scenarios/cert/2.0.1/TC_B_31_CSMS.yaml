@@ -3,8 +3,9 @@
 format: ocppsim-scenario/1
 name: TC_B_31_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (provisioning): Pending boot, TriggerMessage BootNotification. OCPPSim''s own steps,
-  not an OCA test. Needs: the CSMS answers the BootNotification Pending (OCPPSim answers every CSMS CALL SecurityError while
-  Rejected, B03), then sends TriggerMessage BootNotification before the interval ends.'
+  not an OCA test. Needs: the CSMS answers the BootNotification Pending, then sends TriggerMessage BootNotification
+  before the interval ends. While Pending OCPPSim holds its queued messages back until Accepted, answers the
+  CSMS''s CALLs, accepts the TriggerMessage and then sends a BootNotification with reason Triggered.'
 params:
   cp: CP1
   reply_within: 30s

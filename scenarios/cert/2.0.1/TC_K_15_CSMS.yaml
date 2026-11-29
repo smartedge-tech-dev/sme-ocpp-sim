@@ -40,3 +40,7 @@ tracks:
     within: ${reply_within}
   - do: impair
     impairments: {}
+  - expect:
+      state:
+        online: true
+    within: ${reply_within}

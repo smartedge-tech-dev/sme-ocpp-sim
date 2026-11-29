@@ -388,6 +388,13 @@ class Scenario(_Strict):
     #: The tracks as loaded, before ``${...}`` replacement (:func:`expand` validates the replaced steps).
     _raw_tracks: Optional[List[Any]] = PrivateAttr(default=None)
 
+    @field_validator("params")
+    @classmethod
+    def _reserved_params(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if "now" in v:  # ${now} is the run-time clock reference (.refs)
+            raise ValueError("now is reserved (${now} is the station clock at run time); rename the parameter")
+        return v
+
     @model_validator(mode="after")
     def _until(self, info: ValidationInfo) -> "Scenario":
         standing = bool(info.context and info.context.get("standing"))

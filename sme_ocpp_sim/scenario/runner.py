@@ -310,10 +310,16 @@ class ScenarioRunner:
             raise ops.OpError("invalid", e) from None
 
     def _resolved(self, cid: str, track: str, spec: Any) -> Any:
-        """A frame / reply / await_csms spec with its payload matchers resolved."""
+        """A frame / reply / await_csms spec with its payload matchers resolved (values as data, see
+        :func:`refs.resolve_matchers`)."""
         if spec is None or not refs.has_refs(spec.payload):
             return spec
-        return spec.model_copy(update={"payload": self._resolve(cid, track, spec.payload)})
+        try:
+            payload = refs.resolve_matchers(spec.payload, self._saved.get(track, {}),
+                                            lambda: ops.runtime(self.engine, cid).clock())
+        except refs.RefError as e:
+            raise ops.OpError("invalid", e) from None
+        return spec.model_copy(update={"payload": payload})
 
     async def _do(self, cid: str, ps: PlannedStep, rec: StepRecord, track: str = "") -> None:
         s, eng = ps.step, self.engine

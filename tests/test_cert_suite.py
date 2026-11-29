@@ -95,6 +95,9 @@ def test_answer_impairment_is_validated():
     engine = OcppEngine(SimConfig.model_validate(_cfg(port)))
     with pytest.raises(ValueError, match="impairments.answer"):
         engine.chargers["CP1"].validate_impairments(ImpairmentConfig(answer={"Nope": {}}))
+    assert engine.chargers["CP1"].adapter.version == "1.6"
+    with pytest.raises(ValueError, match="hold_queue is OCPP 2.0.1 / 2.1 only"):
+        engine.chargers["CP1"].validate_impairments(ImpairmentConfig(hold_queue=True))
 
 
 # ------------------------------------------------------------------ the CSMS side of the test

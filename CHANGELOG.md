@@ -56,8 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   New Device Model variables ChargingStation.Power and ChargingStation.Problem (a built-in hard-wired monitor);
   `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
-  queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 17 TC_N cases newly covered; `cert/2.0.1` is now 207 covered, 33 partial, 11 not
-  covered (only ISO 15118 / V2G and TLS below 1.2 remain) and `cert/1.6` 64 covered, 13 partial, 0 not covered.
+  queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 17 TC_N cases newly covered;
+  `cert/2.0.1` is now 207 covered, 33 partial, 11 not covered (only ISO 15118 / V2G and TLS below 1.2 remain)
+  and `cert/1.6` 64 covered, 13 partial, 0 not covered.
 - OCPP 2.0.1 / 2.1 signed meter value stub (v0.4): charger `meter.signed` (with `signing_method`,
   `encoding_method`, `public_key`) adds SampledDataCtrlr / AlignedDataCtrlr.SignReadings and a `signedMeterValue`
   with dummy `signedMeterData` (not a real signature); TxStartPoint DataSigned then starts with
@@ -125,6 +126,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- GetBaseReport now also lists `OCPPSim.WriteOnlyProbe` and
+  `AuthCtrlr.MasterPassGroupId` (v0.4).
 - OCPP 2.0.1 / 2.1 network slots (B10, v0.4): a Reset now switches the connection to the first
   NetworkConfigurationPriority slot that holds a SetNetworkProfile profile (its url and securityProfile;
   SecurityCtrlr.SecurityProfile follows) and goes back to the previous slot when that one cannot connect;

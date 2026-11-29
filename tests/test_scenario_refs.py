@@ -38,6 +38,38 @@ def test_plain_text_untouched():
     assert refs.resolve({"a": "x"}, {}, _now) == {"a": "x"}
 
 
+def test_matcher_refs_stay_data():
+    saved = {"id": "a.b(1)*", "n": 3, "obj": {"re": ".*"}, "lst": [1, 2]}
+    got = refs.resolve_matchers({"x": {"re": "^${saved.id}$"}, "y": "${saved.n}", "z": {"in": ["${saved.n}"]},
+                                 "w": "${saved.lst}", "t": {"re": "${now}"}}, saved, _now)
+    assert got == {"x": {"re": r"^a\.b\(1\)\*$"}, "y": 3, "z": {"in": [3]}, "w": [1, 2],
+                   "t": {"re": r"2026\-11\-30T12:00:00Z"}}
+    from sme_ocpp_sim.scenario.match import matches
+    assert matches("a.b(1)*", got["x"]) and not matches("aXb(1)", got["x"])
+    with pytest.raises(refs.RefError, match="scalar or a list"):   # an object would be read as operators
+        refs.resolve_matchers({"x": "${saved.obj}"}, saved, _now)
+
+
+def test_now_is_a_reserved_param():
+    with pytest.raises(ScenarioError, match="now is reserved"):
+        load_data({**_sc([{"do": "log", "message": "x"}]), "params": {"cp": "CP1", "now": "x"}})
+
+
+def test_repeat_track_keeps_saved_refs_in_every_round():
+    """A repeat track: every round keeps its save: and the ${saved.NAME} for run time (the runner keeps the saved
+    values per track, so a later round sees the value its own round saved, or the previous round's before that)."""
+    sc = load_data({"format": "ocppsim-scenario/1", "name": "t", "params": {"cp": "CP1"}, "tracks": [
+        {"charger": "${cp}", "repeat": 2, "steps": [
+            {"expect": {"frame": {"action": "BootNotification", "dir": "tx"}},
+             "save": {"v": "payload.chargingStation.model"}},
+            {"await_csms": {"action": "GetVariables", "payload": {"x": {"re": "${saved.v}-${round}"}}}}]}]})
+    steps = expand(sc, ["CP1"])[0].steps
+    assert len(steps) == 4
+    assert [s.step.save for s in steps[0::2]] == [{"v": "payload.chargingStation.model"}] * 2
+    assert [s.step.await_csms.payload for s in steps[1::2]] == [{"x": {"re": "${saved.v}-0"}},
+                                                                {"x": {"re": "${saved.v}-1"}}]
+
+
 def test_capture():
     got = refs.capture({"a": "payload.x.0.y", "b": "reply.status"}, {"x": [{"y": "v"}]}, {"status": "Ok"},
                        get_path, is_missing)

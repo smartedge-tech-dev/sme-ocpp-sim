@@ -630,6 +630,48 @@ def test_reset_switches_to_the_first_network_slot_and_falls_back(reachable):
             assert rt.station.network_slot == (2 if reachable else 1)
             assert rt.transport.csms_url.startswith(url if reachable else f"ws://127.0.0.1:{port}/")
             assert rt.station.dm.value(("SecurityCtrlr", "SecurityProfile")) == "1"
+            # Same security profile on both slots: the fallback keeps profile 1's transport (the restored one).
+            assert rt._profile_transports[1] is rt.transport
+            assert 1 in rt.station.network_profiles   # the YAML connection is slot 1
+        finally:
+            await engine.stop()
+    asyncio.run(run())
+
+
+def test_reset_switches_back_to_the_yaml_slot_1():
+    """B10: after a switch to slot 2, NetworkConfigurationPriority 1,2 + Reset connects with the YAML url again."""
+    port = _free_port()
+    cfg = _sec_cfg(port, 1, password=OLD_PASSWORD)
+    slot2 = f"ws://localhost:{port}/ocpp"
+
+    async def reset_with(engine, rt, prio: str) -> None:
+        r = await engine.csms.call("CP1", "SetVariables", {"setVariableData": [{
+            "attributeValue": prio, "component": {"name": "OCPPCommCtrlr"},
+            "variable": {"name": "NetworkConfigurationPriority"}}]}, timeout=10)
+        assert r["result"]["setVariableResult"][0]["attributeStatus"] == "Accepted"
+        attempts = rt.connect_attempts
+        assert (await engine.csms.call("CP1", "Reset", {"type": "Immediate"}, timeout=10))["result"]["status"] \
+            == "Accepted"
+        async with asyncio.timeout(20):
+            while rt.connect_attempts == attempts or not rt.online:
+                await asyncio.sleep(0.05)
+
+    async def run() -> None:
+        engine = OcppEngine(SimConfig.model_validate(cfg))
+        engine.stop_grace_s = 0.2
+        await engine.start()
+        try:
+            rt = engine.charger("CP1")
+            await _until_online(rt)
+            r = await engine.csms.call("CP1", "SetNetworkProfile", {"configurationSlot": 2, "connectionData": {
+                "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": slot2, "messageTimeout": 30,
+                "securityProfile": 1, "ocppInterface": "Wired0"}}, timeout=10)
+            assert r["result"]["status"] == "Accepted"
+            await reset_with(engine, rt, "2,1")
+            assert rt.station.network_slot == 2 and rt.transport.csms_url == slot2
+            await reset_with(engine, rt, "1,2")
+            assert rt.station.network_slot == 1
+            assert rt.transport.csms_url == f"ws://127.0.0.1:{port}/ocpp"
         finally:
             await engine.stop()
     asyncio.run(run())

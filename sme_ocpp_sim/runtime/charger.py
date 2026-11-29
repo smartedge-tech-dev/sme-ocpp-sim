@@ -193,7 +193,10 @@ class ChargerRuntime:
     # ================================================================== impairments (v0.2.2 A)
 
     def validate_impairments(self, imp: ImpairmentConfig) -> None:
-        """``ValueError`` when ``imp`` names an action this charger's OCPP version does not receive."""
+        """``ValueError`` when ``imp`` names an action this charger's OCPP version does not receive, or sets
+        ``hold_queue`` for an OCPP 1.6 charger (it has no message queue to hold)."""
+        if imp.hold_queue and self.adapter.version == "1.6":
+            raise ValueError(f"charger {self.cfg.id}: impairments.hold_queue is OCPP 2.0.1 / 2.1 only")
         for field, names in (("block", imp.block), ("response_delay_ms", imp.response_delay_ms),
                              ("answer", imp.answer)):
             unknown = sorted(set(names) - set(self.csms_actions))
@@ -673,6 +676,8 @@ class ChargerRuntime:
         self.csms_url = self.transport.csms_url
         if failed.security_profile is not None:
             self._profile_transports.pop(failed.security_profile, None)
+        # A switch with an unchanged profile (a 2.0.1 network slot) overwrote the entry of the restored transport.
+        self._remember_profile()
         log.warning("%s: security profile %s failed to connect, falling back to %s", self.cfg.id,
                     failed.security_profile, self.transport.security_profile)
         self._lifecycle("security_profile_fallback", {"profile": self.transport.security_profile})

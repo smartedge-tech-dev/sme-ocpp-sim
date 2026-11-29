@@ -400,7 +400,8 @@ class ImpairmentConfig(StrictModel):
       give by itself). Checked against the charger's OCPP version like ``block``; ``block`` wins.
     - ``hold_queue`` (v0.4, OCPP 2.0.1 / 2.1): the station sends nothing from its message queue (TransactionEvent,
       StatusNotification, ... ; not BootNotification and not answers) while true; the queue keeps growing and goes
-      out in order once it is false again. Shows queued messages to GetTransactionStatus (E14).
+      out in order once it is false again. Shows queued messages to GetTransactionStatus (E14). Rejected for an
+      OCPP 1.6 charger.
 
     Not part of the charger's restart key: a change is applied to the running charger without a reconnect.
     """
