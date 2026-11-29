@@ -14,7 +14,7 @@ Subprotocol `ocpp1.6`.
 |---|---|
 | BootNotification | Accepted / Pending / Rejected. On Pending / Rejected the charger retries after `interval` (or `boot_retry_s` when the interval is 0) and in the meantime only answers CSMS requests |
 | Heartbeat | `currentTime` is used to record the clock offset |
-| StatusNotification | Connector 0 and every connector; `errorCode`, `info`, `vendorErrorCode` |
+| StatusNotification | Connector 0 and every connector; `errorCode`, `info`, `vendorErrorCode`. On a reconnect the StatusNotifications (with the reconnect time) go out before the queued transaction messages (which keep their original timestamps) |
 | Authorize | Depends on `auth_mode` (see [Configuration](configuration.md)) |
 | StartTransaction | Receives the `transactionId`; a non-Accepted `idTagInfo` stops the transaction |
 | StopTransaction | `reason`, `transactionData`: the `StopTxnSampledData` measurands every `MeterValueSampleInterval` from the start of the transaction (`Sample.Periodic`) and at the end (`Transaction.End`), the `StopTxnAlignedData` measurands at every `ClockAlignedDataInterval` boundary (`Sample.Clock`); none when both keys are empty. A measurand the meter does not report (other than Energy.Active.Import.Register, Power.Active.Import, Current.Import, Voltage, SoC) or a list longer than its `*MaxLength` key is `Rejected` by ChangeConfiguration |
@@ -77,7 +77,7 @@ specification leaves a point open, the notes below give the simulator's interpre
 | GetCertificateStatus | Not supported | ISO 15118 |
 | Heartbeat | Supported | Every `OCPPCommCtrlr.HeartbeatInterval` (also set by an accepted BootNotification) |
 | LogStatusNotification | Supported | Progress of GetLog (Uploading → Uploaded / UploadFailure; AcceptedCanceled for an upload a new GetLog cancelled); on TriggerMessage `Uploading` while uploading, else `Idle` |
-| MeterValues | Supported | Sent on TriggerMessage (context `Trigger`, measurands from `AlignedDataCtrlr.Measurands`); transaction readings travel in TransactionEvent |
+| MeterValues | Supported | Sent on TriggerMessage (context `Trigger`, measurands from `AlignedDataCtrlr.Measurands`); transaction readings travel in TransactionEvent; clock-aligned every `AlignedDataCtrlr.Interval` (context `Sample.Clock`, evseId 0 and EVSEs without a transaction; v0.4) |
 | NotifyChargingLimit | Supported | When the external limit is set (`chargingLimitSource` `EMS`; with the schedule when `SmartChargingCtrlr.NotifyChargingLimitWithSchedules` is true); only while the boot is accepted, see [Smart Charging](smart-charging.md#ocpp-201) |
 | NotifyCustomerInformation | Not supported |  |
 | NotifyDisplayMessages | Not supported |  |

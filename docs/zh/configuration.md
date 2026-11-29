@@ -203,6 +203,13 @@ chargers:
 | `meter_sample_interval_s` | 键的默认值 | `config_keys` 未设置时 `MeterValueSampleInterval` 的默认值；2.0.1 为 `SampledDataCtrlr.TxUpdatedInterval` 的初始值 |
 | `variables` | `[]` | 仅 OCPP 2.0.1 充电桩：Device Model 的值覆盖与用户自定义变量（见下文） |
 
+OCPP 1.6 充电桩行为（v0.4），用 `config_keys:` 或场景操作 `set_variable`（`variable` = 键；只读键也可以，
+但派生的 `NumberOfConnectors` / `SecurityProfile` / `AuthorizationKey` 不行）设置：`ConnectionTimeOut`（默认
+`60` 秒，`0` = 关闭）：已授权或远程启动的 id tag 在时限内没有插枪就被丢弃（先 Preparing，再 Available，不产生
+交易）。交易可以离线开始（`LocalAuthorizeOffline` 下由本地列表 / 缓存授权的 tag，或 `AllowOfflineTxForUnknownId:
+true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在下一次被接受的 boot 之后发送；若应答不是 Accepted 且
+`StopTransactionOnInvalidId` 为 true（默认），交易以原因 `DeAuthorized` 结束。
+
 ### variables（OCPP 2.0.1） { #variables }
 
 2.0.1 充电桩用 Device Model 代替 `config_keys`。它自带模拟器实际使用的最小标准变量集，例如
@@ -217,6 +224,8 @@ chargers:
 `SupplyPhases`）。OCPP 2.0.1 要求的其他变量（例如 `OCPPCommCtrlr.OfflineThreshold`、`TxCtrlr.EVConnectionTimeOut`、
 `SmartChargingCtrlr.Entries[ChargingProfiles]`）以描述模拟器行为的值作为只读变量报告。CSMS 用 GetVariables / SetVariables 读写，用 GetBaseReport 获取列表；
 `GET /api/chargers/{id}/configuration` 在 `variables` 中显示它们。SetVariables 的修改不会写回 YAML 文件。
+
+充电桩行为设置（v0.4），通过 `variables:` 或场景操作 `set_variable` 设置（对 CSMS 为 ReadOnly 的也可以）：`TxCtrlr.TxStartPoint` / `TxStopPoint`（默认 `PowerPathClosed`；可为 ParkingBayOccupancy、EVConnected、Authorized、DataSigned、PowerPathClosed、EnergyTransfer 的任意列表）与 `TxCtrlr.StopTxOnEVSideDisconnect`（默认 `true`；`false` 时拔枪后交易继续）；`AlignedDataCtrlr.Interval`（ReadWrite，秒，默认 `0` = 关闭：在按充电桩时钟 UTC 零点起算的每个边界，为 evseId 0 与空闲 EVSE 发送 MeterValues，为交易中的 EVSE 发送 `Updated` `MeterValueClock`，context `Sample.Clock`，测量项取自 `AlignedDataCtrlr.Measurands`）与 `AlignedDataCtrlr.SendDuringIdle`（默认 `false`；`true` 时交易进行中不发送）；`DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]`（默认 50；超出的 GetVariables / SetVariables 以 CALLERROR `OccurrenceConstraintViolation` 应答，报告按此条数分段）。
 
 `variables` 的每一项指向一个变量：`component`、可选的 `component_instance`、`evse`、`connector`、`variable`、
 可选的 `variable_instance`。

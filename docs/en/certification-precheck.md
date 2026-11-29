@@ -22,7 +22,7 @@ each case really checks.
 | `partial` | A scenario exists but needs a special charger config or covers only part of the case; run it by file |
 | `not_covered` | No scenario (the reason says why) |
 
-Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 55 covered, 13 partial, 9 not covered. Profiles: `core`, `cache`,
+Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 61 covered, 11 partial, 5 not covered. Profiles: `core`, `cache`,
 `local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`, `security`.
 Security (4 covered, 6 partial, 5 not covered): certificate install / list and the invalid certificate security
 events are covered (TC_077_CSMS needs a CSMS that signs the CSR); the AuthorizationKey update, certificate
@@ -30,25 +30,25 @@ renewal, Basic auth and TLS cases are partial, since they need the charger's `se
 `ca_file` or client certificate; TC_076_CSMS is partial because only SHA256 hashes are reported. Not covered:
 GetLog (security log) and SignedUpdateFirmware (not implemented by the 1.6 simulator), raising SecurityProfile
 by ChangeConfiguration (read-only in the simulator) and the subprotocol negotiation (the simulator offers only
-`ocpp1.6`). Also not covered: cases that need ConnectionTimeOut, a power loss or offline handling of an invalid
-tag.
+`ocpp1.6`). ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
+offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 112 covered, 18 partial, 121 not covered. Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 135 covered, 18 partial, 98 not covered. Per functional
 block (covered / partial / not covered):
 
 | Block | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 8 | 4 |
-| B | `provisioning` | 12 | 0 | 10 |
+| B | `provisioning` | 16 | 0 | 6 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 9 | 0 | 18 |
-| F | `remote_control` | 13 | 1 | 1 |
+| E | `transactions` | 20 | 0 | 7 |
+| F | `remote_control` | 14 | 1 | 0 |
 | G | `availability` | 9 | 0 | 1 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 0 | 0 | 2 |
-| J | `meter_values` | 4 | 0 | 5 |
-| K | `smart_charging` | 22 | 0 | 10 |
+| J | `meter_values` | 7 | 0 | 2 |
+| K | `smart_charging` | 26 | 0 | 6 |
 | L | `firmware` | 4 | 3 | 12 |
 | M | `certificates` | 13 | 4 | 1 |
 | N | `diagnostics` | 4 | 0 | 26 |
@@ -63,9 +63,8 @@ To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mi
 
 Not covered in 2.0.1: ISO 15118 cases, a Basic auth username other than the charger id, TLS below 1.2, the V2G
 certificate chain, and what the simulator does not implement (GetReport, SetNetworkProfile, GetTransactionStatus, NotifyEvent, variable monitoring,
-CustomerInformation, display messages, CostUpdated, PublishFirmware, clock-aligned and signed meter values).
-TxStartPoint / TxStopPoint are fixed to `PowerPathClosed`, so the cases for the other start and stop points are
-not covered either.
+CustomerInformation, display messages, CostUpdated, PublishFirmware, signed meter values).
+TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4): the start / stop point cases set them with the scenario op `set_variable`. TC_E_11_CSMS (DataSigned) stays not covered: signed meter values are not modelled. Also station settings (v0.4): clock-aligned meter values (AlignedDataCtrlr.Interval, TC_J_01..03_CSMS), DeviceDataCtrlr.ItemsPerMessage (TC_B_08_CSMS); EVSE-level Reset is answered (TC_B_25..27_CSMS) and the scenario op `external_limit` plays the external (EMS) control signal (TC_K_48/50/51/52_CSMS). TC_J_04_CSMS (signed) stays not covered.
 
 ## Running it
 

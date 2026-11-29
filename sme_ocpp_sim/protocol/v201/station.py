@@ -48,9 +48,31 @@ CALLRESULT went out (``host.after_reply``), so the CSMS always sees the answer f
 
 Interpretations (not defined by the spec)
 -----------------------------------------
-- Transaction start / stop points: a transaction starts when the EV is connected AND the id token is authorized
-  (whichever comes last is the ``triggerReason``: ``CablePluggedIn`` or ``Authorized``; TxStartPoint
-  ``PowerPathClosed``) and charging begins at once. It ends on: the same token presented again or the operator
+- Transaction start / stop points (E01 / E06, v0.4): TxCtrlr.TxStartPoint / TxStopPoint are lists of
+  ``ParkingBayOccupancy``, ``EVConnected``, ``Authorized``, ``DataSigned``, ``PowerPathClosed`` and
+  ``EnergyTransfer`` (default ``PowerPathClosed`` for both; an empty list counts as the default). The transaction
+  starts at the first start point reached (E01.FR.01): ``EVConnected`` on the plug (``CablePluggedIn``, no id
+  token yet; a later token is an ``Updated`` ``Authorized`` with the token), ``Authorized`` on the authorization
+  (``Authorized`` / ``RemoteStart``, no cable yet; a later plug is an ``Updated`` ``CablePluggedIn``),
+  ``PowerPathClosed`` when both are there. Interpretations: there is no parking bay sensor, so
+  ``ParkingBayOccupancy`` is reached by the first of plug / authorization (``EVDetected``) and left by the
+  unplug (``EVDeparted``); signed meter values are not modelled, so ``DataSigned`` acts as ``PowerPathClosed``;
+  energy flows as soon as the power path is closed, so ``EnergyTransfer`` starts with it
+  (``ChargingStateChanged``). Energy flows only while the EV is connected, the token authorized and no stop was
+  asked; else the power model gets 0 W and ``chargingState`` is ``EVConnected`` / ``Idle``. A transaction
+  started before the cable ends after TxCtrlr.EVConnectionTimeOut without a cable (``EVConnectTimeout`` /
+  ``Timeout``, E03.FR.05). A stop by the token, the operator or RequestStopTransaction ends the transaction at
+  once when TxStopPoint holds ``Authorized``, ``PowerPathClosed`` or ``DataSigned``; otherwise it sends an
+  ``Updated`` with that trigger (the energy stops) and the transaction ends at the next stop point: with
+  ``EnergyTransfer`` right away (``ChargingStateChanged``), else on the unplug, with the stop's reason. With
+  ``EnergyTransfer`` an EV suspension (``SuspendedEV``) ends it as well (``ChargingStateChanged`` /
+  ``StoppedByEV``; a 0 W limit of the station does not). The unplug ends the transaction when
+  TxCtrlr.StopTxOnEVSideDisconnect is ``true`` (default, E09) and TxStopPoint holds a cable-bound point (all but
+  ``Authorized``); otherwise (``false``: E10) it sends an ``Updated`` ``EVCommunicationLost`` (``Idle``), and the
+  next plug resumes the energy transfer without a new authorization (``Updated`` ``CablePluggedIn``). The
+  operator API's ``unplug`` is the EV-side disconnect. With the defaults: a transaction starts when the EV is
+  connected AND the id token is authorized (whichever comes last is the ``triggerReason``: ``CablePluggedIn`` or
+  ``Authorized``) and charging begins at once. It ends on: the same token presented again or the operator
   stop (``StopAuthorized`` / ``Local``; the token is sent only when one was presented), cable unplugged
   (``EVCommunicationLost`` / ``EVDisconnected``), an operator fault (``AbnormalCondition`` / the fault code, which
   is a ``ReasonEnumType`` value), or a CSMS that does not accept the token in a TransactionEvent answer
@@ -108,9 +130,16 @@ Interpretations (not defined by the spec)
   closes the connection and reconnects (without back-off) with the new password, SecurityProfile updated. The
   password lives in memory only (it is not written to the YAML).
 - Triggered / operator MeterValues (outside the transaction flow) report AlignedDataCtrlr.Measurands
-  (F06.FR.06), a triggered TransactionEvent the TxUpdatedMeasurands (F06.FR.07). Clock-aligned readings are
-  modelled only for the Ended meterValue (AlignedDataCtrlr.TxEndedInterval); no clock-aligned MeterValues /
-  Updated events are sent (AlignedDataCtrlr.Interval is not served).
+  (F06.FR.06), a triggered TransactionEvent the TxUpdatedMeasurands (F06.FR.07).
+- Clock-aligned meter values (J01, v0.4): with AlignedDataCtrlr.Interval > 0 the station sends, at every Interval
+  boundary of the station clock (``host.clock``, aligned to midnight UTC like the Ended readings; wire time, not
+  the scenario SimClock), a MeterValues (``Sample.Clock``, the boundary as timestamp, AlignedDataCtrlr.Measurands)
+  for evseId 0 (the grid meter: summed energy / power / current, the supply voltage) and for every EVSE without a
+  transaction (J01.FR.14), and queues an ``Updated`` ``MeterValueClock`` TransactionEvent for every EVSE with one
+  (J01.FR.22). With AlignedDataCtrlr.SendDuringIdle true nothing is sent while a transaction runs (J01.FR.20; the
+  per-EVSE instance of J01.FR.19 is not modelled). The loop runs while the boot is accepted and wakes at least
+  every :data:`ALIGNED_POLL_S`, so an Interval change applies within that; a boundary passed offline is not sent
+  later. No FiscalMetering NotifyEvent is sent.
 - Operator fault codes are the fault-type values of ``ReasonEnumType`` (:attr:`Station201.fault_codes`): a 2.0.1
   StatusNotification has no error code, so the code is only the ``stoppedReason`` of an interrupted transaction
   (NotifyEvent is not sent).
@@ -159,7 +188,14 @@ Interpretations (not defined by the spec)
   ``OngoingAuthorizedTransaction`` while the EVSE has a transaction (it is not stopped), else ``Unlocked`` (or
   ``UnlockFailed`` when :attr:`Station201.unlock_fails` is set). Unlocking changes no state (the cable stays
   plugged until the operator unplugs it).
-- Reset: an EVSE reset (``evseId`` given) is not supported and ``Rejected``. ``Immediate`` ends every transaction
+- EVSE Reset (``evseId`` given, B11.FR.08 / B12.FR.07 / FR.08, v0.4): an unknown EVSE is ``Rejected``
+  (``UnknownEvse``). Without a transaction it is ``Accepted`` and the EVSE resets after the answer: its waiting
+  token is dropped and it reports ``Unavailable`` for :data:`EVSE_RESET_S`, then its own state again (an
+  Inoperative EVSE stays Unavailable, B12.FR.06); the station does not reboot. ``OnIdle`` with a transaction is
+  ``Scheduled``: the EVSE resets when that transaction has ended. ``Immediate`` with one is ``Accepted``: the
+  transaction ends (``ResetCommand`` / ``ImmediateReset``) and the EVSE resets. No transaction starts on a
+  resetting EVSE.
+- Reset (station): ``Immediate`` ends every transaction
   (``ResetCommand`` / ``ImmediateReset``), lets the queued messages go out (bounded by ``host.call_timeout``) and
   reboots: the session closes and reconnects without back-off, with BootNotification reason ``RemoteReset``.
   ``OnIdle`` does the same at once when no transaction runs, else answers ``Scheduled`` and resets when the last
@@ -284,13 +320,13 @@ import logging
 import uuid
 from collections import deque
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 from ...charging import power
 from ...charging.ev import EvModel, Vehicle
 from ...charging.power import PowerState
-from ...charging.tx_data import TxDataBuffer, TxReading, union
+from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary, union
 from ...rpc import CallError, wait_event
 from ...runtime.local_auth import AuthCache, ListUpdate, LocalAuthList, Reservation
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
@@ -338,6 +374,10 @@ MAX_TX_QUEUE = 1000
 
 #: Poll step while a Reset waits for the outbox to drain.
 RESET_DRAIN_POLL_S = 0.05
+#: How long an EVSE Reset keeps the EVSE Unavailable (s, wall time).
+EVSE_RESET_S = 1.0
+#: Longest wait of the clock-aligned meter value loop between two looks at the clock (s).
+ALIGNED_POLL_S = 1.0
 #: The firmware steps this station reports (M7): every ``FirmwareStatusEnumType`` step the simulation has.
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
@@ -415,6 +455,8 @@ class _Tx:
     deauthorized: bool = False  # the CSMS refused the token, StopTxOnInvalidId false: no energy (E05.FR.02)
     reservation_id: Optional[int] = None  # the reservation this transaction used (H01.FR.15)
     data: Optional[TxDataBuffer] = None  # readings for the Ended meterValue (TxEndedInterval)
+    authorized: bool = True  # False: started before a token (TxStartPoint EVConnected / ParkingBayOccupancy)
+    stop_reason: Optional[ReasonEnumType] = None  # a stop was asked; the transaction waits for a TxStopPoint
 
     def seq(self) -> int:
         n, self.next_seq = self.next_seq, self.next_seq + 1
@@ -446,6 +488,9 @@ class _Evse:
     vehicle: Optional[Vehicle] = None  # EV of the running session (``host.vehicle``), with ``pw``
     last_mono: Optional[float] = None
     meter_task: Optional[asyncio.Task] = None
+    reset_pending: bool = False  # an OnIdle EVSE Reset waits for the transaction to end
+    resetting: bool = False  # an EVSE Reset runs (Unavailable for EVSE_RESET_S)
+    reset_timer: Optional[asyncio.TimerHandle] = None  # ends ``resetting`` after EVSE_RESET_S
 
 
 class _Delivery:
@@ -575,6 +620,7 @@ class Station201(VersionStation):
         self._adapter.boot_reason = BootReasonEnumType.power_up  # a RemoteReset boot has been accepted
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
+        self.host.spawn(self._aligned_loop())
         for e in self.evses.values():
             if e.tx is not None:
                 self._start_meter(e)
@@ -738,7 +784,8 @@ class Station201(VersionStation):
         status = res.id_token_info.status.value
         if status == A.ACCEPTED.value or e.tx is not tx:
             return
-        if self.dm.bool_value(dm.STOP_TX_ON_INVALID_ID):
+        if self.dm.bool_value(dm.STOP_TX_ON_INVALID_ID) and (
+                self._points(dm.TX_STOP_POINT) & {"Authorized", "PowerPathClosed", "EnergyTransfer", "DataSigned"}):
             log.info("%s: EVSE %d token %s answered %s: transaction %s ends", self.cfg.id, e.id, tx.id_token,
                      status, tx.tx_id)
             self._end_tx(e, T.deauthorized, ReasonEnumType.de_authorized)
@@ -756,7 +803,7 @@ class Station201(VersionStation):
     def _operative(self, e: _Evse) -> bool:
         """The EVSE is operative: its own and the station's availability (a running transaction keeps a station
         ``Inoperative`` scheduled for it, see ChangeAvailability)."""
-        return (e.operative and (self.station_operative or e.tx is not None)
+        return (e.operative and not e.resetting and (self.station_operative or e.tx is not None)
                 and not (self.maint.hold and e.tx is None))  # L02.FR.04: held Unavailable for a firmware install
 
     def _target(self, e: _Evse) -> S:
@@ -874,7 +921,7 @@ class Station201(VersionStation):
         return {e.id: ActiveTransaction(e.tx.tx_id, e.tx.started_at) for e in self.evses.values() if e.tx is not None}
 
     def _limit_w(self, e: _Evse) -> Optional[float]:
-        if e.tx is not None and e.tx.deauthorized:
+        if e.tx is not None and (e.tx.deauthorized or not self._power_path(e)):
             return 0.0
         return limit_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
                         number_phases=self._phases(e.id), voltage=self.supply.phase_voltage_v())
@@ -928,7 +975,12 @@ class Station201(VersionStation):
 
     @staticmethod
     def _charging_state(e: _Evse) -> ChargingStateEnumType:
-        if e.tx is not None and e.pw is not None:
+        tx = e.tx
+        if tx is not None and e.pw is not None:
+            if not e.plugged:
+                return ChargingStateEnumType.idle
+            if not tx.authorized or tx.stop_reason is not None:
+                return ChargingStateEnumType.ev_connected
             return _SUSPENSION.get(e.pw.suspension or "", ChargingStateEnumType.charging)
         return ChargingStateEnumType.ev_connected if e.plugged else ChargingStateEnumType.idle
 
@@ -937,10 +989,87 @@ class Station201(VersionStation):
         if tx is None:
             return
         state = self._charging_state(e)
+        if (state is ChargingStateEnumType.suspended_ev and tx.stop_reason is None
+                and "EnergyTransfer" in self._points(dm.TX_STOP_POINT)):
+            self._end_tx(e, T.charging_state_changed, ReasonEnumType.stopped_by_ev)  # E06: the EV stopped
+            return
         if state != tx.charging_state:
             tx.charging_state = state
             self._queue_event(e, tx, TransactionEventEnumType.updated, T.charging_state_changed,
                               self.models.TransactionType(transaction_id=tx.tx_id, charging_state=state))
+
+    # ================================================================== start / stop points (E01 / E06)
+
+    def _points(self, name: Tuple[str, str]) -> frozenset:
+        """TxStartPoint / TxStopPoint as a set; an empty list counts as the default ``PowerPathClosed``."""
+        return frozenset(self.dm.list_value(name)) or frozenset({"PowerPathClosed"})
+
+    @staticmethod
+    def _power_path(e: _Evse) -> bool:
+        """The power path is closed: EV connected, the transaction authorized and no stop asked."""
+        tx = e.tx
+        return tx is not None and e.plugged and tx.authorized and tx.stop_reason is None
+
+    def _start_trigger(self, plugged: bool, authorized: bool,
+                       event: TriggerReasonEnumType) -> Optional[TriggerReasonEnumType]:
+        """The ``Started`` triggerReason when (``plugged``, ``authorized``) reaches a TxStartPoint (``event`` is
+        what just happened), else ``None``."""
+        reached = set()
+        if plugged:
+            reached |= {"EVConnected", "ParkingBayOccupancy"}
+        if authorized:
+            reached |= {"Authorized", "ParkingBayOccupancy"}
+        if plugged and authorized:
+            reached |= {"PowerPathClosed", "DataSigned", "EnergyTransfer"}
+        hit = self._points(dm.TX_START_POINT) & reached
+        if not hit:
+            return None
+        if hit & {"EVConnected", "Authorized", "PowerPathClosed", "DataSigned"}:
+            return event
+        if "ParkingBayOccupancy" in hit:
+            return T.ev_detected
+        return T.charging_state_changed  # EnergyTransfer: the transfer begins with the power path
+
+    def _tx_update(self, e: _Evse, trigger: TriggerReasonEnumType, *, token: Optional[str] = None) -> None:
+        """``Updated`` for a change of the power path (plug / unplug / token / stop asked) with the new
+        ``chargingState``; the caller advanced the power model before the change."""
+        tx = e.tx
+        assert tx is not None
+        self._advance(e)  # zero-length step at the new limit
+        tx.charging_state = self._charging_state(e)
+        self._queue_event(e, tx, TransactionEventEnumType.updated, trigger,
+                          self.models.TransactionType(transaction_id=tx.tx_id, charging_state=tx.charging_state),
+                          token=token)
+        self._refresh(e)
+
+    def _ask_stop(self, e: _Evse, trigger: TriggerReasonEnumType, reason: ReasonEnumType, *,
+                  token: Optional[str] = None) -> None:
+        """A stop by the token / the operator / the CSMS: end now when a TxStopPoint needs the authorization,
+        else stop the energy (``Updated``) and end at the next stop point (see the module docstring)."""
+        tx = e.tx
+        if tx is None:
+            return
+        stop = self._points(dm.TX_STOP_POINT)
+        if not tx.authorized or tx.stop_reason is not None or stop & {"Authorized", "PowerPathClosed", "DataSigned"}:
+            self._end_tx(e, trigger, reason, token=token)
+            return
+        self._advance(e)
+        tx.stop_reason = reason
+        self._tx_update(e, trigger, token=token)
+        if "EnergyTransfer" in stop:
+            self._end_tx(e, T.charging_state_changed, reason)
+
+    def _arm_tx_connection_timeout(self, e: _Evse) -> None:
+        """A transaction started before the cable ends without one within EVConnectionTimeOut (E03.FR.05)."""
+        timeout = self.dm.int_value(dm.EV_CONNECTION_TIMEOUT)
+        if timeout > 0 and e.tx is not None and not e.plugged:
+            e.pending_timer = asyncio.get_running_loop().call_later(timeout, self._tx_connection_timed_out, e, e.tx)
+
+    def _tx_connection_timed_out(self, e: _Evse, tx: _Tx) -> None:
+        e.pending_timer = None
+        if e.tx is tx and not e.plugged:
+            log.info("%s: EVSE %d transaction %s: no cable within EVConnectionTimeOut", self.cfg.id, e.id, tx.tx_id)
+            self._end_tx(e, T.ev_connect_timeout, ReasonEnumType.timeout)
 
     # ================================================================== transaction events
 
@@ -970,7 +1099,7 @@ class Station201(VersionStation):
             self._push(out)
         return out
 
-    def _start_tx(self, e: _Evse, tag: str, trigger: TriggerReasonEnumType, *,
+    def _start_tx(self, e: _Evse, tag: Optional[str], trigger: TriggerReasonEnumType, *,
                   token_type: IdTokenEnumType = LOCAL_TOKEN_TYPE, remote_start_id: Optional[int] = None,
                   profile: Optional[Tuple[ChargingProfile, m.ChargingProfileType]] = None,
                   reservation: Optional[Reservation] = None) -> None:
@@ -981,8 +1110,9 @@ class Station201(VersionStation):
         reservation_id = self._consume(e)
         self._clear_pending(e)
         e.finishing = False
-        tx = e.tx = _Tx(str(uuid.uuid4()), tag, int(round(e.meter_wh)), self.host.clock(), token_type=token_type,
-                        remote_start_id=remote_start_id, reservation_id=reservation_id)
+        tx = e.tx = _Tx(str(uuid.uuid4()), tag or "", int(round(e.meter_wh)), self.host.clock(),
+                        token_type=token_type, remote_start_id=remote_start_id, reservation_id=reservation_id,
+                        authorized=tag is not None)
         e.vehicle = self.host.vehicle(e.id)  # a fresh EV session (drawn from the pool for ev_model: pool)
         e.pw = PowerState(soc_pct=e.vehicle.initial_soc_pct, energy_wh=e.meter_wh)
         e.last_mono = None
@@ -1037,7 +1167,10 @@ class Station201(VersionStation):
                               context=ReadingContextEnumType.sample_periodic, not_before=not_before)
         if e.pending_operative is not None:  # a Scheduled ChangeAvailability takes effect now
             self._set_operative(e, e.pending_operative)
-        self._refresh(e)
+        if e.reset_pending:  # a Scheduled (OnIdle) or Immediate EVSE Reset runs now (it refreshes the EVSE)
+            self._reset_evse(e)
+        else:
+            self._refresh(e)
         self._maybe_idle_reset()
         self.maint.wake()
 
@@ -1233,6 +1366,7 @@ class Station201(VersionStation):
             if e.pending_timer is not None:
                 e.pending_timer.cancel()
                 e.pending_timer = None
+            self._cancel_evse_reset(e)
         self.maint.close()
         files = self.security.close()  # renewed certificates do not outlive the run (runtime.security)
         if files is not None and self.cfg.client_cert_file is not None:
@@ -1500,9 +1634,13 @@ class Station201(VersionStation):
         self._remote_start_now(e)
 
     def _remote_start_now(self, e: _Evse) -> None:
-        if e.plugged and e.pending_tag is not None:
-            self._start_tx(e, e.pending_tag, T.remote_start, token_type=e.pending_type,
+        if e.pending_tag is None:
+            return
+        trigger = self._start_trigger(e.plugged, True, T.remote_start)
+        if trigger is not None:
+            self._start_tx(e, e.pending_tag, trigger, token_type=e.pending_type,
                            remote_start_id=e.pending_remote_id, profile=e.pending_profile)
+            self._arm_tx_connection_timeout(e)
         # else the token waits for the cable (plug starts the transaction)
 
     async def _remote_authorize(self, e: _Evse, remote_start_id: int) -> None:
@@ -1534,7 +1672,7 @@ class Station201(VersionStation):
 
     def _remote_stop(self, e: _Evse, tx: _Tx) -> None:
         if e.tx is tx:
-            self._end_tx(e, T.remote_stop, ReasonEnumType.remote)
+            self._ask_stop(e, T.remote_stop, ReasonEnumType.remote)
 
     def _unlock(self, req: m.UnlockConnectorRequest) -> m.UnlockConnectorResponse:
         e = self.evses.get(req.evse_id)
@@ -1549,13 +1687,59 @@ class Station201(VersionStation):
 
     def _reset(self, req: m.ResetRequest) -> m.ResetResponse:
         if req.evse_id is not None:
-            return self.models.ResetResponse(status=ResetStatusEnumType.rejected, status_info=self._info(REASON_NOT_SUPPORTED))
+            return self._reset_one(req)
         if req.type is ResetEnumType.on_idle and any(e.tx is not None for e in self.evses.values()):
             self._reset_scheduled = True
             return self.models.ResetResponse(status=ResetStatusEnumType.scheduled)
         self._reset_scheduled = False
         self.host.after_reply(self._do_reset)
         return self.models.ResetResponse(status=ResetStatusEnumType.accepted)
+
+    def _reset_one(self, req: m.ResetRequest) -> m.ResetResponse:
+        """EVSE Reset (B11.FR.08 / B12.FR.07 / B12.FR.08); see the module docstring."""
+        e = self.evses.get(req.evse_id)
+        if e is None:
+            return self.models.ResetResponse(status=ResetStatusEnumType.rejected,
+                                             status_info=self._info(REASON_UNKNOWN_EVSE))
+        if e.tx is not None and req.type is ResetEnumType.on_idle:
+            e.reset_pending = True
+            return self.models.ResetResponse(status=ResetStatusEnumType.scheduled)
+
+        async def run() -> None:
+            if e.tx is not None:
+                e.reset_pending = True  # _end_tx resets the EVSE once the transaction is gone
+                self._end_tx(e, T.reset_command, ReasonEnumType.immediate_reset)
+            else:
+                self._reset_evse(e)
+
+        self.host.after_reply(run)
+        return self.models.ResetResponse(status=ResetStatusEnumType.accepted)
+
+    def _reset_evse(self, e: _Evse) -> None:
+        """Reset one EVSE now: drop its waiting token, Unavailable for EVSE_RESET_S, then its own state again."""
+        e.reset_pending = False
+        if e.resetting:
+            self._refresh(e)
+            return
+        e.resetting = True
+        self._clear_pending(e)
+        self._refresh(e)
+
+        def done() -> None:
+            e.reset_timer = None
+            e.resetting = False
+            self._refresh(e)
+
+        e.reset_timer = asyncio.get_running_loop().call_later(EVSE_RESET_S, done)
+
+    @staticmethod
+    def _cancel_evse_reset(e: _Evse) -> None:
+        """Forget a running or scheduled EVSE Reset (the station stops or reboots)."""
+        if e.reset_timer is not None:
+            e.reset_timer.cancel()
+            e.reset_timer = None
+        e.resetting = False
+        e.reset_pending = False
 
     def _maybe_idle_reset(self) -> None:
         """Run a scheduled OnIdle Reset once no transaction is left (when connected; else at the next session)."""
@@ -1593,6 +1777,8 @@ class Station201(VersionStation):
             self._end_all_for_reset()  # e.g. a transaction a CSMS answer ended / started meanwhile
             self._adapter.boot_reason = reason
         finally:
+            for e in self.evses.values():  # the reboot supersedes any EVSE Reset
+                self._cancel_evse_reset(e)
             self._resetting = False
             self.host.end_session_for_reset()
 
@@ -1811,6 +1997,63 @@ class Station201(VersionStation):
                                ReadingContextEnumType.trigger.value)
             await self.host.safe(self._adapter.send_meter_sample(ev), "MeterValues")
 
+    # ================================================================== clock-aligned meter values (J01)
+
+    async def _aligned_loop(self) -> None:
+        """Session task: the clock-aligned MeterValues / MeterValueClock events (see the module docstring)."""
+        last: Optional[datetime] = None
+        while True:
+            interval = self.dm.int_value(dm.ALIGNED_INTERVAL)
+            if interval <= 0:
+                last = None
+                await asyncio.sleep(ALIGNED_POLL_S)
+                continue
+            boundary = aligned_boundary(self.host.clock(), interval)
+            if last is not None and boundary > last:
+                await self._send_aligned(boundary)
+            last = boundary
+            wait = (boundary + timedelta(seconds=interval) - self.host.clock()).total_seconds()
+            await asyncio.sleep(min(max(wait, 0.0) + 0.01, ALIGNED_POLL_S))
+
+    async def _send_aligned(self, at: datetime) -> None:
+        """One clock-aligned boundary ``at``: Updated MeterValueClock per transaction, MeterValues for the rest."""
+        if self.dm.bool_value(dm.ALIGNED_SEND_DURING_IDLE) and any(e.tx is not None for e in self.evses.values()):
+            return  # J01.FR.20
+        measurands = self.dm.list_value(dm.ALIGNED_MEASURANDS)
+        if not measurands:
+            return
+        clock = ReadingContextEnumType.sample_clock.value
+        idle = []
+        for e in self.evses.values():
+            self._advance(e)
+            tx = e.tx
+            if tx is None:
+                idle.append(e)
+                continue
+            samples = self._samples(e, measurands)
+            if samples:
+                self._queue_event(e, tx, TransactionEventEnumType.updated, T.meter_value_clock,
+                                  self.models.TransactionType(transaction_id=tx.tx_id),
+                                  readings=[TxReading(at, samples, clock)])
+        events = [d.MeterSample(0, at, self._grid_samples(measurands), clock)]
+        events += [d.MeterSample(e.id, at, self._samples(e, measurands), clock) for e in idle]
+        for ev in events:
+            if ev.samples:
+                await self.host.safe(self._adapter.send_meter_sample(ev), "MeterValues")
+
+    def _grid_samples(self, measurands: Sequence[str]) -> List[d.Sample]:
+        """evseId 0 (the grid meter): summed energy / power / current of the EVSEs, the supply voltage."""
+        wanted = [x for x in (ENERGY, POWER, CURRENT) if x in measurands]
+        per = [s for e in self.evses.values() for s in self._samples(e, wanted) if s.phase is None]
+        out: List[d.Sample] = []
+        for name, unit, digits in ((ENERGY, "Wh", None), (POWER, "W", POWER_DECIMALS), (CURRENT, "A", CURRENT_DECIMALS)):
+            if name in wanted:
+                total = sum(s.value for s in per if s.measurand == name)
+                out.append(d.Sample(name, round(total, digits), unit, location=LOCATION))
+        if VOLTAGE in measurands:
+            out.append(d.Sample(VOLTAGE, self.supply.voltage_v, "V", location=LOCATION))
+        return out
+
     def _trigger_tx_events(self, targets: Sequence[_Evse]) -> None:
         for e in targets:
             tx = e.tx
@@ -2005,12 +2248,24 @@ class Station201(VersionStation):
         e = self._evse(connector)
         if e.plugged:
             return
+        if e.tx is not None:  # started before the cable, or kept over an unplug (E10)
+            self._advance(e)
+            e.plugged = True
+            if e.pending_timer is not None:
+                e.pending_timer.cancel()
+                e.pending_timer = None
+            self._tx_update(e, T.cable_plugged_in)
+            return
         e.plugged = True
         if e.pending_tag and not e.pending_authorizing and self._operative(e) and not e.fault:
             # F02.FR.21: the first event after a RequestStartTransaction says RemoteStart.
             trigger = T.remote_start if e.pending_remote_id is not None else T.cable_plugged_in
-            self._start_tx(e, e.pending_tag, trigger, token_type=e.pending_type,
-                           remote_start_id=e.pending_remote_id, profile=e.pending_profile)
+            self._start_tx(e, e.pending_tag, self._start_trigger(True, True, trigger) or trigger,
+                           token_type=e.pending_type, remote_start_id=e.pending_remote_id, profile=e.pending_profile)
+            return
+        trigger = self._start_trigger(True, False, T.cable_plugged_in)
+        if trigger is not None and self._operative(e) and not e.fault and not self._resetting:
+            self._start_tx(e, None, trigger)  # TxStartPoint EVConnected / ParkingBayOccupancy
         else:
             self._refresh(e)
 
@@ -2019,23 +2274,45 @@ class Station201(VersionStation):
         e = self._evse(connector)
         if not e.plugged:
             return
+        tx = e.tx
+        if tx is not None:
+            self._advance(e)
         e.plugged, e.finishing = False, False
         self._clear_pending(e)  # a waiting token does not outlive the cable
-        if e.tx is not None:
-            self._end_tx(e, T.ev_communication_lost, ReasonEnumType.ev_disconnected)
-        else:
+        if tx is None:
             self._refresh(e)
+            return
+        stop = self._points(dm.TX_STOP_POINT)
+        cable = stop & {"EVConnected", "PowerPathClosed", "EnergyTransfer", "DataSigned"}
+        if tx.stop_reason is not None or (self.dm.bool_value(dm.STOP_TX_ON_EV_SIDE_DISCONNECT)
+                                          and (cable or "ParkingBayOccupancy" in stop)):
+            trigger = T.ev_communication_lost if cable else T.ev_departed
+            self._end_tx(e, trigger, tx.stop_reason or ReasonEnumType.ev_disconnected)
+        else:  # E10: the transaction stays, the next plug resumes it
+            self._tx_update(e, T.ev_communication_lost)
 
     async def swipe(self, connector: int, id_tag: str) -> A:
         """Present an id token. ``Accepted`` = a transaction started (or the token waits for the cable),
         ``Stopped`` = it ended its own transaction; the authorization status when refused; ``Busy`` /
         ``Unavailable`` / ``Offline`` / ``Error`` when no transaction could be started."""
         e = self._evse(connector)
-        if e.tx is not None:
-            if e.tx.id_token == id_tag:
-                self._end_tx(e, T.stop_authorized, ReasonEnumType.local, token=id_tag)
+        tx = e.tx
+        if tx is not None:
+            if tx.authorized:
+                if tx.id_token != id_tag:
+                    return A.BUSY
+                self._ask_stop(e, T.stop_authorized, ReasonEnumType.local, token=id_tag)
                 return A.STOPPED
-            return A.BUSY
+            # started before a token (TxStartPoint EVConnected / ParkingBayOccupancy): authorize it now
+            info, _ = await self._authorize_info(id_tag)
+            if info.status is not A.ACCEPTED:
+                return info.status
+            if e.tx is not tx or tx.authorized:
+                return A.BUSY
+            self._advance(e)
+            tx.id_token, tx.authorized = id_tag, True
+            self._tx_update(e, T.authorized, token=id_tag)
+            return A.ACCEPTED
         if e.fault or not self._operative(e) or self._resetting:
             return A.UNAVAILABLE
         if not self._reservation_for(e, id_tag, None)[0] and not self._group_may_help(e):
@@ -2055,13 +2332,18 @@ class Station201(VersionStation):
         if not allowed:
             return A.RESERVED
         if not e.plugged:
+            trigger = self._start_trigger(False, True, T.authorized)
+            if trigger is not None:  # TxStartPoint Authorized / ParkingBayOccupancy: start before the cable
+                self._start_tx(e, id_tag, trigger, reservation=r)
+                self._arm_tx_connection_timeout(e)
+                return A.ACCEPTED
             self._clear_pending(e)
             e.pending_tag = id_tag
             self._claim(e, r)
             self._arm_connection_timeout(e)
             self._refresh(e)
             return A.ACCEPTED
-        self._start_tx(e, id_tag, T.authorized, reservation=r)
+        self._start_tx(e, id_tag, self._start_trigger(True, True, T.authorized) or T.authorized, reservation=r)
         return A.ACCEPTED
 
     async def stop_tx(self, connector: int) -> bool:
@@ -2069,7 +2351,7 @@ class Station201(VersionStation):
         e = self._evse(connector)
         if e.tx is None:
             return False
-        self._end_tx(e, T.stop_authorized, ReasonEnumType.local)
+        self._ask_stop(e, T.stop_authorized, ReasonEnumType.local)
         return True
 
     async def fault(self, connector: int, error_code: str) -> None:
@@ -2090,6 +2372,22 @@ class Station201(VersionStation):
         e.fault = None
         self._refresh(e)
         return True
+
+    def set_variable(self, component: Optional[str], variable: str, value: str,
+                     instance: Optional[str] = None) -> str:
+        """The station's own setting of a station-level Device Model variable (scenario op ``set_variable``,
+        like a tester configuring a test station before a case); also ReadOnly ones such as TxCtrlr.TxStartPoint.
+        Returns the stored value; ``ValueError`` when the variable does not exist or the value does not fit."""
+        if not component:
+            raise ValueError("set_variable: a 2.0.1 / 2.1 charger needs component")
+        try:
+            self.dm.configure((component, variable), value, instance)
+        except KeyError:
+            raise ValueError(f"set_variable: no station-level variable {component}.{variable}"
+                             + (f"[{instance}]" if instance else "")) from None
+        except dm.InvalidValue as err:
+            raise ValueError(f"set_variable: {component}.{variable}: {err}") from None
+        return self.dm.value((component, variable), instance)
 
     def has_transaction(self, connector: int) -> bool:
         return self._evse(connector).tx is not None

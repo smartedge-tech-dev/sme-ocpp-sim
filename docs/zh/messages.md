@@ -14,7 +14,7 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 充电站
 |---|---|
 | BootNotification | Accepted / Pending / Rejected。Pending / Rejected 时在 `interval`（为 0 时用 `boot_retry_s`）后重试，期间只应答 CSMS 的请求 |
 | Heartbeat | 用 `currentTime` 记录时钟偏差 |
-| StatusNotification | connector 0 及各 connector；`errorCode`、`info`、`vendorErrorCode` |
+| StatusNotification | connector 0 及各 connector；`errorCode`、`info`、`vendorErrorCode`；重连时 StatusNotification（重连时刻）先于排队的交易消息（保留原时间戳）发送 |
 | Authorize | 取决于 `auth_mode`（见 [配置](configuration.md)） |
 | StartTransaction | 取得 `transactionId`；`idTagInfo` 不是 Accepted 时停止交易 |
 | StopTransaction | `reason`、`transactionData`：从交易开始起每隔 `MeterValueSampleInterval` 采样的 `StopTxnSampledData` measurand（`Sample.Periodic`）及结束值（`Transaction.End`），每个 `ClockAlignedDataInterval` 时钟边界的 `StopTxnAlignedData` measurand（`Sample.Clock`）；两个 key 都为空时不带。电表不报告的 measurand（Energy.Active.Import.Register、Power.Active.Import、Current.Import、Voltage、SoC 以外）或超过其 `*MaxLength` key 的列表，ChangeConfiguration 回 `Rejected` |
@@ -75,7 +75,7 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 充电站
 | GetCertificateStatus | Not supported | ISO 15118 |
 | Heartbeat | 支持 | 每隔 `OCPPCommCtrlr.HeartbeatInterval`（被接受的 BootNotification 也会设置该值） |
 | LogStatusNotification | 支持 | GetLog 的进度（Uploading → Uploaded / UploadFailure；被新 GetLog 取消的上传发送 AcceptedCanceled）；TriggerMessage 时上传中为 `Uploading`，否则 `Idle` |
-| MeterValues | 支持 | 收到 TriggerMessage 时发送（context `Trigger`，测量项取自 `AlignedDataCtrlr.Measurands`）；交易中的计量值随 TransactionEvent 发送 |
+| MeterValues | 支持 | 收到 TriggerMessage 时发送（context `Trigger`，测量项取自 `AlignedDataCtrlr.Measurands`）；交易中的计量值随 TransactionEvent 发送；另按 `AlignedDataCtrlr.Interval` 发送时钟对齐值（context `Sample.Clock`，evseId 0 与无交易的 EVSE；v0.4） |
 | NotifyChargingLimit | 支持 | 设置外部限值时发送（`chargingLimitSource` `EMS`；`SmartChargingCtrlr.NotifyChargingLimitWithSchedules` 为 true 时附带计划）；仅在 Boot 被接受时，见 [Smart Charging](smart-charging.md#ocpp-201) |
 | NotifyCustomerInformation | Not supported |  |
 | NotifyDisplayMessages | Not supported |  |

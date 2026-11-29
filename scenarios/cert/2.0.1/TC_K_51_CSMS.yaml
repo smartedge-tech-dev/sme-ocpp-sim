@@ -1,0 +1,100 @@
+# OCPPSim pre-certification scenario for TC_K_51_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_K_51_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (smart_charging): External limit released, transaction. OCPPSim''s own steps, not
+  an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  limit_w: 1000
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - do: set_variable
+    component: SmartChargingCtrlr
+    variable: ExternalControlSignalsEnabled
+    value: 'true'
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: plug
+  - do: swipe
+    id_tag: ${tag}
+  - expect:
+      frame:
+        dir: tx
+        action: Authorize
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Started
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - do: external_limit
+    connector: 1
+    limit_w: ${limit_w}
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyChargingLimit
+        payload:
+          chargingLimit.chargingLimitSource: EMS
+          evseId: 1
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Updated
+          triggerReason: ChargingRateChanged
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - do: external_limit
+    connector: 1
+  - expect:
+      frame:
+        dir: tx
+        action: ClearedChargingLimit
+        payload:
+          chargingLimitSource: EMS
+          evseId: 1
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Updated
+          triggerReason: ChargingRateChanged
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - do: unplug
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Ended
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

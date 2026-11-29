@@ -221,6 +221,13 @@ class VersionStation(ABC):
         """``unit`` "W" / "A" (``None`` = W); ``ValueError`` for another unit."""
         raise NotImplementedError
 
+    #: The version simulates :meth:`power_loss` (``runtime.power_loss``).
+    supports_power_loss: bool = False
+
+    def power_loss(self) -> None:
+        """The charger lost its power: called while offline, before the reconnect (the reboot). Per version."""
+        raise NotImplementedError("power loss is not simulated for this OCPP version")
+
     async def set_external_limit(self, connector: int, limit_w: Optional[float]) -> None:
         """Set (W) or remove (``None``) an external charging limit of ``connector`` (0 = the whole charger), as
         an energy management system would. Per version; ``NotImplementedError`` = this version has none (1.6)."""

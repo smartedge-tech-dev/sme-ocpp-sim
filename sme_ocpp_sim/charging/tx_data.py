@@ -53,6 +53,11 @@ def _slot(ts: datetime, interval: int) -> Tuple[Tuple[int, int], datetime]:
     return (u.toordinal(), slot), midnight + timedelta(seconds=slot * interval)
 
 
+def aligned_boundary(ts: datetime, interval: int) -> datetime:
+    """The clock-aligned boundary (``interval`` seconds from midnight UTC) at or before ``ts``."""
+    return _slot(ts, interval)[1]
+
+
 @dataclass
 class TxDataBuffer:
     started_mono: float

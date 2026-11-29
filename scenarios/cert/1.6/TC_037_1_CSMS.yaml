@@ -12,6 +12,9 @@ tracks:
 - name: precheck
   charger: ${cp}
   steps:
+  - do: set_variable
+    variable: AllowOfflineTxForUnknownId
+    value: true
   - expect:
       state:
         online: true
@@ -29,6 +32,8 @@ tracks:
         action: StartTransaction
       then:
         message_type: CALLRESULT
+        payload:
+          idTagInfo.status: Accepted
     within: 2m
   - do: unplug
   - expect:

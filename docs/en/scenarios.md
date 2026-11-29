@@ -78,6 +78,9 @@ parameter's type (number, bool). Quote clock times (`"08:00"`): YAML reads an un
 | `impair` | `impairments` (the whole block) | Replace the charger's [impairments](http-api.md#transaction-and-response-anomalies) live |
 | `send` | `action` + `payload` or `raw`, `validate`, `timeout` | Inject a CALL / raw frame |
 | `set_ev` | `connector`, `ev_model`, `initial_soc`, `target_soc` | The EV of the connector's next transaction (once) |
+| `set_variable` | `component`, `variable`, `value`, `instance` | The charger's own setting, as a tester configures a test station (no message is sent): a 2.0.1 / 2.1 Device Model variable, also ReadOnly ones such as `TxCtrlr.TxStartPoint`; or a 1.6 configuration key (`variable` = the key, e.g. `ConnectionTimeOut`; `component` is ignored) |
+| `power_loss` | `reconnect_after_s` | OCPP 1.6: cut the charger's power: the connection drops and the charger reboots after `reconnect_after_s` (default `impairments.down_s`); running transactions end with reason `PowerLoss`, their StopTransaction goes out after the new BootNotification and StatusNotifications (Finishing while plugged) |
+| `external_limit` | `connector` (0 = the station), `limit_w` | OCPP 2.0.1 / 2.1: set (`limit_w` in W) or release (no `limit_w`) an external (EMS) charging limit, as the station's external control system would; the station sends NotifyChargingLimit / ClearedChargingLimit. Needs `SmartChargingCtrlr.ExternalControlSignalsEnabled` true (e.g. via `set_variable`) |
 | `wait` | `duration` | Wait (sim time) |
 | `log` | `message` | Write to the event log |
 

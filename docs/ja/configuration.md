@@ -209,6 +209,15 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `meter_sample_interval_s` | キーの既定値 | `config_keys` で指定していない場合の `MeterValueSampleInterval` の既定値。2.0.1 では `SampledDataCtrlr.TxUpdatedInterval` の初期値 |
 | `variables` | `[]` | OCPP 2.0.1 の充電器のみ: Device Model の値の上書きとユーザー定義変数（下記） |
 
+OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナリオ操作 `set_variable`（`variable` = キー。
+読取専用キーも可、ただし導出される `NumberOfConnectors` / `SecurityProfile` / `AuthorizationKey` は不可）で設定します。
+`ConnectionTimeOut`（既定 `60` 秒、`0` = 無効）：認証済み、またはリモート開始の ID タグに対し、時間内にケーブルが
+接続されなければタグを破棄します（Preparing の後 Available、トランザクションなし）。トランザクションはオフラインでも
+開始できます（`LocalAuthorizeOffline` でローカルリスト / キャッシュから認証されたタグ、または
+`AllowOfflineTxForUnknownId: true` の未知のタグ）。コネクタはすぐに充電を始め、StartTransaction は次に受理された
+ブートの後に送られます。その応答が Accepted でなく `StopTransactionOnInvalidId` が true（既定）なら、
+トランザクションは理由 `DeAuthorized` で終了します。
+
 ### variables（OCPP 2.0.1） { #variables }
 
 2.0.1 の充電器は `config_keys` の代わりに Device Model を持ちます。シミュレーターが動作に使う最小限の標準変数を
@@ -226,6 +235,8 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 `SmartChargingCtrlr.Entries[ChargingProfiles]`）は、シミュレーターの動作を表す値で読み取り専用として報告されます。CSMS は GetVariables / SetVariables で読み書きし、GetBaseReport で一覧を取得します。
 `GET /api/chargers/{id}/configuration` では `variables` に表示されます。SetVariables による変更は YAML
 ファイルには書き戻されません。
+
+ステーション動作の設定（v0.4）。`variables:` またはシナリオ操作 `set_variable` で設定します（CSMS から見て ReadOnly でも可）：`TxCtrlr.TxStartPoint` / `TxStopPoint`（既定 `PowerPathClosed`。ParkingBayOccupancy、EVConnected、Authorized、DataSigned、PowerPathClosed、EnergyTransfer の任意のリスト）と `TxCtrlr.StopTxOnEVSideDisconnect`（既定 `true`。`false` ではケーブルを抜いてもトランザクションを継続）、`AlignedDataCtrlr.Interval`（ReadWrite、秒、既定 `0` = 無効。ステーション時計の UTC 0 時から数えた境界ごとに、evseId 0 と待機中の EVSE には MeterValues、トランザクション中の EVSE には `Updated` `MeterValueClock` を送信。context `Sample.Clock`、計測項目は `AlignedDataCtrlr.Measurands`）と `AlignedDataCtrlr.SendDuringIdle`（既定 `false`。`true` ではトランザクション中は送信しない）、`DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]`（既定 50。超える GetVariables / SetVariables は CALLERROR `OccurrenceConstraintViolation`、レポートはこの件数ごとに分割）。
 
 `variables` の各エントリは 1 つの変数を指します: `component`、任意の `component_instance`・`evse`・`connector`、
 `variable`、任意の `variable_instance`。

@@ -22,6 +22,9 @@ action          function                                 route
 ``impair``      :func:`impair`                           ``PUT /chargers/{id}/impairments``
 ``send``        :func:`send`                             ``/chargers/{id}/send``
 ``set_ev``      :func:`set_ev`                           (scenario only)
+``set_variable`` :func:`set_variable`                    (scenario only)
+``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
+``power_loss``  :func:`power_loss`                       (scenario only)
 ==============  =======================================  ==========================================
 
 ``wait`` and ``log`` belong to the scenario runner (:mod:`.runner`), they do not touch a charger. Request validation (field types, ranges) stays with
@@ -336,6 +339,60 @@ async def send(engine: OcppEngine, cid: str, *, action: Optional[str] = None, pa
         except CallError as e:
             out["warning"] = f"the answer does not match the response schema: {e.code}: {e.description}"
     return out
+
+
+# ------------------------------------------------------------------ station settings
+
+@_seq
+def set_variable(engine: OcppEngine, cid: str, variable: str, value: Any, component: Optional[str] = None,
+                 instance: Optional[str] = None) -> Dict[str, Any]:
+    """Change the charger's own setting, as a tester configures a test station before a case: a 2.0.1 / 2.1
+    Device Model variable (``component`` + ``variable`` [+ ``instance``]; also ReadOnly ones, e.g.
+    TxCtrlr.TxStartPoint) or a 1.6 configuration key (``variable`` = the key, e.g. ConnectionTimeOut;
+    ``component`` is ignored; also read-only keys, not the derived NumberOfConnectors / SecurityProfile /
+    AuthorizationKey). No message is sent; the change lives until the next reload."""
+    rt = runtime(engine, cid)
+    setter = getattr(rt.station, "set_variable", None)
+    if setter is None:
+        raise OpError("invalid", f"set_variable: not supported for OCPP {rt.adapter.version}")
+    text = ("true" if value else "false") if isinstance(value, bool) else str(value)
+    try:
+        stored = setter(component, variable, text, instance)
+    except ValueError as e:
+        raise OpError("invalid", str(e)) from None
+    return {"ok": True, "variable": variable, "value": stored}
+
+
+@_seq
+async def external_limit(engine: OcppEngine, cid: str, connector: int = 1,
+                         limit_w: Optional[float] = None) -> Dict[str, Any]:
+    """Set (``limit_w`` in W) or release (``None``) an external (EMS) charging limit on EVSE ``connector`` (0 = the
+    station), as the external control system of the test station would; 2.0.1 / 2.1 only. The station sends
+    NotifyChargingLimit / ClearedChargingLimit (and ChargingRateChanged for an affected transaction)."""
+    rt = runtime(engine, cid)
+    try:
+        await rt.set_external_limit(connector, limit_w)
+    except NotImplementedError:
+        raise OpError("invalid", f"external_limit: not supported for OCPP {rt.adapter.version}") from None
+    except ValueError as e:
+        raise OpError("invalid", f"external_limit: {e}") from None
+    return {"ok": True, "connector": connector, "limit_w": limit_w}
+
+
+@_seq
+def power_loss(engine: OcppEngine, cid: str, reconnect_after_s: Optional[float] = None) -> Dict[str, Any]:
+    """Cut the charger's power: the connection drops and the charger reboots after ``reconnect_after_s``
+    (default ``impairments.down_s``); running transactions end with reason PowerLoss, reported after the new
+    BootNotification and StatusNotifications. OCPP 1.6 only."""
+    rt = runtime(engine, cid)
+    try:
+        rt.power_loss(reconnect_after_s)
+    except NotImplementedError as e:
+        raise OpError("invalid", f"power_loss: {e}") from None
+    except ValueError as e:
+        raise OpError("invalid", f"power_loss: {e}") from None
+    return {"ok": True, "reconnect_after_s": rt.impairments.down_s if reconnect_after_s is None
+            else reconnect_after_s}
 
 
 # ------------------------------------------------------------------ vehicle

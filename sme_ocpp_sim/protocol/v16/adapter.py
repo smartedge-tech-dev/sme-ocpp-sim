@@ -75,6 +75,7 @@ _REASON_16: Dict[d.StopReason, str] = {
     d.StopReason.UNLOCK_COMMAND: "UnlockCommand",
     d.StopReason.SOFT_RESET: "SoftReset",
     d.StopReason.HARD_RESET: "HardReset",
+    d.StopReason.POWER_LOSS: "PowerLoss",
     d.StopReason.OTHER: "Other",
 }
 

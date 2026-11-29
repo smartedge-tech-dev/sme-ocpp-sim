@@ -1,0 +1,60 @@
+# OCPPSim pre-certification scenario for TC_B_08_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_B_08_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (provisioning): Get variables split by ItemsPerMessage. OCPPSim''s own steps, not
+  an OCA test.'
+params:
+  cp: CP1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - do: set_variable
+    component: DeviceDataCtrlr
+    variable: ItemsPerMessage
+    value: '4'
+    instance: GetVariables
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: GetVariables
+      prompt: 'From the CSMS: request 5 variables of ${cp} (e.g. DeviceDataCtrlr ItemsPerMessage / BytesPerMessage [GetReport,
+        GetVariables] and AuthCtrlr.AuthorizeRemoteStart); ItemsPerMessage[GetVariables] is 4'
+      payload:
+        getVariableData.0:
+          exists: true
+        getVariableData.4:
+          exists: false
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetVariables
+        message_type: CALLRESULT
+        payload:
+          getVariableResult.0:
+            exists: true
+    within: ${reply_within}
+  - await_csms:
+      action: GetVariables
+      prompt: 'From the CSMS: (the rest of the 5 variables, at most 4 per request)'
+      payload:
+        getVariableData.0:
+          exists: true
+        getVariableData.4:
+          exists: false
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetVariables
+        message_type: CALLRESULT
+        payload:
+          getVariableResult.0:
+            exists: true
+    within: ${reply_within}

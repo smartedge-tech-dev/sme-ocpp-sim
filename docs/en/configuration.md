@@ -213,6 +213,15 @@ charger's `session.target_soc`):
 | `meter_sample_interval_s` | key default | Default `MeterValueSampleInterval` when `config_keys` does not set it; for 2.0.1 the initial `SampledDataCtrlr.TxUpdatedInterval` |
 | `variables` | `[]` | OCPP 2.0.1 chargers only: Device Model overrides and user-defined variables (see below) |
 
+OCPP 1.6 station behaviour (v0.4), set with `config_keys:` or the scenario op `set_variable` (`variable` = the
+key; also read-only keys, not the derived `NumberOfConnectors` / `SecurityProfile` / `AuthorizationKey`):
+`ConnectionTimeOut` (default `60` s, `0` = off) drops an authorized or remotely started id tag when no cable is
+plugged in time (Preparing, then Available; no transaction). Transactions may start offline (an id tag
+authorized from the local list / cache with `LocalAuthorizeOffline`, or an unknown one with
+`AllowOfflineTxForUnknownId: true`): the connector charges at once and the StartTransaction goes out after the
+next accepted boot; when its answer is not Accepted and `StopTransactionOnInvalidId` is true (default), the
+transaction ends with reason `DeAuthorized`.
+
 ### variables (OCPP 2.0.1) { #variables }
 
 A 2.0.1 charger has a Device Model instead of `config_keys`. It ships a minimal set of standard variables the
@@ -231,6 +240,8 @@ required ChargingStation / EVSE / Connector variables (`Available`, `Availabilit
 value that describes the simulator. The CSMS reads and changes them with GetVariables / SetVariables and lists
 them with GetBaseReport; `GET /api/chargers/{id}/configuration` shows them under `variables`. SetVariables
 changes are not written back to the YAML file.
+
+Station behaviour settings (v0.4), set with `variables:` or the scenario op `set_variable` (also when ReadOnly to the CSMS): `TxCtrlr.TxStartPoint` / `TxStopPoint` (default `PowerPathClosed`; any list of ParkingBayOccupancy, EVConnected, Authorized, DataSigned, PowerPathClosed, EnergyTransfer) and `TxCtrlr.StopTxOnEVSideDisconnect` (default `true`; `false` keeps the transaction over an unplug); `AlignedDataCtrlr.Interval` (ReadWrite, seconds, default `0` = off: clock-aligned MeterValues for evseId 0 and idle EVSEs and `Updated` `MeterValueClock` events for EVSEs in a transaction, on boundaries counted from midnight UTC of the station clock, context `Sample.Clock`, readings `AlignedDataCtrlr.Measurands`) and `AlignedDataCtrlr.SendDuringIdle` (default `false`; `true` sends none while a transaction runs); `DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]` (default 50; a larger GetVariables / SetVariables is answered CALLERROR `OccurrenceConstraintViolation`, a report is split into parts of that size).
 
 Each `variables` entry addresses one variable: `component`, optional `component_instance`, `evse`, `connector`,
 `variable`, optional `variable_instance`.

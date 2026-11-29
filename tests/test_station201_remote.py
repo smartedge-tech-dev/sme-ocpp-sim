@@ -165,8 +165,8 @@ def test_unlock_connector_answers():
 def test_reset_immediate_reboots_with_remote_reset_reason():
     async def body(peer, rt):
         s = await _online(peer, rt)
-        r = await peer.request(CP, call.Reset(type="Immediate", evse_id=1))
-        assert (r.status, _reason(r)) == ("Rejected", "NotSupported")
+        r = await peer.request(CP, call.Reset(type="Immediate", evse_id=9))
+        assert (r.status, _reason(r)) == ("Rejected", "UnknownEvse")  # no EVSE 9
         r = await peer.request(CP, call.Reset(type="Immediate"))
         assert r.status == "Accepted"
         s2 = await _online(peer, rt, 1)

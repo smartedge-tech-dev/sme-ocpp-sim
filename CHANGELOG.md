@@ -10,18 +10,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 1.6 station: ConnectionTimeOut (default 60 s, 0 = off) drops an authorized or remotely started id tag when
+  no cable comes in time (Preparing, then Available). Offline transactions: an id tag authorized offline (local
+  list / cache with LocalAuthorizeOffline, or an unknown tag with AllowOfflineTxForUnknownId) starts charging at
+  once; the StartTransaction is queued for the next session and a non-Accepted answer ends the transaction with
+  `DeAuthorized` when StopTransactionOnInvalidId is true. Previously such starts were refused with `Offline`.
+- New scenario op `power_loss` (`reconnect_after_s`; OCPP 1.6): the connection drops, the charger reboots and
+  reports the running transactions with StopTransaction reason `PowerLoss` after the new BootNotification and
+  StatusNotifications. `set_variable` now also sets 1.6 configuration keys (`variable` = the key).
+- Certification pre-check: TC_004_2, TC_011_2, TC_032_1 and TC_037_3_CSMS are covered, TC_037_1 / TC_039_CSMS
+  move from partial to covered; `cert/1.6` is now 61 covered, 11 partial, 5 not covered.
+
+- OCPP 2.0.1 / 2.1 station: clock-aligned meter values (J01): AlignedDataCtrlr.Interval (default 0 = off) sends
+  MeterValues (`Sample.Clock`) for evseId 0 and idle EVSEs and `Updated` `MeterValueClock` TransactionEvents for
+  EVSEs in a transaction on clock boundaries; AlignedDataCtrlr.SendDuringIdle (default false) is honoured.
+- OCPP 2.0.1 / 2.1 station: EVSE-level Reset (B11 / B12): unknown EVSE `Rejected` (`UnknownEvse`); without a
+  transaction `Accepted` and the EVSE alone resets (Unavailable, then its state again); `OnIdle` with a transaction
+  `Scheduled` until it ends; `Immediate` ends it (`ResetCommand` / `ImmediateReset`). No station reboot.
+- DeviceDataCtrlr.ItemsPerMessage can be set by `variables:` / `set_variable`; new scenario op `external_limit`
+  (`connector`, 0 = the station; `limit_w`, omitted = release).
+- Certification pre-check: 11 more covered 2.0.1 cases (TC_B_08/25/26/27_CSMS, TC_J_01/02/03_CSMS,
+  TC_K_48/50/51/52_CSMS); `cert/2.0.1` is now 135 covered, 18 partial, 98 not covered. TC_J_04_CSMS (signed)
+  stays not covered.
+
+- OCPP 2.0.1 / 2.1 station: TxCtrlr.TxStartPoint / TxStopPoint (any list of ParkingBayOccupancy, EVConnected,
+  Authorized, DataSigned, PowerPathClosed, EnergyTransfer; E01 / E06) and TxCtrlr.StopTxOnEVSideDisconnect
+  (false keeps the transaction over an unplug and resumes it on the next plug, E10) are honoured; defaults are
+  unchanged (PowerPathClosed, true). They stay ReadOnly to the CSMS and are set with the charger's `variables:` or
+  the new scenario op `set_variable` (the station's own setting, also for ReadOnly variables). A transaction
+  started before the cable ends after EVConnectionTimeOut (EVConnectTimeout / Timeout).
+- Certification pre-check: 12 more covered 2.0.1 cases (TC_E_02/08/09/10/12/16/17/19/22/26/39_CSMS,
+  TC_F_04_CSMS). TC_E_11_CSMS (DataSigned) stays not covered: signed meter values are not modelled.
 - Certification pre-check, OCPP 2.0.1 security cases: 29 more scenarios for blocks A (security profiles, Basic auth
   password update, station certificate renewal), L (secure firmware answers) and M (install / list / delete
-  certificates). `cert/2.0.1` is now 112 covered, 18 partial, 121 not covered (TC_M_20_CSMS is partial: only SHA256 hashes); the Basic auth / TLS cases are
-  partial because they need the charger's security settings. Still a pre-check, not a certification.
+  certificates). TC_M_20_CSMS is partial (only SHA256 hashes); the Basic auth / TLS cases are partial because they
+  need the charger's security settings. Still a pre-check, not a certification.
 - Mini CSMS: optional `mini_csms.tls` (`wss://`, TLS 1.2+, optional client certificate check) and
   `mini_csms.signing` (a test CA that answers SignCertificate `Accepted` and sends CertificateSigned). A
   BasicAuthPassword the station accepts through SetVariables is used for its next connection.
 - Certification pre-check, OCPP 1.6 security cases: 10 scenarios for the `security` profile (AuthorizationKey
   update, certificate renewal / install / list / delete, invalid certificate security events, Basic auth, TLS).
-  `cert/1.6` is now 55 covered, 13 partial, 9 not covered; GetLog, SignedUpdateFirmware, a SecurityProfile
+  GetLog, SignedUpdateFirmware, a SecurityProfile
   upgrade and the subprotocol negotiation stay not covered. The 1.6 Mini CSMS signs a CSR with
   `mini_csms.signing` and uses an AuthorizationKey the station accepts for its next connection.
+
+### Changed
+
+- OCPP 1.6 station: ConnectionTimeOut is now enforced by default (60 s): an authorized or remotely started id tag
+  is dropped when no cable is plugged in within that time.
+- OCPP 1.6 station: a start with an id tag authorized offline (local list / cache) now starts a transaction (the
+  StartTransaction is queued until the reconnect) instead of being refused with `Offline`.
+- OCPP 2.0.1 / 2.1 station: an EVSE-level Reset is now answered `Accepted` / `Scheduled` instead of `Rejected`
+  (`NotSupported`).
 
 ## [0.3.3] - 2026-11-29
 

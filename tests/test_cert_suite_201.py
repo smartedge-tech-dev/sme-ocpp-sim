@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -32,6 +33,8 @@ TAGS = {"INVALID-TAG": "Invalid", "EXPIRED-TAG": "Expired", "BLOCKED-TAG": "Bloc
 PKI = _pki.make_pki(Path(tempfile.mkdtemp(prefix="ocppsim-pki-")))
 SIGNING = {"signing": {"ca_cert_file": PKI["ca"], "ca_key_file": PKI["ca_key"]}}
 MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14_CSMS": SIGNING}
+#: Items per GetVariables the driver sends in TC_B_08_CSMS (the station allows 4; 5 = a CSMS ignoring the limit).
+B08_SPLIT = 4
 OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
 BLOCKS = {"A": 13, "B": 22, "C": 16, "D": 6, "E": 27, "F": 15, "G": 10, "H": 9, "I": 2, "J": 9, "K": 32, "L": 19,
           "M": 18, "N": 30, "O": 21, "P": 2}
@@ -130,12 +133,19 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
     if action == "RequestStopTransaction":
         return {"transactionId": _tx_id(engine)}
     if action == "Reset":
-        return {"type": f["type"]}
+        return {"type": f["type"], **({"evseId": f["evseId"]} if _lit(f, "evseId") is not None else {})}
     if action == "ChangeAvailability":
         p = {"operationalStatus": f["operationalStatus"]}
         if _evse(f) is not None:
             p["evse"] = _evse(f)
         return p
+    if action == "GetVariables" and name == "TC_B_08_CSMS":  # 5 variables, split by ItemsPerMessage[GetVariables]
+        wanted = [("DeviceDataCtrlr", v, i) for v in ("ItemsPerMessage", "BytesPerMessage")
+                  for i in ("GetReport", "GetVariables")] + [("AuthCtrlr", "AuthorizeRemoteStart", None)]
+        per = B08_SPLIT
+        part = wanted[n * per:(n + 1) * per]
+        return {"getVariableData": [{"component": {"name": c}, "variable": {"name": v, **({"instance": i} if i else {})}}
+                                    for c, v, i in part]}
     if action == "GetVariables":
         names = ["OfflineThreshold", "HeartbeatInterval"][: 2 if "getVariableData.1" in f else 1]
         return {"getVariableData": [{"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": v}}
@@ -277,7 +287,7 @@ def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, **mini)
 
 
 FAST = {"operator_within": "20s", "firmware_within": "20s", "expire_within": "20s", "log_within": "20s",
-        "meter_within": "10m"}
+        "meter_within": "10m", "aligned_interval": "2"}
 
 
 @pytest.mark.parametrize("case", COVERED, ids=[c.id for c in COVERED])
@@ -305,8 +315,11 @@ def test_suite_cli_runs_a_201_profile(tmp_path):
     ("TC_E_03_CSMS", True, {"authorize": {"default": "Invalid"}}),     # the CSMS rejects the valid token
     ("TC_F_06_CSMS", False, {}),                                       # the CSMS never sends the UnlockConnector
     ("TC_B_02_CSMS", True, {}),                                        # the CSMS accepts instead of Pending
+    ("TC_B_08_CSMS", True, {"b08_split": 5}),                          # the CSMS ignores ItemsPerMessage
 ])
-def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini):
+def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini, monkeypatch):
+    mini = dict(mini)
+    monkeypatch.setattr(sys.modules[__name__], "B08_SPLIT", mini.pop("b08_split", B08_SPLIT))
     sc = cert.scenario_of(next(c for c in CASES if c.id == tc), CERT)
     cert.apply_params(sc, {"operator_within": "2s", "reply_within": "5s"}, strict=False)
     v = asyncio.run(_run_case(_free_port(), drive, **mini)(sc))

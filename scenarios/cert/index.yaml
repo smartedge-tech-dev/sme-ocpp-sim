@@ -23,8 +23,8 @@ suites:
     - id: TC_004_2_CSMS
       title: Identification first, connection timeout
       profile: core
-      status: not_covered
-      reason: ConnectionTimeOut is not enforced by the simulator
+      status: covered
+      file: 1.6/TC_004_2_CSMS.yaml
     - id: TC_005_1_CSMS
       title: EV side disconnected
       profile: core
@@ -54,8 +54,8 @@ suites:
     - id: TC_011_2_CSMS
       title: Remote start, connection timeout
       profile: core
-      status: not_covered
-      reason: ConnectionTimeOut is not enforced by the simulator
+      status: covered
+      file: 1.6/TC_011_2_CSMS.yaml
     - id: TC_012_CSMS
       title: Remote stop
       profile: core
@@ -144,25 +144,23 @@ suites:
     - id: TC_032_1_CSMS
       title: Power failure during a session
       profile: core
-      status: not_covered
-      reason: a power loss (reboot that ends the transaction with reason PowerLoss) is not simulated
+      status: covered
+      file: 1.6/TC_032_1_CSMS.yaml
     - id: TC_037_1_CSMS
       title: Offline start with a valid id tag
       profile: core
-      status: partial
+      status: covered
       file: 1.6/TC_037_1_CSMS.yaml
-      reason: 'the charger must authorize offline: tag in the local list or cache with LocalAuthorizeOffline=true'
     - id: TC_037_3_CSMS
       title: Offline start with an invalid id tag
       profile: core
-      status: not_covered
-      reason: StopTransactionOnInvalidId handling after reconnect is not simulated
+      status: covered
+      file: 1.6/TC_037_3_CSMS.yaml
     - id: TC_039_CSMS
       title: Offline transaction
       profile: core
-      status: partial
+      status: covered
       file: 1.6/TC_039_CSMS.yaml
-      reason: 'the charger must authorize offline: tag in the local list or cache with LocalAuthorizeOffline=true'
     - id: TC_040_1_CSMS
       title: Change an unsupported configuration key
       profile: core
@@ -512,8 +510,8 @@ suites:
     - id: TC_B_08_CSMS
       title: Get variables split by ItemsPerMessage
       profile: provisioning
-      status: not_covered
-      reason: DeviceDataCtrlr.ItemsPerMessage is fixed at 50 in the simulator
+      status: covered
+      file: 2.0.1/TC_B_08_CSMS.yaml
     - id: TC_B_09_CSMS
       title: Set one variable
       profile: provisioning
@@ -562,18 +560,18 @@ suites:
     - id: TC_B_25_CSMS
       title: Reset one EVSE, no transaction
       profile: provisioning
-      status: not_covered
-      reason: EVSE-level Reset is answered Rejected by the simulator
+      status: covered
+      file: 2.0.1/TC_B_25_CSMS.yaml
     - id: TC_B_26_CSMS
       title: Reset one EVSE OnIdle, transaction
       profile: provisioning
-      status: not_covered
-      reason: EVSE-level Reset is answered Rejected by the simulator
+      status: covered
+      file: 2.0.1/TC_B_26_CSMS.yaml
     - id: TC_B_27_CSMS
       title: Reset one EVSE Immediate, transaction
       profile: provisioning
-      status: not_covered
-      reason: EVSE-level Reset is answered Rejected by the simulator
+      status: covered
+      file: 2.0.1/TC_B_27_CSMS.yaml
     - id: TC_B_42_CSMS
       title: Set network profile, accepted
       profile: provisioning
@@ -709,8 +707,8 @@ suites:
     - id: TC_E_02_CSMS
       title: Start point EnergyTransfer
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_02_CSMS.yaml
     - id: TC_E_03_CSMS
       title: Local start, cable first
       profile: transactions
@@ -724,8 +722,8 @@ suites:
     - id: TC_E_39_CSMS
       title: Authorized, EV connect timeout
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_39_CSMS.yaml
     - id: TC_E_14_CSMS
       title: Stop on cable unplug at the station
       profile: transactions
@@ -749,23 +747,23 @@ suites:
     - id: TC_E_09_CSMS
       title: Start point EVConnected
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_09_CSMS.yaml
     - id: TC_E_10_CSMS
       title: Start point Authorized
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_10_CSMS.yaml
     - id: TC_E_11_CSMS
       title: Start point DataSigned
       profile: transactions
       status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      reason: signed meter values (TxStartPoint DataSigned) are not modelled by the simulator
     - id: TC_E_12_CSMS
       title: Start point ParkingBayOccupancy
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_12_CSMS.yaml
     - id: TC_E_38_CSMS
       title: EV not ready
       profile: transactions
@@ -779,33 +777,33 @@ suites:
     - id: TC_E_08_CSMS
       title: Stop point EnergyTransfer
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_08_CSMS.yaml
     - id: TC_E_16_CSMS
       title: Deauthorized, invalid token
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_16_CSMS.yaml
     - id: TC_E_17_CSMS
       title: Deauthorized, EV disconnect
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_17_CSMS.yaml
     - id: TC_E_22_CSMS
       title: Stop point EnergyTransfer, SuspendedEV
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_22_CSMS.yaml
     - id: TC_E_19_CSMS
       title: Stop point ParkingBayOccupancy
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_19_CSMS.yaml
     - id: TC_E_26_CSMS
       title: EV-side disconnect suspends
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.StopTxOnEVSideDisconnect is fixed to true in the simulator
+      status: covered
+      file: 2.0.1/TC_E_26_CSMS.yaml
     - id: TC_E_29_CSMS
       title: Transaction status, ongoing, queued
       profile: transactions
@@ -855,8 +853,8 @@ suites:
     - id: TC_F_04_CSMS
       title: Remote start, cable timeout
       profile: remote_control
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_F_04_CSMS.yaml
     - id: TC_F_06_CSMS
       title: Unlock connector, no transaction
       profile: remote_control
@@ -1020,23 +1018,23 @@ suites:
     - id: TC_J_01_CSMS
       title: Clock-aligned values, idle
       profile: meter_values
-      status: not_covered
-      reason: clock-aligned meter values (AlignedDataCtrlr.Interval) are not sent by the simulator
+      status: covered
+      file: 2.0.1/TC_J_01_CSMS.yaml
     - id: TC_J_02_CSMS
       title: Clock-aligned values, transaction
       profile: meter_values
-      status: not_covered
-      reason: clock-aligned meter values (AlignedDataCtrlr.Interval) are not sent by the simulator
+      status: covered
+      file: 2.0.1/TC_J_02_CSMS.yaml
     - id: TC_J_03_CSMS
       title: Clock-aligned values at end
       profile: meter_values
-      status: not_covered
-      reason: clock-aligned meter values (AlignedDataCtrlr.Interval) are not sent by the simulator
+      status: covered
+      file: 2.0.1/TC_J_03_CSMS.yaml
     - id: TC_J_04_CSMS
       title: Clock-aligned values, signed
       profile: meter_values
       status: not_covered
-      reason: clock-aligned meter values (AlignedDataCtrlr.Interval) are not sent by the simulator
+      reason: signed meter values (AlignedDataCtrlr.SignReadings) are not modelled by the simulator
     - id: TC_J_07_CSMS
       title: Start values, EVSE known
       profile: meter_values
@@ -1175,23 +1173,23 @@ suites:
     - id: TC_K_48_CSMS
       title: External limit set, no transaction
       profile: smart_charging
-      status: not_covered
-      reason: an external (EMS) limit cannot be set from a scenario
+      status: covered
+      file: 2.0.1/TC_K_48_CSMS.yaml
     - id: TC_K_50_CSMS
       title: External limit released, idle
       profile: smart_charging
-      status: not_covered
-      reason: an external (EMS) limit cannot be set from a scenario
+      status: covered
+      file: 2.0.1/TC_K_50_CSMS.yaml
     - id: TC_K_51_CSMS
       title: External limit released, transaction
       profile: smart_charging
-      status: not_covered
-      reason: an external (EMS) limit cannot be set from a scenario
+      status: covered
+      file: 2.0.1/TC_K_51_CSMS.yaml
     - id: TC_K_52_CSMS
-      title: External limit set (2)
+      title: External limit in the profile report
       profile: smart_charging
-      status: not_covered
-      reason: an external (EMS) limit cannot be set from a scenario
+      status: covered
+      file: 2.0.1/TC_K_52_CSMS.yaml
     - id: TC_K_53_CSMS
       title: 15118 load leveling
       profile: smart_charging
