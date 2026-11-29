@@ -31,7 +31,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 の引き上げ（シミュレータでは読み取り専用）、サブプロトコルのネゴシエーション（シミュレータは `ocpp1.6` のみ提示）。
 ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケースも対象外です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 112、partial 18、not covered 121。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 124、partial 18、not covered 109。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
@@ -40,8 +40,8 @@ ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケ
 | B | `provisioning` | 12 | 0 | 10 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 9 | 0 | 18 |
-| F | `remote_control` | 13 | 1 | 1 |
+| E | `transactions` | 20 | 0 | 7 |
+| F | `remote_control` | 14 | 1 | 0 |
 | G | `availability` | 9 | 0 | 1 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 0 | 0 | 2 |
@@ -63,7 +63,7 @@ Mini CSMS で自己テストするには任意設定の `mini_csms.tls` と `min
 2.0.1 で対象外のもの：ISO 15118 のケース、充電器 ID 以外の Basic 認証ユーザー名、TLS 1.2 未満、V2G 証明書チェーン、
 シミュレーターが実装していない機能（GetReport、SetNetworkProfile、GetTransactionStatus、NotifyEvent、変数モニタリング、
 CustomerInformation、表示メッセージ、CostUpdated、PublishFirmware、時刻同期・署名付きメーター値）。
-TxStartPoint / TxStopPoint は `PowerPathClosed` 固定のため、ほかの開始・終了ポイントのケースも対象外です。
+TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect はステーション側の設定です（v0.4）。開始・終了ポイントのケースはシナリオ操作 `set_variable` で設定します。TC_E_11_CSMS（DataSigned）は署名付き計量値を模擬しないため対象外のままです。
 
 `cert/2.0.1` には `auth_mode: csms_only` の OCPP 2.0.1 充電器を 1 台用意し、
 `scenario run --suite cert/2.0.1 -c precheck201.yaml --param cp=CP001` で実行します。partial のケースは事前に

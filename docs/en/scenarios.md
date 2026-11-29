@@ -78,6 +78,7 @@ parameter's type (number, bool). Quote clock times (`"08:00"`): YAML reads an un
 | `impair` | `impairments` (the whole block) | Replace the charger's [impairments](http-api.md#transaction-and-response-anomalies) live |
 | `send` | `action` + `payload` or `raw`, `validate`, `timeout` | Inject a CALL / raw frame |
 | `set_ev` | `connector`, `ev_model`, `initial_soc`, `target_soc` | The EV of the connector's next transaction (once) |
+| `set_variable` | `component`, `variable`, `value`, `instance` | The charger's own setting, as a tester configures a test station (no message is sent): a 2.0.1 / 2.1 Device Model variable, also ReadOnly ones such as `TxCtrlr.TxStartPoint` |
 | `wait` | `duration` | Wait (sim time) |
 | `log` | `message` | Write to the event log |
 

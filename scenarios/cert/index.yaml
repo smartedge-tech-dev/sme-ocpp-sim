@@ -709,8 +709,8 @@ suites:
     - id: TC_E_02_CSMS
       title: Start point EnergyTransfer
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_02_CSMS.yaml
     - id: TC_E_03_CSMS
       title: Local start, cable first
       profile: transactions
@@ -724,8 +724,8 @@ suites:
     - id: TC_E_39_CSMS
       title: Authorized, EV connect timeout
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_39_CSMS.yaml
     - id: TC_E_14_CSMS
       title: Stop on cable unplug at the station
       profile: transactions
@@ -749,23 +749,23 @@ suites:
     - id: TC_E_09_CSMS
       title: Start point EVConnected
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_09_CSMS.yaml
     - id: TC_E_10_CSMS
       title: Start point Authorized
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_10_CSMS.yaml
     - id: TC_E_11_CSMS
       title: Start point DataSigned
       profile: transactions
       status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      reason: signed meter values (TxStartPoint DataSigned) are not modelled by the simulator
     - id: TC_E_12_CSMS
       title: Start point ParkingBayOccupancy
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_12_CSMS.yaml
     - id: TC_E_38_CSMS
       title: EV not ready
       profile: transactions
@@ -779,33 +779,33 @@ suites:
     - id: TC_E_08_CSMS
       title: Stop point EnergyTransfer
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_08_CSMS.yaml
     - id: TC_E_16_CSMS
       title: Deauthorized, invalid token
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_16_CSMS.yaml
     - id: TC_E_17_CSMS
       title: Deauthorized, EV disconnect
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_17_CSMS.yaml
     - id: TC_E_22_CSMS
       title: Stop point EnergyTransfer, SuspendedEV
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_22_CSMS.yaml
     - id: TC_E_19_CSMS
       title: Stop point ParkingBayOccupancy
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.TxStopPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_E_19_CSMS.yaml
     - id: TC_E_26_CSMS
       title: EV-side disconnect suspends
       profile: transactions
-      status: not_covered
-      reason: TxCtrlr.StopTxOnEVSideDisconnect is fixed to true in the simulator
+      status: covered
+      file: 2.0.1/TC_E_26_CSMS.yaml
     - id: TC_E_29_CSMS
       title: Transaction status, ongoing, queued
       profile: transactions
@@ -855,8 +855,8 @@ suites:
     - id: TC_F_04_CSMS
       title: Remote start, cable timeout
       profile: remote_control
-      status: not_covered
-      reason: TxCtrlr.TxStartPoint is fixed to PowerPathClosed in the simulator
+      status: covered
+      file: 2.0.1/TC_F_04_CSMS.yaml
     - id: TC_F_06_CSMS
       title: Unlock connector, no transaction
       profile: remote_control

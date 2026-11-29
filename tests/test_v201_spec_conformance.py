@@ -162,7 +162,8 @@ def test_required_variables_exist_with_their_characteristics():
         var = model.lookup(c, v, variable_instance=vi, evse_id=evse, connector_id=conn)
         assert var is not None, (c, v)
         assert (var.data_type.value, var.mutability.value, var.unit) == (data_type, mutability, unit), var.label()
-        assert var.derived  # YAML may not override them
+        # YAML may not override them; v0.4: StopTxOnEVSideDisconnect is a station setting (still ReadOnly to the CSMS)
+        assert var.derived or (c, v) == ("TxCtrlr", "StopTxOnEVSideDisconnect"), var.label()
     assert model.lookup("EVSE", "Power", evse_id=1).max_limit == 7400.0
     assert model.lookup("EVSE", "SupplyPhases", evse_id=1).value() == "3"
     assert model.lookup("OCPPCommCtrlr", "FileTransferProtocols").values_list == dm.FILE_TRANSFER_PROTOCOLS

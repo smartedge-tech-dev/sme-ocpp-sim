@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 2.0.1 / 2.1 station: TxCtrlr.TxStartPoint / TxStopPoint (any list of ParkingBayOccupancy, EVConnected,
+  Authorized, DataSigned, PowerPathClosed, EnergyTransfer; E01 / E06) and TxCtrlr.StopTxOnEVSideDisconnect
+  (false keeps the transaction over an unplug and resumes it on the next plug, E10) are honoured; defaults are
+  unchanged (PowerPathClosed, true). They stay ReadOnly to the CSMS and are set with the charger's `variables:` or
+  the new scenario op `set_variable` (the station's own setting, also for ReadOnly variables). A transaction
+  started before the cable ends after EVConnectionTimeOut (EVConnectTimeout / Timeout).
+- Certification pre-check: 12 more covered 2.0.1 cases (TC_E_02/08/09/10/12/16/17/19/22/26/39_CSMS,
+  TC_F_04_CSMS); `cert/2.0.1` is now 124 covered, 18 partial, 109 not covered. TC_E_11_CSMS (DataSigned) stays
+  not covered: signed meter values are not modelled.
 - Certification pre-check, OCPP 2.0.1 security cases: 29 more scenarios for blocks A (security profiles, Basic auth
   password update, station certificate renewal), L (secure firmware answers) and M (install / list / delete
   certificates). `cert/2.0.1` is now 112 covered, 18 partial, 121 not covered (TC_M_20_CSMS is partial: only SHA256 hashes); the Basic auth / TLS cases are

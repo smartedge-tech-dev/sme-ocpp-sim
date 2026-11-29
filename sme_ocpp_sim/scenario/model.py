@@ -33,7 +33,7 @@ FORMAT = "ocppsim-scenario/1"
 DEFAULT_WITHIN_S = 30.0
 
 ACTIONS = ("plug", "unplug", "swipe", "start", "stop", "fault", "clear_fault", "connect", "disconnect", "drop",
-           "impair", "send", "set_ev", "wait", "log")
+           "impair", "send", "set_ev", "set_variable", "wait", "log")
 #: Parameters each action takes (``connector`` defaults to 1).
 ACTION_PARAMS: Dict[str, frozenset] = {
     "plug": frozenset({"connector"}), "unplug": frozenset({"connector"}), "stop": frozenset({"connector"}),
@@ -42,9 +42,9 @@ ACTION_PARAMS: Dict[str, frozenset] = {
     "connect": frozenset(), "disconnect": frozenset(), "drop": frozenset({"mode", "reconnect_after_s"}),
     "impair": frozenset({"impairments"}), "send": frozenset({"action", "payload", "raw", "validate", "timeout"}),
     "set_ev": frozenset({"connector", "ev_model", "initial_soc", "target_soc"}), "wait": frozenset({"duration"}),
-    "log": frozenset({"message"}),
+    "log": frozenset({"message"}), "set_variable": frozenset({"component", "variable", "value", "instance"}),
 }
-_REQUIRED = {"swipe": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
+_REQUIRED = {"set_variable": ("variable", "value"), "swipe": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
 ASSERTIONS = ("expect", "expect_not", "await_csms")
 _TIMING = frozenset({"id", "at", "after", "on_fail"})
 _ALIASES = {"validate_": "validate", "from_": "from"}
@@ -232,6 +232,10 @@ class Step(_Strict):
     target_soc: Optional[float] = Field(None, ge=0, le=100)
     message: Optional[str] = None
     duration: Optional[Duration] = None
+    component: Optional[str] = Field(None, min_length=1)
+    variable: Optional[str] = Field(None, min_length=1)
+    value: Union[str, int, float, bool, None] = None
+    instance: Optional[str] = Field(None, min_length=1)
     # assertion
     expect: Optional[Expect] = None
     expect_not: Optional[FrameSpec] = None

@@ -22,6 +22,7 @@ action          function                                 route
 ``impair``      :func:`impair`                           ``PUT /chargers/{id}/impairments``
 ``send``        :func:`send`                             ``/chargers/{id}/send``
 ``set_ev``      :func:`set_ev`                           (scenario only)
+``set_variable`` :func:`set_variable`                    (scenario only)
 ==============  =======================================  ==========================================
 
 ``wait`` and ``log`` belong to the scenario runner (:mod:`.runner`), they do not touch a charger. Request validation (field types, ranges) stays with
@@ -336,6 +337,27 @@ async def send(engine: OcppEngine, cid: str, *, action: Optional[str] = None, pa
         except CallError as e:
             out["warning"] = f"the answer does not match the response schema: {e.code}: {e.description}"
     return out
+
+
+# ------------------------------------------------------------------ station settings
+
+@_seq
+def set_variable(engine: OcppEngine, cid: str, variable: str, value: Any, component: Optional[str] = None,
+                 instance: Optional[str] = None) -> Dict[str, Any]:
+    """Change the charger's own setting, as a tester configures a test station before a case: a 2.0.1 / 2.1
+    Device Model variable (``component`` + ``variable`` [+ ``instance``]; also ReadOnly ones, e.g.
+    TxCtrlr.TxStartPoint) or a 1.6 configuration key (``variable`` = the key). No message is sent; the change
+    lives until the next reload."""
+    rt = runtime(engine, cid)
+    setter = getattr(rt.station, "set_variable", None)
+    if setter is None:
+        raise OpError("invalid", f"set_variable: not supported for OCPP {rt.adapter.version}")
+    text = ("true" if value else "false") if isinstance(value, bool) else str(value)
+    try:
+        stored = setter(component, variable, text, instance)
+    except ValueError as e:
+        raise OpError("invalid", str(e)) from None
+    return {"ok": True, "variable": variable, "value": stored}
 
 
 # ------------------------------------------------------------------ vehicle

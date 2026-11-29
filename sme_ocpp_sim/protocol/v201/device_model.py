@@ -1,4 +1,4 @@
-"""OCPP 2.0.1 Device Model: components, variables and their attributes (plan §4 / §11.1 Q7 / §11.2, M4).
+"""OCPP 2.0.1 Device Model: components, variables and their attributes (plan 搂4 / 搂11.1 Q7 / 搂11.2, M4).
 
 A separate stack from ``protocol/v16``: the 1.6 ``ConfigStore`` and key table are not used. One
 :class:`DeviceModel` per 2.0.1 station holds :class:`Variable` entries addressed by component (name, instance,
@@ -6,7 +6,7 @@ EVSE, connector) and variable (name, instance). It answers GetVariables / SetVar
 (:meth:`DeviceModel.get` / :meth:`DeviceModel.set`) and lists the entries of a GetBaseReport
 (:meth:`DeviceModel.report`); the station sends the NotifyReport parts.
 
-The variable set is minimal (plan §11.1 Q7): :func:`standard_variables` holds the variables the station uses,
+The variable set is minimal (plan 搂11.1 Q7): :func:`standard_variables` holds the variables the station uses,
 and the charger YAML ``variables:`` list overrides their values or adds user-defined variables
 (:func:`apply_config`). Component / variable names of the standard set are the ones the ``ocpp`` library
 (``ocpp.v201.enums``, sourced from OCPP 2.0.1 Part 2 Appendix 3) lists.
@@ -51,7 +51,7 @@ Interpretations (not defined by the spec)
 - Standard variables:
 
   ============================================  =========  ==========  ==================================
-  Component . Variable [instance] (Part 2 §)    dataType   mutability  value / effect
+  Component . Variable [instance] (Part 2 搂)    dataType   mutability  value / effect
   ============================================  =========  ==========  ==================================
   OCPPCommCtrlr.HeartbeatInterval (2.1.5)       integer s  ReadWrite   heartbeat interval, minLimit 1
                                                                        (spec "> 0"); an accepted
@@ -105,9 +105,14 @@ Interpretations (not defined by the spec)
                                                                        is dropped after it (E03 / F02.FR.07;
                                                                        0 = never; a change applies to the
                                                                        tokens presented afterwards)
-  TxCtrlr.StopTxOnEVSideDisconnect (2.6.2)      boolean    ReadOnly    fixed: true (unplugging ends the
-                                                                       transaction)
-  TxCtrlr.TxStartPoint / TxStopPoint            MemberList ReadOnly    ``PowerPathClosed`` (M2 behaviour)
+  TxCtrlr.StopTxOnEVSideDisconnect (2.6.2)      boolean    ReadOnly    true: unplugging ends the
+                                                                       transaction (E09); false: it is
+                                                                       kept and resumes on the next plug
+                                                                       (E10). Set by ``variables:`` / the
+                                                                       scenario op ``set_variable``
+  TxCtrlr.TxStartPoint / TxStopPoint            MemberList ReadOnly    ``PowerPathClosed``; any list of
+                                                                       ``TX_POINTS`` (E01 / E06, see the
+                                                                       station). Set like the one above
   TxCtrlr.StopTxOnInvalidId                     boolean    ReadWrite   end a transaction whose token the
                                                                        CSMS refuses (default true)
   SecurityCtrlr.SecurityProfile (2.2.5)         integer    ReadOnly    1 / 2 from password and ws(s)://, 3
@@ -254,6 +259,9 @@ ALIGNED_TX_ENDED_INTERVAL = (ALIGNED_DATA, "TxEndedInterval")
 ALIGNED_TX_ENDED_MEASURANDS = (ALIGNED_DATA, "TxEndedMeasurands")
 ALIGNED_MEASURANDS = (ALIGNED_DATA, "Measurands")
 EV_CONNECTION_TIMEOUT = (TX, "EVConnectionTimeOut")
+TX_START_POINT = (TX, "TxStartPoint")
+TX_STOP_POINT = (TX, "TxStopPoint")
+STOP_TX_ON_EV_SIDE_DISCONNECT = (TX, "StopTxOnEVSideDisconnect")
 LIMIT_CHANGE_SIGNIFICANCE = (SMART_CHARGING, "LimitChangeSignificance")
 AUTHORIZE_REMOTE_START = (AUTH, "AuthorizeRemoteStart")
 STOP_TX_ON_INVALID_ID = (TX, "StopTxOnInvalidId")
@@ -325,11 +333,11 @@ RATE_UNITS = ("A", "W")
 TX_POINTS = ("ParkingBayOccupancy", "EVConnected", "Authorized", "DataSigned", "PowerPathClosed",
              "EnergyTransfer")
 AVAILABILITY_STATES = ("Available", "Occupied", "Reserved", "Unavailable", "Faulted")
-#: FileTransferProtocols valuesList (Part 2 §2.1.4).
+#: FileTransferProtocols valuesList (Part 2 搂2.1.4).
 FILE_TRANSFER_PROTOCOLS = ("FTP", "FTPS", "HTTP", "HTTPS", "SFTP")
-#: SecurityCtrlr.Identity maxLimit (Part 2 §2.2.2).
+#: SecurityCtrlr.Identity maxLimit (Part 2 搂2.2.2).
 IDENTITY_MAX = 48
-#: SecurityCtrlr.BasicAuthPassword length (Part 2 §2.2.1: at least 16; maxLimit at least 40, at most 64).
+#: SecurityCtrlr.BasicAuthPassword length (Part 2 搂2.2.1: at least 16; maxLimit at least 40, at most 64).
 PASSWORD_MIN, PASSWORD_MAX = 16, 64
 
 #: (component, component instance, EVSE id, connector id, variable, variable instance)
@@ -536,6 +544,18 @@ class DeviceModel:
         var = self._var(name, instance)
         var.values[AT.actual] = normalize(var, value)
 
+    def configure(self, name: Tuple[str, str], value: str, instance: Optional[str] = None) -> None:
+        """The station's own configuration (the scenario op ``set_variable``): store an ``Actual`` value whatever
+        the mutability towards the CSMS and call the listener as an accepted SetVariables would. ``KeyError`` /
+        ``InvalidValue``."""
+        var = self._var(name, instance)
+        if var.derived:
+            raise InvalidValue("ReadOnly", f"{var.label()} is derived from other settings")
+        var.values[AT.actual] = normalize(var, value)
+        fn = self._listeners.get(var.key)
+        if fn is not None:
+            fn(var.values[AT.actual])
+
     def on_change(self, name: Tuple[str, str], fn: Listener, instance: Optional[str] = None) -> None:
         """Call ``fn(new_actual_value)`` after an accepted SetVariables changed that variable's ``Actual``."""
         self._listeners[self._var(name, instance).key] = fn
@@ -656,7 +676,7 @@ def _b(flag: bool) -> str:
     return "true" if flag else "false"
 
 
-#: 1 / 2 / 3 as the shell connects; 0 without credentials is a simulator-only value (Part 2 §2.2.5 / A00).
+#: 1 / 2 / 3 as the shell connects; 0 without credentials is a simulator-only value (Part 2 搂2.2.5 / A00).
 security_profile = derived_security_profile
 
 
@@ -730,9 +750,9 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         var(OFFLINE_TX_FOR_UNKNOWN_ID, DT.boolean, _b(mode == "accept_all")),
         var(DISABLE_REMOTE_AUTHORIZATION, DT.boolean, _b(mode == "local_only")),
         var(EV_CONNECTION_TIMEOUT, DT.integer, str(DEFAULT_EV_CONNECTION_TIMEOUT_S), unit="s", min_limit=0),
-        ro((TX, "StopTxOnEVSideDisconnect"), DT.boolean, "true"),
-        ro((TX, "TxStartPoint"), DT.member_list, "PowerPathClosed", values_list=TX_POINTS),
-        ro((TX, "TxStopPoint"), DT.member_list, "PowerPathClosed", values_list=TX_POINTS),
+        var(STOP_TX_ON_EV_SIDE_DISCONNECT, DT.boolean, "true", mutability=MU.read_only),
+        var(TX_START_POINT, DT.member_list, "PowerPathClosed", mutability=MU.read_only, values_list=TX_POINTS),
+        var(TX_STOP_POINT, DT.member_list, "PowerPathClosed", mutability=MU.read_only, values_list=TX_POINTS),
         var(STOP_TX_ON_INVALID_ID, DT.boolean, "true"),
         ro(SECURITY_PROFILE, DT.integer,
            str(security_profile(cfg.password, url, getattr(cfg, "client_cert_file", None) is not None))),

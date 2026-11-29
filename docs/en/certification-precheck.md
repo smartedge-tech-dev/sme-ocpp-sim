@@ -33,7 +33,7 @@ by ChangeConfiguration (read-only in the simulator) and the subprotocol negotiat
 `ocpp1.6`). Also not covered: cases that need ConnectionTimeOut, a power loss or offline handling of an invalid
 tag.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 112 covered, 18 partial, 121 not covered. Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 124 covered, 18 partial, 109 not covered. Per functional
 block (covered / partial / not covered):
 
 | Block | Profile | Covered | Partial | Not covered |
@@ -42,8 +42,8 @@ block (covered / partial / not covered):
 | B | `provisioning` | 12 | 0 | 10 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 9 | 0 | 18 |
-| F | `remote_control` | 13 | 1 | 1 |
+| E | `transactions` | 20 | 0 | 7 |
+| F | `remote_control` | 14 | 1 | 0 |
 | G | `availability` | 9 | 0 | 1 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 0 | 0 | 2 |
@@ -64,8 +64,7 @@ To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mi
 Not covered in 2.0.1: ISO 15118 cases, a Basic auth username other than the charger id, TLS below 1.2, the V2G
 certificate chain, and what the simulator does not implement (GetReport, SetNetworkProfile, GetTransactionStatus, NotifyEvent, variable monitoring,
 CustomerInformation, display messages, CostUpdated, PublishFirmware, clock-aligned and signed meter values).
-TxStartPoint / TxStopPoint are fixed to `PowerPathClosed`, so the cases for the other start and stop points are
-not covered either.
+TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4): the start / stop point cases set them with the scenario op `set_variable`. TC_E_11_CSMS (DataSigned) stays not covered: signed meter values are not modelled.
 
 ## Running it
 
