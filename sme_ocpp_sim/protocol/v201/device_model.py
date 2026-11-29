@@ -146,7 +146,16 @@ Interpretations (not defined by the spec)
                                                                        most 64"). A new value is
                                                                        ``Accepted``, then the station
                                                                        reconnects with it (A01)
-  DeviceDataCtrlr.ItemsPerMessage               integer    ReadOnly    50 (each instance settable by
+  OCPPSim.WriteOnlyProbe (v0.4)                 string     WriteOnly   ``""``; up to 64 characters, read by
+                                                                       nothing: a harmless write-only value
+                                                                       to monitor (N07.FR.10: its events
+                                                                       carry an empty ``actualValue``)
+  SampledDataCtrlr.SignReadings /               boolean    ReadWrite   only with the charger's
+  AlignedDataCtrlr.SignReadings (v0.4)                                 ``meter.signed`` (default true):
+                                                                       sampled / clock-aligned readings
+                                                                       carry a ``signedMeterValue`` stub
+                                                                       (dummy data, not a real signature)
+  DeviceDataCtrlr.ItemsPerMessage              integer    ReadOnly    50 (each instance settable by
                                                                        ``variables:`` / the scenario op
                                                                        ``set_variable``): GetVariables /
                                                                        SetVariables
@@ -386,6 +395,13 @@ DEFAULT_LOCAL_LIST_ITEMS_PER_MESSAGE = 100
 RATE_UNITS = ("A", "W")
 #: v0.4 M3a: SetNetworkProfile slots (B09) and the TariffCostCtrlr (I02).
 NETWORK_CONFIGURATION_PRIORITY = (OCPP_COMM, "NetworkConfigurationPriority")
+#: v0.4 leftovers: the WriteOnly probe on the OCPPSim component (N07.FR.10) and the SignReadings switches, which
+#: exist only with the charger's ``meter.signed`` (J01 / J02 signed meter values, a stub: no real signature).
+OCPPSIM_COMPONENT = "OCPPSim"
+WRITE_ONLY_PROBE = (OCPPSIM_COMPONENT, "WriteOnlyProbe")
+WRITE_ONLY_PROBE_MAX = 64
+SAMPLED_SIGN_READINGS = (SAMPLED_DATA, "SignReadings")
+ALIGNED_SIGN_READINGS = (ALIGNED_DATA, "SignReadings")
 NETWORK_SLOTS = ("1", "2", "3")
 TARIFF_COST = "TariffCostCtrlr"
 INSTANCE_TARIFF = "Tariff"
@@ -1011,6 +1027,11 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
             ro((CONNECTOR_COMPONENT, "AvailabilityState"), DT.option_list, "Available", evse_id=evse,
                connector_id=1, values_list=AVAILABILITY_STATES, getter=live),
         ]
+    # v0.4: a harmless WriteOnly variable (nothing reads it) so a CSMS can monitor a write-only value (N07.FR.10).
+    out.append(var(WRITE_ONLY_PROBE, DT.string, "", mutability=MU.write_only, max_limit=WRITE_ONLY_PROBE_MAX))
+    meter = getattr(cfg, "meter", None)
+    if getattr(meter, "signed", False):  # v0.4 signed meter value stub (charger ``meter.signed``)
+        out += [var(SAMPLED_SIGN_READINGS, DT.boolean, "true"), var(ALIGNED_SIGN_READINGS, DT.boolean, "true")]
     return out
 
 

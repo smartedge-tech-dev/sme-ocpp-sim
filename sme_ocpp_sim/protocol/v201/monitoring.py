@@ -156,7 +156,7 @@ class MonitorStore:
         return mid
 
     def _arm(self, mon: Monitor, now: datetime) -> None:
-        mon.reference = self._actual(mon.var)
+        mon.reference = mon.var.value() or ""  # the real value, also of a WriteOnly variable
         if mon.type is MT.periodic:
             mon.due = now + timedelta(seconds=mon.value)
         elif mon.type is MT.periodic_clock_aligned:
@@ -229,7 +229,8 @@ class MonitorStore:
         return out
 
     def _check(self, mon: Monitor, active: Any) -> Iterable[Event]:
-        value = self._actual(mon.var)
+        # A WriteOnly value is compared as it is (a write is a change) but reported empty (N07.FR.10).
+        value, shown = mon.var.value() or "", self._actual(mon.var)
         if mon.type in THRESHOLDS:
             x = _num(value)
             if x is None:
@@ -238,14 +239,14 @@ class MonitorStore:
             if over == mon.tripped or (over and not active(mon)):
                 return []
             mon.tripped = over
-            return [Event(mon, EventTriggerEnumType.alerting, value, cleared=None if over else True)]
+            return [Event(mon, EventTriggerEnumType.alerting, shown, cleared=None if over else True)]
         if value == mon.reference:
             return []
         a, b = _num(value), _num(mon.reference)
         if mon.var.data_type in NUMERIC and a is not None and b is not None and abs(a - b) < mon.value:
             return []
         mon.reference = value
-        return [Event(mon, EventTriggerEnumType.delta, value)] if active(mon) else []
+        return [Event(mon, EventTriggerEnumType.delta, shown)] if active(mon) else []
 
 
 def _selects(cv: Any, var: dm.Variable) -> bool:

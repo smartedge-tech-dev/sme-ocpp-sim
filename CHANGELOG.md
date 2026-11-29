@@ -56,9 +56,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   New Device Model variables ChargingStation.Power and ChargingStation.Problem (a built-in hard-wired monitor);
   `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
-  queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
-  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 205 covered, 29 partial, 17 not covered and `cert/1.6` 64
-  covered, 13 partial, 0 not covered.
+  queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 17 TC_N cases newly covered; `cert/2.0.1` is now 207 covered, 33 partial, 11 not
+  covered (only ISO 15118 / V2G and TLS below 1.2 remain) and `cert/1.6` 64 covered, 13 partial, 0 not covered.
+- OCPP 2.0.1 / 2.1 signed meter value stub (v0.4): charger `meter.signed` (with `signing_method`,
+  `encoding_method`, `public_key`) adds SampledDataCtrlr / AlignedDataCtrlr.SignReadings and a `signedMeterValue`
+  with dummy `signedMeterData` (not a real signature); TxStartPoint DataSigned then starts with
+  `SignedDataReceived`. TC_E_11/J_04/J_11_CSMS are partial (they need `meter.signed`).
+- Scenario op `cache_token` (2.0.1 / 2.1): put a token into the Authorization Cache, as a tester pre-configures a
+  station; TC_C_20_CSMS is covered. New Device Model variable `OCPPSim.WriteOnlyProbe` (WriteOnly, read by
+  nothing) for monitoring a write-only value; TC_N_48_CSMS is covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
   bound to a transaction, start / end times, `display_messages` in the charger state), PublishFirmware /
@@ -119,6 +125,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- OCPP 2.0.1 / 2.1 network slots (B10, v0.4): a Reset now switches the connection to the first
+  NetworkConfigurationPriority slot that holds a SetNetworkProfile profile (its url and securityProfile;
+  SecurityCtrlr.SecurityProfile follows) and goes back to the previous slot when that one cannot connect;
+  SetNetworkProfile answers `Failed` for the slot in use (before: the first priority entry). TC_A_19_CSMS is partial.
+- Variable monitoring: a Delta / threshold monitor on a WriteOnly variable now sees a write as a change (before:
+  the empty reported value never changed); the event still carries an empty `actualValue`.
 - TC_M_21_CSMS now requires the DeleteCertificate hash to be the one GetInstalledCertificateIds reported; the
   SecurityEventNotification payloads of TC_077/078_CSMS and TC_A_14/L_05/L_06_CSMS carry the charger's wire clock
   (`${now}`) instead of a fixed 2026-01-01 timestamp.

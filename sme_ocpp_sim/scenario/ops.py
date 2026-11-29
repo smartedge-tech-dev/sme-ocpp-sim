@@ -24,6 +24,7 @@ action          function                                 route
 ``set_ev``      :func:`set_ev`                           (scenario only)
 ``set_variable`` :func:`set_variable`                    (scenario only)
 ``set_monitor`` :func:`set_monitor`                      (scenario only)
+``cache_token`` :func:`cache_token`                      (scenario only)
 ``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
 ``power_loss``  :func:`power_loss`                       (scenario only)
 ==============  =======================================  ==========================================
@@ -386,6 +387,22 @@ def set_monitor(engine: OcppEngine, cid: str, component: str, variable: str, typ
     except (TypeError, ValueError) as e:
         raise OpError("invalid", str(e)) from None
     return {"ok": True, "id": mid, "variable": variable, "type": type}
+
+
+@_seq
+def cache_token(engine: OcppEngine, cid: str, id_tag: str, status: Optional[str] = None) -> Dict[str, Any]:
+    """Put ``id_tag`` into the charger's Authorization Cache (2.0.1 / 2.1) with ``status`` (default Accepted), as a
+    tester pre-configures a test station before a case (e.g. a token the CSMS has invalidated since). The cache is
+    only looked up while AuthCacheCtrlr.Enabled is true (``set_variable``). No message is sent."""
+    rt = runtime(engine, cid)
+    setter = getattr(rt.station, "cache_token", None)
+    if setter is None:
+        raise OpError("invalid", f"cache_token: not supported for OCPP {rt.adapter.version}")
+    try:
+        setter(id_tag, status or "Accepted")
+    except ValueError as e:
+        raise OpError("invalid", str(e)) from None
+    return {"ok": True, "id_tag": id_tag, "status": status or "Accepted"}
 
 
 @_seq

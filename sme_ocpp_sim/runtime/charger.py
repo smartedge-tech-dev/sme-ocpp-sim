@@ -641,20 +641,27 @@ class ChargerRuntime:
         url = (getattr(self.cfg, "security_profile_urls", None) or {}).get(profile) or self.transport.csms_url
         return url if url.lower().startswith("wss://" if profile >= 2 else "ws://") else None
 
-    def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None) -> None:
-        """Use ``profile`` (1 / 2 / 3) from the next connection on: its url, Basic Auth for 1 / 2, the client
-        certificate ``client_cert`` (and no Basic Auth) for 3. The previous transport stays as fallback until a
-        connection with the new profile succeeds (A05.FR.08). Kept in memory only."""
-        url = self.security_profile_url(profile)
+    def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None, *,
+                               url: Optional[str] = None) -> None:
+        """Use ``profile`` (0 - 3) from the next connection on: its url (``url``, e.g. a 2.0.1 SetNetworkProfile
+        slot, else :meth:`security_profile_url`), Basic Auth for 1 / 2, the client certificate ``client_cert`` (and
+        no Basic Auth) for 3, neither for 0. The previous transport stays as fallback until a connection with the
+        new profile succeeds (A05.FR.08). Kept in memory only."""
+        given = url is not None
+        if given and not url.lower().startswith("wss://" if profile >= 2 else "ws://"):
+            raise ValueError(f"{url} does not fit security profile {profile}")
+        url = url or self.security_profile_url(profile)
         if url is None:
             raise ValueError(f"no {'wss' if profile >= 2 else 'ws'}:// url for security profile {profile}")
         old = self.transport
         cert, key = client_cert if profile == 3 and client_cert is not None else (None, None)
         if profile == 3 and cert is None:
             raise ValueError("security profile 3 needs a client certificate")
+        password = None if profile in (0, 3) else old.password or self.cfg.password
+        if given and profile in (1, 2) and not password:
+            raise ValueError(f"security profile {profile} needs a Basic Auth password")
         self.transport = dataclasses.replace(
-            old, csms_url=url, client_cert_file=cert, client_key_file=key,
-            password=None if profile == 3 else old.password or self.cfg.password)
+            old, csms_url=url, client_cert_file=cert, client_key_file=key, password=password)
         self.csms_url = url
         self._profile_fallback = old
         self._remember_profile()

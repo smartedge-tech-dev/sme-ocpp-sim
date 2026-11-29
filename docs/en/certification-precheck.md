@@ -34,31 +34,33 @@ renewal, Basic auth and TLS cases are partial, since they need the charger's `se
 ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
 offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 205 covered, 29 partial, 17 not covered. Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 207 covered, 33 partial, 11 not covered. Per functional
 block (covered / partial / not covered):
 
 | Block | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
-| A | `security` | 1 | 9 | 3 |
+| A | `security` | 1 | 10 | 2 |
 | B | `provisioning` | 18 | 2 | 2 |
-| C | `authorization` | 5 | 2 | 9 |
+| C | `authorization` | 6 | 2 | 8 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 25 | 0 | 2 |
+| E | `transactions` | 25 | 1 | 1 |
 | F | `remote_control` | 14 | 1 | 0 |
 | G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 8 | 0 | 1 |
 | I | `tariff_cost` | 2 | 0 | 0 |
-| J | `meter_values` | 5 | 2 | 2 |
+| J | `meter_values` | 5 | 4 | 0 |
 | K | `smart_charging` | 27 | 0 | 5 |
 | L | `firmware` | 10 | 9 | 0 |
 | M | `certificates` | 14 | 3 | 1 |
-| N | `diagnostics` | 29 | 0 | 1 |
+| N | `diagnostics` | 30 | 0 | 0 |
 | O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
 v0.4 leftovers: TC_E_29/31/33_CSMS are covered with the impairment `hold_queue` (the station keeps its queued TransactionEvents back after the reconnect, so GetTransactionStatus sees them); TC_N_29_CSMS (`impairments.answer` CustomerInformation Rejected), TC_K_15_CSMS (`impairments.block` SetChargingProfile NotSupported) and TC_L_13_CSMS (UpdateFirmware during a transaction: the install waits for its end) are covered; TC_B_58_CSMS is partial (charger `offered_subprotocols: [ocpp0.12]`). TC_M_21_CSMS checks that the deleted hash is the one reported (scenario `save:`).
 
 v0.4 leftovers (2): TC_B_30_CSMS (the station sends CALLs itself while the boot is Pending / Rejected; the CSMS must answer `SecurityError`, the Mini CSMS does so while Rejected, B03.FR.07) and TC_B_31_CSMS (TriggerMessage BootNotification while Pending) are covered; TC_C_40/43_CSMS (two tokens of one group, C09: a token with the same `groupIdToken` stops the transaction), TC_C_47/49_CSMS (master pass: AuthCtrlr.MasterPassGroupId; the station has no UI and stops every transaction, C16.FR.02; a charger with 2 connectors) and TC_H_19_CSMS (ReserveNow with a `groupIdToken`) are covered, TC_C_48_CSMS is partial (no UI to select one transaction: run it on a one-connector charger). TC_E_38_CSMS is covered with `set_ev` (an almost full EV that stops drawing power: SuspendedEV).
+
+v0.4 leftovers (3): TC_C_20_CSMS is covered (the scenario op `cache_token` puts the token into the Authorization Cache as Accepted; with LocalPreAuthorize the station starts on it without an Authorize and the CSMS must answer the TransactionEvent with Invalid; the station updates its cache, C10.FR.05). TC_N_48_CSMS is covered with `OCPPSim.WriteOnlyProbe`, a harmless WriteOnly variable nothing reads (its events carry an empty `actualValue`, N07.FR.10). TC_E_11/J_04/J_11_CSMS are partial: they need the charger's `meter.signed: true`, a signed meter value **stub** (dummy `signedMeterData`, no real signature; TxStartPoint DataSigned then starts with `SignedDataReceived`). TC_A_19_CSMS is partial: the station now switches to the first NetworkConfigurationPriority slot at a Reset and goes back to the previous slot when it cannot connect (B10), but the upgrade needs an endpoint for the higher profile and a CSMS that refuses the old one. The only cases left not covered are ISO 15118 / V2G (10) and TLS below 1.2 (TC_A_06_CSMS).
 
 v0.4 functional blocks: TC_B_44_CSMS is partial (the simulator answers `Failed` only for configurationSlot 1, the slot in use); TC_I_02_CSMS needs a CSMS that returns `totalCost` for the Ended event (the Mini CSMS with `mini_csms.cost_per_kwh`). v0.4 display messages and publish firmware: the 21 TC_O cases are covered (the station-side settings they need, e.g. DisplayMessageCtrlr.SupportedPriorities or Enabled, are set by the scenario op `set_variable`); TC_L_17/21/22_CSMS are covered and TC_L_19/20/23/24_CSMS partial (they need `maintenance.fail_checksum`, `fail_publish`, `fail_download` or a long `download_s`). TC_J_01/02_CSMS are partial: the case also expects a FiscalMetering NotifyEvent whose variable is not specified, so the simulator does not send it.
 
@@ -70,8 +72,8 @@ To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mi
 
 Not covered in 2.0.1: ISO 15118 cases, a Basic auth username other than the charger id, TLS below 1.2, the V2G
 certificate chain, and what the simulator does not implement (GetReport, SetNetworkProfile, GetTransactionStatus, NotifyEvent, variable monitoring,
-CustomerInformation, display messages, CostUpdated, PublishFirmware, signed meter values) — of these only signed meter values remain. v0.4 variable monitoring: 16 TC_N cases are covered (the station's hard-wired monitor on ChargingStation.Problem and pre-configured one on ChargingStation.Power serve the report and alert cases; TC_N_17_CSMS disables MonitoringCtrlr so SetMonitoringLevel is `Rejected`; TC_N_18_CSMS sets ItemsPerMessage[ClearVariableMonitoring] to 2; TC_N_49_CSMS uses a CSMS Reset as the reboot; TC_N_24/49/50_CSMS have no CSMS SetVariableMonitoring step, so their monitor is pre-configured at the station with the scenario op `set_monitor`). TC_N_48_CSMS stays not covered (the only WriteOnly variable, BasicAuthPassword, reconnects the station when it changes).
-TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4): the start / stop point cases set them with the scenario op `set_variable`. TC_E_11_CSMS (DataSigned) stays not covered: signed meter values are not modelled. Also station settings (v0.4): clock-aligned meter values (AlignedDataCtrlr.Interval, TC_J_01..03_CSMS), DeviceDataCtrlr.ItemsPerMessage (TC_B_08_CSMS); EVSE-level Reset is answered (TC_B_25..27_CSMS) and the scenario op `external_limit` plays the external (EMS) control signal (TC_K_48/50/51/52_CSMS). TC_J_04_CSMS (signed) stays not covered.
+CustomerInformation, display messages, CostUpdated, PublishFirmware, signed meter values) — signed meter values are a stub (`meter.signed`, v0.4). v0.4 variable monitoring: 16 TC_N cases are covered (the station's hard-wired monitor on ChargingStation.Problem and pre-configured one on ChargingStation.Power serve the report and alert cases; TC_N_17_CSMS disables MonitoringCtrlr so SetMonitoringLevel is `Rejected`; TC_N_18_CSMS sets ItemsPerMessage[ClearVariableMonitoring] to 2; TC_N_49_CSMS uses a CSMS Reset as the reboot; TC_N_24/49/50_CSMS have no CSMS SetVariableMonitoring step, so their monitor is pre-configured at the station with the scenario op `set_monitor`). TC_N_48_CSMS stays not covered (the only WriteOnly variable, BasicAuthPassword, reconnects the station when it changes).
+TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4): the start / stop point cases set them with the scenario op `set_variable`. TC_E_11_CSMS (DataSigned) is partial: it needs the `meter.signed` stub. Also station settings (v0.4): clock-aligned meter values (AlignedDataCtrlr.Interval, TC_J_01..03_CSMS), DeviceDataCtrlr.ItemsPerMessage (TC_B_08_CSMS); EVSE-level Reset is answered (TC_B_25..27_CSMS) and the scenario op `external_limit` plays the external (EMS) control signal (TC_K_48/50/51/52_CSMS). TC_J_04_CSMS (signed) stays not covered.
 
 ## Running it
 

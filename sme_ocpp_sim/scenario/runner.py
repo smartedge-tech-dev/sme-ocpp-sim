@@ -346,6 +346,7 @@ class ScenarioRunner:
                 "set_monitor": lambda: ops.set_monitor(eng, cid, s.component, s.variable, s.type, s.value,
                                                        severity=s.severity, evse=s.evse, instance=s.instance,
                                                        transaction=s.transaction),
+                "cache_token": lambda: ops.cache_token(eng, cid, s.id_tag, s.status),
                 "power_loss": lambda: ops.power_loss(eng, cid, s.reconnect_after_s)}
         out = sync[s.do]() if s.do in sync else await calls[s.do]()
         rec.message = _short(out)

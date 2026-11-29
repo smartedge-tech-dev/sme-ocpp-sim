@@ -97,9 +97,11 @@ class StationHost(Protocol):
     def security_profile_url(self, profile: int) -> Optional[str]:
         """The CSMS url a switch to security ``profile`` would use; ``None`` = no usable url (1.6 A05)."""
 
-    def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None) -> None:
+    def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None, *,
+                               url: Optional[str] = None) -> None:
         """Connect with security ``profile`` from the next connection on (``client_cert``: the certificate / key
-        files for profile 3); the previous settings come back when the new profile cannot connect (1.6 A05)."""
+        files for profile 3; ``url``: this CSMS url, e.g. a 2.0.1 network slot); the previous settings come back when
+        the new profile cannot connect (1.6 A05, 2.0.1 B10)."""
 
     def set_trusted_roots(self, pem: Optional[str]) -> None:
         """Extra trusted CA certificates (PEM) for the TLS server check of the next connection (installed CSMS

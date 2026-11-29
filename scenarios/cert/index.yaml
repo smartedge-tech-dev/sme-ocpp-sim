@@ -478,8 +478,9 @@ suites:
     - id: TC_A_19_CSMS
       title: Upgrade security profile
       profile: security
-      status: not_covered
-      reason: switching to a SetNetworkProfile slot on Reset / reconnect is not modelled by the simulator
+      status: partial
+      file: 2.0.1/TC_A_19_CSMS.yaml
+      reason: 'needs a station at security profile 1 / 2 and a CSMS endpoint the profile one higher reaches (a wss:// url for 2; for 3 a client certificate installed through SignCertificate and mini_csms tls.client_cert: optional), and a CSMS that refuses the old profile afterwards (refuse_profile_downgrade); not run against the Mini CSMS'
     - id: TC_B_01_CSMS
       title: Cold boot, accepted
       profile: provisioning
@@ -616,8 +617,8 @@ suites:
     - id: TC_C_20_CSMS
       title: Cached token now invalid
       profile: authorization
-      status: not_covered
-      reason: needs the CSMS to invalidate a cached token during the test
+      status: covered
+      file: 2.0.1/TC_C_20_CSMS.yaml
     - id: TC_C_37_CSMS
       title: Clear authorization cache
       profile: authorization
@@ -763,8 +764,9 @@ suites:
     - id: TC_E_11_CSMS
       title: Start point DataSigned
       profile: transactions
-      status: not_covered
-      reason: signed meter values (TxStartPoint DataSigned) are not modelled by the simulator
+      status: partial
+      file: 2.0.1/TC_E_11_CSMS.yaml
+      reason: 'needs meter.signed: true in the charger config (signedMeterValue is a stub: dummy signedMeterData, no real signature)'
     - id: TC_E_12_CSMS
       title: Start point ParkingBayOccupancy
       profile: transactions
@@ -1041,8 +1043,9 @@ suites:
     - id: TC_J_04_CSMS
       title: Clock-aligned values, signed
       profile: meter_values
-      status: not_covered
-      reason: signed meter values (AlignedDataCtrlr.SignReadings) are not modelled by the simulator
+      status: partial
+      file: 2.0.1/TC_J_04_CSMS.yaml
+      reason: 'needs meter.signed: true in the charger config (signedMeterValue is a stub: dummy signedMeterData, no real signature)'
     - id: TC_J_07_CSMS
       title: Start values, EVSE known
       profile: meter_values
@@ -1066,8 +1069,9 @@ suites:
     - id: TC_J_11_CSMS
       title: Sampled values, signed
       profile: meter_values
-      status: not_covered
-      reason: signed meter values are not modelled by the simulator
+      status: partial
+      file: 2.0.1/TC_J_11_CSMS.yaml
+      reason: 'needs meter.signed: true in the charger config (signedMeterValue is a stub: dummy signedMeterData, no real signature)'
     - id: TC_K_01_CSMS
       title: TxDefaultProfile on one EVSE
       profile: smart_charging
@@ -1565,8 +1569,8 @@ suites:
     - id: TC_N_48_CSMS
       title: Alert on a write-only variable
       profile: diagnostics
-      status: not_covered
-      reason: the station's only WriteOnly variable is SecurityCtrlr.BasicAuthPassword, whose change reconnects it
+      status: covered
+      file: 2.0.1/TC_N_48_CSMS.yaml
     - id: TC_N_49_CSMS
       title: Threshold alert after reboot
       profile: diagnostics

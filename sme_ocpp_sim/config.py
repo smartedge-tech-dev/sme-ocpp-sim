@@ -325,12 +325,23 @@ class MeterOptions(StrictModel):
     - ``tx_data_max_samples``: at most this many sampled and as many clock-aligned readings are kept for one
       transaction's StopTransaction ``transactionData`` / Ended ``meterValue`` (the oldest is dropped first, with
       one warning per transaction).
+    - ``signed`` (OCPP 2.0.1 / 2.1, v0.4): a signed meter value **stub**. The Device Model gets
+      SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings (default true) and every sampled value of a
+      reading whose SignReadings is true carries a ``signedMeterValue`` with ``signing_method``,
+      ``encoding_method``, ``public_key`` and a base64 ``signedMeterData`` that only restates the value (no real
+      signature: a CSMS that verifies signatures rejects it). TxStartPoint ``DataSigned`` then starts the
+      transaction with triggerReason ``SignedDataReceived`` (otherwise it acts as ``PowerPathClosed``).
     """
 
     begin_end_messages: bool = False
     phase_values: Literal["off", "L-N", "L-L"] = "off"
     post_tx_delay_s: float = Field(0.0, ge=0)
     tx_data_max_samples: int = Field(1000, ge=1, le=10000)
+    signed: bool = False
+    signing_method: str = Field("OCPPSim-unsigned", min_length=1, max_length=50)
+    encoding_method: str = Field("OCPPSim", min_length=1, max_length=50)
+    #: Base64 text; the default decodes to ``OCPPSim dummy public key``.
+    public_key: str = Field("T0NQUFNpbSBkdW1teSBwdWJsaWMga2V5", min_length=1, max_length=2500)
 
 
 class MeterImpairment(StrictModel):

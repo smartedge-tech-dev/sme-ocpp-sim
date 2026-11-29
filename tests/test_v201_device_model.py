@@ -83,6 +83,8 @@ def test_standard_names_are_the_ocpp_library_names():
     # Appendix 3 lists DisplayMessageCtrlr.SupportedStates; the ocpp library enum leaves it out (v0.4, O01).
     physical["DisplayMessageCtrlr"] = {"Available", "Enabled", "DisplayMessages", "SupportedFormats",
                                        "SupportedPriorities", "SupportedStates"}
+    # OCPPSim's own (vendor) component: the harmless WriteOnly probe for monitoring (v0.4, N07.FR.10).
+    physical["OCPPSim"] = {"WriteOnlyProbe"}
     for v in _model().variables():
         if v.component in physical:
             assert v.variable in physical[v.component], v.label()

@@ -565,3 +565,71 @@ def test_mini_csms_without_signing_makes_a_14_fail():
     cert.apply_params(sc, {"operator_within": "5s", "reply_within": "5s"}, strict=False)
     v = asyncio.run(_run_case(_free_port())(sc))
     assert v["result"] == "fail"
+
+
+# ------------------------------------------------------------------ v0.4 leftovers: signed meter stub, network slots
+
+SIGNED = ["TC_E_11_CSMS", "TC_J_04_CSMS", "TC_J_11_CSMS"]
+
+
+@pytest.mark.parametrize("tc", SIGNED)
+def test_partial_signed_meter_case_runs_green_with_meter_signed(tc):
+    case = next(c for c in CASES if c.id == tc)
+    assert case.status == "partial" and "meter.signed" in case.reason and "stub" in case.reason
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, FAST, strict=False)
+    port = _free_port()
+    cfg = _cfg(port)
+    cfg["chargers"][0]["meter"] = {"signed": True}
+    v = asyncio.run(_run_case(port, cfg=cfg)(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+def test_signed_meter_case_fails_without_the_stub():
+    """Without meter.signed there is no SignReadings variable and no signedMeterValue: TC_J_11_CSMS does not pass."""
+    sc = cert.scenario_of(next(c for c in CASES if c.id == "TC_J_11_CSMS"), CERT)
+    cert.apply_params(sc, {**FAST, "reply_within": "5s"}, strict=False)
+    assert asyncio.run(_run_case(_free_port())(sc))["result"] in ("fail", "error")
+
+
+async def _until_online(rt, want: bool = True, timeout: float = 20.0) -> None:
+    async with asyncio.timeout(timeout):
+        while rt.online != want:
+            await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize("reachable", [True, False])
+def test_reset_switches_to_the_first_network_slot_and_falls_back(reachable):
+    """B10 (TC_A_19_CSMS mechanics): SetNetworkProfile slot 2 + NetworkConfigurationPriority 2,1 + Reset -> the
+    station connects with slot 2; a slot that cannot connect -> back to slot 1."""
+    port = _free_port()
+    cfg = _sec_cfg(port, 1, password=OLD_PASSWORD)
+    url = f"ws://127.0.0.1:{port if reachable else 1}/ocpp"
+
+    async def run() -> None:
+        engine = OcppEngine(SimConfig.model_validate(cfg))
+        engine.stop_grace_s = 0.2
+        await engine.start()
+        try:
+            rt = engine.charger("CP1")
+            await _until_online(rt)
+            r = await engine.csms.call("CP1", "SetNetworkProfile", {"configurationSlot": 2, "connectionData": {
+                "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": url, "messageTimeout": 30,
+                "securityProfile": 1, "ocppInterface": "Wired0"}}, timeout=10)
+            assert r["result"]["status"] == "Accepted"
+            r = await engine.csms.call("CP1", "SetVariables", {"setVariableData": [{
+                "attributeValue": "2,1", "component": {"name": "OCPPCommCtrlr"},
+                "variable": {"name": "NetworkConfigurationPriority"}}]}, timeout=10)
+            assert r["result"]["setVariableResult"][0]["attributeStatus"] == "Accepted"
+            attempts = rt.connect_attempts
+            assert (await engine.csms.call("CP1", "Reset", {"type": "Immediate"}, timeout=10))["result"]["status"] \
+                == "Accepted"
+            async with asyncio.timeout(20):
+                while rt.connect_attempts == attempts or not rt.online:
+                    await asyncio.sleep(0.05)
+            assert rt.station.network_slot == (2 if reachable else 1)
+            assert rt.transport.csms_url.startswith(url if reachable else f"ws://127.0.0.1:{port}/")
+            assert rt.station.dm.value(("SecurityCtrlr", "SecurityProfile")) == "1"
+        finally:
+            await engine.stop()
+    asyncio.run(run())
