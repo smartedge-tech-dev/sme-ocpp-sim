@@ -297,15 +297,17 @@ Interpretations (not defined by the spec)
 - Firmware update (M7, L01 / L02; ``runtime.maintenance`` has the shared interpretations): UpdateFirmware is
   ``Accepted``, or ``AcceptedCanceled`` when it cancels an update that has not started installing (L02.FR.15, no
   status is sent for the cancelled one); one received while ``Installing`` or later is ``Rejected`` (L02.FR.18,
-  reasonCode ``Installing``). Steps, each a FirmwareStatusNotification with the request's ``requestId``
+  reasonCode ``Installing``); with ``maintenance.uncancellable`` one received while any update runs is ``Rejected``
+  (L01.FR.27, reasonCode ``UnableToCancel``). Steps, each a FirmwareStatusNotification with the request's ``requestId``
   (L02.FR.01 / FR.06): ``DownloadScheduled`` (retrieveDateTime in the future, L02.FR.07) -> ``Downloading`` ->
   ``Downloaded`` / ``DownloadFailed`` -> ``SignatureVerified`` (only when the request has a ``signature``; it is
   taken as valid, no certificate or signature is checked, so ``InvalidCertificate`` is never used; with
   ``maintenance.fail_signature`` it is ``InvalidSignature``, an InvalidFirmwareSignature security event (L01.FR.03),
   and the update ends) -> ``InstallScheduled`` (installDateTime in the future, L02.FR.10) -> [EVSEs without a transaction
-  Unavailable until no transaction is left, L02.FR.03 / FR.04] -> ``Installing`` -> ``InstallationFailed`` or
+  Unavailable until no transaction is left, L02.FR.03 / FR.04] -> ``Installing`` -> ``InstallationFailed``
+  (``maintenance.fail_install``) / ``InstallVerificationFailed`` (``maintenance.fail_install_verification``) or
   ``InstallRebooting`` -> reboot (as a Reset, BootNotification reason ``FirmwareUpdate``) -> ``Installed`` after the
-  boot is accepted (L02.FR.21 option (a)). DownloadPaused and InstallVerificationFailed are never sent; the
+  boot is accepted (L02.FR.21 option (a)). DownloadPaused is never sent; the
   optional InstallScheduled while waiting for transactions (L02.FR.23) is not sent.
 - Log upload (M7, N01): GetLog is always ``Accepted`` (the log is "available", N01.FR.01) with ``filename``
   ``<charger id>_<logType>_<UTC time>.log``; a GetLog while an upload runs cancels it, answers
@@ -444,6 +446,8 @@ MONITOR_BACKLOG_MAX = 1000
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
 REASON_INSTALLING = "Installing"
+#: ... and of one refused because the running update cannot be cancelled (``maintenance.uncancellable``, L01.FR.27).
+REASON_UNCANCELLABLE = "UnableToCancel"
 #: ``statusInfo.reasonCode`` of a refused remote-control request (see the module docstring).
 REASON_UNKNOWN_EVSE = "UnknownEvse"
 REASON_OCCUPIED = "Occupied"
@@ -2426,9 +2430,10 @@ class Station201(VersionStation):
             log.info("%s: LogStatusNotification %s not sent (not online)", self.cfg.id, ev.status.value)
 
     def _update_firmware(self, req: m.UpdateFirmwareRequest) -> m.UpdateFirmwareResponse:
-        if self.maint.installing:  # L02.FR.18: the installation cannot be cancelled
+        if self.maint.firmware_locked:  # L02.FR.18 / L01.FR.27: the running update cannot be cancelled
             return self.models.UpdateFirmwareResponse(status=UpdateFirmwareStatusEnumType.rejected,
-                                            status_info=self._info(REASON_INSTALLING))
+                                            status_info=self._info(REASON_INSTALLING if self.maint.installing
+                                                                   else REASON_UNCANCELLABLE))
         fw = req.firmware
         job = FirmwareJob(fw.location, _aware(fw.retrieve_date_time), install_at=_aware(fw.install_date_time),
                           retries=req.retries, retry_interval_s=req.retry_interval, request_id=req.request_id,

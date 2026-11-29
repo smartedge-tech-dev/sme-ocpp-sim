@@ -519,6 +519,7 @@ class FirmwareState(str, Enum):
     INSTALL_REBOOTING = "InstallRebooting"
     INSTALLED = "Installed"
     INSTALLATION_FAILED = "InstallationFailed"
+    INSTALL_VERIFICATION_FAILED = "InstallVerificationFailed"
 
 
 class LogState(str, Enum):

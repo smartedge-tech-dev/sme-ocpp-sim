@@ -239,8 +239,12 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         return {"duration": 3600, "evseId": f["evseId"]}
     if action == "UpdateFirmware":
         fw = {"location": "https://example.invalid/fw.bin", "retrieveDateTime": _now()}
-        if name.startswith("TC_L_0"):  # secure firmware update: signed
+        if name.startswith("TC_L_0") or name == "TC_L_11_CSMS":  # secure firmware update: signed
             fw.update(signingCertificate=_pki.root_pem("OCPPSim test firmware signer"), signature="c2lnbmF0dXJl")
+        if name == "TC_L_02_CSMS":  # the install waits for a future installDateTime
+            fw["installDateTime"] = _now(2)
+        elif name == "TC_L_03_CSMS":  # the download waits for a future retrieveDateTime
+            fw["retrieveDateTime"] = _now(2)
         return {"requestId": n + 1, "firmware": fw}
     if action == "GetLog":
         return {"logType": _lit(f, "logType", "DiagnosticsLog"), "requestId": n + 1,
@@ -480,9 +484,12 @@ def test_partial_b44_runs_green_when_the_csms_sends_the_slot_in_use():
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
-#: Partial publish-firmware cases and the charger ``maintenance`` settings their reason names.
+#: Partial (publish) firmware cases and the charger ``maintenance`` settings their reason names.
 PUBLISH = [("TC_L_24_CSMS", {"fail_download": True}), ("TC_L_19_CSMS", {"fail_checksum": True}),
-           ("TC_L_20_CSMS", {"fail_publish": True}), ("TC_L_23_CSMS", {"download_s": 600})]
+           ("TC_L_20_CSMS", {"fail_publish": True}), ("TC_L_23_CSMS", {"download_s": 600}),
+           ("TC_L_07_CSMS", {"fail_download": True}), ("TC_L_09_CSMS", {"fail_install": True}),
+           ("TC_L_08_CSMS", {"fail_install_verification": True}),
+           ("TC_L_11_CSMS", {"uncancellable": True, "download_s": 2})]
 
 
 @pytest.mark.parametrize("tc, maintenance", PUBLISH, ids=[p[0] for p in PUBLISH])
@@ -496,6 +503,16 @@ def test_partial_publish_firmware_case_runs_green_with_its_settings(tc, maintena
     cfg["chargers"][0]["maintenance"].update(maintenance)
     v = asyncio.run(_run_case(port, cfg=cfg)(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+def test_l11_fails_when_the_running_update_can_be_cancelled():
+    """Without maintenance.uncancellable the second UpdateFirmware is AcceptedCanceled, so TC_L_11_CSMS fails."""
+    sc = cert.scenario_of(next(c for c in CASES if c.id == "TC_L_11_CSMS"), CERT)
+    cert.apply_params(sc, {**FAST, "firmware_within": "5s", "reply_within": "5s"}, strict=False)
+    port = _free_port()
+    cfg = _cfg(port)
+    cfg["chargers"][0]["maintenance"]["download_s"] = 2
+    assert asyncio.run(_run_case(port, cfg=cfg)(sc))["result"] == "fail"
 
 
 def test_mini_csms_without_signing_makes_a_14_fail():

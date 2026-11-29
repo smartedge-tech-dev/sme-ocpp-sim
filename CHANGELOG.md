@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Firmware update knobs (v0.4): `maintenance.fail_install_verification` ends the install of a secure update
+  (OCPP 2.0.1 UpdateFirmware, 1.6 SignedUpdateFirmware) with InstallVerificationFailed (a legacy 1.6 update:
+  InstallationFailed); `maintenance.uncancellable` makes a running update impossible to cancel, so a new
+  (Signed)UpdateFirmware is Rejected (2.0.1 reasonCode `UnableToCancel`; a legacy 1.6 UpdateFirmware is ignored)
+  until it ends. Certification pre-check: TC_L_02/03_CSMS (scheduled install / download) covered, TC_L_08/11_CSMS
+  partial. Real firmware signature verification is not implemented; `maintenance.fail_signature` stands in.
 - OCPP 1.6 Security Whitepaper secure firmware update and log upload (v0.4): SignedUpdateFirmware with
   SignedFirmwareStatusNotification (SignatureVerified, InstallRebooting, ...) and GetLog (SecurityLog /
   DiagnosticsLog) with LogStatusNotification, each with the requestId; ExtendedTriggerMessage now serves
@@ -31,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
   queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
-  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 189 covered, 25 partial, 37 not covered and `cert/1.6` 64
+  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 191 covered, 27 partial, 33 not covered and `cert/1.6` 64
   covered, 12 partial, 1 not covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages

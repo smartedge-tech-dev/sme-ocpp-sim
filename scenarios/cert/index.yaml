@@ -1233,13 +1233,13 @@ suites:
     - id: TC_L_02_CSMS
       title: Firmware install scheduled
       profile: firmware
-      status: not_covered
-      reason: a later installDateTime is not modelled by the simulator
+      status: covered
+      file: 2.0.1/TC_L_02_CSMS.yaml
     - id: TC_L_03_CSMS
       title: Firmware download scheduled
       profile: firmware
-      status: not_covered
-      reason: the DownloadScheduled status is not sent by the simulator
+      status: covered
+      file: 2.0.1/TC_L_03_CSMS.yaml
     - id: TC_L_04_CSMS
       title: Firmware, revoked certificate
       profile: firmware
@@ -1265,8 +1265,9 @@ suites:
     - id: TC_L_08_CSMS
       title: Firmware verification failed
       profile: firmware
-      status: not_covered
-      reason: InstallVerificationFailed is not modelled by the simulator
+      status: partial
+      file: 2.0.1/TC_L_08_CSMS.yaml
+      reason: 'needs maintenance.fail_install_verification: true in the charger config'
     - id: TC_L_09_CSMS
       title: Firmware install failed
       profile: firmware
@@ -1281,8 +1282,10 @@ suites:
     - id: TC_L_11_CSMS
       title: Firmware update, cannot cancel
       profile: firmware
-      status: not_covered
-      reason: a running update that cannot be cancelled is not modelled
+      status: partial
+      file: 2.0.1/TC_L_11_CSMS.yaml
+      reason: 'needs maintenance.uncancellable: true in the charger config, and a download_s long enough for the
+        CSMS to send its second UpdateFirmware while the first update runs'
     - id: TC_L_13_CSMS
       title: Firmware update during a transaction
       profile: firmware

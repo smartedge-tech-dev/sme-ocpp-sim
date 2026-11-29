@@ -253,6 +253,43 @@ def test_201_new_update_cancels_or_is_rejected_while_installing():
     _scenario(body, cfg_kw=_maint(install_s=0.5), version="2.0.1")
 
 
+def test_201_uncancellable_update_rejects_a_new_one_while_downloading():
+    """``maintenance.uncancellable`` (L01.FR.27): Rejected (UnableToCancel) and the first update goes on."""
+    async def body(peer, rt):
+        await _online(peer, rt)
+        assert (await _update(peer, "2.0.1", request_id=1)).status == "Accepted"
+        await _until(lambda: _fw(peer) == ["Downloading"])
+        r = await _update(peer, "2.0.1", request_id=2)
+        assert r.status == "Rejected" and r.status_info["reason_code"] == "UnableToCancel"
+        await _until(lambda: "Installed" in _fw(peer))
+        assert {i for s in peer.history for i in s.firmware_request_ids} == {1}
+        assert (await _update(peer, "2.0.1", request_id=3)).status == "Accepted"  # nothing runs any more
+    _scenario(body, cfg_kw=_maint(download_s=0.5, uncancellable=True), version="2.0.1")
+
+
+@pytest.mark.parametrize("signed", [True, False])
+def test_201_install_verification_failure(signed):
+    """``maintenance.fail_install_verification``: Installing -> InstallVerificationFailed, no reboot (signed or not)."""
+    last = "InstallVerificationFailed"
+    async def body(peer, rt):
+        await _online(peer, rt)
+        fw = {"signature": "c2ln", "signing_certificate": "-----BEGIN CERTIFICATE-----"} if signed else {}
+        await _update(peer, "2.0.1", firmware=fw)
+        await _until(lambda: last in _fw(peer))
+        await asyncio.sleep(0.2)
+        assert _fw(peer)[-2:] == ["Installing", last] and len(peer.history) == 1
+    _scenario(body, cfg_kw=_maint(fail_install_verification=True), version="2.0.1")
+
+
+def test_16_install_verification_failure_is_installation_failed_for_a_legacy_update():
+    """1.6 FirmwareStatus has no InstallVerificationFailed: a legacy UpdateFirmware ends with InstallationFailed."""
+    async def body(peer, rt):
+        await _online(peer, rt)
+        await _update(peer, "1.6")
+        await _until(lambda: "InstallationFailed" in _fw(peer))
+    _scenario(body, cfg_kw=_maint(fail_install_verification=True))
+
+
 def test_16_update_while_installing_is_ignored():
     async def body(peer, rt):
         await _online(peer, rt)

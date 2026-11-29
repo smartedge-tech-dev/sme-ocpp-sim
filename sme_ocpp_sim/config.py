@@ -299,6 +299,12 @@ class MaintenanceConfig(StrictModel):
     #: A signed firmware update (2.0.1 UpdateFirmware with a signature, 1.6 SignedUpdateFirmware) reports
     #: InvalidSignature after the download instead of SignatureVerified (no signature is really checked).
     fail_signature: bool = False
+    #: The install of a secure update (one the version reports InstallVerificationFailed for: 2.0.1, 1.6
+    #: SignedUpdateFirmware) ends with InstallVerificationFailed after Installing; elsewhere InstallationFailed.
+    fail_install_verification: bool = False
+    #: A running firmware update cannot be cancelled: a new (Signed)UpdateFirmware is Rejected (1.6 UpdateFirmware:
+    #: ignored) until it has ended, instead of replacing it (AcceptedCanceled).
+    uncancellable: bool = False
     #: OCPP 2.0.1 PublishFirmware (L03, the station as a Local Controller): the MD5 check / the publishing fails.
     fail_checksum: bool = False
     fail_publish: bool = False

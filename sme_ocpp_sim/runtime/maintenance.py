@@ -25,6 +25,8 @@ Interpretations (not defined by the spec)
   it from. Only a boot accepted after the reboot has closed the session counts (a reconnect while the Reset
   drains does not); when the station is offline the reboot is the next session. A notification while not online
   is not sent (the step still counts as the last status).
+- ``uncancellable``: any running update (not only one installing) cannot be cancelled, so a new request is
+  refused until it has ended (2.0.1 L01.FR.27 MAY respond Rejected).
 - Stopping the charger abandons a running update / upload (no status is sent for it) and forgets its last status:
   a status asked for afterwards is Idle.
 """
@@ -138,6 +140,11 @@ class Maintenance:
         self.firmware_status, self.firmware_request_id = None, job.request_id
         self._states = job.states if job.states is not None else self._default_states
         self._fw_task = asyncio.get_running_loop().create_task(self._run_firmware(job))
+
+    @property
+    def firmware_locked(self) -> bool:
+        """A new update must be refused: one is installing, or (``MaintenanceConfig.uncancellable``) one is running."""
+        return self.installing or (self.settings.uncancellable and self.firmware_busy)
 
     def cancel_firmware(self) -> bool:
         """Cancel a running update and forget its status (a trigger answers Idle); ``True`` when one was running."""
@@ -267,13 +274,17 @@ class Maintenance:
                 pass
 
     async def _install(self, rid: Optional[int]) -> bool:
-        """Installing -> InstallRebooting; ``False`` after InstallationFailed (the hold ends)."""
+        """Installing -> InstallRebooting; ``False`` after InstallationFailed / InstallVerificationFailed (the hold
+        ends)."""
         self.installing = True
         await self._firmware(F.INSTALLING, rid)
         await asyncio.sleep(self.settings.install_s)
-        if self.settings.fail_install:
+        if self.settings.fail_install_verification or self.settings.fail_install:
+            failed = F.INSTALLATION_FAILED
+            if self.settings.fail_install_verification and F.INSTALL_VERIFICATION_FAILED in self._states:
+                failed = F.INSTALL_VERIFICATION_FAILED  # L01: the firmware failed its check during the install
             self._set_hold(False)
-            await self._firmware(F.INSTALLATION_FAILED, rid)
+            await self._firmware(failed, rid)
             return False
         await self._firmware(F.INSTALL_REBOOTING, rid)  # L02.FR.21 (a)
         return True

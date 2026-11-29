@@ -149,11 +149,13 @@ AuthorizationKey in the Security log", not its content).
 
 Secure firmware update / log upload (v0.4, WP §4, §5.6, §5.11; ``runtime.maintenance`` runs the steps):
 SignedUpdateFirmware is Accepted, or AcceptedCanceled when it replaces an update that has not started installing
-(no status is sent for the old one), or Rejected while one installs. Its steps go out as
+(no status is sent for the old one), or Rejected while one installs (with ``maintenance.uncancellable``: while
+one runs). Its steps go out as
 SignedFirmwareStatusNotification with the requestId: [DownloadScheduled] -> Downloading -> Downloaded ->
 SignatureVerified (the signature and signingCertificate are not checked: every signature is taken as valid; with
 ``maintenance.fail_signature`` it is InvalidSignature, an InvalidFirmwareSignature security event, and the update
-ends) -> [InstallScheduled] -> [connectors held Unavailable] -> Installing -> InstallRebooting -> reboot ->
+ends) -> [InstallScheduled] -> [connectors held Unavailable] -> Installing -> InstallRebooting (InstallationFailed
+with ``maintenance.fail_install``, InstallVerificationFailed with ``maintenance.fail_install_verification``) -> reboot ->
 BootNotification -> Installed (a FirmwareUpdated event). GetLog (SecurityLog / DiagnosticsLog alike) is Accepted,
 or AcceptedCanceled when it replaces a running upload, with the file name ``<charger id>_<logType>_<UTC time>.log``;
 its steps go out as LogStatusNotification with the requestId: Uploading -> Uploaded / UploadFailure (1.6
@@ -220,8 +222,8 @@ FIRMWARE_STATES = frozenset({d.FirmwareState.DOWNLOADING, d.FirmwareState.DOWNLO
                              d.FirmwareState.INSTALLING, d.FirmwareState.INSTALLED,
                              d.FirmwareState.INSTALLATION_FAILED})
 
-#: The steps SignedFirmwareStatusNotification can report (v0.4; DownloadPaused / InstallVerificationFailed are never
-#: produced by ``runtime.maintenance``).
+#: The steps SignedFirmwareStatusNotification can report (v0.4; DownloadPaused is never produced by
+#: ``runtime.maintenance``).
 SIGNED_FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 
 #: Maximum number of queued MeterValues; the oldest is dropped first.
@@ -1485,8 +1487,8 @@ class Station16(VersionStation):
         """Replace a running update (not one installing); the new one starts after the answer went out (its
         first FirmwareStatusNotification must follow UpdateFirmware.conf). In between, a triggered
         FirmwareStatusNotification answers Idle: the old update is gone and the new one has not begun."""
-        if self.maint.installing:
-            log.info("%s: UpdateFirmware ignored: a firmware update is installing", self.cfg.id)
+        if self.maint.firmware_locked:
+            log.info("%s: UpdateFirmware ignored: the running firmware update cannot be cancelled", self.cfg.id)
             return
         job = FirmwareJob(cmd.location, cmd.retrieve_at, retries=cmd.retries, retry_interval_s=cmd.retry_interval_s)
         self.maint.cancel_firmware()
@@ -1494,8 +1496,8 @@ class Station16(VersionStation):
 
     def _signed_update_firmware(self, cmd: d.SignedUpdateFirmware) -> d.MaintAnswer:
         """WP ed.4 §4 (see the module docstring)."""
-        if self.maint.installing:
-            log.info("%s: SignedUpdateFirmware rejected: a firmware update is installing", self.cfg.id)
+        if self.maint.firmware_locked:
+            log.info("%s: SignedUpdateFirmware rejected: the running firmware update cannot be cancelled", self.cfg.id)
             return d.MaintAnswer.REJECTED
         job = FirmwareJob(cmd.location, cmd.retrieve_at, install_at=cmd.install_at, retries=cmd.retries,
                           retry_interval_s=cmd.retry_interval_s, request_id=cmd.request_id, signed=True,
