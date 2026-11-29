@@ -79,7 +79,11 @@ def test_standard_names_are_the_ocpp_library_names():
     """Component / variable / instance names of the standard set exist in ``ocpp.v201.enums`` (Appendix 3)."""
     enums = pytest.importorskip("ocpp.v201.enums")
     components = {c.value for c in enums.ControllerComponentName} | {"EVSE", "ChargingStation", "Connector"}
+    physical = {"ConnectorPlugRetentionLock": {"Enabled", "Problem"}}  # Appendix 3 physical component (v0.4, G20)
     for v in _model().variables():
+        if v.component in physical:
+            assert v.variable in physical[v.component], v.label()
+            continue
         assert v.component in components
         if v.component == "EVSE":
             assert v.variable in {x.value for x in enums.EVSEVariableName}
