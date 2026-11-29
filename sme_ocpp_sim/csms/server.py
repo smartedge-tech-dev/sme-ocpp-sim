@@ -2,7 +2,10 @@
 
 :class:`MiniCsms` listens on ``mini_csms.host:port`` (``rpc.OcppServer``), negotiates the subprotocol among
 ``mini_csms.versions`` (the first one the station offers that is enabled; none -> the connection is closed),
-optionally checks HTTP Basic Auth (Security Profile 1; no TLS server: profiles 2 / 3 are out of scope) and runs one
+optionally checks HTTP Basic Auth (Security Profile 1; 2 / 3 with ``tls``; with ``tls.client_cert: optional`` a
+station presenting a verified client certificate skips the Basic Auth check, with ``required`` it needs both; the
+certificate's CN is not compared with the station id; ``refuse_profile_downgrade`` refuses a station that comes back with a lower
+profile than it was accepted with before, 1.6 Security Whitepaper A05.FR.09) and runs one
 ``rpc.RpcConnection`` per station with the version's answers (``handlers.py``). What it learns is kept per
 connection in a :class:`CpSession`; the newest session of every station id stays visible after it disconnects.
 A station that connects again while its old connection is still open replaces it (the old one is closed).
@@ -81,6 +84,8 @@ class MiniCsms:
         #: Basic Auth passwords a station accepted through SetVariables SecurityCtrlr.BasicAuthPassword (A01);
         #: they override ``auth.credentials`` until the Mini CSMS is recreated.
         self._passwords: Dict[str, str] = {}
+        #: Highest security profile each station id was accepted with (``refuse_profile_downgrade``, A05.FR.09).
+        self._profiles: Dict[str, int] = {}
         self._tasks: set = set()
 
     # ------------------------------------------------------------ lifecycle
@@ -148,8 +153,15 @@ class MiniCsms:
     def _check(self, hs: Handshake) -> None:
         if len(self._conns) >= MAX_CONNECTIONS and hs.station_id not in self._conns:
             raise Reject(503, f"too many connections (at most {MAX_CONNECTIONS})")
+        highest = self._profiles.get(hs.station_id, 0)
+        if getattr(self.cfg, "refuse_profile_downgrade", False) and hs.security_profile < highest:
+            raise Reject(401, _UNAUTHORIZED, headers={"WWW-Authenticate": f'Basic realm="{BASIC_REALM}"'},
+                         detail=f"security profile {hs.security_profile} is lower than profile {highest} the "
+                                "station was accepted with before (A05.FR.09)")
         auth = self.cfg.auth
-        if not auth.basic:
+        tls = self.cfg.tls
+        cert_only = hs.client_cert and tls is not None and tls.client_cert == "optional"
+        if not auth.basic or cert_only:  # profile 3 on a shared endpoint: the verified client certificate authenticates
             return
         creds = parse_basic_auth(hs.authorization)
         known = {c.id: c.password for c in auth.credentials}
@@ -179,6 +191,7 @@ class MiniCsms:
         # Everything up to ``self._conns[cp_id] = conn`` runs without an await, so two handshakes of the same id
         # cannot interleave here: the newest connection is registered first, the one it replaces closed after.
         old = self._conns.get(cp_id)
+        self._profiles[cp_id] = max(self._profiles.get(cp_id, 0), hs.security_profile)
         session = CpSession(cp_id, spec.version, subprotocol, remote=hs.remote,
                             basic_auth=hs.authorization is not None, clock=self._clock)
         self._remember(session)

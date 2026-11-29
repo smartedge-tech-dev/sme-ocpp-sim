@@ -21,7 +21,7 @@ CP = "CP1"
 FAST = ReconnectConfig(min_s=0.05, max_s=0.2, jitter=0)
 
 
-async def _until(cond, timeout=8.0):
+async def _until(cond, timeout=20.0):  # generous: slow CI runners (windows-latest) take seconds to settle
     async def poll():
         while not cond():
             await asyncio.sleep(0.02)
@@ -45,7 +45,7 @@ def _run(version, cfg, body):
                 await body(peer.history[0], rt, peer)
         finally:
             stop.set()
-            await asyncio.wait_for(task, 3)
+            await asyncio.wait_for(task, 10)
             await peer.stop()
     asyncio.run(main())
 
@@ -91,7 +91,12 @@ def test_16_transaction_data_samples_every_interval_from_the_start():
 
 def test_16_transaction_data_cap_keeps_the_newest_readings():
     async def body(s, rt, peer):
-        await _charge(rt, 3.5)
+        # Condition-based: charge until at least two periodic samples were taken (MeterValues sent), so the cap of
+        # one really dropped an older reading, however slow the runner is.
+        await rt.plug(1)
+        assert await rt.swipe(1, "TAG1") == "Accepted"
+        await _until(lambda: _calls(s).count("MeterValues") >= 2)
+        assert await rt.stop_tx(1)
         await _until(lambda: s.stops)
         assert _contexts(s.stops[0]["transaction_data"]) == ["Sample.Periodic", "Transaction.End"]
     _run("1.6", {"config_keys": _keys16(), "meter": {"tx_data_max_samples": 1}}, body)

@@ -119,10 +119,9 @@ KEYS: Tuple[ConfigKeyDef, ...] = (
     _k("AuthorizationKey", KeyType.STR, False, "", write_only=True),  # WP ed.4 §7.2, write-only
     _k("CertificateStoreMaxLength", _INT, True, "20"),  # WP ed.4 §7.4
     _k("CpoName", KeyType.STR, False, ""),  # WP ed.4 §7.5
-    # WP ed.4 §7.6 has SecurityProfile RW (A05: ChangeConfiguration upgrades the profile and reconnects). The
-    # simulator cannot switch profiles at run time (url scheme, certificates and password come from the YAML), so
-    # it serves the key R, derived from the connection: a deliberate deviation, hence ``verified=False``.
-    ConfigKeyDef("SecurityProfile", _INT, True, "0"),
+    # WP ed.4 §7.6 / A05: ChangeConfiguration raises it (v16.station checks the prerequisites and applies it at the
+    # next Reset); the start value is derived from the connection (url scheme, password, client certificate).
+    _k("SecurityProfile", _INT, False, "0"),  # WP ed.4 §7.6
 )
 
 KEYS_BY_NAME: Dict[str, ConfigKeyDef] = {k.name: k for k in KEYS}

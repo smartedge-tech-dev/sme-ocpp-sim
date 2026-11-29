@@ -82,6 +82,11 @@ from .enums import (
     InstallCertificateStatusEnumType,
     MessageTriggerEnumType,
     TriggerMessageStatusEnumType,
+    FirmwareStatusEnumType,
+    LogEnumType,
+    LogStatusEnumType,
+    UpdateFirmwareStatusEnumType,
+    UploadLogStatusEnumType,
 )
 
 
@@ -103,6 +108,9 @@ CiString500 = Annotated[str, StringConstraints(max_length=500)]
 # Plain (not CiString) strings of the Security Whitepaper schemas.
 String40 = Annotated[str, StringConstraints(max_length=40)]
 String128 = Annotated[str, StringConstraints(max_length=128)]
+String255 = Annotated[str, StringConstraints(max_length=255)]
+String512 = Annotated[str, StringConstraints(max_length=512)]
+String800 = Annotated[str, StringConstraints(max_length=800)]
 String5500 = Annotated[str, StringConstraints(max_length=5500)]
 String10000 = Annotated[str, StringConstraints(max_length=10000)]
 IdToken = CiString20
@@ -562,6 +570,62 @@ class ExtendedTriggerMessageResponse(OcppModel):
     status: TriggerMessageStatusEnumType
 
 
+class LogParametersType(OcppModel):
+    remote_location: String512
+    oldest_timestamp: Optional[DateTime] = None
+    latest_timestamp: Optional[DateTime] = None
+
+
+class GetLogRequest(OcppModel):
+    log: LogParametersType
+    log_type: LogEnumType
+    request_id: int
+    retries: Optional[int] = None
+    retry_interval: Optional[int] = None
+
+
+class GetLogResponse(OcppModel):
+    status: LogStatusEnumType
+    filename: Optional[String255] = None
+
+
+class LogStatusNotificationRequest(OcppModel):
+    status: UploadLogStatusEnumType
+    request_id: Optional[int] = None
+
+
+class LogStatusNotificationResponse(OcppModel):
+    pass
+
+
+class FirmwareType(OcppModel):
+    location: String512
+    retrieve_date_time: DateTime
+    install_date_time: Optional[DateTime] = None
+    signing_certificate: String5500
+    signature: String800
+
+
+class SignedUpdateFirmwareRequest(OcppModel):
+    retries: Optional[int] = None
+    retry_interval: Optional[int] = None
+    request_id: int
+    firmware: FirmwareType
+
+
+class SignedUpdateFirmwareResponse(OcppModel):
+    status: UpdateFirmwareStatusEnumType
+
+
+class SignedFirmwareStatusNotificationRequest(OcppModel):
+    status: FirmwareStatusEnumType
+    request_id: Optional[int] = None
+
+
+class SignedFirmwareStatusNotificationResponse(OcppModel):
+    pass
+
+
 # --- registry ---------------------------------------------------------------------------
 
 ACTIONS = (
@@ -601,6 +665,10 @@ ACTIONS = (
     "GetInstalledCertificateIds",
     "SecurityEventNotification",
     "ExtendedTriggerMessage",
+    "GetLog",
+    "LogStatusNotification",
+    "SignedUpdateFirmware",
+    "SignedFirmwareStatusNotification",
 )
 #: Security Whitepaper actions: their schemas are not in the OCA 1.6 JSON set (whitepaper ed.4 JSON_schemas.zip,
 #: identical to the ``ocpp`` library's 1.6 schemas).

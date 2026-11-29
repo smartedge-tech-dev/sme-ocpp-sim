@@ -10,6 +10,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 1.6 SecurityProfile upgrade (Security Whitepaper A05, v0.4): ChangeConfiguration SecurityProfile is
+  Accepted for a higher profile whose prerequisites are met (AuthorizationKey, CSMS root, client certificate,
+  a fitting url; new charger setting `security_profile_urls`), else Rejected; the new profile is applied at the
+  next Reset and falls back to the old one when it cannot connect. Mini CSMS: `tls.client_cert: optional`
+  (profile 2 and 3 on one endpoint) and `refuse_profile_downgrade` (A05.FR.09). Scenario op `connect` takes
+  `security_profile` (e.g. `previous`) to come back with an earlier profile. TC_083_CSMS is partial. New scenario
+  state field `expect.state.connect_failure` (kind of the last failed connection attempt, e.g. `unauthorized`): TC_083 /
+  TC_088 / TC_A_02_CSMS now tell a refused handshake from a network failure.
+- Firmware update knobs (v0.4): `maintenance.fail_install_verification` ends the install of a secure update
+  (OCPP 2.0.1 UpdateFirmware, 1.6 SignedUpdateFirmware) with InstallVerificationFailed (a legacy 1.6 update:
+  InstallationFailed); `maintenance.uncancellable` makes a running update impossible to cancel, so a new
+  (Signed)UpdateFirmware is Rejected (2.0.1 reasonCode `UnableToCancel`; a legacy 1.6 UpdateFirmware is ignored)
+  until it ends. Certification pre-check: TC_L_02/03_CSMS (scheduled install / download) covered, TC_L_08/11_CSMS
+  partial. Real firmware signature verification is not implemented; `maintenance.fail_signature` stands in.
+- OCPP 1.6 Security Whitepaper secure firmware update and log upload (v0.4): SignedUpdateFirmware with
+  SignedFirmwareStatusNotification (SignatureVerified, InstallRebooting, ...) and GetLog (SecurityLog /
+  DiagnosticsLog) with LogStatusNotification, each with the requestId; ExtendedTriggerMessage now serves
+  LogStatusNotification / FirmwareStatusNotification. No signature is checked (a verification hook is kept in
+  `runtime.maintenance`); the new `maintenance.fail_signature` reports InvalidSignature with an
+  InvalidFirmwareSignature security event (also for a signed OCPP 2.0.1 UpdateFirmware). TC_079_CSMS and
+  TC_080_CSMS are covered, TC_081_CSMS is partial (`maintenance.fail_signature: true`).
+- Pre-certification knobs (v0.4 M4a): charger settings `basic_auth_user` (Basic Auth username, default the
+  charger id; TC_A_02_CSMS partial), `offered_subprotocols` (Sec-WebSocket-Protocol values offered; TC_088_CSMS
+  partial) and `certificate_hash_algorithm` (SHA256 / SHA384 / SHA512 for GetInstalledCertificateIds, also set at run
+  time by the scenario op `set_variable` OCPPSim.CertificateHashAlgorithm): TC_076_CSMS and TC_M_20_CSMS now run
+  their three hash rounds and are covered.
 - OCPP 2.0.1 variable monitoring (v0.4, N02 - N08): SetVariableMonitoring (threshold / delta / periodic /
   clock-aligned monitors, per-item statuses, id replacement), GetMonitoringReport with NotifyMonitoringReport
   parts, ClearVariableMonitoring, SetMonitoringBase, SetMonitoringLevel and MonitoringCtrlr variables. Triggered
@@ -19,8 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
   queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
-  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 188 covered, 25 partial, 38 not covered and `cert/1.6` 61
-  covered, 11 partial, 5 not covered.
+  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 191 covered, 27 partial, 33 not covered and `cert/1.6` 64
+  covered, 13 partial, 0 not covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
   bound to a transaction, start / end times, `display_messages` in the charger state), PublishFirmware /
@@ -81,6 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- OCPP 1.6 station: SecurityProfile is now read-write (was read-only): ChangeConfiguration SecurityProfile is Accepted
+  or Rejected by the A05 prerequisites and the new profile is applied at the next Reset (GetConfiguration reports the
+  profile in use until then).
+- Mini CSMS: a verified TLS client certificate replaces the Basic Auth password only with `tls.client_cert: optional`;
+  with `required` and `auth.basic` a station needs both. The certificate's CN is not compared with the station id.
 - OCPP 1.6 station: ConnectionTimeOut is now enforced by default (60 s): an authorized or remotely started id tag
   is dropped when no cable is plugged in within that time.
 - OCPP 1.6 station: a start with an id tag authorized offline (local list / cache) now starts a transaction (the

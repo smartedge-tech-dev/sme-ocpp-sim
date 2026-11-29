@@ -25,6 +25,8 @@ Interpretations (not defined by the spec)
   it from. Only a boot accepted after the reboot has closed the session counts (a reconnect while the Reset
   drains does not); when the station is offline the reboot is the next session. A notification while not online
   is not sent (the step still counts as the last status).
+- ``uncancellable``: any running update (not only one installing) cannot be cancelled, so a new request is
+  refused until it has ended (2.0.1 L01.FR.27 MAY respond Rejected).
 - Stopping the charger abandons a running update / upload (no status is sent for it) and forgets its last status:
   a status asked for afterwards is Idle.
 """
@@ -58,8 +60,13 @@ class FirmwareJob:
     retry_interval_s: Optional[float] = None
     #: 2.0.1 requestId (``None`` for 1.6).
     request_id: Optional[int] = None
-    #: 2.0.1 secure update (L01): the request carried a signature; SignatureVerified is reported after the download.
+    #: Secure update (2.0.1 L01, 1.6 SignedUpdateFirmware): the request carried a signature, which is verified after
+    #: the download (SignatureVerified, or InvalidSignature and the update ends).
     signed: bool = False
+    signature: Optional[str] = None
+    signing_certificate: Optional[str] = None
+    #: The steps this job reports (``None``: the ``firmware_states`` of the :class:`Maintenance`).
+    states: Optional[FrozenSet[F]] = None
 
 
 @dataclass(frozen=True)
@@ -83,10 +90,14 @@ class Maintenance:
     def __init__(self, settings: MaintenanceConfig, *, clock: Callable[[], datetime], firmware_states: FrozenSet[F],
                  send_firmware: Callable[[FirmwareStatus], Awaitable[Any]],
                  send_log: Callable[[LogStatus], Awaitable[Any]], busy: Callable[[], bool],
-                 hold_changed: Callable[[], None], reboot: Callable[[], Awaitable[Any]]) -> None:
+                 hold_changed: Callable[[], None], reboot: Callable[[], Awaitable[Any]],
+                 verify_signature: Optional[Callable[[FirmwareJob], bool]] = None) -> None:
         self.settings = settings
         self._clock = clock
-        self._states = firmware_states
+        self._states = self._default_states = firmware_states
+        #: Signature check of a signed job (the hook for a real verification): ``True`` = valid. The default
+        #: takes every signature as valid unless ``MaintenanceConfig.fail_signature`` is set.
+        self._verify = verify_signature or (lambda job: not self.settings.fail_signature)
         self._send_firmware, self._send_log = send_firmware, send_log
         self._busy, self._hold_changed, self._reboot = busy, hold_changed, reboot
         #: Last firmware status entered (``None``: no update since the start) and the request it belongs to.
@@ -127,7 +138,13 @@ class Maintenance:
         """Start ``job`` (cancelling a running update first); call it after the UpdateFirmware answer went out."""
         self.cancel_firmware()
         self.firmware_status, self.firmware_request_id = None, job.request_id
+        self._states = job.states if job.states is not None else self._default_states
         self._fw_task = asyncio.get_running_loop().create_task(self._run_firmware(job))
+
+    @property
+    def firmware_locked(self) -> bool:
+        """A new update must be refused: one is installing, or (``MaintenanceConfig.uncancellable``) one is running."""
+        return self.installing or (self.settings.uncancellable and self.firmware_busy)
 
     def cancel_firmware(self) -> bool:
         """Cancel a running update and forget its status (a trigger answers Idle); ``True`` when one was running."""
@@ -137,6 +154,7 @@ class Maintenance:
         task.cancel()
         self.firmware_status, self.firmware_request_id = None, None
         self.installing = False
+        self._states = self._default_states  # a signed job's message set ends with it
         self._set_hold(False)
         return True
 
@@ -215,11 +233,12 @@ class Maintenance:
         finally:
             self.installing = False
             if self._fw_task is asyncio.current_task():
+                self._states = self._default_states  # back to the legacy message set
                 self._set_hold(False)
 
     async def _download(self, job: FirmwareJob) -> bool:
         """[DownloadScheduled] -> Downloading (each attempt) -> Downloaded [-> SignatureVerified]; ``False``
-        after DownloadFailed."""
+        after DownloadFailed / InvalidSignature."""
         s, rid = self.settings, job.request_id
         if job.retrieve_at > self._clock():
             await self._firmware(F.DOWNLOAD_SCHEDULED, rid)  # L02.FR.07
@@ -237,7 +256,10 @@ class Maintenance:
             return False
         await self._firmware(F.DOWNLOADED, rid)
         if job.signed:
-            await self._firmware(F.SIGNATURE_VERIFIED, rid)  # L01.FR.04: the signature is taken as valid
+            if not self._verify(job):  # L01.FR.03, WP ed.4 §4: the update ends with InvalidSignature
+                await self._firmware(F.INVALID_SIGNATURE, rid)
+                return False
+            await self._firmware(F.SIGNATURE_VERIFIED, rid)  # L01.FR.04
         return True
 
     async def _wait_install_window(self, job: FirmwareJob) -> None:
@@ -254,13 +276,17 @@ class Maintenance:
                 pass
 
     async def _install(self, rid: Optional[int]) -> bool:
-        """Installing -> InstallRebooting; ``False`` after InstallationFailed (the hold ends)."""
+        """Installing -> InstallRebooting; ``False`` after InstallationFailed / InstallVerificationFailed (the hold
+        ends)."""
         self.installing = True
         await self._firmware(F.INSTALLING, rid)
         await asyncio.sleep(self.settings.install_s)
-        if self.settings.fail_install:
+        if self.settings.fail_install_verification or self.settings.fail_install:
+            failed = F.INSTALLATION_FAILED
+            if self.settings.fail_install_verification and F.INSTALL_VERIFICATION_FAILED in self._states:
+                failed = F.INSTALL_VERIFICATION_FAILED  # L01: the firmware failed its check during the install
             self._set_hold(False)
-            await self._firmware(F.INSTALLATION_FAILED, rid)
+            await self._firmware(failed, rid)
             return False
         await self._firmware(F.INSTALL_REBOOTING, rid)  # L02.FR.21 (a)
         return True

@@ -98,7 +98,7 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 - `expect.frame`：`dir`（`tx` = 充电桩发送，`rx` = 接收）、`action`、`message_type`（`CALL` / `CALLRESULT` /
   `CALLERROR`）、`payload` matcher。`then:` 检查所匹配 CALL 的应答（同一消息 id）：`message_type` 和 `payload`
   （CALLERROR 的 payload 为 `errorCode` / `errorDescription` / `errorDetails`）。
-- `expect.state`：`connector`、`status`、`has_transaction`、`power_w`、`soc_pct`、`meter_wh`、`online`、`connected`。
+- `expect.state`：`connector`、`status`、`has_transaction`、`power_w`、`soc_pct`、`meter_wh`、`online`、`connected`、`connect_failure`（该充电桩本次运行中最后一次连接失败的种类：`unauthorized` = HTTP 401、`forbidden` / `bad_request` / `not_found` / `http_error`、`subprotocol`、`client_cert_rejected`、`network`、`timeout` 等；握手成功后不存在，即 `exists: false`）。用来区分 CSMS 拒绝了握手还是根本连不上。
 - `expect_not`：帧条件；窗口内一出现匹配即 fail。
 - `await_csms`：等待来自 CSMS 的 CALL（CSMS 侧的操作员动作）；等待期间 `prompt` 显示在状态和事件日志中。
 - 每个 track 有一个**帧游标**：从场景开始处起步；通过的 `expect.frame` / `await_csms` 把它移到匹配的帧

@@ -31,7 +31,7 @@ import logging
 import random
 import time
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Coroutine, Dict, List, Optional, Set, Union
+from typing import Any, Awaitable, Callable, Coroutine, Dict, List, Optional, Set, Tuple, Union
 
 from ..trace.format import url_path
 from ..charging import power
@@ -130,6 +130,8 @@ class ChargerRuntime:
         self.connected = False
         self.registration: Optional[str] = None
         self.last_error: Optional[Dict[str, str]] = None
+        #: Kind of the last failed connection attempt of the current run (`rpc.transport` HandshakeError kind, e.g.`n        #: `unauthorized` for HTTP 401); `None` after a successful handshake. Scenario `expect.state.connect_failure`.
+        self.last_connect_failure: Optional[str] = None
         self.connect_attempts = 0
         self.boots = 0
         #: Set when a retry limit stopped the run (``reason`` ``max_retries`` / ``boot_max_retries``, ``attempts``,
@@ -153,7 +155,16 @@ class ChargerRuntime:
         self.transport = TransportConfig(
             csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password, ca_file=cfg.ca_file,
             verify_tls=cfg.verify_tls, require_subprotocol=cfg.require_subprotocol,
-            client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file)
+            client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file,
+            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols)
+        #: Transport of every security profile this charger used (1.6 SecurityProfile upgrade, A05): ``do: connect``
+        #: with ``security_profile`` reconnects with an older one.
+        self._profile_transports: Dict[int, TransportConfig] = {}
+        self._remember_profile()
+        #: The transport before a SecurityProfile upgrade, until a connection with the new one succeeded (A05.FR.08).
+        self._profile_fallback: Optional[TransportConfig] = None
+        #: The live transport while a run uses an older profile (:meth:`connect_with_profile`); restored at its end.
+        self._run_restore: Optional[TransportConfig] = None
         rc = reconnect or ReconnectConfig()
         self._max_retries: Optional[int] = rc.max_retries
         self._backoff = backoff or Backoff(rc.min_s, BACKOFF_FACTOR, rc.max_s, rc.jitter)
@@ -344,26 +355,35 @@ class ChargerRuntime:
         finally:
             timer.cancel()
             await asyncio.gather(timer, return_exceptions=True)
+            if self._run_restore is not None:
+                self.transport, self._run_restore = self._run_restore, None
+            self._profile_fallback = None  # a fallback belongs to the run that applied the upgrade
             self.station.close()  # station timers (reservation expiry, ...) do not outlive the run
 
     async def _run(self, stop: asyncio.Event) -> None:
+        self.last_connect_failure = None  # a failure of an earlier run is not this run's
         while not stop.is_set():
             self.connect_attempts += 1
             try:
                 ws = await self._connect(self.transport)
             except HandshakeError as e:
                 self.last_error = {"kind": e.kind, "message": str(e)}
+                self.last_connect_failure = e.kind
                 log.warning("%s: connect failed (%s)", self.cfg.id, e.kind)
                 self._lifecycle("connect_failed", {"kind": e.kind})
                 try:
                     self.station.on_connect_failed(e.kind, str(e))
                 except Exception:  # noqa: BLE001 - a station bug must not stop the reconnect loop
                     log.exception("%s: on_connect_failed failed", self.cfg.id)
+                if self._profile_fallback is not None:
+                    self._fall_back_profile()
                 if self._count_failure(e.kind):
                     break
                 if await wait_or_stop(stop, self._backoff.next()):
                     break
                 continue
+            self.last_connect_failure = None
+            self._profile_fallback = None  # connected with the new security profile: no way back (A05.FR.09)
             # The back-off is reset only after an accepted boot (see _boot): a CSMS that accepts the socket and
             # then drops it must still be backed off.
             was_reset = await self._session(ws, stop)
@@ -612,6 +632,74 @@ class ChargerRuntime:
         self.transport = dataclasses.replace(self.transport, client_cert_file=cert_file, client_key_file=key_file)
         if reconnect:
             self._after_reply(self._reset_done.set)
+
+    # ------------------------------------------------------------ security profile upgrade (1.6 A05)
+
+    def security_profile_url(self, profile: int) -> Optional[str]:
+        """The CSMS url for ``profile``: ``security_profile_urls`` of the config, else the current url when its
+        scheme fits (ws:// for 1, wss:// for 2 / 3); ``None`` = no usable url."""
+        url = (getattr(self.cfg, "security_profile_urls", None) or {}).get(profile) or self.transport.csms_url
+        return url if url.lower().startswith("wss://" if profile >= 2 else "ws://") else None
+
+    def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None) -> None:
+        """Use ``profile`` (1 / 2 / 3) from the next connection on: its url, Basic Auth for 1 / 2, the client
+        certificate ``client_cert`` (and no Basic Auth) for 3. The previous transport stays as fallback until a
+        connection with the new profile succeeds (A05.FR.08). Kept in memory only."""
+        url = self.security_profile_url(profile)
+        if url is None:
+            raise ValueError(f"no {'wss' if profile >= 2 else 'ws'}:// url for security profile {profile}")
+        old = self.transport
+        cert, key = client_cert if profile == 3 and client_cert is not None else (None, None)
+        if profile == 3 and cert is None:
+            raise ValueError("security profile 3 needs a client certificate")
+        self.transport = dataclasses.replace(
+            old, csms_url=url, client_cert_file=cert, client_key_file=key,
+            password=None if profile == 3 else old.password or self.cfg.password)
+        self.csms_url = url
+        self._profile_fallback = old
+        self._remember_profile()
+        self._lifecycle("security_profile", {"profile": profile, "previous": old.security_profile})
+
+    def _fall_back_profile(self) -> None:
+        """The upgraded profile failed to connect: back to the previous transport (A05.FR.08, a SHOULD)."""
+        failed, self.transport, self._profile_fallback = self.transport, self._profile_fallback, None
+        self.csms_url = self.transport.csms_url
+        if failed.security_profile is not None:
+            self._profile_transports.pop(failed.security_profile, None)
+        log.warning("%s: security profile %s failed to connect, falling back to %s", self.cfg.id,
+                    failed.security_profile, self.transport.security_profile)
+        self._lifecycle("security_profile_fallback", {"profile": self.transport.security_profile})
+        self.station.on_security_profile_fallback(self.transport.security_profile)
+
+    def _remember_profile(self) -> None:
+        profile = self.transport.security_profile
+        if profile is not None:
+            self._profile_transports[profile] = self.transport
+
+    def connect_with_profile(self, profile: Union[int, str]) -> None:
+        """The next run connects with an earlier security profile (``"previous"`` = the highest one below the
+        current); the live transport is restored when that run ends. ``ValueError`` for a profile not used yet."""
+        current = self.transport.security_profile
+        if profile == "previous":
+            lower = [p for p in self._profile_transports if current is None or p < current]
+            if not lower:
+                raise ValueError("no earlier security profile")
+            profile = max(lower)
+        t = self._profile_transports.get(int(profile))
+        if t is None:
+            raise ValueError(f"security profile {profile} was never used by this charger "
+                             f"(used: {sorted(self._profile_transports)})")
+        if t is not self.transport:
+            self._run_restore = self.transport
+            self.transport = t
+
+    def dispose(self) -> None:
+        """This runtime is discarded (its charger was removed or rebuilt by a reload; it is not running): release
+        what a stop keeps on purpose, e.g. the client certificate a SecurityProfile upgrade to 3 uses."""
+        try:
+            self.station.dispose()
+        except Exception:  # noqa: BLE001 - a cleanup problem must not fail the reload
+            log.exception("%s: station dispose failed", self.cfg.id)
 
     def set_trusted_roots(self, pem: Optional[str]) -> None:
         self.transport = dataclasses.replace(self.transport, ca_data=pem)

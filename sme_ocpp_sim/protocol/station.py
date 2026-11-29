@@ -94,6 +94,13 @@ class StationHost(Protocol):
         ``reconnect``: close the session after the answer to the current CSMS CALL went out and reconnect without
         back-off (2.0.1 A02.FR.08). Kept in memory only."""
 
+    def security_profile_url(self, profile: int) -> Optional[str]:
+        """The CSMS url a switch to security ``profile`` would use; ``None`` = no usable url (1.6 A05)."""
+
+    def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None) -> None:
+        """Connect with security ``profile`` from the next connection on (``client_cert``: the certificate / key
+        files for profile 3); the previous settings come back when the new profile cannot connect (1.6 A05)."""
+
     def set_trusted_roots(self, pem: Optional[str]) -> None:
         """Extra trusted CA certificates (PEM) for the TLS server check of the next connection (installed CSMS
         root certificates); ``None`` = none."""
@@ -155,9 +162,21 @@ class VersionStation(ABC):
         """A connection attempt failed (``kind``: ``rpc.transport.HandshakeError.kind``), e.g. to raise a security
         event. Default: nothing."""
 
+    def on_security_profile_fallback(self, profile: Optional[int]) -> None:
+        """A security profile upgrade failed to connect and the shell went back to ``profile`` (1.6 A05.FR.08).
+        Default: nothing."""
+
     def close(self) -> None:
         """The shell's run loop has ended (the charger is stopped): cancel the station's own timers. The station
         object may run again afterwards (``on_online`` re-arms what it needs). Default: nothing."""
+
+    def dispose(self) -> None:
+        """The station will never run again (its charger was removed or rebuilt by a reload): release what
+        :meth:`close` keeps on purpose (the temporary certificate directory of a ``security`` store). Default:
+        that, when the station has one."""
+        security = getattr(self, "security", None)
+        if security is not None:
+            security.dispose()
 
     @abstractmethod
     async def wait_heartbeat(self) -> bool:

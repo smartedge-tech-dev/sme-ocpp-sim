@@ -315,7 +315,7 @@ class ScenarioRunner:
             "stop": lambda: ops.stop(eng, cid, s.connector),
             "fault": lambda: ops.fault(eng, cid, s.connector, s.error_code or "OtherError"),
             "clear_fault": lambda: ops.clear_fault(eng, cid, s.connector),
-            "connect": lambda: ops.connect(eng, cid), "disconnect": lambda: ops.disconnect(eng, cid),
+            "connect": lambda: ops.connect(eng, cid, s.security_profile), "disconnect": lambda: ops.disconnect(eng, cid),
             "impair": lambda: ops.impair(eng, cid, s.impairments or {}),
             "external_limit": lambda: ops.external_limit(eng, cid, s.connector, s.limit_w),
             "send": lambda: ops.send(eng, cid, action=s.action, raw=s.raw, timeout=s.timeout,
@@ -364,9 +364,13 @@ class ScenarioRunner:
         rt = ops.runtime(self.engine, cid)
         ops.connector_ok(rt, connector)
         conn = next((c for c in rt.snapshot().get("connectors", []) if c.get("id") == connector), {})
-        return {"status": conn.get("status"), "power_w": conn.get("power_w"), "soc_pct": conn.get("soc_pct"),
-                "meter_wh": conn.get("meter_wh"), "has_transaction": rt.has_transaction(connector),
-                "online": rt.online, "connected": rt.connected}
+        values = {"status": conn.get("status"), "power_w": conn.get("power_w"), "soc_pct": conn.get("soc_pct"),
+                  "meter_wh": conn.get("meter_wh"), "has_transaction": rt.has_transaction(connector),
+                  "online": rt.online, "connected": rt.connected}
+        failure = getattr(rt, "last_connect_failure", None)
+        if failure is not None:  # absent = no failed attempt in this run (`exists: false`)
+            values["connect_failure"] = failure
+        return values
 
     async def _expect_state(self, cid: str, ps: PlannedStep, rec: StepRecord) -> bool:
         spec = ps.step.expect.state

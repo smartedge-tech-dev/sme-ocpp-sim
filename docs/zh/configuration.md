@@ -162,14 +162,18 @@ chargers:
 | `ca_file` | 系统信任库 | `wss://` 时用于校验 CSMS 证书的额外 CA 证书包（PEM） |
 | `client_cert_file` | 无 | Security Profile 3：充电桩的 TLS 客户端证书（PEM，可为证书链） |
 | `client_key_file` | 无 | Security Profile 3：其私钥（PEM，不加密） |
+| `security_profile_urls` | `{}` | OCPP 1.6 SecurityProfile 升级（Security Whitepaper A05）：每个新 Profile 的 CSMS url，例如 `{2: "wss://csms.example/ocpp"}`；未指定时若 scheme 合适（1 为 ws://，2 / 3 为 wss://）沿用当前 url，否则 ChangeConfiguration SecurityProfile 为 `Rejected`。仅保存在内存中 |
 | `verify_tls` | `true` | `false` 跳过证书校验（仅限测试；日志中会输出警告） |
 | `require_subprotocol` | `true` | `false` 时即使 CSMS 未回显 `ocpp1.6` / `ocpp2.0.1` 子协议也保持连接 |
+| `basic_auth_user` | （充电桩 ID） | Basic 认证用户名；其它值是预检用开关（2.0.1 TC_A_02：CSMS 必须拒绝） |
+| `offered_subprotocols` | （仅自身） | 按顺序提供的 Sec-WebSocket-Protocol（1.6 TC_088：`[ocpp0.1]`）；CSMS 仍须选择充电桩自身的子协议 |
+| `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`：GetInstalledCertificateIds 报告的哈希算法；场景操作 `set_variable` 的 OCPPSim.CertificateHashAlgorithm 可修改 |
 | `vendor` | `"SmartEdge"` | BootNotification 的 `chargePointVendor`（最多 20 个字符） |
 | `model` | `"SIM-AC6"` | `chargePointModel`（最多 20） |
 | `serial` | 无 | `chargePointSerialNumber`（最多 25） |
 | `firmware` | `"0.1.0"` | `firmwareVersion`（最多 50） |
 | `connectors` | `1` | connector 数量（1–32）；所有 connector 共用下面的供电设置和 `max_power_w`。OCPP 2.0.1：EVSE 数量（每个一个 connector） |
-| `config_keys` | `{}` | OCPP 1.6：配置键初始值，例如 `HeartbeatInterval: 300`；数字和布尔值可以不加引号。2.0.1 充电桩不使用（见 `variables`）。`AuthorizationKey` 不能在这里设置（使用 `password`）；Security Whitepaper 的键 `SecurityProfile`（只读，当前使用的 Profile）、`CpoName`（默认 `vendor`）、`CertificateStoreMaxLength`、`AdditionalRootCertificateCheck`（`false`）也在其中 |
+| `config_keys` | `{}` | OCPP 1.6：配置键初始值，例如 `HeartbeatInterval: 300`；数字和布尔值可以不加引号。2.0.1 充电桩不使用（见 `variables`）。`AuthorizationKey` 不能在这里设置（使用 `password`）；Security Whitepaper 的键 `SecurityProfile`（当前使用的 Profile；ChangeConfiguration 可提升，在下次 Reset 时生效）、`CpoName`（默认 `vendor`）、`CertificateStoreMaxLength`、`AdditionalRootCertificateCheck`（`false`）也在其中 |
 | `auth_mode` | `local_then_csms` | `local_only`（仅 `id_tags`）、`csms_only`（始终 Authorize）、`local_then_csms`（先查 `id_tags`，再 Authorize）、`accept_all` |
 | `id_tags` | `[]` | 本地接受的 ID 标签（每个最多 20 个字符，不可重复） |
 | `boot_retry_s` | `60.0` | CSMS 以 interval 0 应答 Pending / Rejected 时的 Boot 重试间隔 |
@@ -290,8 +294,9 @@ chargers:
 | `plan` | `[]` | 计划 CALL：`at_s`、`after`（`boot` / `connect`）、`action`、`payload`，可选 `charger`（模式）与 `ocpp_version` |
 | `transaction_limit` | `null` | 仅 OCPP 2.1：`max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`，在每个 TransactionEvent `Started` 的应答中作为 `transactionLimit` 发送（E16 / F07） |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1：每 kWh 单价；设置后 TransactionEvent `Ended` 的应答带 `totalCost`（交易事件中电能寄存器的增量 × 单价，I02） |
-| `tls` | `null` | `wss://`（安全配置 2 / 3，TLS 1.2 及以上）：`cert_file`、`key_file`（PEM 服务器证书与私钥）；指定 `client_ca_file` 时必须提供由该 CA 签发的客户端证书（配置 3）。启动时读取，修改会重启。仅供测试：除 Python `ssl` 默认值外不限制密码套件 |
+| `tls` | `null` | `wss://`（安全配置 2 / 3，TLS 1.2 及以上）：`cert_file`、`key_file`（PEM 服务器证书与私钥）；指定 `client_ca_file` 时必须提供由该 CA 签发的客户端证书（配置 3），`client_cert: optional` 时为可选（配置 2 与 3 共用一个端点；提供了已验证证书的站点跳过 Basic 认证；`required` 且启用 `auth.basic` 时两者都需要）。启动时读取，修改会重启。仅供测试：除 Python `ssl` 默认值外不限制密码套件 |
 | `signing` | `null` | SignCertificate 用的测试 CA：`ca_cert_file`、`ca_key_file`、`valid_days`（365）。设置后 SignCertificate 为 `Accepted`，随后发送含签发证书链的 CertificateSigned；未设置则 `Rejected`。仅是测试 CA（无 CRL / OCSP，不校验 CSR 的 subject 与 station id） |
+| `refuse_profile_downgrade` | `false` | 拒绝（HTTP 401）以低于此前被接受过的最高安全配置连接的站点（1.6 A05.FR.09；按 station id 保存在内存中） |
 
 修改 `enabled`、`host` 或 `port` 会重启 Mini CSMS（站点重连）；其他修改立即生效（计划的修改从下次连接起）。端口无法绑定时会在
 事件日志和面板中提示。

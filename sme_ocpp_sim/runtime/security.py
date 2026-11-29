@@ -59,6 +59,10 @@ Interpretations (not defined by the spec)
   key is unknown and the certificate's own key stands in, so such an issuerKeyHash differs from the CSMS's
   (AuthorityKeyIdentifier cannot replace it: it is no SHA-256 of the issuer key). A
   DeleteCertificate matches with the algorithm it names; the serial number is compared case-insensitively.
+- GetInstalledCertificateIds reports every certificate with one algorithm, :attr:`Security.hash_algorithm`
+  (charger setting ``certificate_hash_algorithm``, default SHA256; the station picks it, M03 / WP §6.1 give the
+  three choices and no rule). The scenario op ``set_variable`` changes it at run time (component ``OCPPSim``,
+  variable :data:`HASH_SETTING`), so a pre-check can run its SHA384 / SHA512 rounds.
 - DeleteCertificate of the client certificate is ``Failed`` (M04.FR.06; WP M04.FR.05). CertificateEntries
   counts the installed CA certificates plus the client certificate. WP ed.4 M04.FR.06 says a DeleteCertificate
   of "the CentralSystemRootCertificate" is ``Failed``, but its M04 remarks allow deleting every installed
@@ -104,6 +108,10 @@ CERT_MAX = 20
 TECH_INFO_MAX = 255  # SecurityEventNotification techInfo maxLength (both versions)
 
 _HASHES = {"SHA256": hashlib.sha256, "SHA384": hashlib.sha384, "SHA512": hashlib.sha512}
+HASH_ALGORITHMS = tuple(_HASHES)
+#: Simulator-only settings of the scenario op ``set_variable`` (no OCPP key / variable): ``OCPPSim.<name>``.
+SIM_COMPONENT = "OCPPSim"
+HASH_SETTING = "CertificateHashAlgorithm"
 
 #: Connection failure kind (``rpc.transport``) -> event (2.0.1 A00.FR.310 / FR.316: InvalidCsmsCertificate /
 #: InvalidTLSVersion; a refused Basic Auth password or client certificate: FailedToAuthenticateAtCsms).
@@ -191,9 +199,12 @@ class Security:
     certificate (Security Profile 3), ``None`` without one."""
 
     def __init__(self, *, clock: Callable[[], dt.datetime], client_cert_file: Optional[str] = None,
-                 client_key_file: Optional[str] = None, max_certificates: int = CERT_MAX) -> None:
+                 client_key_file: Optional[str] = None, max_certificates: int = CERT_MAX,
+                 hash_algorithm: str = "SHA256") -> None:
         self._clock = clock
         self.max_certificates = max_certificates
+        self.hash_algorithm = hash_algorithm
+        self.set_hash_algorithm(hash_algorithm)
         #: The security log (A04.FR.04), oldest first.
         self.events: Deque[SecurityEvent] = deque(maxlen=LOG_MAX)
         self._queue: Deque[SecurityEvent] = deque()
@@ -300,8 +311,16 @@ class Security:
         stored.append(cert)
         return CertStatus.ACCEPTED
 
+    def set_hash_algorithm(self, algorithm: str) -> str:
+        """Use ``algorithm`` (SHA256 / SHA384 / SHA512, case-insensitive) for GetInstalledCertificateIds."""
+        name = algorithm.upper()
+        if name not in _HASHES:
+            raise ValueError(f"hash algorithm {algorithm!r} is not one of {', '.join(_HASHES)}")
+        self.hash_algorithm = name
+        return name
+
     def installed(self, uses: Sequence[CertUse] = ()) -> List[Tuple[CertUse, CertificateHashData]]:
-        return [(use, self._hash(c)) for use, c in self._all_roots() if not uses or use in uses]
+        return [(use, self._hash(c, self.hash_algorithm)) for use, c in self._all_roots() if not uses or use in uses]
 
     def delete(self, wanted: CertificateHashData) -> CertStatus:
         algorithm = wanted.hash_algorithm
@@ -416,14 +435,19 @@ class Security:
         self._previous = None
         return self.client_cert_file, self.client_key_file
 
-    def close(self) -> Optional[Tuple[str, str]]:
+    def close(self, *, keep_client: bool = False) -> Optional[Tuple[str, str]]:
         """The charger stops: delete the temporary directory (renewed certificates and keys) and forget the
         outstanding CSR keys. When the client certificate lived there, the configured one is used again; returns
-        it as ``(cert, key)`` files when it changed and one is configured."""
+        it as ``(cert, key)`` files when it changed and one is configured. ``keep_client``: keep the current client
+        certificate (a 1.6 SecurityProfile upgrade to 3 made it the connection identity, which outlives a stop).
+        Then the temporary directory with that certificate and its private key is kept on purpose, so the next
+        run connects with it; :meth:`dispose` deletes it when the charger is removed or rebuilt."""
         self._pending.clear()
         if self._tmp is None:
             return None
         reverted = self._own(self.client_cert_file)
+        if reverted and keep_client:
+            return None  # intentionally kept (see above)
         self._tmp.cleanup()
         self._tmp = None
         if not reverted:
@@ -433,6 +457,16 @@ class Security:
         if self.client_cert_file and self.client_key_file:
             return self.client_cert_file, self.client_key_file
         return None
+
+    def dispose(self) -> None:
+        """The store is never used again (its charger was removed or rebuilt): delete the temporary directory,
+        also one :meth:`close` kept for ``keep_client``, and forget the outstanding CSR keys."""
+        self._pending.clear()
+        if self._tmp is not None:
+            self._tmp.cleanup()
+            self._tmp = None
+        self._previous = None
+        self.client_cert_file, self.client_key_file = self._configured
 
     # ------------------------------------------------------------------ view
 

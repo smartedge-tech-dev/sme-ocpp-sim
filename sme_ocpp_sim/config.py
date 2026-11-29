@@ -296,6 +296,15 @@ class MaintenanceConfig(StrictModel):
     fail_download: bool = False
     fail_install: bool = False
     fail_upload: bool = False
+    #: A signed firmware update (2.0.1 UpdateFirmware with a signature, 1.6 SignedUpdateFirmware) reports
+    #: InvalidSignature after the download instead of SignatureVerified (no signature is really checked).
+    fail_signature: bool = False
+    #: The install of a secure update (one the version reports InstallVerificationFailed for: 2.0.1, 1.6
+    #: SignedUpdateFirmware) ends with InstallVerificationFailed after Installing; elsewhere InstallationFailed.
+    fail_install_verification: bool = False
+    #: A running firmware update cannot be cancelled: a new (Signed)UpdateFirmware is Rejected (1.6 UpdateFirmware:
+    #: ignored) until it has ended, instead of replacing it (AcceptedCanceled).
+    uncancellable: bool = False
     #: OCPP 2.0.1 PublishFirmware (L03, the station as a Local Controller): the MD5 check / the publishing fails.
     fail_checksum: bool = False
     fail_publish: bool = False
@@ -445,8 +454,22 @@ class ChargerConfig(StrictModel):
     #: encrypted). A certificate signed later through SignCertificate / CertificateSigned replaces them in memory.
     client_cert_file: Optional[QuotedStr] = None
     client_key_file: Optional[QuotedStr] = None
+    #: 1.6 SecurityProfile upgrade (Security Whitepaper A05): the CSMS url to use after ChangeConfiguration
+    #: SecurityProfile raised the profile to the key (1 / 2 / 3), e.g. ``{2: "wss://csms.example/ocpp"}``. A profile
+    #: without an entry keeps the current url when its scheme fits (ws:// for 1, wss:// for 2 / 3).
+    security_profile_urls: Dict[Annotated[int, Field(ge=1, le=3)], WsUrl] = Field(default_factory=dict)
     verify_tls: bool = True
     require_subprotocol: bool = True
+    #: Basic Auth username (security profile 1 / 2); ``None`` = the charger id (the OCPP rule). Pre-certification
+    #: knob: a CSMS must refuse any other username (2.0.1 TC_A_02).
+    basic_auth_user: Optional[QuotedStr] = Field(None, min_length=1)
+    #: Sec-WebSocket-Protocol values the charger offers, in order; ``None`` = only its own (``ocpp1.6`` /
+    #: ``ocpp2.0.1`` / ``ocpp2.1``). Pre-certification knob (1.6 TC_088): offer e.g. ``[ocpp0.1]`` and the CSMS
+    #: must refuse; the CSMS must always select the charger's own subprotocol, else the connection fails.
+    offered_subprotocols: Optional[List[Annotated[QuotedStr, Field(min_length=1)]]] = Field(None, min_length=1)
+    #: Hash algorithm of the CertificateHashData GetInstalledCertificateIds reports (the station picks one; the
+    #: scenario op ``set_variable`` OCPPSim.CertificateHashAlgorithm changes it at run time).
+    certificate_hash_algorithm: Literal["SHA256", "SHA384", "SHA512"] = "SHA256"
     # BootNotification identity; lengths are the 1.6 CiString limits (chargePointVendor/Model 20,
     # chargePointSerialNumber 25, firmwareVersion 50).
     vendor: QuotedStr = Field("SmartEdge", min_length=1, max_length=20)
@@ -608,6 +631,11 @@ class MiniCsmsTls(StrictModel):
     cert_file: QuotedStr = Field(min_length=1)  # server certificate (PEM, chain allowed)
     key_file: QuotedStr = Field(min_length=1)   # its private key (PEM, not encrypted)
     client_ca_file: Optional[QuotedStr] = None
+    #: With ``client_ca_file``: ``required`` = every station must present a client certificate (profile 3 only);
+    #: ``optional`` = profile 2 (Basic Auth, no certificate) and profile 3 share this endpoint (a station that
+    #: presents a valid certificate skips the Basic Auth check). With ``required`` and ``auth.basic`` a station needs
+    #: both the certificate and a valid password. The certificate's CN is not compared with the station id.
+    client_cert: Literal["required", "optional"] = "required"
 
 
 class MiniCsmsSigning(StrictModel):
@@ -646,6 +674,9 @@ class MiniCsmsConfig(StrictModel):
     cost_per_kwh: Optional[float] = Field(None, ge=0)
     tls: Optional[MiniCsmsTls] = None
     signing: Optional[MiniCsmsSigning] = None
+    #: 1.6 Security Whitepaper A05.FR.09: refuse (HTTP 401) a station that connects with a lower security profile
+    #: than the highest one it was accepted with before (kept in memory per station id, until a restart of OCPPSim).
+    refuse_profile_downgrade: bool = False
 
     @model_validator(mode="after")
     def _check_plan(self) -> "MiniCsmsConfig":

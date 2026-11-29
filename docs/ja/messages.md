@@ -37,7 +37,7 @@ Boot 受理後に再送されるため、CSMS が同じメッセージを 2 回�
 | RemoteStartTransaction | `chargingProfile`（`transactionId` なしの TxProfile）を含められます。Boot 受理前は Rejected |
 | RemoteStopTransaction | |
 | GetConfiguration | `key` が空ならすべてのキーを返し、未知のキーは `unknownKey` に入れます。Boot 受理前でも応答します。書込専用の `AuthorizationKey` は値なしで返します |
-| ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported。`AuthorizationKey`（Security Whitepaper A01）は 16〜40 文字で、新しい Basic 認証パスワードで再接続します。プロファイル 3 では `Rejected` |
+| ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported。`AuthorizationKey`（Security Whitepaper A01）は 16〜40 文字で、新しい Basic 認証パスワードで再接続します。プロファイル 3 では `Rejected`。`SecurityProfile`（A05）は現在より高く、前提条件（1 / 2 は AuthorizationKey、2 / 3 は CSMS ルート、3 はクライアント証明書、合う URL）を満たす場合だけ `Accepted`。次の Reset で適用し、接続できなければ元のプロファイルに戻します |
 | Reset | Soft / Hard: トランザクションを終了し、切断・再接続して再度 Boot します |
 | TriggerMessage | BootNotification / Heartbeat / MeterValues / StatusNotification / FirmwareStatusNotification / DiagnosticsStatusNotification（更新 / 送信の実行中は現在の段階、それ以外は `Idle`） |
 | UnlockConnector | 常に `Unlocked` を返します（他の応答はまだ設定できません）。コネクタで実行中のトランザクションは理由 `UnlockCommand` で終了します |
@@ -51,9 +51,9 @@ Boot 受理後に再送されるため、CSMS が同じメッセージを 2 回�
 | ClearCache | 認証キャッシュを消去します。`AuthorizationCacheEnabled` が false の間は `Rejected` |
 | ReserveNow | コネクターの状態に応じて Faulted / Unavailable / Occupied、それ以外は Accepted。同じ `reservationId` は予約を置き換えます。コネクター 0 の予約ではコネクターを 1 つ空けておきます（`ReserveConnectorZeroSupported` が false の間は `Rejected`）。予約されたコネクターは `Reserved` を報告し、予約した `idTag` かその親タグを持つタグでのみ開始します。`reservationId` は StartTransaction で送ります。期限切れ、取り消し、コネクターの Faulted / Unavailable で終了します |
 | CancelReservation | 既知の予約なら `Accepted`、それ以外は `Rejected` |
-| UpdateFirmware | 模擬のみ（実際のダウンロードはしません）。`retrieveDate` まで待ち、ダウンロード失敗時は `retries` / `retryInterval` に従います。トランザクションのないコネクタはトランザクションがなくなるまで `Unavailable` にし、その後インストールして再起動します（Hard Reset と同じ）。各段階の時間と失敗注入は充電器ごとの `maintenance`（`download_s`、`install_s`、`upload_s`、`retry_interval_s`、`fail_download`、`fail_install`、`fail_upload`）。インストール前の更新は新しい要求で置き換え、インストール中に届いた要求は無視します |
+| UpdateFirmware | 模擬のみ（実際のダウンロードはしません）。`retrieveDate` まで待ち、ダウンロード失敗時は `retries` / `retryInterval` に従います。トランザクションのないコネクタはトランザクションがなくなるまで `Unavailable` にし、その後インストールして再起動します（Hard Reset と同じ）。各段階の時間と失敗注入は充電器ごとの `maintenance`（`download_s`、`install_s`、`upload_s`、`retry_interval_s`、`fail_download`、`fail_install`、`fail_upload`）。インストール前の更新は新しい要求で置き換え、インストール中に届いた要求は無視します（`maintenance.uncancellable: true` のときは更新の実行中ずっと無視） |
 | GetDiagnostics | `fileName` `<id>-diagnostics-<時刻>.log` を返し、アップロードを模擬します（実際の送信はしません）。実行中の送信は新しい要求で置き換えます |
-| ExtendedTriggerMessage | Security Whitepaper。BootNotification / Heartbeat / MeterValues / StatusNotification は TriggerMessage と同じ、加えて `SignChargePointCertificate`。`FirmwareStatusNotification`（SignedFirmwareStatusNotification を指す）と `LogStatusNotification` は `NotImplemented`。`connectorId` 0 は CALLERROR `PropertyConstraintViolation`（Whitepaper は `connectorId` > 0） |
+| ExtendedTriggerMessage | Security Whitepaper。BootNotification / Heartbeat / MeterValues / StatusNotification は TriggerMessage と同じ、加えて `SignChargePointCertificate`。`FirmwareStatusNotification`（SignedFirmwareStatusNotification を指す）と `LogStatusNotification` は実行中の更新 / アップロードの現在の段階を `requestId` 付きで送り、なければ `Idle`。`connectorId` 0 は CALLERROR `PropertyConstraintViolation`（Whitepaper は `connectorId` > 0） |
 | CertificateSigned | Security Whitepaper。2.0.1 と同様に未処理の CSR と一致すれば `Accepted`、その後（プロファイル 3）新しい証明書で再接続 |
 | InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper。CentralSystemRootCertificate / ManufacturerRootCertificate、2.0.1 と同様 |
 
@@ -148,7 +148,7 @@ Boot 受理後に再送します（CSMS は `transactionId` + `seqNo` で重複�
 | TriggerMessage | 対応 | BootNotification（Boot 未受理の間のみ）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（計測項目は `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification（現在の status）。それ以外の要求メッセージは `NotImplemented`。BootNotification 以外は BootNotification の応答前は `Rejected`、Accepted と Pending の間は送信します。未知の EVSE は `Rejected` |
 | UnlockConnector | 対応 | `Unlocked`。EVSE がトランザクション中なら `OngoingAuthorizedTransaction`（停止はしません）。未知の EVSE やコネクター 1 以外は `UnknownConnector` |
 | UnpublishFirmware | 対応 | 配信処理中は `DownloadOngoing`、配信済みファイルの checksum なら `Unpublished`、それ以外は `NoFirmware` |
-| UpdateFirmware | 対応 | 模擬のみ（ダウンロードも検証もしません）。DownloadScheduled（`retrieveDateTime` が未来）→ Downloading → Downloaded → SignatureVerified（`signature` があるとき）→ InstallScheduled（`installDateTime` が未来）→ トランザクションのない EVSE はトランザクションがなくなるまで `Unavailable` → Installing → InstallRebooting → 再起動（BootNotification reason `FirmwareUpdate`）→ Installed。ダウンロード失敗時は `retries` / `retryInterval`。インストール前の更新を取り消したときは `AcceptedCanceled`、インストール中は `Rejected`。時間と失敗注入は充電器ごとの `maintenance` |
+| UpdateFirmware | 対応 | 模擬のみ（ダウンロードも検証もしません）。DownloadScheduled（`retrieveDateTime` が未来）→ Downloading → Downloaded → SignatureVerified（`signature` があるとき）→ InstallScheduled（`installDateTime` が未来）→ トランザクションのない EVSE はトランザクションがなくなるまで `Unavailable` → Installing → InstallRebooting → 再起動（BootNotification reason `FirmwareUpdate`）→ Installed。ダウンロード失敗時は `retries` / `retryInterval`。インストール前の更新を取り消したときは `AcceptedCanceled`、インストール中は `Rejected`（reasonCode `Installing`）。時間と失敗注入は充電器ごとの `maintenance`：`fail_install: true` で InstallationFailed、`fail_install_verification: true` で InstallVerificationFailed（Installing の後、再起動なし）、`uncancellable: true` では更新の実行中に届いた要求に `Rejected`（reasonCode `UnableToCancel`）を返し、実行中の更新はそのまま続けます。ファームウェアの署名は検証しません（実際の検証は未実装）。`signature` はすべて有効とみなし、検証失敗は `fail_signature: true` で代用します（InvalidSignature） |
 
 ## OCPP 2.1 { #ocpp-21 }
 
@@ -236,5 +236,5 @@ TariffCostCtrlr.Problem / HandleFailedTariff（処理できないドライバー
 | 機能 | 状況 |
 |---|---|
 | OCPP 2.1: 定期イベントストリーム、バッテリー交換、Web 決済 | 未対応（CALLERROR `NotImplemented`）。[OCPP 2.1](#ocpp-21) を参照 |
-| 1.6 Security Whitepaper の SignedUpdateFirmware、GetLog、LogStatusNotification、SignedFirmwareStatusNotification | 未対応（CALLERROR `NotImplemented`） |
+| 1.6 Security Whitepaper の SignedUpdateFirmware、GetLog、LogStatusNotification、SignedFirmwareStatusNotification | 対応（v0.4）。UpdateFirmware / GetDiagnostics と同じく模擬のみ（`maintenance` の時間設定も共通）、通知にはすべて要求の `requestId` を付けます。SignedUpdateFirmware: `Accepted`、まだインストール前の更新を置き換えるときは `AcceptedCanceled`、インストール中は `Rejected`（`maintenance.uncancellable: true` のときは更新の実行中）。続いて SignedFirmwareStatusNotification の Downloading、Downloaded、SignatureVerified（署名と signingCertificate は検証しません。`maintenance.fail_signature: true` のときは代わりに InvalidSignature と InvalidFirmwareSignature セキュリティイベントを送り、更新を終了）、[InstallScheduled]、Installing、InstallRebooting（`maintenance.fail_install` で InstallationFailed、`maintenance.fail_install_verification` で InstallVerificationFailed）、再起動、Installed。実際のファームウェア署名検証は未実装で、`fail_signature` で代用します。GetLog（SecurityLog / DiagnosticsLog は同じ動作）: `Accepted` または実行中のアップロードを置き換える `AcceptedCanceled`、`filename` は `<id>_<logType>_<UTC 時刻>.log`。続いて LogStatusNotification の Uploading、Uploaded / UploadFailure。ExtendedTriggerMessage の LogStatusNotification / FirmwareStatusNotification は現在の段階（なければ Idle）を送ります |
 | ISO 15118 / Plug & Charge | 非対応（有償規格のため） |

@@ -98,3 +98,7 @@ Mini CSMS は適合性試験用の本物の CSMS の代わりにはなりませ�
 対向を試験相手として残しています。
 
 設定項目: [mini_csms](configuration.md#mini_csms)。HTTP ルート: [Mini CSMS API](http-api.md#mini-csms)。
+
+## Security profile upgrade (1.6 A05)
+
+`tls.client_ca_file` と `tls.client_cert: optional` を指定すると、1 つの `wss://` エンドポイントでプロファイル 2（Basic 認証）と 3（クライアント証明書。Basic 認証の確認は省略）を受け付けます。既定の `client_cert: required` で `auth.basic` が有効な場合は、証明書と正しいパスワードの両方が必要です。証明書の CN とステーション ID は照合しません。ステーションごとに記録するプロファイルは `auth.basic` があるときだけ意味を持ちます（Authorization ヘッダーのない `wss://` はプロファイル 0、クライアント証明書があれば 3 と数えます）。`refuse_profile_downgrade: true` は、以前に受け付けた最高のプロファイルより低いプロファイルで戻ってきたステーションを拒否します（HTTP 401、A05.FR.09）。TC_083_CSMS が確認する CSMS の振る舞いです。

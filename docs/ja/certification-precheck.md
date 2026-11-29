@@ -21,22 +21,21 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 | `partial` | シナリオはあるが、特別な充電器設定が必要か一部のみ。ファイル指定で実行する |
 | `not_covered` | シナリオなし（理由を記載） |
 
-スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 61、partial 11、not covered 5。プロファイル：`core`、
+スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 64、partial 13、not covered 0。プロファイル：`core`、
 `cache`、`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、
-`security`。security（covered 4、partial 6、not covered 5）：証明書のインストール / 一覧と無効証明書の
+`security`。security（covered 7、partial 8）：証明書のインストール / 一覧と無効証明書の
 セキュリティイベントは covered です（TC_077_CSMS は CSR に署名する CSMS が必要）。AuthorizationKey の更新、
 証明書の更新、Basic 認証、TLS のケースは充電器の `security_profile`、`password`、`ca_file` またはクライアント
-証明書が必要なため partial、TC_076_CSMS は SHA256 のハッシュしか報告しないため partial です。対象外：GetLog
-（セキュリティログ）と SignedUpdateFirmware（1.6 シミュレータ未実装）、ChangeConfiguration による SecurityProfile
-の引き上げ（シミュレータでは読み取り専用）、サブプロトコルのネゴシエーション（シミュレータは `ocpp1.6` のみ提示）。
+証明書が必要なため partial、TC_076_CSMS は SHA256 / SHA384 / SHA512 の各回を実行します（シナリオ操作 `set_variable` の OCPPSim.CertificateHashAlgorithm）。TC_088_CSMS は partial です（充電器設定 `offered_subprotocols: [ocpp0.1]`、CSMS は接続を拒否する必要があります）。TC_079_CSMS（GetLog）と TC_080_CSMS（SignedUpdateFirmware）は covered、TC_081_CSMS は partial
+（充電器設定 `maintenance.fail_signature: true`。シミュレータは署名を検証しません）。TC_083_CSMS（SecurityProfile の引き上げ）は partial です：SignCertificate で更新したクライアント証明書を持つプロファイル 2 の充電器、ChangeConfiguration SecurityProfile 3 と Hard Reset を送り、その後は古いプロファイルを拒否する CSMS（Mini CSMS の `tls.client_cert: optional`、`refuse_profile_downgrade: true`）が必要です。1 -> 2 の引き上げには充電器の `security_profile_urls` が必要で、Mini CSMS では実行しません。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション（TC_037_1 / TC_037_3 / TC_039、シナリオが `AllowOfflineTxForUnknownId` を設定）は covered です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 188、partial 25、not covered 38。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 191、partial 27、not covered 33。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
 |---|---|---|---|---|
-| A | `security` | 1 | 8 | 4 |
+| A | `security` | 1 | 9 | 3 |
 | B | `provisioning` | 18 | 1 | 3 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
@@ -47,8 +46,8 @@ ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操
 | I | `tariff_cost` | 2 | 0 | 0 |
 | J | `meter_values` | 5 | 2 | 2 |
 | K | `smart_charging` | 26 | 0 | 6 |
-| L | `firmware` | 7 | 7 | 5 |
-| M | `certificates` | 13 | 4 | 1 |
+| L | `firmware` | 9 | 9 | 1 |
+| M | `certificates` | 14 | 3 | 1 |
 | N | `diagnostics` | 28 | 0 | 2 |
 | O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
@@ -58,7 +57,7 @@ v0.4 の機能ブロック: TC_B_44_CSMS は partial（`Failed` を返すのは�
 セキュリティ（A）・証明書管理（M）・署名付きファームウェア（L）：Basic 認証 / TLS のケースは partial です（充電器の
 `security_profile`、`password`、`ca_file`、クライアント証明書が必要。各ケースの reason に記載）。証明書の
 インストール / 一覧 / 削除と署名付きファームウェアの応答は covered です（TC_M_20_CSMS は
-GetInstalledCertificateIds が常に SHA256 のハッシュを返し、SHA384 / SHA512 の回が実行されないため partial。TC_M_24/26/28_CSMS も partial、後述）。TC_L_06_CSMS は `--param request_id`
+GetInstalledCertificateIds が常に SHA256 のハッシュを返し、SHA384 / SHA512 の回が実行されないため partial。TC_M_24/26/28_CSMS も partial、後述）。TC_L_02/03_CSMS（未来の installDateTime / retrieveDateTime）は covered。TC_L_08_CSMS は `maintenance.fail_install_verification: true`、TC_L_11_CSMS は `maintenance.uncancellable: true` と 2 回目の UpdateFirmware が間に合う長さの `download_s` が必要です。実際のファームウェア署名検証は未実装で、署名はすべて有効とみなし、検証失敗は `maintenance.fail_signature` で代用します。TC_L_06_CSMS は `--param request_id`
 （CSMS の UpdateFirmware の requestId）、TC_M_24/26/28_CSMS は実際の OCSP / EXI リクエストデータが必要なため partial です。
 Mini CSMS で自己テストするには任意設定の `mini_csms.tls` と `mini_csms.signing` を使います。
 

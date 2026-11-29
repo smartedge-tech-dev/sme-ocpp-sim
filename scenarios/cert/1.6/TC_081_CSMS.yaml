@@ -1,0 +1,77 @@
+# OCPPSim pre-certification scenario for TC_081_CSMS (OCPP 1.6, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_081_CSMS
+description: 'OCPP 1.6 CSMS pre-check (security): Signed firmware, invalid signature. OCPPSim''s own steps, not an
+  OCA test. Needs maintenance.fail_signature: true on the charger.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+  firmware_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: SignedUpdateFirmware
+      prompt: 'From the CSMS: send SignedUpdateFirmware to ${cp} now (any location, retrieveDateTime now, an invalid signature)'
+      payload:
+        firmware.location:
+          re: '\S'
+        firmware.signature:
+          re: '\S'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SignedUpdateFirmware
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SignedFirmwareStatusNotification
+        payload:
+          status: Downloading
+      then:
+        message_type: CALLRESULT
+    within: ${firmware_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SignedFirmwareStatusNotification
+        payload:
+          status: Downloaded
+      then:
+        message_type: CALLRESULT
+    within: ${firmware_within}
+  - do: log
+    message: the charger deems the signature invalid (maintenance.fail_signature)
+  - expect:
+      frame:
+        dir: tx
+        action: SignedFirmwareStatusNotification
+        payload:
+          status: InvalidSignature
+      then:
+        message_type: CALLRESULT
+    from: action
+    within: ${firmware_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SecurityEventNotification
+        payload:
+          type: InvalidFirmwareSignature
+      then:
+        message_type: CALLRESULT
+    from: action
+    within: ${reply_within}

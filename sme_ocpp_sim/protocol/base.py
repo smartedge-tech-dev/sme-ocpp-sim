@@ -217,6 +217,45 @@ class GetDiagnostics:
     stop: Optional[datetime] = None
 
 
+class MaintAnswer(str, Enum):
+    """Answer of a 1.6 Security SignedUpdateFirmware / GetLog (v0.4)."""
+
+    ACCEPTED = "Accepted"
+    REJECTED = "Rejected"
+    ACCEPTED_CANCELED = "AcceptedCanceled"
+
+
+@dataclass(frozen=True)
+class SignedUpdateFirmware:
+    """1.6 Security SignedUpdateFirmware (WP ed.4 §4, v0.4); times are UTC."""
+
+    location: str
+    retrieve_at: datetime
+    request_id: int
+    signature: str
+    signing_certificate: str
+    install_at: Optional[datetime] = None
+    retries: Optional[int] = None
+    retry_interval_s: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class GetLog:
+    """1.6 Security GetLog (WP ed.4 §5.6, v0.4); ``log_type`` is ``DiagnosticsLog`` / ``SecurityLog``."""
+
+    location: str
+    log_type: str
+    request_id: int
+    retries: Optional[int] = None
+    retry_interval_s: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class GetLogResult:
+    status: MaintAnswer
+    file_name: Optional[str] = None
+
+
 # --------------------------------------------------------------------------------------------- security (M8)
 
 
@@ -262,6 +301,7 @@ class SecurityEventKind(str, Enum):
     INVALID_CHARGING_STATION_CERTIFICATE = "InvalidChargingStationCertificate"
     DISCARDED_RENEWED_CLIENT_CERTIFICATE = "DiscardedRenewedClientCertificate"
     INVALID_TLS_VERSION = "InvalidTLSVersion"
+    INVALID_FIRMWARE_SIGNATURE = "InvalidFirmwareSignature"
 
 
 @dataclass(frozen=True)
@@ -473,11 +513,13 @@ class FirmwareState(str, Enum):
     DOWNLOADED = "Downloaded"
     DOWNLOAD_FAILED = "DownloadFailed"
     SIGNATURE_VERIFIED = "SignatureVerified"
+    INVALID_SIGNATURE = "InvalidSignature"
     INSTALL_SCHEDULED = "InstallScheduled"
     INSTALLING = "Installing"
     INSTALL_REBOOTING = "InstallRebooting"
     INSTALLED = "Installed"
     INSTALLATION_FAILED = "InstallationFailed"
+    INSTALL_VERIFICATION_FAILED = "InstallVerificationFailed"
 
 
 class LogState(str, Enum):

@@ -92,3 +92,7 @@ mini_csms:
 Mini CSMS 不能替代用于一致性测试的真实 CSMS；本项目的 CI 也保留独立实现的 `ocpp` 库对端作为测试对象。
 
 配置字段：[mini_csms](configuration.md#mini_csms)。HTTP 路由：[Mini CSMS API](http-api.md#mini-csms)。
+
+## Security profile upgrade (1.6 A05)
+
+指定 `tls.client_ca_file` 与 `tls.client_cert: optional` 时，一个 `wss://` 端点同时接受 Profile 2（Basic 认证）与 Profile 3（客户端证书，跳过 Basic 认证检查）。默认的 `client_cert: required` 且启用 `auth.basic` 时，站点需要同时提供证书和正确的密码。不比对证书 CN 与站点 ID。按站点记录的 Profile 只在启用 `auth.basic` 时有意义（没有 Authorization 头的 `wss://` 记为 Profile 0，带客户端证书记为 3）。`refuse_profile_downgrade: true` 拒绝（HTTP 401）以低于此前被接受过的最高 Profile 重新连接的站点（A05.FR.09），这正是 TC_083_CSMS 检查的 CSMS 行为。

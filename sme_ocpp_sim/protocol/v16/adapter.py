@@ -27,8 +27,10 @@ identical to the whitepaper's JSON schemas):
 CertificateSigned / InstallCertificate / DeleteCertificate / GetInstalledCertificateIds become the domain commands
 of the same name, ExtendedTriggerMessage a :class:`~..base.Trigger` with ``extended``; SignCertificate and
 SecurityEventNotification go out with :meth:`Adapter16.send_sign_certificate` / :meth:`Adapter16.send_security_event`.
-SignedUpdateFirmware / GetLog (with Signed-FirmwareStatusNotification / LogStatusNotification) have no handler
-and are answered CALLERROR NotImplemented.
+SignedUpdateFirmware / GetLog (WP ed.4 §4, §5.6, v0.4) become :class:`~..base.SignedUpdateFirmware` /
+:class:`~..base.GetLog`; their progress goes out as SignedFirmwareStatusNotification / LogStatusNotification
+(:meth:`Adapter16.send_signed_firmware_status` / :meth:`Adapter16.send_log_status`, both with the requestId; the
+domain ``UploadFailed`` is the 1.6 Security ``UploadFailure``).
 
 Interpretations (not defined by the spec)
 -----------------------------------------
@@ -209,6 +211,8 @@ class Adapter16(d.VersionAdapter):
             "UpdateFirmware": self._update_firmware,
             "GetDiagnostics": self._get_diagnostics,
             "ExtendedTriggerMessage": self._extended_trigger,
+            "SignedUpdateFirmware": self._signed_update_firmware,
+            "GetLog": self._get_log,
             "CertificateSigned": self._certificate_signed,
             "InstallCertificate": self._install_certificate,
             "DeleteCertificate": self._delete_certificate,
@@ -355,6 +359,20 @@ class Adapter16(d.VersionAdapter):
             req.location, req.retries, req.retry_interval, _utc(req.start_time), _utc(req.stop_time)))
         return dump(m.GetDiagnosticsResponse(file_name=name))
 
+    async def _signed_update_firmware(self, runtime: d.CommandSink, payload: dict) -> dict:
+        req = self._parse("SignedUpdateFirmware", payload)
+        fw = req.firmware
+        st: d.MaintAnswer = await runtime.handle(d.SignedUpdateFirmware(
+            fw.location, _utc(fw.retrieve_date_time), req.request_id, fw.signature, fw.signing_certificate,
+            _utc(fw.install_date_time), req.retries, req.retry_interval))
+        return dump(m.SignedUpdateFirmwareResponse(status=st.value))
+
+    async def _get_log(self, runtime: d.CommandSink, payload: dict) -> dict:
+        req = self._parse("GetLog", payload)
+        res: d.GetLogResult = await runtime.handle(d.GetLog(
+            req.log.remote_location, req.log_type.value, req.request_id, req.retries, req.retry_interval))
+        return dump(m.GetLogResponse(status=res.status.value, filename=res.file_name))
+
     async def _extended_trigger(self, runtime: d.CommandSink, payload: dict) -> dict:
         req = self._parse("ExtendedTriggerMessage", payload)
         if req.connector_id is not None:  # WP ed.4 §5.5: "connectorId > 0" (the schema allows any integer)
@@ -457,6 +475,15 @@ class Adapter16(d.VersionAdapter):
     async def send_diagnostics_status(self, ev: d.LogStatus) -> None:
         await self._send("DiagnosticsStatusNotification", m.DiagnosticsStatusNotificationRequest(
             status=ev.status.value))
+
+    async def send_signed_firmware_status(self, ev: d.FirmwareStatus) -> None:
+        await self._send("SignedFirmwareStatusNotification", m.SignedFirmwareStatusNotificationRequest(
+            status=ev.status.value, request_id=ev.request_id))
+
+    async def send_log_status(self, ev: d.LogStatus) -> None:
+        status = "UploadFailure" if ev.status is d.LogState.UPLOAD_FAILED else ev.status.value
+        await self._send("LogStatusNotification", m.LogStatusNotificationRequest(status=status,
+                                                                                request_id=ev.request_id))
 
     async def send_sign_certificate(self, csr: str) -> bool:
         """SignCertificate; ``True`` when the CSMS answered Accepted."""

@@ -101,7 +101,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 - `expect.frame`：`dir`（`tx` = 充電器が送信、`rx` = 受信）、`action`、`message_type`（`CALL` / `CALLRESULT` /
   `CALLERROR`）、`payload` の matcher。`then:` は一致した CALL への応答（同じメッセージ ID）を検査します：
   `message_type` と `payload`（CALLERROR の payload は `errorCode` / `errorDescription` / `errorDetails`）。
-- `expect.state`：`connector`、`status`、`has_transaction`、`power_w`、`soc_pct`、`meter_wh`、`online`、`connected`。
+- `expect.state`：`connector`、`status`、`has_transaction`、`power_w`、`soc_pct`、`meter_wh`、`online`、`connected`、`connect_failure`（その充電器の現在の実行で最後に失敗した接続の種類：`unauthorized` = HTTP 401、`forbidden` / `bad_request` / `not_found` / `http_error`、`subprotocol`、`client_cert_rejected`、`network`、`timeout` など。ハンドシェイク成功後は無し ＝ `exists: false`）。CSMS がハンドシェイクを拒否したのか、到達できなかったのかを区別できます。
 - `expect_not`：フレーム条件。期間内に一致が現れた時点で fail。
 - `await_csms`：CSMS からの CALL（CSMS 側でのオペレーター操作）を待ちます。待機中は `prompt` がステータスと
   イベントログに表示されます。

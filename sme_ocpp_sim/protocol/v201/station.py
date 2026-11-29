@@ -297,14 +297,17 @@ Interpretations (not defined by the spec)
 - Firmware update (M7, L01 / L02; ``runtime.maintenance`` has the shared interpretations): UpdateFirmware is
   ``Accepted``, or ``AcceptedCanceled`` when it cancels an update that has not started installing (L02.FR.15, no
   status is sent for the cancelled one); one received while ``Installing`` or later is ``Rejected`` (L02.FR.18,
-  reasonCode ``Installing``). Steps, each a FirmwareStatusNotification with the request's ``requestId``
+  reasonCode ``Installing``); with ``maintenance.uncancellable`` one received while any update runs is ``Rejected``
+  (L01.FR.27, reasonCode ``UnableToCancel``). Steps, each a FirmwareStatusNotification with the request's ``requestId``
   (L02.FR.01 / FR.06): ``DownloadScheduled`` (retrieveDateTime in the future, L02.FR.07) -> ``Downloading`` ->
   ``Downloaded`` / ``DownloadFailed`` -> ``SignatureVerified`` (only when the request has a ``signature``; it is
-  taken as valid, no certificate or signature is checked, so ``InvalidCertificate`` / ``InvalidSignature`` are never
-  used) -> ``InstallScheduled`` (installDateTime in the future, L02.FR.10) -> [EVSEs without a transaction
-  Unavailable until no transaction is left, L02.FR.03 / FR.04] -> ``Installing`` -> ``InstallationFailed`` or
+  taken as valid, no certificate or signature is checked, so ``InvalidCertificate`` is never used; with
+  ``maintenance.fail_signature`` it is ``InvalidSignature``, an InvalidFirmwareSignature security event (L01.FR.03),
+  and the update ends) -> ``InstallScheduled`` (installDateTime in the future, L02.FR.10) -> [EVSEs without a transaction
+  Unavailable until no transaction is left, L02.FR.03 / FR.04] -> ``Installing`` -> ``InstallationFailed``
+  (``maintenance.fail_install``) / ``InstallVerificationFailed`` (``maintenance.fail_install_verification``) or
   ``InstallRebooting`` -> reboot (as a Reset, BootNotification reason ``FirmwareUpdate``) -> ``Installed`` after the
-  boot is accepted (L02.FR.21 option (a)). DownloadPaused and InstallVerificationFailed are never sent; the
+  boot is accepted (L02.FR.21 option (a)). DownloadPaused is never sent; the
   optional InstallScheduled while waiting for transactions (L02.FR.23) is not sent.
 - Log upload (M7, N01): GetLog is always ``Accepted`` (the log is "available", N01.FR.01) with ``filename``
   ``<charger id>_<logType>_<UTC time>.log``; a GetLog while an upload runs cancels it, answers
@@ -379,7 +382,7 @@ from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary, union
 from ...rpc import CallError, wait_event
 from ...runtime.local_auth import AuthCache, ListUpdate, LocalAuthList, Reservation
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
-from ...runtime.security import Security
+from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
 from ..base import AuthResult as A
 from ..base import DomainStatus as S
@@ -443,6 +446,8 @@ MONITOR_BACKLOG_MAX = 1000
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
 REASON_INSTALLING = "Installing"
+#: ... and of one refused because the running update cannot be cancelled (``maintenance.uncancellable``, L01.FR.27).
+REASON_UNCANCELLABLE = "UnableToCancel"
 #: ``statusInfo.reasonCode`` of a refused remote-control request (see the module docstring).
 REASON_UNKNOWN_EVSE = "UnknownEvse"
 REASON_OCCUPIED = "Occupied"
@@ -603,7 +608,8 @@ class Station201(VersionStation):
         self.reservations: Dict[int, Reservation] = {}
         #: Security log / events, CA certificates, client certificate (M8).
         self.security = Security(clock=lambda: self.host.clock(), client_cert_file=cfg.client_cert_file,
-                                 client_key_file=cfg.client_key_file, max_certificates=dm.CERTIFICATE_ENTRIES_MAX)
+                                 client_key_file=cfg.client_key_file, max_certificates=dm.CERTIFICATE_ENTRIES_MAX,
+                                 hash_algorithm=cfg.certificate_hash_algorithm)
         self.security.record(SE.STARTUP_OF_THE_DEVICE, connected=False)
         #: The Device Model (M4); ``ValueError`` when the charger's ``variables`` do not apply.
         self.dm = dm.build(cfg, message_timeout_s=host.call_timeout, url=getattr(host, "csms_url", "") or "",
@@ -2405,6 +2411,8 @@ class Station201(VersionStation):
         """Progress needs an accepted boot; a triggered one may also go out while Pending (B02.FR.02)."""
         if ev.status is d.FirmwareState.INSTALLED and not triggered:
             self.security.record(SE.FIRMWARE_UPDATED, connected=self.host.connected)
+        elif ev.status is d.FirmwareState.INVALID_SIGNATURE and not triggered:
+            self.security.record(SE.INVALID_FIRMWARE_SIGNATURE, connected=self.host.connected)
         req = self.models.FirmwareStatusNotificationRequest(status=FirmwareStatusEnumType(ev.status.value),
                                                   request_id=ev.request_id)
         if self.host.connected if triggered else self.host.online:
@@ -2422,9 +2430,10 @@ class Station201(VersionStation):
             log.info("%s: LogStatusNotification %s not sent (not online)", self.cfg.id, ev.status.value)
 
     def _update_firmware(self, req: m.UpdateFirmwareRequest) -> m.UpdateFirmwareResponse:
-        if self.maint.installing:  # L02.FR.18: the installation cannot be cancelled
+        if self.maint.firmware_locked:  # L02.FR.18 / L01.FR.27: the running update cannot be cancelled
             return self.models.UpdateFirmwareResponse(status=UpdateFirmwareStatusEnumType.rejected,
-                                            status_info=self._info(REASON_INSTALLING))
+                                            status_info=self._info(REASON_INSTALLING if self.maint.installing
+                                                                   else REASON_UNCANCELLABLE))
         fw = req.firmware
         job = FirmwareJob(fw.location, _aware(fw.retrieve_date_time), install_at=_aware(fw.install_date_time),
                           retries=req.retries, retry_interval_s=req.retry_interval, request_id=req.request_id,
@@ -2915,6 +2924,8 @@ class Station201(VersionStation):
         Returns the stored value; ``ValueError`` when the variable does not exist or the value does not fit."""
         if not component:
             raise ValueError("set_variable: a 2.0.1 / 2.1 charger needs component")
+        if (component, variable) == (SIM_COMPONENT, HASH_SETTING):  # simulator-only setting
+            return self.security.set_hash_algorithm(value)
         try:
             self.dm.configure((component, variable), value, instance)
         except KeyError:
