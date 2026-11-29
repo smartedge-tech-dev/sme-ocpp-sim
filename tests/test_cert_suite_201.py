@@ -111,7 +111,13 @@ def _evse(f: dict):
 
 def _tx_id(engine) -> str:
     txs = [t for t in engine.csms.sessions["CP1"].transactions.values() if t["active"]]
-    return str(txs[-1]["id"]) if txs else "unknown-tx"
+    if txs:
+        return str(txs[-1]["id"])
+    # A reconnect with a BootNotification starts a new Mini CSMS session: the last id the station reported.
+    started = [json.loads(e.raw)[3] for e in engine.frame_log.since(0, charger="CP1", action="TransactionEvent")
+               if e.direction == "tx" and e.message_type == "CALL"]
+    ids = [p["transactionInfo"]["transactionId"] for p in started if p.get("eventType") == "Started"]
+    return ids[-1] if ids else "unknown-tx"
 
 
 def _profile(purpose: str, kind: str = "Absolute", tx_id=None) -> dict:
@@ -214,6 +220,8 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
             prof["id"] = 8
         if n == 1 and name == "TC_K_04_CSMS":
             prof["chargingSchedule"][0]["chargingSchedulePeriod"][0]["limit"] = 2000.0
+        if _has(f, "chargingProfile.chargingSchedule.0.startSchedule"):
+            prof["chargingSchedule"][0]["startSchedule"] = _now(0)
         return {"evseId": _lit(f, "evseId", 1), "chargingProfile": prof}
     if action == "ClearChargingProfile":
         if _has(f, "chargingProfileId"):
@@ -262,7 +270,7 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
             "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "ws://127.0.0.1:9/ocpp",
             "messageTimeout": 30, "securityProfile": 0, "ocppInterface": "Wired0"}}
     if action == "CustomerInformation":
-        p = {"requestId": n + 1, "report": f["report"], "clear": f["clear"]}
+        p = {"requestId": n + 1, "report": f["report"], "clear": f.get("clear", False)}
         if _has(f, "customerIdentifier"):
             p["customerIdentifier"] = "OpenChargeAlliance"
         elif _has(f, "customerCertificate.serialNumber"):
@@ -461,6 +469,7 @@ SECURITY = [
     ("TC_A_10_CSMS", dict(profile=1, password=OLD_PASSWORD)),
     ("TC_A_11_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
     ("TC_L_06_CSMS", dict(profile=0)),
+    ("TC_B_58_CSMS", dict(profile=0, charger={"offered_subprotocols": ["ocpp0.12"]})),
 ]
 
 

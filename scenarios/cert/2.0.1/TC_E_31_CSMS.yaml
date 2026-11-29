@@ -1,0 +1,88 @@
+# OCPPSim pre-certification scenario for TC_E_31_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_E_31_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (transactions): Transaction status, ended, queued. OCPPSim''s own steps, not an OCA
+  test. Needs: impairments.hold_queue keeps the station''s queue back after it reconnects; queue_wait (sim) lets periodic
+  TransactionEvents queue up after the reconnect.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+  queue_wait: 2m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: plug
+  - do: swipe
+    id_tag: ${tag}
+  - expect:
+      frame:
+        dir: tx
+        action: Authorize
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Started
+          idToken.idToken: ${tag}
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
+  - do: impair
+    impairments:
+      hold_queue: true
+  - do: drop
+    reconnect_after_s: 2
+  - expect:
+      state:
+        online: false
+    within: ${reply_within}
+  - do: stop
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: wait
+    duration: ${queue_wait}
+  - await_csms:
+      action: GetTransactionStatus
+      prompt: 'From the CSMS: send GetTransactionStatus to ${cp} now (transactionId of the ended transaction)'
+      payload:
+        transactionId:
+          exists: true
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetTransactionStatus
+        message_type: CALLRESULT
+        payload:
+          messagesInQueue: true
+          ongoingIndicator: false
+    within: ${reply_within}
+  - do: impair
+    impairments: {}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Ended
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

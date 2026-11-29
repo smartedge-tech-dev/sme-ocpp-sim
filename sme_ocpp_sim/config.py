@@ -387,6 +387,9 @@ class ImpairmentConfig(StrictModel):
     - ``answer`` (v0.3 M8): CSMS -> CP action -> CALLRESULT payload; that inbound CALL is answered with exactly this
       payload and not handled (e.g. ``UnlockConnector: {status: UnlockFailed}``, a status the simulation would not
       give by itself). Checked against the charger's OCPP version like ``block``; ``block`` wins.
+    - ``hold_queue`` (v0.4, OCPP 2.0.1 / 2.1): the station sends nothing from its message queue (TransactionEvent,
+      StatusNotification, ... ; not BootNotification and not answers) while true; the queue keeps growing and goes
+      out in order once it is false again. Shows queued messages to GetTransactionStatus (E14).
 
     Not part of the charger's restart key: a change is applied to the running charger without a reconnect.
     """
@@ -406,6 +409,7 @@ class ImpairmentConfig(StrictModel):
     response_delay_ms: Dict[Annotated[str, Field(min_length=1)], Annotated[float, Field(ge=0, le=600_000)]] = Field(
         default_factory=dict)
     answer: Dict[Annotated[str, Field(min_length=1)], Dict[str, Any]] = Field(default_factory=dict)
+    hold_queue: bool = False
 
     @model_validator(mode="after")
     def _check_ranges(self) -> "ImpairmentConfig":

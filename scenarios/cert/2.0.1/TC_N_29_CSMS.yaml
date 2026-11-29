@@ -1,0 +1,40 @@
+# OCPPSim pre-certification scenario for TC_N_29_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_N_29_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (diagnostics): Customer info, not accepted. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: impair
+    impairments:
+      answer:
+        CustomerInformation:
+          status: Rejected
+  - await_csms:
+      action: CustomerInformation
+      prompt: 'From the CSMS: send CustomerInformation to ${cp} now (report, idToken ${tag})'
+      payload:
+        report: true
+        idToken.idToken: ${tag}
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: CustomerInformation
+        message_type: CALLRESULT
+        payload:
+          status: Rejected
+    within: ${reply_within}
+  - do: impair
+    impairments: {}

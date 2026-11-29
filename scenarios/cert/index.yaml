@@ -589,8 +589,9 @@ suites:
     - id: TC_B_58_CSMS
       title: WebSocket subprotocol check
       profile: provisioning
-      status: not_covered
-      reason: needs a handshake with a wrong subprotocol; the simulator offers the configured one
+      status: partial
+      file: 2.0.1/TC_B_58_CSMS.yaml
+      reason: 'needs offered_subprotocols: [ocpp0.12] in the charger config (the CSMS must refuse an unsupported subprotocol); the round that also offers a supported one is the charger''s normal connection, a separate run without offered_subprotocols; the refusal is told from a network failure by expect.state.connect_failure'
     - id: TC_C_02_CSMS
       title: Local start, invalid token
       profile: authorization
@@ -811,8 +812,8 @@ suites:
     - id: TC_E_29_CSMS
       title: Transaction status, ongoing, queued
       profile: transactions
-      status: not_covered
-      reason: the simulator delivers its queued TransactionEvents right after reconnecting, so a queued message cannot be shown to GetTransactionStatus
+      status: covered
+      file: 2.0.1/TC_E_29_CSMS.yaml
     - id: TC_E_30_CSMS
       title: Transaction status, ongoing
       profile: transactions
@@ -821,13 +822,13 @@ suites:
     - id: TC_E_31_CSMS
       title: Transaction status, ended, queued
       profile: transactions
-      status: not_covered
-      reason: the simulator delivers its queued TransactionEvents right after reconnecting and in seqNo order, so a queued message cannot be shown to GetTransactionStatus
+      status: covered
+      file: 2.0.1/TC_E_31_CSMS.yaml
     - id: TC_E_33_CSMS
       title: Transaction status, no id, queued
       profile: transactions
-      status: not_covered
-      reason: the simulator delivers its queued TransactionEvents right after reconnecting, so a queued message cannot be shown to GetTransactionStatus
+      status: covered
+      file: 2.0.1/TC_E_33_CSMS.yaml
     - id: TC_E_34_CSMS
       title: Transaction status, no id
       profile: transactions
@@ -1109,8 +1110,8 @@ suites:
     - id: TC_K_15_CSMS
       title: Smart charging not supported
       profile: smart_charging
-      status: not_covered
-      reason: needs a station without smart charging; the simulator always has it
+      status: covered
+      file: 2.0.1/TC_K_15_CSMS.yaml
     - id: TC_K_19_CSMS
       title: Recurring profile
       profile: smart_charging
@@ -1290,8 +1291,8 @@ suites:
     - id: TC_L_13_CSMS
       title: Firmware update during a transaction
       profile: firmware
-      status: not_covered
-      reason: not scripted
+      status: covered
+      file: 2.0.1/TC_L_13_CSMS.yaml
     - id: TC_L_17_CSMS
       title: Publish firmware
       profile: firmware
@@ -1503,8 +1504,8 @@ suites:
     - id: TC_N_29_CSMS
       title: Customer info, not accepted
       profile: diagnostics
-      status: not_covered
-      reason: the simulator has no switch to refuse a valid CustomerInformation request
+      status: covered
+      file: 2.0.1/TC_N_29_CSMS.yaml
     - id: TC_N_30_CSMS
       title: Clear customer info, report with data
       profile: diagnostics

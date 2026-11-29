@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Scenario run-time references (v0.4): `save: {NAME: payload.<path> | reply.<path>}` on a frame assertion keeps a
+  value of the matched frame for a later `${saved.NAME}`; `${now}` / `${now+30s}` is the charger's wire clock as
+  ISO-8601 UTC. Both are replaced when the step runs (`do: send` payloads, `expect` / `expect_not` / `await_csms`
+  matchers).
+- Impairment `hold_queue` (v0.4, OCPP 2.0.1 / 2.1): the station keeps its message queue back while it is set, so
+  GetTransactionStatus reports queued messages. Certification pre-check: TC_E_29/31/33_CSMS, TC_N_29_CSMS,
+  TC_K_15_CSMS and TC_L_13_CSMS covered, TC_B_58_CSMS partial.
 - OCPP 1.6 SecurityProfile upgrade (Security Whitepaper A05, v0.4): ChangeConfiguration SecurityProfile is
   Accepted for a higher profile whose prerequisites are met (AuthorizationKey, CSMS root, client certificate,
   a fitting url; new charger setting `security_profile_urls`), else Rejected; the new profile is applied at the
@@ -45,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
   queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
-  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 191 covered, 27 partial, 33 not covered and `cert/1.6` 64
+  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 197 covered, 28 partial, 26 not covered and `cert/1.6` 64
   covered, 13 partial, 0 not covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
@@ -107,6 +114,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- TC_M_21_CSMS now requires the DeleteCertificate hash to be the one GetInstalledCertificateIds reported; the
+  SecurityEventNotification payloads of TC_077/078_CSMS and TC_A_14/L_05/L_06_CSMS carry the charger's wire clock
+  (`${now}`) instead of a fixed 2026-01-01 timestamp.
 - OCPP 1.6 station: SecurityProfile is now read-write (was read-only): ChangeConfiguration SecurityProfile is Accepted
   or Rejected by the A05 prerequisites and the new profile is applied at the next Reset (GetConfiguration reports the
   profile in use until then).

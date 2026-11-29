@@ -434,6 +434,8 @@ MAX_TX_QUEUE = 1000
 
 #: Poll step while a Reset waits for the outbox to drain.
 RESET_DRAIN_POLL_S = 0.05
+#: How often a held outbox (impairments.hold_queue) checks whether it may send again.
+HOLD_POLL_S = 0.05
 #: How long an EVSE Reset keeps the EVSE Unavailable (s, wall time).
 EVSE_RESET_S = 1.0
 #: Longest wait of the clock-aligned meter value loop between two looks at the clock (s).
@@ -848,6 +850,8 @@ class Station201(VersionStation):
         """Session task: send queued messages strictly in order; stops (head kept) when the connection is lost."""
         while True:
             while self._outq:
+                while impairments_of(self.host).hold_queue:  # held: the queue only grows
+                    await asyncio.sleep(HOLD_POLL_S)
                 item = self._outq[0]
                 self._outq_busy = item
                 try:
