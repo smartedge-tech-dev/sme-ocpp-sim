@@ -111,7 +111,10 @@ Interpretations (not defined by the spec)
   AuthCtrlr.DisableRemoteAuthorization (2.3.8)  boolean    ReadWrite   no Authorize is sent: ``id_tags``
                                                                        tokens accepted, others Invalid
                                                                        (initial: ``local_only``)
-  TxCtrlr.EVConnectionTimeOut (2.6.1)           integer s  ReadWrite   120: a token waiting for the cable
+  AuthCtrlr.MasterPassGroupId                   string    ReadWrite   a token of this group stops every
+                                                                       transaction and starts none (C16, no
+                                                                       UI; default empty = no master pass)
+  TxCtrlr.EVConnectionTimeOut (2.6.1)          integer s  ReadWrite   120: a token waiting for the cable
                                                                        is dropped after it (E03 / F02.FR.07;
                                                                        0 = never; a change applies to the
                                                                        tokens presented afterwards)
@@ -331,6 +334,7 @@ LOCAL_PRE_AUTHORIZE = (AUTH, "LocalPreAuthorize")
 LOCAL_AUTHORIZE_OFFLINE = (AUTH, "LocalAuthorizeOffline")
 OFFLINE_TX_FOR_UNKNOWN_ID = (AUTH, "OfflineTxForUnknownIdEnabled")
 DISABLE_REMOTE_AUTHORIZATION = (AUTH, "DisableRemoteAuthorization")
+MASTER_PASS_GROUP_ID = (AUTH, "MasterPassGroupId")
 SECURITY_PROFILE = (SECURITY, "SecurityProfile")
 AUTH_CACHE_ENABLED = (AUTH_CACHE, "Enabled")
 AUTH_CACHE_LIFETIME = (AUTH_CACHE, "LifeTime")
@@ -927,6 +931,7 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         var(LOCAL_AUTHORIZE_OFFLINE, DT.boolean, _b(local_first)),
         var(OFFLINE_TX_FOR_UNKNOWN_ID, DT.boolean, _b(mode == "accept_all")),
         var(DISABLE_REMOTE_AUTHORIZATION, DT.boolean, _b(mode == "local_only")),
+        var(MASTER_PASS_GROUP_ID, DT.string, "", max_limit=36),
         var(EV_CONNECTION_TIMEOUT, DT.integer, str(DEFAULT_EV_CONNECTION_TIMEOUT_S), unit="s", min_limit=0),
         var(STOP_TX_ON_EV_SIDE_DISCONNECT, DT.boolean, "true", mutability=MU.read_only),
         var(TX_START_POINT, DT.member_list, "PowerPathClosed", mutability=MU.read_only, values_list=TX_POINTS),

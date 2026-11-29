@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Impairment `hold_queue` (v0.4, OCPP 2.0.1 / 2.1): the station keeps its message queue back while it is set, so
   GetTransactionStatus reports queued messages. Certification pre-check: TC_E_29/31/33_CSMS, TC_N_29_CSMS,
   TC_K_15_CSMS and TC_L_13_CSMS covered, TC_B_58_CSMS partial.
+- 2.0.1 group tokens and master pass (v0.4): a valid token with the transaction token's `groupIdToken` stops the
+  transaction (C09.FR.03); AuthCtrlr.MasterPassGroupId (default empty): a token of that group stops every
+  transaction (`MasterPass`) and starts none (C16 without a UI). Mini CSMS `authorize.groups` answers a
+  `groupIdToken` per token. Certification pre-check: TC_B_30/31_CSMS, TC_C_40/43/47/49_CSMS, TC_E_38_CSMS and
+  TC_H_19_CSMS covered, TC_C_48_CSMS partial.
 - OCPP 1.6 SecurityProfile upgrade (Security Whitepaper A05, v0.4): ChangeConfiguration SecurityProfile is
   Accepted for a higher profile whose prerequisites are met (AuthorizationKey, CSMS root, client certificate,
   a fitting url; new charger setting `security_profile_urls`), else Rejected; the new profile is applied at the
@@ -52,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
   queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
-  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 197 covered, 28 partial, 26 not covered and `cert/1.6` 64
+  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 205 covered, 29 partial, 17 not covered and `cert/1.6` 64
   covered, 13 partial, 0 not covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
@@ -117,6 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - TC_M_21_CSMS now requires the DeleteCertificate hash to be the one GetInstalledCertificateIds reported; the
   SecurityEventNotification payloads of TC_077/078_CSMS and TC_A_14/L_05/L_06_CSMS carry the charger's wire clock
   (`${now}`) instead of a fixed 2026-01-01 timestamp.
+- Mini CSMS (2.0.1 / 2.1): while a station's last BootNotification was answered `Rejected`, every other CALL is
+  answered CALLERROR `SecurityError` (B03.FR.07) instead of a normal answer.
+- 2.0.1 / 2.1 station: a different token presented on an EVSE with an authorized transaction is now authorized
+  (an AuthorizeRequest unless the list / cache knows it) to compare its `groupIdToken`; without a common group the
+  answer is still `Busy`.
 - OCPP 1.6 station: SecurityProfile is now read-write (was read-only): ChangeConfiguration SecurityProfile is Accepted
   or Rejected by the A05 prerequisites and the new profile is applied at the next Reset (GetConfiguration reports the
   profile in use until then).

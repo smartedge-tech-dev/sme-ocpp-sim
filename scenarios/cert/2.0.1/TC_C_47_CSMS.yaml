@@ -1,0 +1,109 @@
+# OCPPSim pre-certification scenario for TC_C_47_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_C_47_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (authorization): Master pass, stop all. OCPPSim''s own steps, not an OCA test. Needs:
+  the CSMS answers master_tag with groupIdToken master_group (its master pass group); OCPPSim sets AuthCtrlr.MasterPassGroupId
+  to master_group and, having no UI, stops every transaction (C16.FR.02). A charger with 2 connectors (charger connectors:
+  2).'
+params:
+  cp: CP1
+  tag: TAG1
+  tag2: TAG2
+  master_tag: MASTER-TAG
+  master_group: MASTERPASS
+  reply_within: 30s
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: set_variable
+    component: AuthCtrlr
+    variable: MasterPassGroupId
+    value: ${master_group}
+  - do: plug
+  - do: swipe
+    id_tag: ${tag}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Started
+          idToken.idToken: ${tag}
+          evse.id: 1
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
+    save:
+      tx1: payload.transactionInfo.transactionId
+  - do: plug
+    connector: 2
+  - do: swipe
+    connector: 2
+    id_tag: ${tag2}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Started
+          idToken.idToken: ${tag2}
+          evse.id: 2
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
+    save:
+      tx2: payload.transactionInfo.transactionId
+  - do: swipe
+    id_tag: ${master_tag}
+  - expect:
+      frame:
+        dir: tx
+        action: Authorize
+        payload:
+          idToken.idToken: ${master_tag}
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+          idTokenInfo.groupIdToken.idToken: ${master_group}
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Ended
+          transactionInfo.stoppedReason: MasterPass
+          idToken.idToken: ${master_tag}
+          transactionInfo.transactionId: ${saved.tx1}
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+          idTokenInfo.groupIdToken.idToken: ${master_group}
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Ended
+          transactionInfo.stoppedReason: MasterPass
+          idToken.idToken: ${master_tag}
+          transactionInfo.transactionId: ${saved.tx2}
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+          idTokenInfo.groupIdToken.idToken: ${master_group}
+    within: ${reply_within}

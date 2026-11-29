@@ -493,13 +493,13 @@ suites:
     - id: TC_B_30_CSMS
       title: Pending boot, CALLs answered SecurityError
       profile: provisioning
-      status: not_covered
-      reason: needs the station to send CALLs while Pending (it holds them)
+      status: covered
+      file: 2.0.1/TC_B_30_CSMS.yaml
     - id: TC_B_31_CSMS
       title: Pending boot, TriggerMessage BootNotification
       profile: provisioning
-      status: not_covered
-      reason: needs a CSMS that keeps the station Pending then triggers a boot; not scripted
+      status: covered
+      file: 2.0.1/TC_B_31_CSMS.yaml
     - id: TC_B_06_CSMS
       title: Get one variable
       profile: provisioning
@@ -637,28 +637,29 @@ suites:
     - id: TC_C_40_CSMS
       title: Group stop via the local list
       profile: authorization
-      status: not_covered
-      reason: needs group tokens in the station's local list; not scripted
+      status: covered
+      file: 2.0.1/TC_C_40_CSMS.yaml
     - id: TC_C_43_CSMS
       title: Group token invalid via the local list
       profile: authorization
-      status: not_covered
-      reason: needs group tokens in the station's local list; not scripted
+      status: covered
+      file: 2.0.1/TC_C_43_CSMS.yaml
     - id: TC_C_47_CSMS
       title: Master pass, stop all
       profile: authorization
-      status: not_covered
-      reason: MasterPassGroupId is not modelled by the simulator
+      status: covered
+      file: 2.0.1/TC_C_47_CSMS.yaml
     - id: TC_C_48_CSMS
       title: Master pass, stop one
       profile: authorization
-      status: not_covered
-      reason: MasterPassGroupId is not modelled by the simulator
+      status: partial
+      file: 2.0.1/TC_C_48_CSMS.yaml
+      reason: the simulator has no UI to select one transaction (it stops every transaction, C16 without a UI); run it on a charger with one connector so the selected transaction is the only one
     - id: TC_C_49_CSMS
       title: Master pass, no UI
       profile: authorization
-      status: not_covered
-      reason: MasterPassGroupId is not modelled by the simulator
+      status: covered
+      file: 2.0.1/TC_C_49_CSMS.yaml
     - id: TC_C_50_CSMS
       title: Contract certificate, local (1)
       profile: authorization
@@ -772,8 +773,8 @@ suites:
     - id: TC_E_38_CSMS
       title: EV not ready
       profile: transactions
-      status: not_covered
-      reason: an EV that stays SuspendedEV at start is not scripted
+      status: covered
+      file: 2.0.1/TC_E_38_CSMS.yaml
     - id: TC_E_07_CSMS
       title: Local stop, stop point PowerPathClosed
       profile: transactions
@@ -998,8 +999,8 @@ suites:
     - id: TC_H_19_CSMS
       title: Use a reservation with a group token
       profile: reservation
-      status: not_covered
-      reason: needs two tokens of one group at the CSMS; not scripted
+      status: covered
+      file: 2.0.1/TC_H_19_CSMS.yaml
     - id: TC_H_20_CSMS
       title: Reservation removed on fault
       profile: reservation

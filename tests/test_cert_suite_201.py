@@ -32,12 +32,20 @@ TAGS = {"INVALID-TAG": "Invalid", "EXPIRED-TAG": "Expired", "BLOCKED-TAG": "Bloc
 #: Mini CSMS settings a case needs beyond the defaults (the CSMS behaviour the case checks).
 PKI = _pki.make_pki(Path(tempfile.mkdtemp(prefix="ocppsim-pki-")))
 SIGNING = {"signing": {"ca_cert_file": PKI["ca"], "ca_key_file": PKI["ca_key"]}}
+GROUPS = {"authorize": {"tags": TAGS, "groups": {"TAG1": "GROUP1", "TAG2": "GROUP1"}}}
+MASTER = {"authorize": {"tags": TAGS, "groups": {"MASTER-TAG": "MASTERPASS"}}}
 MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14_CSMS": SIGNING,
-        "TC_I_02_CSMS": {"cost_per_kwh": 0.3}}
+        "TC_I_02_CSMS": {"cost_per_kwh": 0.3}, "TC_B_30_CSMS": {"boot": {"status": "Rejected", "interval": 2}},
+        "TC_B_31_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_C_40_CSMS": GROUPS,
+        "TC_C_43_CSMS": GROUPS, "TC_C_47_CSMS": MASTER, "TC_C_48_CSMS": MASTER, "TC_C_49_CSMS": MASTER}
+#: Charger settings a case names in its description (beyond the defaults).
+CHARGER = {"TC_C_47_CSMS": {"connectors": 2}, "TC_C_49_CSMS": {"connectors": 2}}
 #: Items per GetVariables the driver sends in TC_B_08_CSMS (the station allows 4; 5 = a CSMS ignoring the limit).
 B08_SPLIT = 4
 #: Ids per ClearVariableMonitoring the driver sends in TC_N_18_CSMS (the station allows 2; 3 = a CSMS ignoring it).
 N18_SPLIT = 2
+#: What a deliberately wrong CSMS does differently (the negative tests set it).
+WRONG: dict = {}
 FW_CHECKSUM = "0123456789abcdef0123456789abcdef"
 OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
 BLOCKS = {"A": 13, "B": 22, "C": 16, "D": 6, "E": 27, "F": 15, "G": 10, "H": 9, "I": 2, "J": 9, "K": 32, "L": 19,
@@ -177,7 +185,10 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         last = engine.precheck_results.get("GetInstalledCertificateIds", {})
         chain = last.get("certificateHashDataChain") or [{"certificateHashData": {
             "hashAlgorithm": "SHA256", "issuerNameHash": "00", "issuerKeyHash": "00", "serialNumber": "01"}}]
-        return {"certificateHashData": chain[0]["certificateHashData"]}
+        hd = dict(chain[0]["certificateHashData"])
+        if WRONG.get("hash"):  # a CSMS that sends a hash of no installed certificate
+            hd["serialNumber"] = "7e57"
+        return {"certificateHashData": hd}
     if action == "SetVariables":
         d = [{"attributeValue": "120", "component": {"name": "OCPPCommCtrlr"}, "variable": {"name": "OfflineThreshold"}}]
         if "setVariableData.1" in f:
@@ -198,6 +209,11 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         entries = [] if name == "TC_D_04_CSMS" else [{"idToken": tok, "idTokenInfo": {"status": "Accepted"}}]
         if name == "TC_D_03_CSMS" or (name == "TC_N_46_CSMS" and not full):  # an entry without idTokenInfo
             entries = [{"idToken": tok}]
+        if name == "TC_C_40_CSMS":  # two tokens of one group
+            group = {"idToken": "GROUP1", "type": "Central"}
+            entries = [{"idToken": {"idToken": t, "type": "ISO14443"},
+                        "idTokenInfo": {"status": "Accepted", "groupIdToken": group}} for t in ("TAG1", "TAG2")]
+            full = True
         p = {"versionNumber": n + 1, "updateType": "Full" if full else "Differential"}
         if entries:
             p["localAuthorizationList"] = entries
@@ -208,6 +224,8 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
             p["evseId"] = f["evseId"]
         if _has(f, "connectorType"):
             p["connectorType"] = "cType2"
+        if _has(f, "groupIdToken"):
+            p["groupIdToken"] = {"idToken": "GROUP1", "type": "Central"}
         return p
     if action == "CancelReservation":
         return {"reservationId": 1}
@@ -258,7 +276,8 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         return {"logType": _lit(f, "logType", "DiagnosticsLog"), "requestId": n + 1,
                 "log": {"remoteLocation": "https://example.invalid/logs"}}
     if action == "GetTransactionStatus":
-        return {"transactionId": _tx_id(engine)} if _has(f, "transactionId") else {}
+        tx = WRONG.get("tx_id") or _tx_id(engine)  # WRONG: a CSMS asking about another transaction
+        return {"transactionId": tx} if _has(f, "transactionId") else {}
     if action == "GetReport":
         return {"requestId": n + 1, "componentCriteria": [f["componentCriteria.0"]],
                 "componentVariable": [{"component": {"name": "EVSE", "evse": {"id": 1}},
@@ -398,7 +417,10 @@ FAST = {"operator_within": "20s", "firmware_within": "20s", "expire_within": "20
 def test_covered_201_case_runs_green_against_mini_csms(case):
     sc = cert.scenario_of(case, CERT)
     cert.apply_params(sc, FAST, strict=False)
-    v = asyncio.run(_run_case(_free_port(), **MINI.get(case.id, {}))(sc))
+    port = _free_port()
+    cfg = _cfg(port, **MINI.get(case.id, {}))
+    cfg["chargers"][0].update(CHARGER.get(case.id, {}))
+    v = asyncio.run(_run_case(port, cfg=cfg)(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
@@ -423,11 +445,15 @@ def test_suite_cli_runs_a_201_profile(tmp_path):
     ("TC_N_18_CSMS", True, {"n18_split": 3}),                          # the CSMS ignores ItemsPerMessage
     ("TC_I_02_CSMS", True, {}),                                        # the CSMS sends no final totalCost
     ("TC_O_01_CSMS", False, {}),                                       # the CSMS never sends the message
+    ("TC_E_29_CSMS", True, {"wrong": {"tx_id": "not-this-tx"}}),     # the CSMS asks about another transaction
+    ("TC_M_21_CSMS", True, {"wrong": {"hash": True}}),                # the hash matches no certificate
+    ("TC_B_30_CSMS", True, {"boot": {"status": "Pending", "interval": 2}}),  # Pending, yet CALLs are answered
 ])
 def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini, monkeypatch):
     mini = dict(mini)
     monkeypatch.setattr(sys.modules[__name__], "B08_SPLIT", mini.pop("b08_split", B08_SPLIT))
     monkeypatch.setattr(sys.modules[__name__], "N18_SPLIT", mini.pop("n18_split", N18_SPLIT))
+    monkeypatch.setattr(sys.modules[__name__], "WRONG", mini.pop("wrong", {}))
     sc = cert.scenario_of(next(c for c in CASES if c.id == tc), CERT)
     cert.apply_params(sc, {"operator_within": "2s", "reply_within": "5s"}, strict=False)
     v = asyncio.run(_run_case(_free_port(), drive, **mini)(sc))
@@ -481,6 +507,15 @@ def test_partial_security_case_runs_green_with_its_settings(tc, settings):
     cert.apply_params(sc, {**FAST, "refuse_within": "5s"}, strict=False)
     port = _free_port()
     v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+def test_partial_c48_runs_green_on_a_one_connector_charger():
+    case = next(c for c in CASES if c.id == "TC_C_48_CSMS")
+    assert case.status == "partial" and "one connector" in case.reason
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, FAST, strict=False)
+    v = asyncio.run(_run_case(_free_port(), **MASTER)(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 

@@ -5,7 +5,8 @@ by the RPC layer with CALLERROR NotImplemented. The answers that carry a decisio
 
 * BootNotification - ``mini_csms.boot`` (status, interval) and ``currentTime``;
 * Authorize / StartTransaction / StopTransaction (1.6) and TransactionEvent with an idToken (2.0.1) -
-  ``mini_csms.authorize`` (default status, per tag overrides);
+  ``mini_csms.authorize`` (default status, per tag overrides; 2.0.1 / 2.1 also a ``groupIdToken`` from
+  ``authorize.groups``, C09 / C16);
 * StartTransaction (1.6) - a transactionId from one counter per Mini CSMS;
 * DataTransfer - ``UnknownVendorId`` (the Mini CSMS knows no vendor extension);
 * SignCertificate - ``Rejected``, or ``Accepted`` + a CertificateSigned with ``mini_csms.signing`` (a test CA);
@@ -13,6 +14,8 @@ by the RPC layer with CALLERROR NotImplemented. The answers that carry a decisio
   charging schedule will follow); NotifyEVChargingSchedule - ``Accepted``.
 * 2.1 TransactionEvent - also ``mini_csms.transaction_limit`` in the answer to a Started event; 2.1 NotifyEvent
   with Connector.AvailabilityState - recorded as the connector status (G01).
+* 2.0.1 / 2.1: while the station's last BootNotification was answered ``Rejected``, every other CALL is answered
+  CALLERROR ``SecurityError`` (B03.FR.07).
 
 All other answers are empty objects (their response schemas have no required field). Inbound payloads of actions
 with a model are checked with the version's codec: a violation is a CALLERROR with ``strict: true`` and a recorded
@@ -144,6 +147,8 @@ def _wrap(spec: VersionSpec, session: "CpSession", ctx: Ctx, action: str, answer
                     raise
                 session.warn(f"{action}: {e.code}: {e.description}")
         session.count(action, payload)
+        if spec.version != "1.6" and action != "BootNotification" and session.boot_status == "Rejected":
+            raise CallError(spec.errors.security_error, f"{action}: the BootNotification was Rejected (B03.FR.07)")
         return answer(payload) if answer is not None else {}
     return handler
 
@@ -260,7 +265,12 @@ def _energy_wh(meter_values: List[Any]) -> Optional[float]:
 def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], dict]]:
     def token(p: dict) -> dict:
         tok = p.get("idToken")
-        return {"status": _auth_status(ctx, tok.get("idToken") if isinstance(tok, dict) else None, False)}
+        tag = tok.get("idToken") if isinstance(tok, dict) else None
+        info: Dict[str, Any] = {"status": _auth_status(ctx, tag, False)}
+        group = ctx.cfg.authorize.groups.get(tag) if isinstance(tag, str) else None
+        if group is not None:  # C09.FR.02: tokens of one group share a groupIdToken; C16: the master pass group
+            info["groupIdToken"] = {"idToken": group, "type": "Central"}
+        return info
 
     def tx_event(p: dict) -> dict:
         info = p.get("transactionInfo") or {}

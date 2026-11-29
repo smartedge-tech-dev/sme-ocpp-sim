@@ -1,0 +1,54 @@
+# OCPPSim pre-certification scenario for TC_E_38_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_E_38_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (transactions): EV not ready. OCPPSim''s own steps, not an OCA test. Needs: set_ev
+  gives the next session an EV that is almost full (SoC 97 / target 100): it stops drawing power shortly after the start and
+  the station reports SuspendedEV (an EV that never draws is reported SuspendedEV in Started already).'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: set_ev
+    initial_soc: 97
+    target_soc: 100
+  - do: swipe
+    id_tag: ${tag}
+  - expect:
+      frame:
+        dir: tx
+        action: Authorize
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
+  - do: plug
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Started
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          triggerReason: ChargingStateChanged
+          transactionInfo.chargingState: SuspendedEV
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - do: unplug

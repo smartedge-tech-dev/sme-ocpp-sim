@@ -30,7 +30,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 （充電器設定 `maintenance.fail_signature: true`。シミュレータは署名を検証しません）。TC_083_CSMS（SecurityProfile の引き上げ）は partial です：SignCertificate で更新したクライアント証明書を持つプロファイル 2 の充電器、ChangeConfiguration SecurityProfile 3 と Hard Reset を送り、その後は古いプロファイルを拒否する CSMS（Mini CSMS の `tls.client_cert: optional`、`refuse_profile_downgrade: true`）が必要です。1 -> 2 の引き上げには充電器の `security_profile_urls` が必要で、Mini CSMS では実行しません。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション（TC_037_1 / TC_037_3 / TC_039、シナリオが `AllowOfflineTxForUnknownId` を設定）は covered です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 197、partial 28、not covered 26。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 205、partial 29、not covered 17。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
@@ -53,6 +53,8 @@ ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操
 | P | `data_transfer` | 2 | 0 | 0 |
 
 v0.4 残件：TC_E_29/31/33_CSMS は impairment `hold_queue`（再接続後もキュー中の TransactionEvent を送らず、GetTransactionStatus から見える）で covered。TC_N_29_CSMS（`impairments.answer` で CustomerInformation Rejected）、TC_K_15_CSMS（`impairments.block` で SetChargingProfile NotSupported）、TC_L_13_CSMS（取引中の UpdateFirmware：インストールは取引終了を待つ）も covered。TC_B_58_CSMS は partial（充電器 `offered_subprotocols: [ocpp0.12]`）。TC_M_21_CSMS は削除されたハッシュが報告済みのものかを確認します（シナリオ `save:`）。
+
+v0.4 残件（2）：TC_B_30_CSMS（ブートが Pending / Rejected の間にステーション自身が CALL を送り、CSMS は `SecurityError` で応答する必要がある。Mini CSMS は Rejected の間そう応答する、B03.FR.07）と TC_B_31_CSMS（Pending 中の TriggerMessage BootNotification）は covered。TC_C_40/43_CSMS（同じグループの 2 トークン、C09：同じ `groupIdToken` のトークンでトランザクションを停止）、TC_C_47/49_CSMS（マスターパス：AuthCtrlr.MasterPassGroupId。UI がないため全トランザクションを停止、C16.FR.02。コネクタ 2 個のチャージャー）、TC_H_19_CSMS（`groupIdToken` 付き ReserveNow）は covered、TC_C_48_CSMS は partial（1 件を選ぶ UI がない：コネクタ 1 個のチャージャーで実行）。TC_E_38_CSMS は `set_ev`（ほぼ満充電で途中から電力を引かなくなる EV：SuspendedEV）で covered。
 
 v0.4 の機能ブロック: TC_B_44_CSMS は partial（`Failed` を返すのは使用中のスロット configurationSlot 1 のみ）。TC_I_02_CSMS は Ended イベントに `totalCost` を返す CSMS が必要です（Mini CSMS では `mini_csms.cost_per_kwh`）。 v0.4 の表示メッセージと PublishFirmware: TC_O の 21 ケースは covered です（必要なステーション側の設定、例えば DisplayMessageCtrlr.SupportedPriorities や Enabled はシナリオ操作 `set_variable` で設定します）。TC_L_17/21/22_CSMS は covered、TC_L_19/20/23/24_CSMS は partial です（`maintenance.fail_checksum`、`fail_publish`、`fail_download` または長い `download_s` が必要）。TC_J_01/02_CSMS は partial です。このケースは FiscalMetering の NotifyEvent も期待しますが、その変数が規定されていないためシミュレータは送信しません。
 

@@ -308,6 +308,7 @@ The built-in simple CSMS, see [Mini CSMS](mini-csms.md). Off by default.
 | `auth.credentials` | `[]` | `{id, password}` per station; with `basic: true` any other id or password is refused (HTTP 401). Shown masked in the web UI |
 | `authorize.default` | `Accepted` | Authorization status answered for an id tag / id token |
 | `authorize.tags` | `{}` | Per tag overrides, e.g. `{"BAD": "Blocked"}` (a 2.0.1-only status is answered as `Invalid` to 1.6) |
+| `authorize.groups` | `{}` | 2.0.1 / 2.1: the `groupIdToken` answered per token, e.g. `{"TAG1": "GROUP1", "TAG2": "GROUP1"}` (C09 group stop, C16 master pass) |
 | `strict` | `false` | Answer a payload that does not match the schema with CALLERROR (default: answer it and record a warning) |
 | `call_timeout_s` | `30` | Timeout of CALLs sent to a station |
 | `frame_log_size` | `5000` | Frames kept by the Mini CSMS's own frame log |

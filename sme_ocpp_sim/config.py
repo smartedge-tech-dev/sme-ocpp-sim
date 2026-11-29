@@ -603,6 +603,9 @@ class MiniCsmsAuthorize(StrictModel):
     #: Per id tag overrides, e.g. ``{"BAD-TAG": "Blocked"}``. 1.6 knows only Accepted / Blocked / Expired /
     #: Invalid / ConcurrentTx: another status is answered as Invalid to a 1.6 station.
     tags: Dict[str, Literal[_AUTH_STATUSES]] = Field(default_factory=dict)  # type: ignore[valid-type]
+    #: 2.0.1 / 2.1 (v0.4): the ``groupIdToken`` answered for an id token, e.g. ``{"TAG1": "GROUP1", "TAG2":
+    #: "GROUP1"}`` (C09 group stop) or a master pass group (C16). 1.6 answers carry no parent id tag.
+    groups: Dict[str, str] = Field(default_factory=dict)
 
 
 class MiniCsmsPlanItem(StrictModel):

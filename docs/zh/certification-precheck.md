@@ -29,7 +29,7 @@ TC_079_CSMS（GetLog）与 TC_080_CSMS（SignedUpdateFirmware）为 covered，TC
 （充电桩设置 `maintenance.fail_signature: true`，模拟器不校验签名）。TC_083_CSMS（SecurityProfile 升级）为 partial：需要通过 SignCertificate 更新过客户端证书的 Profile 2 充电桩，以及发送 ChangeConfiguration SecurityProfile 3 与 Hard Reset、之后拒绝旧 Profile 的 CSMS（Mini CSMS 的 `tls.client_cert: optional`、`refuse_profile_downgrade: true`）；1 -> 2 升级需要充电桩的 `security_profile_urls`，不在 Mini CSMS 上运行。ConnectionTimeOut（TC_004_2 / TC_011_2）、
 断电（TC_032_1，场景操作 `power_loss`）与离线交易（TC_037_1 / TC_037_3 / TC_039，场景设置 `AllowOfflineTxForUnknownId`）为 covered。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 197、partial 28、not covered 26。
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 205、partial 29、not covered 17。
 按功能块（covered / partial / not covered）：
 
 | 功能块 | Profile | Covered | Partial | Not covered |
@@ -52,6 +52,8 @@ TC_079_CSMS（GetLog）与 TC_080_CSMS（SignedUpdateFirmware）为 covered，TC
 | P | `data_transfer` | 2 | 0 | 0 |
 
 v0.4 遗留：TC_E_29/31/33_CSMS 借 impairment `hold_queue`（重连后仍扣住队列中的 TransactionEvent，GetTransactionStatus 能看到）而 covered；TC_N_29_CSMS（`impairments.answer` 令 CustomerInformation Rejected）、TC_K_15_CSMS（`impairments.block` 令 SetChargingProfile NotSupported）、TC_L_13_CSMS（交易中的 UpdateFirmware：安装等交易结束）covered；TC_B_58_CSMS 为 partial（充电桩 `offered_subprotocols: [ocpp0.12]`）。TC_M_21_CSMS 检查删除的哈希就是上报的那个（场景 `save:`）。
+
+v0.4 遗留（2）：TC_B_30_CSMS（启动为 Pending / Rejected 期间站点自己发送 CALL，CSMS 须以 `SecurityError` 应答；Mini CSMS 在 Rejected 期间如此应答，B03.FR.07）与 TC_B_31_CSMS（Pending 期间的 TriggerMessage BootNotification）为 covered；TC_C_40/43_CSMS（同组的两个令牌，C09：相同 `groupIdToken` 的令牌可停止交易）、TC_C_47/49_CSMS（主卡：AuthCtrlr.MasterPassGroupId；站点没有 UI，停止全部交易，C16.FR.02；需 2 个连接器的充电桩）与 TC_H_19_CSMS（带 `groupIdToken` 的 ReserveNow）为 covered，TC_C_48_CSMS 为 partial（没有选择单个交易的 UI：请用 1 个连接器的充电桩运行）。TC_E_38_CSMS 借 `set_ev`（接近充满、随后不再取电的 EV：SuspendedEV）而 covered。
 
 v0.4 功能块：TC_B_44_CSMS 为 partial（仅对当前使用的槽位 configurationSlot 1 应答 `Failed`）；TC_I_02_CSMS 需要 CSMS 在 Ended 事件应答中返回 `totalCost`（Mini CSMS 用 `mini_csms.cost_per_kwh`）。 v0.4 显示消息与 PublishFirmware：TC_O 的 21 个用例为 covered（所需的充电桩侧设置，如 DisplayMessageCtrlr.SupportedPriorities 或 Enabled，由场景操作 `set_variable` 设置）；TC_L_17/21/22_CSMS 为 covered，TC_L_19/20/23/24_CSMS 为 partial（需要 `maintenance.fail_checksum`、`fail_publish`、`fail_download` 或较长的 `download_s`）。TC_J_01/02_CSMS 为 partial：该用例还期待一条 FiscalMetering 的 NotifyEvent，但其变量未作规定，模拟器不发送。
 

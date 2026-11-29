@@ -300,6 +300,7 @@ Web UI では、2.0.1 の充電器の **変数（Device Model）** 表にこれ�
 | `auth.credentials` | `[]` | ステーションごとの `{id, password}`。`basic: true` ではそれ以外の ID・パスワードを拒否（HTTP 401）。Web UI ではマスク表示 |
 | `authorize.default` | `Accepted` | ID タグ / ID トークンに返す認可状態 |
 | `authorize.tags` | `{}` | タグごとの上書き（例 `{"BAD": "Blocked"}`。2.0.1 専用の状態は 1.6 には `Invalid` で返す） |
+| `authorize.groups` | `{}` | 2.0.1 / 2.1：トークンごとに返す `groupIdToken`（例 `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`。C09 グループ停止、C16 マスターパス） |
 | `strict` | `false` | スキーマに合わないペイロードに CALLERROR を返す（既定: 応答して警告を記録） |
 | `call_timeout_s` | `30` | ステーションへ送る CALL のタイムアウト |
 | `frame_log_size` | `5000` | Mini CSMS 専用フレームログの保持数 |

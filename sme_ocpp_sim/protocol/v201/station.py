@@ -72,8 +72,11 @@ Interpretations (not defined by the spec)
   next plug resumes the energy transfer without a new authorization (``Updated`` ``CablePluggedIn``). The
   operator API's ``unplug`` is the EV-side disconnect. With the defaults: a transaction starts when the EV is
   connected AND the id token is authorized (whichever comes last is the ``triggerReason``: ``CablePluggedIn`` or
-  ``Authorized``) and charging begins at once. It ends on: the same token presented again or the operator
-  stop (``StopAuthorized`` / ``Local``; the token is sent only when one was presented), cable unplugged
+  ``Authorized``) and charging begins at once. It ends on: the same token presented again, another valid token
+  with the same ``groupIdToken`` (C09.FR.03; the groups come from the authorizations, the list or the cache, else
+  an AuthorizeRequest) or the operator stop (``StopAuthorized`` / ``Local``; the token is sent only when one was
+  presented), a token whose group is AuthCtrlr.MasterPassGroupId (C16 without a UI: every transaction of the
+  station ends, ``StopAuthorized`` / ``MasterPass``, and such a token never starts one), cable unplugged
   (``EVCommunicationLost`` / ``EVDisconnected``), an operator fault (``AbnormalCondition`` / the fault code, which
   is a ``ReasonEnumType`` value), or a CSMS that does not accept the token in a TransactionEvent answer
   (``Deauthorized`` / ``DeAuthorized``, the default of ``StopTxOnInvalidId``). With StopTxOnInvalidId ``false``
@@ -1466,6 +1469,18 @@ class Station201(VersionStation):
         self._remember(tag, res)
         return res.parent_id_token if res is not None else None
 
+    async def _same_group(self, owner: Optional[str], tag: str,
+                          pre: Optional[Tuple[d.IdTokenInfo, bool]] = None) -> bool:
+        """C09.FR.03: ``tag`` (valid) has the groupIdToken of the transaction's token ``owner``; the groups come
+        from the authorizations, the list or the cache, else an AuthorizeRequest (C09.FR.04)."""
+        if owner is None:
+            return False
+        info, asked = pre or await self._authorize_info(tag)
+        if info.status is not A.ACCEPTED:
+            return False
+        group = await self._group_of(tag, info, asked)
+        return group is not None and group == await self._group_of(owner, d.IdTokenInfo(A.ACCEPTED), False)
+
     def _claim(self, e: _Evse, r: Optional[Reservation]) -> None:
         """The token waiting on ``e`` claims ``r`` (H03.FR.09 / FR.10); consumed when the transaction starts
         (:meth:`_consume`), released when the token is dropped (:meth:`_release`)."""
@@ -2845,14 +2860,24 @@ class Station201(VersionStation):
         ``Unavailable`` / ``Offline`` / ``Error`` when no transaction could be started."""
         e = self._evse(connector)
         tx = e.tx
+        pre: Optional[Tuple[d.IdTokenInfo, bool]] = None
+        master = self.dm.value(dm.MASTER_PASS_GROUP_ID)
+        if master and (tx is None or tx.id_token != id_tag):
+            # C16 (no UI): a master pass token stops every transaction (FR.02 / FR.08) and starts none (FR.03)
+            pre = await self._authorize_info(id_tag)
+            if pre[0].status is A.ACCEPTED and await self._group_of(id_tag, pre[0], pre[1]) == master:
+                running = [x for x in self.evses.values() if x.tx is not None]
+                for x in running:
+                    self._ask_stop(x, T.stop_authorized, ReasonEnumType.master_pass, token=id_tag)
+                return A.STOPPED if running else A.UNAVAILABLE
         if tx is not None:
             if tx.authorized:
-                if tx.id_token != id_tag:
+                if tx.id_token != id_tag and not await self._same_group(tx.id_token, id_tag, pre):
                     return A.BUSY
                 self._ask_stop(e, T.stop_authorized, ReasonEnumType.local, token=id_tag)
                 return A.STOPPED
             # started before a token (TxStartPoint EVConnected / ParkingBayOccupancy): authorize it now
-            info, _ = await self._authorize_info(id_tag)
+            info, _ = pre or await self._authorize_info(id_tag)
             if info.status is not A.ACCEPTED:
                 return info.status
             if e.tx is not tx or tx.authorized:
@@ -2865,7 +2890,7 @@ class Station201(VersionStation):
             return A.UNAVAILABLE
         if not self._reservation_for(e, id_tag, None)[0] and not self._group_may_help(e):
             return A.RESERVED  # reserved for another token: refused without asking the CSMS
-        info, asked = await self._authorize_info(id_tag)
+        info, asked = pre or await self._authorize_info(id_tag)
         if info.status is not A.ACCEPTED:
             return info.status
         group = None

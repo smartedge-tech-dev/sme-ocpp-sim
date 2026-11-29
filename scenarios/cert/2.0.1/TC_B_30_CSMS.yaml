@@ -1,0 +1,71 @@
+# OCPPSim pre-certification scenario for TC_B_30_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_B_30_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (provisioning): Pending boot, CALLs answered SecurityError. OCPPSim''s own steps,
+  not an OCA test. Needs: the CSMS answers the BootNotification Pending or Rejected (and keeps doing so); OCPPSim then sends
+  a StatusNotification and a NotifyEvent itself (do: send), which the CSMS must answer with CALLERROR SecurityError.'
+params:
+  cp: CP1
+  reply_within: 30s
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      frame:
+        dir: tx
+        action: BootNotification
+      then:
+        message_type: CALLRESULT
+        payload:
+          status:
+            in:
+            - Pending
+            - Rejected
+    within: 60s
+  - do: send
+    action: StatusNotification
+    payload:
+      timestamp: ${now}
+      connectorStatus: Available
+      evseId: 1
+      connectorId: 1
+  - expect:
+      frame:
+        dir: tx
+        action: StatusNotification
+        message_type: CALL
+      then:
+        message_type: CALLERROR
+        payload:
+          errorCode: SecurityError
+    within: ${reply_within}
+  - do: send
+    action: NotifyEvent
+    payload:
+      generatedAt: ${now}
+      seqNo: 0
+      eventData:
+      - eventId: 1
+        timestamp: ${now}
+        trigger: Delta
+        actualValue: Available
+        eventNotificationType: HardWiredNotification
+        component:
+          name: Connector
+          evse:
+            id: 1
+            connectorId: 1
+        variable:
+          name: AvailabilityState
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyEvent
+        message_type: CALL
+      then:
+        message_type: CALLERROR
+        payload:
+          errorCode: SecurityError
+    within: ${reply_within}

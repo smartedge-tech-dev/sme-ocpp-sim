@@ -289,6 +289,7 @@ chargers:
 | `auth.credentials` | `[]` | 每个站点的 `{id, password}`；`basic: true` 时其他 ID 或密码被拒绝（HTTP 401）。Web UI 中掩码显示 |
 | `authorize.default` | `Accepted` | 对 ID 标签 / ID 令牌应答的授权状态 |
 | `authorize.tags` | `{}` | 按标签覆盖，例如 `{"BAD": "Blocked"}`（2.0.1 专有状态对 1.6 应答为 `Invalid`） |
+| `authorize.groups` | `{}` | 2.0.1 / 2.1：按令牌应答的 `groupIdToken`，例如 `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`（C09 同组停止、C16 主卡） |
 | `strict` | `false` | 对不符合 schema 的载荷返回 CALLERROR（默认：照常应答并记录警告） |
 | `call_timeout_s` | `30` | 发往站点的 CALL 超时 |
 | `frame_log_size` | `5000` | Mini CSMS 自有帧日志保留条数 |
