@@ -104,6 +104,10 @@ class LocalAuthList:
         self._entries, self.version = new, version
         return ListUpdate.ACCEPTED
 
+    def remove(self, token: str) -> bool:
+        """Drop ``token`` keeping the version (2.0.1 N10 clear customer information); True when it was there."""
+        return self._entries.pop(token, None) is not None
+
 
 class AuthCache:
     """The Authorization Cache (see the module docstring for eviction and expiry)."""
@@ -142,6 +146,10 @@ class AuthCache:
 
     def clear(self) -> None:
         self._entries.clear()
+
+    def remove(self, token: str) -> bool:
+        """Drop one entry (2.0.1 N10 clear customer information); True when it was there."""
+        return self._entries.pop(token, None) is not None
 
 
 @dataclass(eq=False)

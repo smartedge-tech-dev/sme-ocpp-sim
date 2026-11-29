@@ -88,6 +88,18 @@ from .enums import (
     UnlockStatusEnumType,
 )
 from .enums import (
+    APNAuthenticationEnumType,
+    ComponentCriterionEnumType,
+    CustomerInformationStatusEnumType,
+    EventNotificationEnumType,
+    EventTriggerEnumType,
+    OCPPInterfaceEnumType,
+    OCPPTransportEnumType,
+    OCPPVersionEnumType,
+    SetNetworkProfileStatusEnumType,
+    VPNEnumType,
+)
+from .enums import (
     CancelReservationStatusEnumType,
     ClearCacheStatusEnumType,
     ConnectorEnumType,
@@ -134,6 +146,9 @@ String16 = Annotated[str, StringConstraints(max_length=16)]
 String2500 = Annotated[str, StringConstraints(max_length=2500)]
 String5500 = Annotated[str, StringConstraints(max_length=5500)]
 String10000 = Annotated[str, StringConstraints(max_length=10000)]
+String6 = Annotated[str, StringConstraints(max_length=6)]
+String64 = Annotated[str, StringConstraints(max_length=64)]
+String500 = Annotated[str, StringConstraints(max_length=500)]
 
 
 class OcppModel(BaseModel):
@@ -992,6 +1007,152 @@ class SecurityEventNotificationResponse(OcppModel):
     custom_data: Optional[CustomDataType] = None
 
 
+# --- v0.4 M3a functional blocks -----------------------------------------------------------
+
+
+class GetTransactionStatusRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    transaction_id: Optional[String36] = None
+
+
+class GetTransactionStatusResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    ongoing_indicator: Optional[bool] = None
+    messages_in_queue: bool
+
+
+class ComponentVariableType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    component: ComponentType
+    variable: Optional[VariableType] = None
+
+
+class GetReportRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    component_variable: Optional[Annotated[list[ComponentVariableType], Field(min_length=1)]] = None
+    request_id: int
+    component_criteria: Optional[Annotated[list[ComponentCriterionEnumType], Field(min_length=1, max_length=4)]] = None
+
+
+class GetReportResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericDeviceModelStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class CostUpdatedRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    total_cost: float
+    transaction_id: String36
+
+
+class CostUpdatedResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class APNType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    apn: String512
+    apn_user_name: Optional[String20] = None
+    apn_password: Optional[String20] = None
+    sim_pin: Optional[int] = None
+    preferred_network: Optional[String6] = None
+    use_only_preferred_network: Optional[bool] = None
+    apn_authentication: APNAuthenticationEnumType
+
+
+class VPNType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    server: String512
+    user: String20
+    group: Optional[String20] = None
+    password: String20
+    key: String255
+    type: VPNEnumType
+
+
+class NetworkConnectionProfileType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    apn: Optional[APNType] = None
+    ocpp_version: OCPPVersionEnumType
+    ocpp_transport: OCPPTransportEnumType
+    ocpp_csms_url: String512
+    message_timeout: int
+    security_profile: int
+    ocpp_interface: OCPPInterfaceEnumType
+    vpn: Optional[VPNType] = None
+
+
+class SetNetworkProfileRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    configuration_slot: int
+    connection_data: NetworkConnectionProfileType
+
+
+class SetNetworkProfileResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: SetNetworkProfileStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class CustomerInformationRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    customer_certificate: Optional[CertificateHashDataType] = None
+    id_token: Optional[IdTokenType] = None
+    request_id: int
+    report: bool
+    clear: bool
+    customer_identifier: Optional[String64] = None
+
+
+class CustomerInformationResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: CustomerInformationStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class NotifyCustomerInformationRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    data: String512
+    tbc: Optional[bool] = None  # schema default false
+    seq_no: int
+    generated_at: DateTime
+    request_id: int
+
+
+class NotifyCustomerInformationResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class EventDataType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    event_id: int
+    timestamp: DateTime
+    trigger: EventTriggerEnumType
+    cause: Optional[int] = None
+    actual_value: String2500
+    tech_code: Optional[String50] = None
+    tech_info: Optional[String500] = None
+    cleared: Optional[bool] = None
+    transaction_id: Optional[String36] = None
+    component: ComponentType
+    variable_monitoring_id: Optional[int] = None
+    event_notification_type: EventNotificationEnumType
+    variable: VariableType
+
+
+class NotifyEventRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    generated_at: DateTime
+    tbc: Optional[bool] = None  # schema default false
+    seq_no: int
+    event_data: Annotated[list[EventDataType], Field(min_length=1)]
+
+
+class NotifyEventResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
 # --- registry ---------------------------------------------------------------------------
 
 ACTIONS = (
@@ -1042,6 +1203,14 @@ ACTIONS = (
     "DeleteCertificate",
     "GetInstalledCertificateIds",
     "SecurityEventNotification",
+    # v0.4 M3a functional blocks
+    "GetTransactionStatus",
+    "GetReport",
+    "CostUpdated",
+    "SetNetworkProfile",
+    "CustomerInformation",
+    "NotifyCustomerInformation",
+    "NotifyEvent",
 )
 
 REQUESTS: dict[str, type[OcppModel]] = {a: globals()[f"{a}Request"] for a in ACTIONS}

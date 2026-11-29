@@ -146,7 +146,7 @@ def test_boot_rejected_is_retried_and_sends_nothing_else():
 
 @pytest.mark.parametrize("action", [
     call.ClearDisplayMessage(id=1),
-    call.GetReport(request_id=1),
+    call.GetMonitoringReport(request_id=1),
     call.Get15118EVCertificate(iso15118_schema_version="urn:iso:15118:2:2013:MsgDef", action="Install",
                                exi_request="AAAA"),
     call.GetCertificateStatus(ocsp_request_data={"hashAlgorithm": "SHA256", "issuerNameHash": "a",

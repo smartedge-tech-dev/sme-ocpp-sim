@@ -62,8 +62,10 @@ Interpretations (not defined by the spec)
   OCPPCommCtrlr.MessageAttemptInterval          integer s  ReadWrite   retry step of a TransactionEvent
   [TransactionEvent]                                                   (default 10)
   OCPPCommCtrlr.FileTransferProtocols (2.1.4)   MemberList ReadOnly    fixed: empty (no file transfer)
-  OCPPCommCtrlr.NetworkConfigurationPriority    SequenceL. ReadOnly    fixed: ``1``, the one connection of
-  (2.1.6)                                                              the YAML (valuesList ``1``)
+  OCPPCommCtrlr.NetworkConfigurationPriority    SequenceL. ReadWrite   ``1`` (slot 1 = the connection of the
+  (2.1.6)                                                              YAML); valuesList ``1,2,3`` = the
+                                                                       SetNetworkProfile slots (v0.4, B09;
+                                                                       stored, no switching, see the station)
   OCPPCommCtrlr                                 integer    ReadOnly    fixed: 3 (the shell retries with
   .NetworkProfileConnectionAttempts (2.1.7)                            back-off, there is no fallback)
   OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadOnly    fixed: 60 (informative)
@@ -204,7 +206,22 @@ Interpretations (not defined by the spec)
   EVSE(evse i).SupplyPhases (CSV, required)     integer    ReadOnly    ``phases`` of the charger
   Connector(evse i, connector 1).Available /    boolean /  ReadOnly    true; the connectorStatus of EVSE i
   AvailabilityState (CSV)                       OptionList
+  TariffCostCtrlr.Available / Enabled           boolean    ReadOnly /  true (v0.4, I02: CostUpdated and a
+  [Tariff] / [Cost] (2.9)                                  ReadWrite   ``totalCost`` are stored and shown)
+  TariffCostCtrlr.Currency (2.9)                string     ReadWrite   ``EUR``
+  TariffCostCtrlr.TariffFallbackMessage /       string     ReadWrite   informative texts (no display is
+  TotalCostFallbackMessage (2.9)                                       modelled)
+  ConnectorPlugRetentionLock.Enabled / Problem  boolean    ReadOnly    true / false; the station level (one
+  (CSV)                                                                lock stands for all connectors); a
+                                                                       ``set_variable`` of Problem sends a
+                                                                       NotifyEvent (v0.4, G20)
   ============================================  =========  ==========  ==================================
+
+- GetReport (v0.4, B08): the ``componentVariable`` entries select variables (a component matches on its name,
+  and on its instance / EVSE / connector when the entry gives them; without ``variable`` every variable of the
+  component); ``componentCriteria`` then keeps the components that have a boolean variable named like a
+  criterion (Active / Available / Enabled / Problem) whose Actual value is ``true`` (several criteria: any of
+  them). Interpretation: a component without such a variable does not match that criterion.
 
 - The ReadOnly variables derived from other settings or the station state (the charger id, the CSMS url, the
   CALL timeout, the transaction start / stop points, the availability, the power) and the fixed ones cannot be
@@ -341,6 +358,18 @@ AUTH_CACHE_MAX = 1000
 LOCAL_LIST_MAX = 1000
 DEFAULT_LOCAL_LIST_ITEMS_PER_MESSAGE = 100
 RATE_UNITS = ("A", "W")
+#: v0.4 M3a: SetNetworkProfile slots (B09) and the TariffCostCtrlr (I02).
+NETWORK_CONFIGURATION_PRIORITY = (OCPP_COMM, "NetworkConfigurationPriority")
+NETWORK_SLOTS = ("1", "2", "3")
+TARIFF_COST = "TariffCostCtrlr"
+INSTANCE_TARIFF = "Tariff"
+INSTANCE_COST = "Cost"
+TARIFF_CURRENCY = (TARIFF_COST, "Currency")
+#: The cable lock (G20): Problem ``true`` set by the station (scenario op ``set_variable``) sends a NotifyEvent.
+LOCK_COMPONENT = "ConnectorPlugRetentionLock"
+LOCK_PROBLEM = (LOCK_COMPONENT, "Problem")
+#: GetReport ``componentCriteria`` values (B08), matched against the component's boolean variables.
+COMPONENT_CRITERIA = ("Active", "Available", "Enabled", "Problem")
 #: ``TxStartPoint`` / ``TxStopPoint`` values (OCPP 2.0.1 E01; the station uses PowerPathClosed only).
 TX_POINTS = ("ParkingBayOccupancy", "EVConnected", "Authorized", "DataSigned", "PowerPathClosed",
              "EnergyTransfer")
@@ -649,6 +678,34 @@ class DeviceModel:
             chosen = [v for v in self._vars.values() if v.summary]
         return [report_data(v, models=self.models) for v in chosen]
 
+    def custom_report(self, component_variables: Optional[Sequence[m.ComponentVariableType]],
+                      criteria: Optional[Sequence[str]]) -> List[m.ReportDataType]:
+        """The ``reportData`` of a GetReport (B08; selection rules: see the module docstring)."""
+        def selected(v: Variable) -> bool:
+            for cv in component_variables or ():
+                c = cv.component
+                if c.name != v.component or (c.instance is not None and c.instance != v.component_instance):
+                    continue
+                if c.evse is not None and (c.evse.id != v.evse_id or (
+                        c.evse.connector_id is not None and c.evse.connector_id != v.connector_id)):
+                    continue
+                if cv.variable is not None and (cv.variable.name != v.variable or (
+                        cv.variable.instance is not None and cv.variable.instance != v.variable_instance)):
+                    continue
+                return True
+            return not component_variables
+
+        def matches(v: Variable) -> bool:
+            if not criteria:
+                return True
+            for name in criteria:
+                flag = self._vars.get((v.component, v.component_instance, v.evse_id, v.connector_id, name, None))
+                if flag is not None and flag.data_type is DT.boolean and flag.value(AT.actual) == "true":
+                    return True
+            return False
+
+        return [report_data(v, models=self.models) for v in self.variables() if selected(v) and matches(v)]
+
     def view(self) -> List[Dict[str, Any]]:
         """JSON view for the Web API (``WriteOnly`` values are left out)."""
         out = []
@@ -690,6 +747,22 @@ def _b(flag: bool) -> str:
 
 #: 1 / 2 / 3 as the shell connects; 0 without credentials is a simulator-only value (Part 2 §2.2.5 / A00).
 security_profile = derived_security_profile
+
+
+def tariff_cost_variables() -> List[Variable]:
+    """The 2.0.1 TariffCostCtrlr set (I02; module docstring table). OCPP 2.1 replaces it with its own."""
+    out = []
+    for instance in (INSTANCE_TARIFF, INSTANCE_COST):
+        out += [Variable(TARIFF_COST, "Available", DT.boolean, {AT.actual: "true"}, variable_instance=instance,
+                         mutability=MU.read_only, derived=True),
+                Variable(TARIFF_COST, "Enabled", DT.boolean, {AT.actual: "true"}, variable_instance=instance)]
+    return out + [
+        Variable(TARIFF_COST, "Currency", DT.string, {AT.actual: "EUR"}, max_limit=3),
+        Variable(TARIFF_COST, "TariffFallbackMessage", DT.string, {AT.actual: "Tariff information is not available"},
+                 max_limit=255),
+        Variable(TARIFF_COST, "TotalCostFallbackMessage", DT.string, {AT.actual: "The total cost is not available"},
+                 max_limit=255),
+    ]
 
 
 def _decimal(x: float) -> str:
@@ -742,7 +815,7 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         var(MESSAGE_ATTEMPT_INTERVAL, DT.integer, str(DEFAULT_MESSAGE_ATTEMPT_INTERVAL_S), unit="s", min_limit=0,
             variable_instance=INSTANCE_TX_EVENT),
         ro((OCPP_COMM, "FileTransferProtocols"), DT.member_list, "", values_list=FILE_TRANSFER_PROTOCOLS),
-        ro((OCPP_COMM, "NetworkConfigurationPriority"), DT.sequence_list, "1", values_list=("1",)),
+        var(NETWORK_CONFIGURATION_PRIORITY, DT.sequence_list, "1", values_list=NETWORK_SLOTS),
         ro((OCPP_COMM, "NetworkProfileConnectionAttempts"), DT.integer, "3"),
         ro((OCPP_COMM, "OfflineThreshold"), DT.integer, "60", unit="s"),
         ro((OCPP_COMM, "UnlockOnEVSideDisconnect"), DT.boolean, "true"),
@@ -808,6 +881,10 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         var(RESERVATION_ENABLED, DT.boolean, "true"),
         ro((RESERVATION, "Available"), DT.boolean, "true"),
         var(RESERVATION_NON_EVSE_SPECIFIC, DT.boolean, "true", mutability=MU.read_only),
+    ]
+    out += [
+        ro((LOCK_COMPONENT, "Enabled"), DT.boolean, "true"),
+        var(LOCK_PROBLEM, DT.boolean, "false", mutability=MU.read_only),
     ]
     for instance in (INSTANCE_GET_REPORT, INSTANCE_GET_VARIABLES, INSTANCE_SET_VARIABLES):
         out.append(var(ITEMS_PER_MESSAGE, DT.integer, str(DEFAULT_ITEMS_PER_MESSAGE), mutability=MU.read_only,

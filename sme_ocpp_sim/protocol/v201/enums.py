@@ -541,3 +541,75 @@ class GetCertificateIdUseEnumType(str, Enum):
 class GetInstalledCertificateStatusEnumType(str, Enum):
     accepted = "Accepted"
     not_found = "NotFound"
+
+
+# --- v0.4 M3a functional blocks ----------------------------------------------------------------
+
+
+class ComponentCriterionEnumType(str, Enum):
+    active = "Active"
+    available = "Available"
+    enabled = "Enabled"
+    problem = "Problem"
+
+
+class EventTriggerEnumType(str, Enum):
+    alerting = "Alerting"
+    delta = "Delta"
+    periodic = "Periodic"
+
+
+class EventNotificationEnumType(str, Enum):
+    hard_wired_notification = "HardWiredNotification"
+    hard_wired_monitor = "HardWiredMonitor"
+    preconfigured_monitor = "PreconfiguredMonitor"
+    custom_monitor = "CustomMonitor"
+
+
+class CustomerInformationStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    rejected = "Rejected"
+    invalid = "Invalid"
+
+
+class SetNetworkProfileStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    rejected = "Rejected"
+    failed = "Failed"
+
+
+class APNAuthenticationEnumType(str, Enum):
+    chap = "CHAP"
+    none = "NONE"
+    pap = "PAP"
+    auto = "AUTO"
+
+
+class OCPPInterfaceEnumType(str, Enum):
+    wired0 = "Wired0"
+    wired1 = "Wired1"
+    wired2 = "Wired2"
+    wired3 = "Wired3"
+    wireless0 = "Wireless0"
+    wireless1 = "Wireless1"
+    wireless2 = "Wireless2"
+    wireless3 = "Wireless3"
+
+
+class OCPPTransportEnumType(str, Enum):
+    json = "JSON"
+    soap = "SOAP"
+
+
+class OCPPVersionEnumType(str, Enum):
+    ocpp12 = "OCPP12"
+    ocpp15 = "OCPP15"
+    ocpp16 = "OCPP16"
+    ocpp20 = "OCPP20"
+
+
+class VPNEnumType(str, Enum):
+    ik_ev2 = "IKEv2"
+    ip_sec = "IPSec"
+    l2_tp = "L2TP"
+    pptp = "PPTP"

@@ -143,6 +143,28 @@ Interpretations (not defined by the spec)
 - Operator fault codes are the fault-type values of ``ReasonEnumType`` (:attr:`Station201.fault_codes`): a 2.0.1
   StatusNotification has no error code, so the code is only the ``stoppedReason`` of an interrupted transaction
   (NotifyEvent is not sent).
+- Functional blocks (v0.4 M3a):
+  GetTransactionStatus (E14): ``messagesInQueue`` is true while a TransactionEvent waits in the outbox (of that
+  transaction when an id is given); ``ongoingIndicator`` is sent only with an id (a running transaction).
+  Interpretation: the outbox is delivered right after a reconnect, so a CSMS asking after the reconnect sees an
+  empty queue. GetReport (B08): selection in :mod:`.device_model`; nothing matches -> ``EmptyResultSet`` and no
+  NotifyReport, else ``Accepted`` and NotifyReport parts as for GetBaseReport. CostUpdated (I02) and a
+  TransactionEvent answer's ``totalCost`` are stored per transaction and as ``last_cost`` in the snapshot (the
+  "display"; currency TariffCostCtrlr.Currency). SetNetworkProfile (B09): a slot outside the
+  NetworkConfigurationPriority valuesList (``1,2,3``), a url that is not ``ws://`` / ``wss://`` (``wss://`` for
+  profile 2 / 3) or a securityProfile lower than the current one is ``Rejected``; interpretation: the slot of
+  the connection in use (the first NetworkConfigurationPriority entry) is ``Failed`` (it cannot be replaced
+  while connected); otherwise the profile is stored (``network_profiles``, a security event is logged) and
+  ``Accepted``. Simplification: the station never switches to a stored profile (not on Reset or reconnect
+  either). CustomerInformation (N09 / N10): exactly one of idToken / customerIdentifier / customerCertificate,
+  else ``Invalid``; ``report`` and ``clear`` both false -> ``Rejected``; otherwise ``Accepted`` and
+  NotifyCustomerInformation parts (512 characters each, ``seqNo`` 0.., ``tbc`` on all but the last) follow, also
+  for a clear without report (a summary line). The data of an idToken are its Local Authorization List and
+  Authorization Cache entries and a running transaction; ``clear`` removes the token from the list (the list
+  version is kept) and the cache. The station holds no data by customerIdentifier / customerCertificate (an
+  empty report, nothing cleared). NotifyEvent (:meth:`Station201.notify_event`, one part, not queued offline):
+  sent when ConnectorPlugRetentionLock.Problem changes (G20). No FiscalMetering NotifyEvent is sent with the
+  clock-aligned values (J01 / J02): the event's variable is not specified for it, so it is left out.
 - Smart charging (M5, :mod:`.profiles` / :mod:`.composite`, the 2.0.1 copy of the 1.6 rules): the power model of
   a charging EVSE is stepped with ``composite.limit_at`` (the evaluator that also answers GetCompositeSchedule)
   on every tick, as in the 1.6 station. Set / ClearChargingProfile integrate every charging EVSE up to now at the
@@ -352,7 +374,9 @@ from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeA
                     SendLocalListStatusEnumType, TransactionEventEnumType, TriggerMessageStatusEnumType,
                     TriggerReasonEnumType, UnlockStatusEnumType, UpdateEnumType, UpdateFirmwareStatusEnumType,
                     UploadLogStatusEnumType)
-from .enums import (CertificateSignedStatusEnumType, CertificateSigningUseEnumType, DeleteCertificateStatusEnumType,
+from .enums import (CustomerInformationStatusEnumType, EventNotificationEnumType, EventTriggerEnumType,
+                    SetNetworkProfileStatusEnumType)
+from .enums import (CertificateSignedStatusEnumType,CertificateSigningUseEnumType, DeleteCertificateStatusEnumType,
                     GetCertificateIdUseEnumType, GetInstalledCertificateStatusEnumType, HashAlgorithmEnumType,
                     InstallCertificateStatusEnumType)
 from .profiles import (REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT, ChargingProfile, ChargingSchedule, ClearStatus,
@@ -396,6 +420,9 @@ REASON_NO_TX = "NoTransaction"
 REASON_INVALID_DURATION = "InvalidDuration"
 REASON_RESERVED = "Reserved"
 REASON_DISABLED = "Disabled"
+#: NotifyCustomerInformation ``data`` when the station holds nothing about the customer (N09), and the part size.
+NO_CUSTOMER_DATA = "No data held for this customer"
+CUSTOMER_DATA_PART = 512
 REASON_INVALID_EXPIRY = "ExpiryNotInFuture"
 REASON_TOO_MANY_ITEMS = "TooManyItems"
 REASON_INVALID_LIST = "InvalidList"
@@ -457,6 +484,7 @@ class _Tx:
     data: Optional[TxDataBuffer] = None  # readings for the Ended meterValue (TxEndedInterval)
     authorized: bool = True  # False: started before a token (TxStartPoint EVConnected / ParkingBayOccupancy)
     stop_reason: Optional[ReasonEnumType] = None  # a stop was asked; the transaction waits for a TxStopPoint
+    total_cost: Optional[float] = None  # the CSMS's running / final cost (CostUpdated, TransactionEvent answer)
 
     def seq(self) -> int:
         n, self.next_seq = self.next_seq, self.next_seq + 1
@@ -593,11 +621,24 @@ class Station201(VersionStation):
             self.models.InstallCertificateRequest: self._install_certificate,
             self.models.DeleteCertificateRequest: self._delete_certificate,
             self.models.GetInstalledCertificateIdsRequest: self._get_installed_certificate_ids,
+            # v0.4 M3a functional blocks
+            self.models.GetTransactionStatusRequest: self._get_transaction_status,
+            self.models.GetReportRequest: self._get_report,
+            self.models.CostUpdatedRequest: self._cost_updated,
+            self.models.SetNetworkProfileRequest: self._set_network_profile,
+            self.models.CustomerInformationRequest: self._customer_information,
         }
+        #: The last cost the CSMS sent (CostUpdated / TransactionEvent answer), shown in the snapshot (I02).
+        self.last_cost: Optional[Dict[str, Any]] = None
+        #: Accepted SetNetworkProfile slots (B09): slot -> NetworkConnectionProfileType; slot 1 is the YAML one.
+        self.network_profiles: Dict[int, Any] = {}
+        self._event_id = 0
+        self.dm.on_change(dm.LOCK_PROBLEM, self._lock_problem_changed)
 
     def _extra_variables(self, cfg: Any) -> List[dm.Variable]:
-        """Device Model variables a later OCPP version adds to the 2.0.1 set (none here; see ``protocol.v21``)."""
-        return []
+        """Device Model variables beyond the standard set: the 2.0.1 TariffCostCtrlr (I02); ``protocol.v21``
+        replaces them with its 2.1 set."""
+        return dm.tariff_cost_variables()
 
     # ================================================================== session (called by the shell)
 
@@ -672,6 +713,7 @@ class Station201(VersionStation):
             if e.tx is not None:
                 tx = {"tx_id": e.tx.tx_id, "id_tag": e.tx.id_token, "meter_start_wh": e.tx.meter_start_wh,
                       "started_at": e.tx.started_at.isoformat(), "seq_no": e.tx.next_seq,
+                      "total_cost": e.tx.total_cost,
                       "charging_state": e.tx.charging_state.value if e.tx.charging_state else None}
             r = self._specific(e)
             return {"id": e.id, "evse_id": e.id, "connector_id": CONNECTOR_ID, "status": e.status.value,
@@ -685,6 +727,10 @@ class Station201(VersionStation):
         return {
             "tx_queue": sum(1 for x in self._outq if x.transactional),
             "local_list_version": self.local_list.version,
+            "last_cost": self.last_cost,
+            "network_profiles": {slot: {"url": p.ocpp_csms_url, "security_profile": p.security_profile,
+                                        "ocpp_version": p.ocpp_version.value, "interface": p.ocpp_interface.value}
+                                 for slot, p in sorted(self.network_profiles.items())},
             "reservations": [_reservation_view(r) for r in self.reservations.values()],
             # 2.0.1 has no station-level status; the 1.6-shaped key keeps the Web UI working.
             "station": {"status": S.AVAILABLE.value if self.station_operative else S.UNAVAILABLE.value,
@@ -777,6 +823,8 @@ class Station201(VersionStation):
     def _on_tx_answer(self, item: _Out, res: m.TransactionEventResponse) -> None:
         """A CSMS that does not accept the token of a running transaction ends it (TxCtrlr.StopTxOnInvalidId)."""
         e, tx, req = item.evse, item.tx, item.req
+        if res.total_cost is not None and tx is not None:
+            self._record_cost(tx.tx_id, res.total_cost, tx)  # I02: the cost shown to the driver
         if res.id_token_info is not None and req is not None and req.id_token is not None:
             self._remember(req.id_token.id_token, id_token_info(res.id_token_info))  # C10.FR.05
         if res.id_token_info is None or e is None or tx is None or req is None or req.id_token is None:
@@ -1486,6 +1534,138 @@ class Station201(VersionStation):
                                         status_info=self._info(REASON_DISABLED))  # C11.FR.04
         self.cache.clear()
         return self.models.ClearCacheResponse(status=ClearCacheStatusEnumType.accepted)  # C11.FR.03
+
+    # ================================================================== functional blocks (v0.4 M3a)
+
+    def _get_transaction_status(self, req: m.GetTransactionStatusRequest) -> m.GetTransactionStatusResponse:
+        """E14: ``messagesInQueue`` = a queued TransactionEvent (of that transaction when an id is given);
+        ``ongoingIndicator`` only with an id: a running transaction has it (an unknown id: false / false)."""
+        queued = [x for x in self._outq if x.transactional]
+        if req.transaction_id is None:
+            return self.models.GetTransactionStatusResponse(messages_in_queue=bool(queued))
+        tid = req.transaction_id
+        ongoing = any(e.tx is not None and e.tx.tx_id == tid for e in self.evses.values())
+        return self.models.GetTransactionStatusResponse(
+            ongoing_indicator=ongoing, messages_in_queue=any(x.tx is not None and x.tx.tx_id == tid for x in queued))
+
+    def _get_report(self, req: m.GetReportRequest) -> m.GetReportResponse:
+        """B08: ``EmptyResultSet`` when nothing matches, else ``Accepted`` and the NotifyReport parts (as for
+        GetBaseReport; selection: ``DeviceModel.custom_report``)."""
+        criteria = [c.value for c in req.component_criteria or ()]
+        data = self.dm.custom_report(req.component_variable, criteria)
+        if not data:
+            return self.models.GetReportResponse(status=GenericDeviceModelStatusEnumType.empty_result_set)
+        per = self.dm.int_value(dm.ITEMS_PER_MESSAGE, dm.INSTANCE_GET_REPORT)
+        parts = [data[i:i + per] for i in range(0, len(data), per)]
+        self.host.after_reply(functools.partial(self._send_report, req.request_id, parts, self.host.clock()))
+        return self.models.GetReportResponse(status=GenericDeviceModelStatusEnumType.accepted)
+
+    def _cost_updated(self, req: m.CostUpdatedRequest) -> m.CostUpdatedResponse:
+        """I02: the running cost is stored and shown (an unknown transaction id is stored as well)."""
+        tx = next((e.tx for e in self.evses.values() if e.tx is not None and e.tx.tx_id == req.transaction_id), None)
+        self._record_cost(req.transaction_id, req.total_cost, tx)
+        return self.models.CostUpdatedResponse()
+
+    def _record_cost(self, tx_id: str, total: float, tx: Optional[_Tx]) -> None:
+        if tx is not None:
+            tx.total_cost = total
+        currency = self.dm.value(dm.TARIFF_CURRENCY)
+        self.last_cost = {"transaction_id": tx_id, "total_cost": total, "currency": currency}
+        log.info("%s: total cost of transaction %s: %s %s", self.cfg.id, tx_id, total, currency)
+
+    def _set_network_profile(self, req: m.SetNetworkProfileRequest) -> m.SetNetworkProfileResponse:
+        """B09 (see the module docstring): validate, store the slot, answer; no connection switch is modelled."""
+        R, S = self.models.SetNetworkProfileResponse, SetNetworkProfileStatusEnumType
+        p, slot = req.connection_data, req.configuration_slot
+        url = p.ocpp_csms_url
+        active = self.dm.list_value(dm.NETWORK_CONFIGURATION_PRIORITY)
+        if str(slot) not in dm.NETWORK_SLOTS:
+            return R(status=S.rejected, status_info=self._info("InvalidSlot"))
+        if not (url.startswith("ws://") or url.startswith("wss://")) or (p.security_profile >= 2
+                                                                         and not url.startswith("wss://")):
+            return R(status=S.rejected, status_info=self._info("InvalidURL"))
+        if not 0 <= p.security_profile <= 3 or p.security_profile < self.dm.int_value(dm.SECURITY_PROFILE):
+            return R(status=S.rejected, status_info=self._info("InvalidProfile"))
+        if active and str(slot) == active[0]:
+            return R(status=S.failed, status_info=self._info("SlotInUse"))  # the connection now in use
+        self.network_profiles[slot] = p
+        self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, f"network profile slot {slot} set",
+                             connected=self.host.connected)
+        return R(status=S.accepted)
+
+    def _customer_information(self, req: m.CustomerInformationRequest) -> m.CustomerInformationResponse:
+        """N09 / N10 (see the module docstring): report and / or clear the data of one customer key."""
+        R, S = self.models.CustomerInformationResponse, CustomerInformationStatusEnumType
+        keys = [k for k in (req.id_token, req.customer_identifier, req.customer_certificate) if k is not None]
+        if len(keys) != 1:
+            return R(status=S.invalid, status_info=self._info("OneKeyExpected"))
+        if not req.report and not req.clear:
+            return R(status=S.rejected, status_info=self._info("NothingToDo"))
+        lines = self._customer_data(req.id_token.id_token) if req.id_token is not None else []
+        if req.clear and req.id_token is not None:
+            self.local_list.remove(req.id_token.id_token)
+            self.cache.remove(req.id_token.id_token)
+        if req.report:
+            text = "; ".join(lines) or NO_CUSTOMER_DATA
+        else:
+            text = f"cleared {len(lines)} entries"
+        chunks = [text[i:i + CUSTOMER_DATA_PART] for i in range(0, len(text), CUSTOMER_DATA_PART)]
+        self.host.after_reply(functools.partial(self._send_customer_information, req.request_id, chunks,
+                                                self.host.clock()))
+        return R(status=S.accepted)
+
+    def _customer_data(self, token: str) -> List[str]:
+        """What the station holds about ``token``: Local Authorization List / Authorization Cache entries and a
+        running transaction."""
+        out = []
+        entry = self.local_list.get(token)
+        if entry is not None:
+            out.append(f"LocalAuthList {token}: {entry.status.value}")
+        if token in self.cache.tokens():
+            cached = self.cache.get(token, self.host.clock())
+            if cached is not None:
+                out.append(f"AuthCache {token}: {cached.status.value}")
+        for e in self.evses.values():
+            if e.tx is not None and e.tx.id_token == token:
+                out.append(f"Transaction {e.tx.tx_id} on EVSE {e.id}: {token}")
+        return out
+
+    async def _send_customer_information(self, request_id: int, chunks: Sequence[str], generated_at: datetime) -> None:
+        """NotifyCustomerInformation parts ``seqNo`` 0.. with ``tbc`` on all but the last; stops at a failed part."""
+        for seq, data in enumerate(chunks):
+            req = self.models.NotifyCustomerInformationRequest(
+                data=data, seq_no=seq, generated_at=generated_at, request_id=request_id,
+                tbc=True if seq < len(chunks) - 1 else None)
+            if await self.host.safe(self._adapter.send_notify_customer_information(req),
+                                    "NotifyCustomerInformation") is None:
+                return
+
+    def notify_event(self, component: str, variable: str, actual_value: str, *,
+                     trigger: EventTriggerEnumType = EventTriggerEnumType.delta,
+                     kind: EventNotificationEnumType = EventNotificationEnumType.hard_wired_notification,
+                     evse_id: Optional[int] = None, connector_id: Optional[int] = None,
+                     component_instance: Optional[str] = None, variable_instance: Optional[str] = None,
+                     cleared: Optional[bool] = None, transaction_id: Optional[str] = None,
+                     tech_info: Optional[str] = None) -> Optional[int]:
+        """Send one NotifyEvent (N07 shape, one part) for a component / variable; returns its ``eventId``, or
+        ``None`` when it was not sent (not registered: an event is not queued offline). Reusable by a later
+        variable-monitoring milestone (``kind`` / ``trigger``)."""
+        if not self.host.connected or self.host.registration != d.BootStatus.ACCEPTED.value:
+            return None
+        self._event_id += 1
+        evse = self.models.EVSEType(id=evse_id, connector_id=connector_id) if evse_id is not None else None
+        event = self.models.EventDataType(
+            event_id=self._event_id, timestamp=self.host.clock(), trigger=trigger, actual_value=actual_value,
+            cleared=cleared, transaction_id=transaction_id, tech_info=tech_info, event_notification_type=kind,
+            component=self.models.ComponentType(name=component, instance=component_instance, evse=evse),
+            variable=self.models.VariableType(name=variable, instance=variable_instance))
+        req = self.models.NotifyEventRequest(generated_at=self.host.clock(), seq_no=0, event_data=[event])
+        self.host.spawn(self.host.safe(self._adapter.send_notify_event(req), "NotifyEvent"))
+        return self._event_id
+
+    def _lock_problem_changed(self, value: str) -> None:
+        """ConnectorPlugRetentionLock.Problem changed (the scenario op ``set_variable``, G20): report it."""
+        self.notify_event(dm.LOCK_COMPONENT, "Problem", value)
 
     # ================================================================== CSMS commands
 

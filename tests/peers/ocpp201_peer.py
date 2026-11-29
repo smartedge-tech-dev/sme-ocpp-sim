@@ -60,6 +60,8 @@ class Session:
     meter_values: list = field(default_factory=list)        # dict per MeterValues
     data_transfers: list = field(default_factory=list)
     reports: list = field(default_factory=list)            # dict per NotifyReport
+    customer_infos: list = field(default_factory=list)     # dict per NotifyCustomerInformation
+    events: list = field(default_factory=list)             # dict per NotifyEvent
     profile_reports: list = field(default_factory=list)    # dict per ReportChargingProfiles
     charging_limits: list = field(default_factory=list)    # dict per NotifyChargingLimit
     cleared_limits: list = field(default_factory=list)     # dict per ClearedChargingLimit
@@ -158,6 +160,16 @@ class PeerCS(OcppCP201):
         self.session.reports.append({"request_id": request_id, "generated_at": generated_at, "seq_no": seq_no,
                                      **kw})
         return call_result.NotifyReport()
+
+    @on("NotifyCustomerInformation")
+    async def on_notify_customer_information(self, data, seq_no, generated_at, request_id, **kw):
+        self.session.customer_infos.append({"data": data, "seq_no": seq_no, "request_id": request_id, **kw})
+        return call_result.NotifyCustomerInformation()
+
+    @on("NotifyEvent")
+    async def on_notify_event(self, generated_at, seq_no, event_data, **kw):
+        self.session.events.append({"seq_no": seq_no, "event_data": event_data, **kw})
+        return call_result.NotifyEvent()
 
     @on("ReportChargingProfiles")
     async def on_report_charging_profiles(self, request_id, charging_limit_source, charging_profile, evse_id, **kw):

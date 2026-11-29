@@ -542,4 +542,68 @@ FIXTURES: dict = {
         "full": {"customData": CUSTOM, "type": "InvalidCsmsCertificate", "timestamp": T1, "techInfo": "x" * 255},
     },
     ("SecurityEventNotification", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    # --- v0.4 M3a functional blocks
+    ("GetTransactionStatus", "request"): {"min": {}, "full": {"customData": CUSTOM, "transactionId": "t" * 36}},
+    ("GetTransactionStatus", "response"): {
+        "min": {"messagesInQueue": False},
+        "full": {"customData": CUSTOM, "ongoingIndicator": True, "messagesInQueue": True},
+    },
+    ("GetReport", "request"): {
+        "min": {"requestId": 1},
+        "full": {"customData": CUSTOM, "requestId": 2, "componentCriteria": ["Active", "Available", "Enabled", "Problem"],
+                 "componentVariable": [{"customData": CUSTOM, "component": COMPONENT_FULL, "variable": VARIABLE_FULL},
+                                       {"component": {"name": "OCPPCommCtrlr"}}]},
+    },
+    ("GetReport", "response"): {
+        "min": {"status": "EmptyResultSet"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("CostUpdated", "request"): {
+        "min": {"totalCost": 0, "transactionId": "tx1"},
+        "full": {"customData": CUSTOM, "totalCost": 12.34, "transactionId": "t" * 36},
+    },
+    ("CostUpdated", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("SetNetworkProfile", "request"): {
+        "min": {"configurationSlot": 2, "connectionData": {
+            "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "wss://csms.example/ocpp",
+            "messageTimeout": 30, "securityProfile": 2, "ocppInterface": "Wired0"}},
+        "full": {"customData": CUSTOM, "configurationSlot": 3, "connectionData": {
+            "customData": CUSTOM, "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "u" * 512,
+            "messageTimeout": 30, "securityProfile": 3, "ocppInterface": "Wireless1",
+            "apn": {"customData": CUSTOM, "apn": "a" * 512, "apnUserName": "u" * 20, "apnPassword": "p" * 20,
+                    "simPin": 1234, "preferredNetwork": "n" * 6, "useOnlyPreferredNetwork": True,
+                    "apnAuthentication": "AUTO"},
+            "vpn": {"customData": CUSTOM, "server": "s" * 512, "user": "u" * 20, "group": "g" * 20,
+                    "password": "p" * 20, "key": "k" * 255, "type": "IKEv2"}}},
+    },
+    ("SetNetworkProfile", "response"): {
+        "min": {"status": "Failed"},
+        "full": {"customData": CUSTOM, "status": "Rejected", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("CustomerInformation", "request"): {
+        "min": {"requestId": 1, "report": True, "clear": False},
+        "full": {"customData": CUSTOM, "requestId": 2, "report": True, "clear": True, "idToken": ID_TOKEN_FULL,
+                 "customerIdentifier": "c" * 64, "customerCertificate": {**HASH_DATA, "customData": CUSTOM}},
+    },
+    ("CustomerInformation", "response"): {
+        "min": {"status": "Invalid"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("NotifyCustomerInformation", "request"): {
+        "min": {"data": "", "seqNo": 0, "generatedAt": T1, "requestId": 1},
+        "full": {"customData": CUSTOM, "data": "d" * 512, "tbc": True, "seqNo": 1, "generatedAt": T1, "requestId": 2},
+    },
+    ("NotifyCustomerInformation", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("NotifyEvent", "request"): {
+        "min": {"generatedAt": T1, "seqNo": 0, "eventData": [{
+            "eventId": 1, "timestamp": T1, "trigger": "Delta", "actualValue": "true",
+            "component": {"name": "ConnectorPlugRetentionLock"}, "variable": {"name": "Problem"},
+            "eventNotificationType": "HardWiredNotification"}]},
+        "full": {"customData": CUSTOM, "generatedAt": T1, "tbc": True, "seqNo": 2, "eventData": [{
+            "customData": CUSTOM, "eventId": 2, "timestamp": T2, "trigger": "Periodic", "cause": 1,
+            "actualValue": "v" * 2500, "techCode": "c" * 50, "techInfo": "i" * 500, "cleared": True,
+            "transactionId": "t" * 36, "component": COMPONENT_FULL, "variableMonitoringId": 3,
+            "eventNotificationType": "CustomMonitor", "variable": VARIABLE_FULL}]},
+    },
+    ("NotifyEvent", "response"): {"min": {}, "full": {"customData": CUSTOM}},
 }
