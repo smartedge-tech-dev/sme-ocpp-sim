@@ -151,6 +151,11 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         return {"location": "ftp://example.invalid/fw.bin", "retrieveDate": _now()}
     if action == "GetDiagnostics":
         return {"location": "ftp://example.invalid/"}
+    if action == "GetLog":
+        return {"log": {"remoteLocation": "ftp://example.invalid/"}, "logType": f["logType"], "requestId": 7}
+    if action == "SignedUpdateFirmware":
+        return {"requestId": 8, "firmware": {"location": "ftp://example.invalid/fw.bin", "retrieveDateTime": _now(),
+                                             "signingCertificate": _pki.root_pem(), "signature": "c2lnbmF0dXJl"}}
     if action == "ReserveNow":
         return {"connectorId": f.get("connectorId", 1), "idTag": "TAG1", "reservationId": 1,
                 "expiryDate": _now(2 if name == "TC_047_CSMS" else 3600)}
@@ -248,7 +253,7 @@ def test_suite_cli_counts_skipped_cases_in_verdict_and_junit(tmp_path, monkeypat
     """Through the CLI: a profile mixing a covered case (no CSMS CALL needed) with partial / not_covered ones."""
     root = tmp_path / "cert"
     (root / "1.6").mkdir(parents=True)
-    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS", "TC_079_CSMS")]
+    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS", "TC_083_CSMS")]
     assert sorted(c.status for c in picked) == ["covered", "not_covered", "partial"]
     for c in picked:
         if c.file:
@@ -412,6 +417,7 @@ SECURITY = [
     ("TC_086_CSMS", dict(profile=2, password=OLD_PASSWORD)),
     ("TC_087_CSMS", dict(profile=3, client="client", client_ca=True)),
     ("TC_088_CSMS", dict(profile=0, charger={"offered_subprotocols": ["ocpp0.1"]})),
+    ("TC_081_CSMS", dict(profile=0, charger={"maintenance": {"fail_signature": True}})),
 ]
 
 
@@ -432,3 +438,51 @@ def test_mini_csms_without_signing_makes_077_fail():
     cert.apply_params(sc, {"operator_within": "5s", "reply_within": "5s"}, strict=False)
     v = asyncio.run(_run_case(_free_port())(sc))
     assert v["result"] == "fail"
+
+
+# ------------------------------------------------------------------ 1.6 secure firmware update / log upload (v0.4)
+
+def test_signed_firmware_without_fail_signature_makes_081_fail():
+    """The charger reports SignatureVerified by default, so TC_081_CSMS (InvalidSignature) does not pass."""
+    sc = cert.scenario_of(next(c for c in CASES_16 if c.id == "TC_081_CSMS"), CERT)
+    cert.apply_params(sc, {"operator_within": "5s", "firmware_within": "8s"}, strict=False)
+    v = asyncio.run(_run_case(_free_port())(sc))
+    assert v["result"] == "fail"
+
+
+def test_secure_maintenance_answers_and_triggers():
+    """GetLog / SignedUpdateFirmware answers (AcceptedCanceled for a replaced job), ExtendedTriggerMessage for
+    LogStatusNotification / SignedFirmwareStatusNotification."""
+    port = _free_port()
+    cfg = _cfg(port)
+    cfg["chargers"][0]["maintenance"] = {"upload_s": 5, "download_s": 5}
+
+    async def go():
+        engine = OcppEngine(SimConfig.model_validate(cfg))
+        engine.stop_grace_s = 0.2
+        await engine.start()
+        try:
+            for _ in range(200):
+                if engine.chargers["CP1"].online:
+                    break
+                await asyncio.sleep(0.05)
+            def call(action, payload):
+                return engine.csms.call("CP1", action, payload, timeout=10)
+            log = {"log": {"remoteLocation": "ftp://example.invalid/"}, "logType": "DiagnosticsLog"}
+            r1 = (await call("GetLog", {**log, "requestId": 1}))["result"]
+            await asyncio.sleep(0.3)
+            r2 = (await call("GetLog", {**log, "requestId": 2}))["result"]
+            t1 = (await call("ExtendedTriggerMessage", {"requestedMessage": "LogStatusNotification"}))["result"]
+            fw = {"location": "ftp://example.invalid/fw.bin", "retrieveDateTime": _now(),
+                  "signingCertificate": "x", "signature": "y"}
+            f1 = (await call("SignedUpdateFirmware", {"requestId": 3, "firmware": fw}))["result"]
+            await asyncio.sleep(0.3)
+            t2 = (await call("ExtendedTriggerMessage", {"requestedMessage": "FirmwareStatusNotification"}))["result"]
+            return r1, r2, t1, f1, t2
+        finally:
+            await engine.stop()
+
+    r1, r2, t1, f1, t2 = asyncio.run(go())
+    assert r1["status"] == "Accepted" and r1["filename"].startswith("CP1_DiagnosticsLog_")
+    assert r2["status"] == "AcceptedCanceled"
+    assert t1 == {"status": "Accepted"} and f1 == {"status": "Accepted"} and t2 == {"status": "Accepted"}

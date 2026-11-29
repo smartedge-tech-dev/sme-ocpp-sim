@@ -366,4 +366,27 @@ FIXTURES: dict[tuple[str, str], dict[str, dict]] = {
         "full": {"requestedMessage": "LogStatusNotification", "connectorId": 1},
     },
     ("ExtendedTriggerMessage", "response"): {"minimal": {"status": "Accepted"}, "full": {"status": "NotImplemented"}},
+    # v0.4: secure firmware update / log upload
+    ("GetLog", "request"): {
+        "minimal": {"log": {"remoteLocation": "ftp://x/"}, "logType": "SecurityLog", "requestId": 1},
+        "full": {"log": {"remoteLocation": "f" * 512, "oldestTimestamp": T1, "latestTimestamp": T1},
+                 "logType": "DiagnosticsLog", "requestId": 2, "retries": 1, "retryInterval": 5},
+    },
+    ("GetLog", "response"): {"minimal": {"status": "Rejected"},
+                             "full": {"status": "AcceptedCanceled", "filename": "n" * 255}},
+    ("LogStatusNotification", "request"): {"minimal": {"status": "Idle"},
+                                           "full": {"status": "UploadFailure", "requestId": 3}},
+    ("LogStatusNotification", "response"): {"minimal": {}, "full": {}},
+    ("SignedUpdateFirmware", "request"): {
+        "minimal": {"requestId": 1, "firmware": {"location": "ftp://x/fw", "retrieveDateTime": T1,
+                                                 "signingCertificate": "c", "signature": "s"}},
+        "full": {"retries": 2, "retryInterval": 30, "requestId": 2,
+                 "firmware": {"location": "l" * 512, "retrieveDateTime": T1, "installDateTime": T1,
+                              "signingCertificate": "c" * 5500, "signature": "s" * 800}},
+    },
+    ("SignedUpdateFirmware", "response"): {"minimal": {"status": "Accepted"},
+                                           "full": {"status": "RevokedCertificate"}},
+    ("SignedFirmwareStatusNotification", "request"): {"minimal": {"status": "Idle"},
+                                                      "full": {"status": "InvalidSignature", "requestId": 4}},
+    ("SignedFirmwareStatusNotification", "response"): {"minimal": {}, "full": {}},
 }

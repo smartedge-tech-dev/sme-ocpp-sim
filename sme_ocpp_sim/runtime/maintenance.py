@@ -58,8 +58,13 @@ class FirmwareJob:
     retry_interval_s: Optional[float] = None
     #: 2.0.1 requestId (``None`` for 1.6).
     request_id: Optional[int] = None
-    #: 2.0.1 secure update (L01): the request carried a signature; SignatureVerified is reported after the download.
+    #: Secure update (2.0.1 L01, 1.6 SignedUpdateFirmware): the request carried a signature, which is verified after
+    #: the download (SignatureVerified, or InvalidSignature and the update ends).
     signed: bool = False
+    signature: Optional[str] = None
+    signing_certificate: Optional[str] = None
+    #: The steps this job reports (``None``: the ``firmware_states`` of the :class:`Maintenance`).
+    states: Optional[FrozenSet[F]] = None
 
 
 @dataclass(frozen=True)
@@ -83,10 +88,14 @@ class Maintenance:
     def __init__(self, settings: MaintenanceConfig, *, clock: Callable[[], datetime], firmware_states: FrozenSet[F],
                  send_firmware: Callable[[FirmwareStatus], Awaitable[Any]],
                  send_log: Callable[[LogStatus], Awaitable[Any]], busy: Callable[[], bool],
-                 hold_changed: Callable[[], None], reboot: Callable[[], Awaitable[Any]]) -> None:
+                 hold_changed: Callable[[], None], reboot: Callable[[], Awaitable[Any]],
+                 verify_signature: Optional[Callable[[FirmwareJob], bool]] = None) -> None:
         self.settings = settings
         self._clock = clock
-        self._states = firmware_states
+        self._states = self._default_states = firmware_states
+        #: Signature check of a signed job (the hook for a real verification): ``True`` = valid. The default
+        #: takes every signature as valid unless ``MaintenanceConfig.fail_signature`` is set.
+        self._verify = verify_signature or (lambda job: not self.settings.fail_signature)
         self._send_firmware, self._send_log = send_firmware, send_log
         self._busy, self._hold_changed, self._reboot = busy, hold_changed, reboot
         #: Last firmware status entered (``None``: no update since the start) and the request it belongs to.
@@ -127,6 +136,7 @@ class Maintenance:
         """Start ``job`` (cancelling a running update first); call it after the UpdateFirmware answer went out."""
         self.cancel_firmware()
         self.firmware_status, self.firmware_request_id = None, job.request_id
+        self._states = job.states if job.states is not None else self._default_states
         self._fw_task = asyncio.get_running_loop().create_task(self._run_firmware(job))
 
     def cancel_firmware(self) -> bool:
@@ -219,7 +229,7 @@ class Maintenance:
 
     async def _download(self, job: FirmwareJob) -> bool:
         """[DownloadScheduled] -> Downloading (each attempt) -> Downloaded [-> SignatureVerified]; ``False``
-        after DownloadFailed."""
+        after DownloadFailed / InvalidSignature."""
         s, rid = self.settings, job.request_id
         if job.retrieve_at > self._clock():
             await self._firmware(F.DOWNLOAD_SCHEDULED, rid)  # L02.FR.07
@@ -237,7 +247,10 @@ class Maintenance:
             return False
         await self._firmware(F.DOWNLOADED, rid)
         if job.signed:
-            await self._firmware(F.SIGNATURE_VERIFIED, rid)  # L01.FR.04: the signature is taken as valid
+            if not self._verify(job):  # L01.FR.03, WP ed.4 §4: the update ends with InvalidSignature
+                await self._firmware(F.INVALID_SIGNATURE, rid)
+                return False
+            await self._firmware(F.SIGNATURE_VERIFIED, rid)  # L01.FR.04
         return True
 
     async def _wait_install_window(self, job: FirmwareJob) -> None:

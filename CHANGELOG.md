@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 1.6 Security Whitepaper secure firmware update and log upload (v0.4): SignedUpdateFirmware with
+  SignedFirmwareStatusNotification (SignatureVerified, InstallRebooting, ...) and GetLog (SecurityLog /
+  DiagnosticsLog) with LogStatusNotification, each with the requestId; ExtendedTriggerMessage now serves
+  LogStatusNotification / FirmwareStatusNotification. No signature is checked (a verification hook is kept in
+  `runtime.maintenance`); the new `maintenance.fail_signature` reports InvalidSignature with an
+  InvalidFirmwareSignature security event (also for a signed OCPP 2.0.1 UpdateFirmware). TC_079_CSMS and
+  TC_080_CSMS are covered, TC_081_CSMS is partial (`maintenance.fail_signature: true`).
 - Pre-certification knobs (v0.4 M4a): charger settings `basic_auth_user` (Basic Auth username, default the
   charger id; TC_A_02_CSMS partial), `offered_subprotocols` (Sec-WebSocket-Protocol values offered; TC_088_CSMS
   partial) and `certificate_hash_algorithm` (SHA256 / SHA384 / SHA512 for GetInstalledCertificateIds, also set at run
@@ -24,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `supportsMonitoring` is now `true`. New scenario op `set_monitor` (the station's own monitor, as a tester
   pre-configures a test station; returns the monitor id). Monitors are also evaluated while offline (events
   queued per OfflineQueuingSeverity, at most 1000). Certification pre-check: 16 TC_N cases newly covered
-  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 189 covered, 25 partial, 37 not covered and `cert/1.6` 62
-  covered, 11 partial, 4 not covered.
+  (TC_N_48_CSMS not covered); `cert/2.0.1` is now 189 covered, 25 partial, 37 not covered and `cert/1.6` 64
+  covered, 12 partial, 1 not covered.
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
   bound to a transaction, start / end times, `display_messages` in the charger state), PublishFirmware /

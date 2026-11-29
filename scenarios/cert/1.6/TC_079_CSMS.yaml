@@ -1,0 +1,53 @@
+# OCPPSim pre-certification scenario for TC_079_CSMS (OCPP 1.6, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_079_CSMS
+description: 'OCPP 1.6 CSMS pre-check (security): Get security log. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  tag: TAG1
+  reply_within: 30s
+  operator_within: 10m
+  firmware_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: GetLog
+      prompt: 'From the CSMS: send GetLog to ${cp} now (logType SecurityLog, any remoteLocation)'
+      payload:
+        logType: SecurityLog
+        log.remoteLocation:
+          re: '\S'
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetLog
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: LogStatusNotification
+        payload:
+          status: Uploading
+      then:
+        message_type: CALLRESULT
+    within: ${firmware_within}
+  - expect:
+      frame:
+        dir: tx
+        action: LogStatusNotification
+        payload:
+          status: Uploaded
+      then:
+        message_type: CALLRESULT
+    within: ${firmware_within}

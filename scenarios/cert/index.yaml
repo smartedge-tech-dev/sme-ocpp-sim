@@ -360,18 +360,19 @@ suites:
     - id: TC_079_CSMS
       title: Get security log
       profile: security
-      status: not_covered
-      reason: GetLog (security log) is not implemented by the 1.6 simulator
+      status: covered
+      file: 1.6/TC_079_CSMS.yaml
     - id: TC_080_CSMS
       title: Signed firmware update
       profile: security
-      status: not_covered
-      reason: SignedUpdateFirmware is not implemented by the 1.6 simulator
+      status: covered
+      file: 1.6/TC_080_CSMS.yaml
     - id: TC_081_CSMS
       title: Signed firmware, invalid signature
       profile: security
-      status: not_covered
-      reason: SignedUpdateFirmware is not implemented by the 1.6 simulator
+      status: partial
+      file: 1.6/TC_081_CSMS.yaml
+      reason: 'needs maintenance.fail_signature: true on the charger (the simulator checks no signature, so it reports InvalidSignature only when told to)'
     - id: TC_083_CSMS
       title: Upgrade security profile
       profile: security

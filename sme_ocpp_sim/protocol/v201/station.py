@@ -300,8 +300,9 @@ Interpretations (not defined by the spec)
   reasonCode ``Installing``). Steps, each a FirmwareStatusNotification with the request's ``requestId``
   (L02.FR.01 / FR.06): ``DownloadScheduled`` (retrieveDateTime in the future, L02.FR.07) -> ``Downloading`` ->
   ``Downloaded`` / ``DownloadFailed`` -> ``SignatureVerified`` (only when the request has a ``signature``; it is
-  taken as valid, no certificate or signature is checked, so ``InvalidCertificate`` / ``InvalidSignature`` are never
-  used) -> ``InstallScheduled`` (installDateTime in the future, L02.FR.10) -> [EVSEs without a transaction
+  taken as valid, no certificate or signature is checked, so ``InvalidCertificate`` is never used; with
+  ``maintenance.fail_signature`` it is ``InvalidSignature``, an InvalidFirmwareSignature security event (L01.FR.03),
+  and the update ends) -> ``InstallScheduled`` (installDateTime in the future, L02.FR.10) -> [EVSEs without a transaction
   Unavailable until no transaction is left, L02.FR.03 / FR.04] -> ``Installing`` -> ``InstallationFailed`` or
   ``InstallRebooting`` -> reboot (as a Reset, BootNotification reason ``FirmwareUpdate``) -> ``Installed`` after the
   boot is accepted (L02.FR.21 option (a)). DownloadPaused and InstallVerificationFailed are never sent; the
@@ -2406,6 +2407,8 @@ class Station201(VersionStation):
         """Progress needs an accepted boot; a triggered one may also go out while Pending (B02.FR.02)."""
         if ev.status is d.FirmwareState.INSTALLED and not triggered:
             self.security.record(SE.FIRMWARE_UPDATED, connected=self.host.connected)
+        elif ev.status is d.FirmwareState.INVALID_SIGNATURE and not triggered:
+            self.security.record(SE.INVALID_FIRMWARE_SIGNATURE, connected=self.host.connected)
         req = self.models.FirmwareStatusNotificationRequest(status=FirmwareStatusEnumType(ev.status.value),
                                                   request_id=ev.request_id)
         if self.host.connected if triggered else self.host.online:

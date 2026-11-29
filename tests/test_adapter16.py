@@ -241,7 +241,8 @@ def test_remote_start_with_invalid_profile_rejected(profile):
 
 def test_unlisted_actions_have_no_handler():
     h = Adapter16().handlers(FakeRuntime())
-    assert "SignCertificate" not in h and "SignedUpdateFirmware" not in h
+    assert "SignCertificate" not in h  # a CP -> CSMS action
+    assert "SignedUpdateFirmware" in h and "GetLog" in h  # v0.4
     assert {"UpdateFirmware", "GetDiagnostics"} <= set(h)  # M7
     assert {"SendLocalList", "GetLocalListVersion", "ClearCache", "ReserveNow", "CancelReservation"} <= set(h)
 

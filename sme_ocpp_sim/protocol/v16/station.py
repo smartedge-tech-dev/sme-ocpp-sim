@@ -127,7 +127,7 @@ ExtendedTriggerMessage (WP §5.5, §6.16) serves BootNotification / Heartbeat / 
 like TriggerMessage and SignChargePointCertificate (A02): Accepted, then a new key pair and a SignCertificate with
 its CSR (CN = ``serial`` or the charger id, A00.FR.511; O = CpoName, A02.FR.29, default ``vendor``).
 FirmwareStatusNotification there triggers a SignedFirmwareStatusNotification (WP §6.16) and LogStatusNotification
-a LogStatusNotification: both are NotImplemented (SignedUpdateFirmware / GetLog are not implemented). A
+a LogStatusNotification: the current step and requestId while an update / upload runs, else Idle. A
 ``connectorId`` of 0 is CALLERROR PropertyConstraintViolation (WP §5.5: "connectorId > 0"). CertificateSigned is
 Accepted for a chain matching the outstanding CSR (else Rejected with an InvalidChargePointCertificate event,
 A02.FR.07); with security profile 3 the charger then reconnects with the new certificate (A02.FR.08), with
@@ -138,15 +138,30 @@ SecurityEventNotification: StartupOfTheDevice (the station is created), ResetOrR
 reboot), FirmwareUpdated (Installed), InvalidCentralSystemCertificate (TLS server check failed),
 FailedToAuthenticateAtCentralSystem (HTTP 401 / client certificate refused), InvalidChargePointCertificate,
 ReconfigurationOfSecurityParameters (a new client certificate or AuthorizationKey), DiscardedRenewedClientCertificate
+InvalidFirmwareSignature (a signed update with ``maintenance.fail_signature``)
 (names and the critical flag as in WP §8). The security keys (WP §7: SecurityProfile R, derived; AuthorizationKey
 W; CpoName RW; CertificateStoreMaxLength R; AdditionalRootCertificateCheck R false) are in ``config_keys``.
 ChangeConfiguration of AuthorizationKey (A01) is Accepted for 16 - 40 characters (WP §7.2: at least 16 bytes, at
 most 40 hexadecimal digits; the characters are not checked) while profile 0 - 2 is in use, else Rejected (A01
 prerequisite: profile 1 or 2; profile 3 sends no Basic Auth); the charger then reconnects with the new password
 (A01 steps 3 - 4) and logs ReconfigurationOfSecurityParameters without the password (A01: "log the change of
-AuthorizationKey in the Security log", not its content). SignedUpdateFirmware, GetLog, LogStatusNotification and
-SignedFirmwareStatusNotification (WP §4, N01) are not implemented (CALLERROR NotImplemented): they need a
-per-request message set in ``runtime.maintenance``, left for later.
+AuthorizationKey in the Security log", not its content).
+
+Secure firmware update / log upload (v0.4, WP §4, §5.6, §5.11; ``runtime.maintenance`` runs the steps):
+SignedUpdateFirmware is Accepted, or AcceptedCanceled when it replaces an update that has not started installing
+(no status is sent for the old one), or Rejected while one installs. Its steps go out as
+SignedFirmwareStatusNotification with the requestId: [DownloadScheduled] -> Downloading -> Downloaded ->
+SignatureVerified (the signature and signingCertificate are not checked: every signature is taken as valid; with
+``maintenance.fail_signature`` it is InvalidSignature, an InvalidFirmwareSignature security event, and the update
+ends) -> [InstallScheduled] -> [connectors held Unavailable] -> Installing -> InstallRebooting -> reboot ->
+BootNotification -> Installed (a FirmwareUpdated event). GetLog (SecurityLog / DiagnosticsLog alike) is Accepted,
+or AcceptedCanceled when it replaces a running upload, with the file name ``<charger id>_<logType>_<UTC time>.log``;
+its steps go out as LogStatusNotification with the requestId: Uploading -> Uploaded / UploadFailure (1.6
+LogStatusNotification has no AcceptedCanceled, so nothing is sent for the replaced upload). ``oldestTimestamp`` /
+``latestTimestamp`` are not used. A legacy UpdateFirmware / GetDiagnostics and the secure requests share the one
+update / upload slot; each reports with its own message set (no requestId: the legacy notifications). A legacy
+TriggerMessage FirmwareStatusNotification during a signed update reports Idle for a step 1.6 FirmwareStatus has
+no name for (SignatureVerified, InstallRebooting, ...).
 
 Concurrency invariant: there is no lock around connector state. Every state check and the mutation that depends
 on it run without an ``await`` in between (single-threaded asyncio), so they are atomic.
@@ -205,6 +220,9 @@ FIRMWARE_STATES = frozenset({d.FirmwareState.DOWNLOADING, d.FirmwareState.DOWNLO
                              d.FirmwareState.INSTALLING, d.FirmwareState.INSTALLED,
                              d.FirmwareState.INSTALLATION_FAILED})
 
+#: The steps SignedFirmwareStatusNotification can report (v0.4; DownloadPaused / InstallVerificationFailed are never
+#: produced by ``runtime.maintenance``).
+SIGNED_FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 
 #: Maximum number of queued MeterValues; the oldest is dropped first.
 MAX_TX_QUEUE = 1000
@@ -366,8 +384,7 @@ class Station16(VersionStation):
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
             send_firmware=self._send_firmware,
-            send_log=lambda ev: self._maint_send(self._adapter.send_diagnostics_status(ev),
-                                                 "DiagnosticsStatusNotification"),
+            send_log=self._send_log,
             busy=lambda: any(c.tx is not None for c in self.conns.values()),
             hold_changed=self._refresh_all, reboot=functools.partial(self._do_reset, d.ResetKind.HARD))
         #: Security log / events, CA certificates, client certificate (M8).
@@ -409,6 +426,8 @@ class Station16(VersionStation):
             d.CancelReservation: self._cancel_reservation,
             d.UpdateFirmware: self._update_firmware,
             d.GetDiagnostics: self._get_diagnostics,
+            d.SignedUpdateFirmware: self._signed_update_firmware,
+            d.GetLog: self._get_log,
             d.CertificateSigned: self._certificate_signed,
             d.InstallCertificate: self._install_certificate,
             d.DeleteCertificate: self._delete_certificate,
@@ -1369,12 +1388,23 @@ class Station16(VersionStation):
             targets = [c for c in self.conns.values() if cmd.evse_id in (None, 0, c.id)]
             self.host.after_reply(functools.partial(self._send_readings, targets))
         elif what is d.TriggerWhat.FIRMWARE_STATUS and cmd.extended:
-            # WP ed.4 §6.16: it triggers a SignedFirmwareStatusNotification; SignedUpdateFirmware is not implemented.
-            return d.CommandStatus.NOT_IMPLEMENTED
+            # WP ed.4 §6.16: a SignedFirmwareStatusNotification with the current step, else Idle.
+            busy = self.maint.firmware_busy and self.maint.firmware_status is not None
+            ev = (d.FirmwareStatus(self.maint.firmware_status, self.maint.firmware_request_id) if busy
+                  else d.FirmwareStatus(d.FirmwareState.IDLE))
+            self.host.after_reply(functools.partial(
+                self._maint_send, self._adapter.send_signed_firmware_status(ev), "SignedFirmwareStatusNotification",
+                triggered=True))
+        elif what is d.TriggerWhat.LOG_STATUS and cmd.extended:
+            busy = self.maint.log_busy and self.maint.log_status is not None
+            ev_log = (d.LogStatus(self.maint.log_status, self.maint.log_request_id) if busy
+                      else d.LogStatus(d.LogState.IDLE))
+            self.host.after_reply(functools.partial(
+                self._maint_send, self._adapter.send_log_status(ev_log), "LogStatusNotification", triggered=True))
         elif what is d.TriggerWhat.FIRMWARE_STATUS:
-            # §4.5: Idle only when no update is running, else the current step.
+            # §4.5: Idle only when no update is running, else the current step (a 1.6 FirmwareStatus name).
             st = self.maint.firmware_status if self.maint.firmware_busy else None
-            ev = d.FirmwareStatus(st or d.FirmwareState.IDLE)
+            ev = d.FirmwareStatus(st if st in FIRMWARE_STATES else d.FirmwareState.IDLE)
             self.host.after_reply(functools.partial(self._maint_send, self._adapter.send_firmware_status(ev),
                                                     "FirmwareStatusNotification", triggered=True))
         elif what is d.TriggerWhat.DIAGNOSTICS_STATUS:
@@ -1430,7 +1460,18 @@ class Station16(VersionStation):
     async def _send_firmware(self, ev: d.FirmwareStatus) -> None:
         if ev.status is d.FirmwareState.INSTALLED:
             self.security.record(SE.FIRMWARE_UPDATED, connected=self.host.connected)
-        await self._maint_send(self._adapter.send_firmware_status(ev), "FirmwareStatusNotification")
+        elif ev.status is d.FirmwareState.INVALID_SIGNATURE:
+            self.security.record(SE.INVALID_FIRMWARE_SIGNATURE, connected=self.host.connected)
+        if ev.request_id is not None:  # a SignedUpdateFirmware (v0.4)
+            await self._maint_send(self._adapter.send_signed_firmware_status(ev), "SignedFirmwareStatusNotification")
+        else:
+            await self._maint_send(self._adapter.send_firmware_status(ev), "FirmwareStatusNotification")
+
+    async def _send_log(self, ev: d.LogStatus) -> None:
+        if ev.request_id is not None:  # a GetLog (v0.4)
+            await self._maint_send(self._adapter.send_log_status(ev), "LogStatusNotification")
+        else:
+            await self._maint_send(self._adapter.send_diagnostics_status(ev), "DiagnosticsStatusNotification")
 
     async def _maint_send(self, aw: Awaitable[Any], what: str, *, triggered: bool = False) -> None:
         """Progress needs an accepted boot; a triggered status only a connection."""
@@ -1450,6 +1491,27 @@ class Station16(VersionStation):
         job = FirmwareJob(cmd.location, cmd.retrieve_at, retries=cmd.retries, retry_interval_s=cmd.retry_interval_s)
         self.maint.cancel_firmware()
         self.host.after_reply(functools.partial(self.maint.start_firmware, job))
+
+    def _signed_update_firmware(self, cmd: d.SignedUpdateFirmware) -> d.MaintAnswer:
+        """WP ed.4 §4 (see the module docstring)."""
+        if self.maint.installing:
+            log.info("%s: SignedUpdateFirmware rejected: a firmware update is installing", self.cfg.id)
+            return d.MaintAnswer.REJECTED
+        job = FirmwareJob(cmd.location, cmd.retrieve_at, install_at=cmd.install_at, retries=cmd.retries,
+                          retry_interval_s=cmd.retry_interval_s, request_id=cmd.request_id, signed=True,
+                          signature=cmd.signature, signing_certificate=cmd.signing_certificate,
+                          states=SIGNED_FIRMWARE_STATES)
+        canceled = self.maint.cancel_firmware()
+        self.host.after_reply(functools.partial(self.maint.start_firmware, job))
+        return d.MaintAnswer.ACCEPTED_CANCELED if canceled else d.MaintAnswer.ACCEPTED
+
+    def _get_log(self, cmd: d.GetLog) -> d.GetLogResult:
+        name = f"{self.cfg.id}_{cmd.log_type}_{self.host.clock().strftime('%Y%m%dT%H%M%SZ')}.log"
+        job = LogJob(cmd.location, name, retries=cmd.retries, retry_interval_s=cmd.retry_interval_s,
+                     request_id=cmd.request_id)
+        canceled = self.maint.cancel_log()
+        self.host.after_reply(functools.partial(self.maint.start_log, job))
+        return d.GetLogResult(d.MaintAnswer.ACCEPTED_CANCELED if canceled else d.MaintAnswer.ACCEPTED, name)
 
     def _get_diagnostics(self, cmd: d.GetDiagnostics) -> Optional[str]:
         name = f"{self.cfg.id}-diagnostics-{self.host.clock().strftime('%Y%m%dT%H%M%SZ')}.log"

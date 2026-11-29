@@ -354,12 +354,14 @@ def test_16_authorization_key_is_rejected_with_profile_3(tmp_path):
     _p3(body, "1.6", tmp_path)
 
 
-def test_16_extended_trigger_firmware_status_is_not_implemented():
-    """WP ed.4 §6.16: it triggers SignedFirmwareStatusNotification, which is not implemented."""
+def test_16_extended_trigger_firmware_status_is_accepted():
+    """WP ed.4 §6.16: it triggers a SignedFirmwareStatusNotification (Idle without an update; v0.4)."""
     async def body(peer, rt):
         await _until(lambda: rt.online and peer.history and peer.history[-1].booted.is_set())
         r = await peer.request(CP, call16.ExtendedTriggerMessage(requested_message="FirmwareStatusNotification"))
-        assert r.status == "NotImplemented"
+        assert r.status == "Accepted"
+        r = await peer.request(CP, call16.ExtendedTriggerMessage(requested_message="LogStatusNotification"))
+        assert r.status == "Accepted"
         r = await peer.request(CP, call16.TriggerMessage(requested_message="FirmwareStatusNotification"))
         assert r.status == "Accepted"
     _scenario(body, version="1.6")

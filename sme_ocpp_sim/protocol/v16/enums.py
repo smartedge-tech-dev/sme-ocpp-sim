@@ -367,3 +367,60 @@ class TriggerMessageStatusEnumType(str, Enum):
     accepted = "Accepted"
     rejected = "Rejected"
     not_implemented = "NotImplemented"
+
+
+# Secure firmware update / log upload (WP ed.4 §4, §5.6, §5.10, §5.11, §5.12).
+
+
+class LogEnumType(str, Enum):
+    diagnostics_log = "DiagnosticsLog"
+    security_log = "SecurityLog"
+
+
+class LogStatusEnumType(str, Enum):
+    """GetLog.conf ``status``."""
+
+    accepted = "Accepted"
+    rejected = "Rejected"
+    accepted_canceled = "AcceptedCanceled"
+
+
+class UploadLogStatusEnumType(str, Enum):
+    """LogStatusNotification ``status`` (no AcceptedCanceled, unlike 2.0.1)."""
+
+    bad_message = "BadMessage"
+    idle = "Idle"
+    not_supported_operation = "NotSupportedOperation"
+    permission_denied = "PermissionDenied"
+    uploaded = "Uploaded"
+    upload_failure = "UploadFailure"
+    uploading = "Uploading"
+
+
+class UpdateFirmwareStatusEnumType(str, Enum):
+    """SignedUpdateFirmware.conf ``status``."""
+
+    accepted = "Accepted"
+    rejected = "Rejected"
+    accepted_canceled = "AcceptedCanceled"
+    invalid_certificate = "InvalidCertificate"
+    revoked_certificate = "RevokedCertificate"
+
+
+class FirmwareStatusEnumType(str, Enum):
+    """SignedFirmwareStatusNotification ``status``."""
+
+    downloaded = "Downloaded"
+    download_failed = "DownloadFailed"
+    downloading = "Downloading"
+    download_scheduled = "DownloadScheduled"
+    download_paused = "DownloadPaused"
+    idle = "Idle"
+    installation_failed = "InstallationFailed"
+    installing = "Installing"
+    installed = "Installed"
+    install_rebooting = "InstallRebooting"
+    install_scheduled = "InstallScheduled"
+    install_verification_failed = "InstallVerificationFailed"
+    invalid_signature = "InvalidSignature"
+    signature_verified = "SignatureVerified"
