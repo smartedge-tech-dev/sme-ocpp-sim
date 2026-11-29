@@ -69,7 +69,9 @@ tag is authorized in this order: ``auth_mode`` ``accept_all`` -> Accepted; the e
 List (LocalAuthListEnabled) or else of the cache (AuthorizationCacheEnabled) is looked up (a list entry has
 priority, §3.5.3; an Accepted list entry whose expiryDate has passed counts as Expired, §3.5.4); ``local_only``:
 ``id_tags`` -> Accepted, else the entry's status, else Invalid; ``local_then_csms`` and in ``id_tags`` ->
-Accepted; offline: the entry when LocalAuthorizeOffline, else ``Offline``; online: an Accepted entry when
+Accepted; offline: the entry when LocalAuthorizeOffline, Accepted for an unknown tag when
+AllowOfflineTxForUnknownId, else ``Offline`` (an offline start charges at once, StartTransaction queued);
+online: an Accepted entry when
 LocalPreAuthorize, else Authorize.req (also for an entry that is not Accepted, §3.5.1). Every IdTagInfo received
 (Authorize, StartTransaction, StopTransaction) updates the cache unless the tag is in the Local Authorization
 List (§3.5.1, §3.5.3).
@@ -218,6 +220,10 @@ ALIGNED_INTERVAL_KEY = "ClockAlignedDataInterval"
 ATTEMPTS_KEY = "TransactionMessageAttempts"
 RETRY_INTERVAL_KEY = "TransactionMessageRetryInterval"
 STOP_ON_INVALID_KEY = "StopTransactionOnInvalidId"
+CONNECTION_TIMEOUT_KEY = "ConnectionTimeOut"
+OFFLINE_UNKNOWN_KEY = "AllowOfflineTxForUnknownId"
+#: Keys the charger derives itself: ``set_variable`` refuses them (set the charger's settings instead).
+_DERIVED_KEYS = frozenset({"NumberOfConnectors", "SecurityProfile", "AuthorizationKey"})
 AUTHORIZE_REMOTE_KEY = "AuthorizeRemoteTxRequests"
 CACHE_ENABLED_KEY = "AuthorizationCacheEnabled"
 LOCAL_PRE_AUTHORIZE_KEY = "LocalPreAuthorize"
@@ -263,6 +269,7 @@ class _Tx:
     reservation_id: Optional[int] = None  # the reservation this transaction used (StartTransaction.req)
     data: Optional[TxDataBuffer] = None   # readings for transactionData (StopTxnSampledData / AlignedData)
     begin_sent: bool = False              # meter.begin_end_messages: the Transaction.End MeterValues pairs it
+    offline: bool = False                 # started while offline: charging before the StartTransaction answer
 
 
 @dataclass
@@ -277,6 +284,7 @@ class _Conn:
     pending_tag: Optional[str] = None         # authorized, waiting for the cable
     pending_profile: Optional[ChargingProfile] = None  # RemoteStart TxProfile of ``pending_tag``
     pending_reservation: Optional[int] = None  # reservation used by ``pending_tag``
+    pending_timer: Optional[asyncio.TimerHandle] = None  # ConnectionTimeOut of ``pending_tag``
     tx: Optional[_Tx] = None
     meter_wh: float = 0.0                     # energy register
     pw: Optional[PowerState] = None           # power model state while charging (None otherwise)
@@ -616,7 +624,7 @@ class Station16(VersionStation):
             return S.UNAVAILABLE
         if c.tx is not None:
             # Charging only once the CSMS answered StartTransaction; then the power model may suspend it.
-            if c.tx.tx_id is None:
+            if c.tx.tx_id is None and not c.tx.offline:
                 return S.PREPARING
             return S(c.pw.suspension) if c.pw is not None and c.pw.suspension else S.CHARGING
         if c.plugged and c.finishing:
@@ -710,7 +718,8 @@ class Station16(VersionStation):
         if not self.host.online:
             if known is not None and self.store.get_bool(LOCAL_AUTHORIZE_OFFLINE_KEY):
                 return known, False
-            # TODO(spec): AllowOfflineTxForUnknownId (§3.5.4) is not simulated.
+            if known is None and self.store.get_bool(OFFLINE_UNKNOWN_KEY):
+                return d.IdTokenInfo(A.ACCEPTED), False  # §3.5.4 / §9.1.1: an unknown tag may charge offline
             return d.IdTokenInfo(A.OFFLINE), False
         if known is not None and known.accepted and self.store.get_bool(LOCAL_PRE_AUTHORIZE_KEY):
             return known, False
@@ -810,6 +819,10 @@ class Station16(VersionStation):
         """The charger stops: cancel the reservation expiry timers (re-armed by :meth:`on_online`)."""
         for r in self.reservations.values():
             r.cancel_timer()
+        for c in self.conns.values():
+            if c.pending_timer is not None:
+                c.pending_timer.cancel()
+                c.pending_timer = None
         self.maint.close()
         files = self.security.close()  # renewed certificates do not outlive the run (runtime.security)
         if files is not None and self.cfg.client_cert_file is not None:
@@ -1036,25 +1049,27 @@ class Station16(VersionStation):
                 self._release(c)  # another tag's claim does not carry over
             c.pending_tag, c.pending_profile = tag, profile
             self._claim(c, reservation)
+            self._arm_connection_timeout(c)
             self._refresh(c)
             return A.ACCEPTED
-        if not self.host.online:
-            # TODO(spec): offline transactions are not simulated in v0.1 (§3.7 p.17 would queue a
-            # StartTransaction without transactionId); the start is refused with Offline.
-            self._clear_pending(c)
-            self._refresh(c)
-            return A.OFFLINE
+        offline = not self.host.online
         self._claim(c, reservation)
         reservation_id = self._consume(c)
         self._clear_pending(c)
         tx = c.tx = _Tx(tag, int(round(c.meter_wh)), self.host.clock(), profile=profile,
-                        reservation_id=reservation_id)
+                        reservation_id=reservation_id, offline=offline)
         tx.data = TxDataBuffer(self.host.monotonic(), tx.started_at, self.cfg.meter.tx_data_max_samples)
         c.last_mono = self.host.monotonic()
-        self._refresh(c)  # Preparing
+        if offline:
+            # §3.7: an offline transaction charges at once; its StartTransaction is queued and sent after the next
+            # accepted boot, where its answer is applied (StopTransactionOnInvalidId).
+            self._begin_charging(c)
+        self._refresh(c)  # Preparing (online) / Charging (offline)
         ev = d.TxStarted(c.id, tx.id_tag, tx.meter_start_wh, tx.started_at, reservation_id=reservation_id)
-        result: asyncio.Future = asyncio.get_running_loop().create_future()
+        result: Optional[asyncio.Future] = None if offline else asyncio.get_running_loop().create_future()
         self._outq_push(_OutMsg(_Kind.START, lambda: self._adapter.send_tx_started(ev), c, tx, result))
+        if result is None:
+            return A.ACCEPTED
         # The caller may be cancelled here: the item stays queued and the worker finishes the start.
         return await result
 
@@ -1075,14 +1090,13 @@ class Station16(VersionStation):
         tx.tx_id = res.tx_id
         if not res.id_token_info.accepted and self.store.get_bool(STOP_ON_INVALID_KEY):
             # TODO(spec): MaxEnergyOnInvalidId / suspending instead of stopping is not simulated.
+            # An offline transaction (already charging) ends DeAuthorized here too, once its answer arrived.
             self._end_tx_now(c, R.DE_AUTHORIZED, tx)
             return res.id_token_info.status
         if tx.profile is not None:
             self._bind_profile(c, tx)
-        c.vehicle = self.host.vehicle(c.id)  # a fresh EV session (drawn from the pool for ev_model: pool)
-        c.pw = PowerState(soc_pct=c.vehicle.initial_soc_pct, energy_wh=c.meter_wh)
-        c.last_mono = None
-        self._advance(c)  # zero-length step: initial power and suspension; charging starts now
+        if c.pw is None:  # an offline transaction is already charging
+            self._begin_charging(c)
         self._refresh(c)  # Charging (or Suspended*)
         if self.cfg.meter.begin_end_messages:
             begin = d.TxUpdated(c.id, tx.tx_id, self.host.clock(),
@@ -1091,6 +1105,14 @@ class Station16(VersionStation):
             tx.begin_sent = True
         self._start_meter(c)
         return A.ACCEPTED
+
+    def _begin_charging(self, c: _Conn) -> None:
+        """Start the power model of ``c``: a fresh EV session (drawn from the pool for ev_model: pool), then a
+        zero-length step for the initial power and suspension; charging starts now."""
+        c.vehicle = self.host.vehicle(c.id)
+        c.pw = PowerState(soc_pct=c.vehicle.initial_soc_pct, energy_wh=c.meter_wh)
+        c.last_mono = None
+        self._advance(c)
 
     def _start_meter(self, c: _Conn) -> None:
         if c.meter_task is None or c.meter_task.done():
@@ -1295,8 +1317,7 @@ class Station16(VersionStation):
                 self._clear_pending(c)
                 self._refresh(c)
             return
-        # TODO(spec): ConnectionTimeOut (cable not plugged in time) is not enforced.
-        await self._start_tx(c, tag, profile)
+        await self._start_tx(c, tag, profile)  # not plugged: waits for the cable up to ConnectionTimeOut
 
     def _remote_stop(self, cmd: d.RequestStop) -> d.CommandStatus:
         for c in self.conns.values():
@@ -1488,6 +1509,27 @@ class Station16(VersionStation):
         """Drop the waiting tag; a reservation it claimed holds its connector again (the caller refreshes)."""
         self._release(c)
         c.pending_tag, c.pending_profile = None, None
+        if c.pending_timer is not None:
+            c.pending_timer.cancel()
+            c.pending_timer = None
+
+    def _arm_connection_timeout(self, c: _Conn) -> None:
+        """§9.1.6 ConnectionTimeOut: drop ``c.pending_tag`` when no cable comes in time (0 = never)."""
+        if c.pending_timer is not None:
+            c.pending_timer.cancel()
+            c.pending_timer = None
+        timeout = self.store.get_int(CONNECTION_TIMEOUT_KEY)
+        if timeout > 0 and c.pending_tag is not None:
+            c.pending_timer = asyncio.get_running_loop().call_later(timeout, self._connection_timed_out, c,
+                                                                    c.pending_tag)
+
+    def _connection_timed_out(self, c: _Conn, tag: str) -> None:
+        c.pending_timer = None
+        if c.pending_tag != tag or c.tx is not None or c.plugged:
+            return  # replaced, started, or plugged while not usable
+        log.info("%s: connector %d tag %s dropped: no cable within ConnectionTimeOut", self.cfg.id, c.id, tag)
+        self._clear_pending(c)
+        self._refresh(c)  # Preparing -> Available
 
     def _conn(self, connector: int) -> _Conn:
         try:
@@ -1574,6 +1616,38 @@ class Station16(VersionStation):
         c.fault = None
         self._refresh(c)
         return True
+
+    def set_variable(self, component: Optional[str], variable: str, value: str,
+                     instance: Optional[str] = None) -> str:
+        """The charger's own setting of configuration key ``variable`` (scenario op ``set_variable``, like a tester
+        configuring a test station before a case); also read-only keys. ``component`` is ignored (1.6 has none);
+        the keys the charger derives itself (NumberOfConnectors, SecurityProfile, AuthorizationKey) are refused.
+        Returns the stored value; ``ValueError`` when the key does not exist or the value does not fit."""
+        if instance:
+            raise ValueError("set_variable: a 1.6 configuration key has no instance")
+        if variable not in self.store:
+            raise ValueError(f"set_variable: no configuration key {variable}")
+        if variable in _DERIVED_KEYS:
+            raise ValueError(f"set_variable: {variable} is derived from the charger's settings")
+        if self.store.definition(variable).readonly:
+            try:
+                self.store.put(variable, value)
+            except ValueError as e:
+                raise ValueError(f"set_variable: {e}") from None
+        elif self.store.set(variable, value) is d.ConfigStatus.REJECTED:
+            raise ValueError(f"set_variable: {variable}: {value!r} is not a valid value")
+        return self.store.value(variable)
+
+    supports_power_loss = True
+
+    def power_loss(self) -> None:
+        """The charger lost its power (``runtime.power_loss``; called while offline, before the reboot): running
+        transactions end with reason PowerLoss (their StopTransaction stays queued and goes out after the next
+        accepted boot, behind the boot StatusNotifications: Finishing while plugged); waiting tags are forgotten."""
+        for c in self.conns.values():
+            self._end_tx(c, R.POWER_LOSS)
+            self._clear_pending(c)
+            self._refresh(c)
 
     def has_transaction(self, connector: int) -> bool:
         return self._conn(connector).tx is not None

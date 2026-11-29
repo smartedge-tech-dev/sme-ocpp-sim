@@ -203,6 +203,13 @@ chargers:
 | `meter_sample_interval_s` | 键的默认值 | `config_keys` 未设置时 `MeterValueSampleInterval` 的默认值；2.0.1 为 `SampledDataCtrlr.TxUpdatedInterval` 的初始值 |
 | `variables` | `[]` | 仅 OCPP 2.0.1 充电桩：Device Model 的值覆盖与用户自定义变量（见下文） |
 
+OCPP 1.6 充电桩行为（v0.4），用 `config_keys:` 或场景操作 `set_variable`（`variable` = 键；只读键也可以，
+但派生的 `NumberOfConnectors` / `SecurityProfile` / `AuthorizationKey` 不行）设置：`ConnectionTimeOut`（默认
+`60` 秒，`0` = 关闭）：已授权或远程启动的 id tag 在时限内没有插枪就被丢弃（先 Preparing，再 Available，不产生
+交易）。交易可以离线开始（`LocalAuthorizeOffline` 下由本地列表 / 缓存授权的 tag，或 `AllowOfflineTxForUnknownId:
+true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在下一次被接受的 boot 之后发送；若应答不是 Accepted 且
+`StopTransactionOnInvalidId` 为 true（默认），交易以原因 `DeAuthorized` 结束。
+
 ### variables（OCPP 2.0.1） { #variables }
 
 2.0.1 充电桩用 Device Model 代替 `config_keys`。它自带模拟器实际使用的最小标准变量集，例如

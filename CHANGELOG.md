@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 1.6 station: ConnectionTimeOut (default 60 s, 0 = off) drops an authorized or remotely started id tag when
+  no cable comes in time (Preparing, then Available). Offline transactions: an id tag authorized offline (local
+  list / cache with LocalAuthorizeOffline, or an unknown tag with AllowOfflineTxForUnknownId) starts charging at
+  once; the StartTransaction is queued for the next session and a non-Accepted answer ends the transaction with
+  `DeAuthorized` when StopTransactionOnInvalidId is true. Previously such starts were refused with `Offline`.
+- New scenario op `power_loss` (`reconnect_after_s`; OCPP 1.6): the connection drops, the charger reboots and
+  reports the running transactions with StopTransaction reason `PowerLoss` after the new BootNotification and
+  StatusNotifications. `set_variable` now also sets 1.6 configuration keys (`variable` = the key).
+- Certification pre-check: TC_004_2, TC_011_2, TC_032_1 and TC_037_3_CSMS are covered, TC_037_1 / TC_039_CSMS
+  move from partial to covered; `cert/1.6` is now 61 covered, 11 partial, 5 not covered.
+
 - OCPP 2.0.1 / 2.1 station: clock-aligned meter values (J01): AlignedDataCtrlr.Interval (default 0 = off) sends
   MeterValues (`Sample.Clock`) for evseId 0 and idle EVSEs and `Updated` `MeterValueClock` TransactionEvents for
   EVSEs in a transaction on clock boundaries; AlignedDataCtrlr.SendDuringIdle (default false) is honoured.

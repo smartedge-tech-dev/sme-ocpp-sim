@@ -533,6 +533,7 @@ class StopReason(str, Enum):
     UNLOCK_COMMAND = "unlock_command"    # Unlock from the CSMS
     SOFT_RESET = "soft_reset"
     HARD_RESET = "hard_reset"
+    POWER_LOSS = "power_loss"            # the charger lost its power supply (reported after the reboot)
     OTHER = "other"                      # e.g. a connector fault
 
 

@@ -74,7 +74,8 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 | `impair` | `impairments`（整个块） | 实时替换充电桩的 [impairments](http-api.md#transaction-and-response-anomalies) |
 | `send` | `action` + `payload` 或 `raw`、`validate`、`timeout` | 注入 CALL / 原始帧 |
 | `set_ev` | `connector`、`ev_model`、`initial_soc`、`target_soc` | 该连接器下一笔交易的 EV（仅一次） |
-| `set_variable` | `component`, `variable`, `value`, `instance` | 修改充电桩自身的设置（相当于测试人员配置测试桩，不发送任何消息）：2.0.1 / 2.1 Device Model 变量，也包括 `TxCtrlr.TxStartPoint` 等 ReadOnly 变量 |
+| `set_variable` | `component`, `variable`, `value`, `instance` | 修改充电桩自身的设置（相当于测试人员配置测试桩，不发送任何消息）：2.0.1 / 2.1 Device Model 变量，也包括 `TxCtrlr.TxStartPoint` 等 ReadOnly 变量；1.6 为配置键（`variable` = 键，例如 `ConnectionTimeOut`；忽略 `component`） |
+| `power_loss` | `reconnect_after_s` | OCPP 1.6：切断充电桩电源：连接断开，充电桩在 `reconnect_after_s`（默认 `impairments.down_s`）后重启；进行中的交易以原因 `PowerLoss` 结束，其 StopTransaction 在新的 BootNotification 与 StatusNotification（插枪时为 Finishing）之后发送 |
 | `external_limit` | `connector`（0 = 整桩）、`limit_w` | OCPP 2.0.1 / 2.1：设置（`limit_w`，W）或解除（不给 `limit_w`）外部（EMS）充电限值，相当于充电桩的外部控制系统；充电桩发送 NotifyChargingLimit / ClearedChargingLimit。需要 `SmartChargingCtrlr.ExternalControlSignalsEnabled` 为 true（可用 `set_variable` 设置） |
 | `wait` | `duration` | 等待（仿真时间） |
 | `log` | `message` | 写入事件日志 |

@@ -23,8 +23,8 @@ suites:
     - id: TC_004_2_CSMS
       title: Identification first, connection timeout
       profile: core
-      status: not_covered
-      reason: ConnectionTimeOut is not enforced by the simulator
+      status: covered
+      file: 1.6/TC_004_2_CSMS.yaml
     - id: TC_005_1_CSMS
       title: EV side disconnected
       profile: core
@@ -54,8 +54,8 @@ suites:
     - id: TC_011_2_CSMS
       title: Remote start, connection timeout
       profile: core
-      status: not_covered
-      reason: ConnectionTimeOut is not enforced by the simulator
+      status: covered
+      file: 1.6/TC_011_2_CSMS.yaml
     - id: TC_012_CSMS
       title: Remote stop
       profile: core
@@ -144,25 +144,23 @@ suites:
     - id: TC_032_1_CSMS
       title: Power failure during a session
       profile: core
-      status: not_covered
-      reason: a power loss (reboot that ends the transaction with reason PowerLoss) is not simulated
+      status: covered
+      file: 1.6/TC_032_1_CSMS.yaml
     - id: TC_037_1_CSMS
       title: Offline start with a valid id tag
       profile: core
-      status: partial
+      status: covered
       file: 1.6/TC_037_1_CSMS.yaml
-      reason: 'the charger must authorize offline: tag in the local list or cache with LocalAuthorizeOffline=true'
     - id: TC_037_3_CSMS
       title: Offline start with an invalid id tag
       profile: core
-      status: not_covered
-      reason: StopTransactionOnInvalidId handling after reconnect is not simulated
+      status: covered
+      file: 1.6/TC_037_3_CSMS.yaml
     - id: TC_039_CSMS
       title: Offline transaction
       profile: core
-      status: partial
+      status: covered
       file: 1.6/TC_039_CSMS.yaml
-      reason: 'the charger must authorize offline: tag in the local list or cache with LocalAuthorizeOffline=true'
     - id: TC_040_1_CSMS
       title: Change an unsupported configuration key
       profile: core

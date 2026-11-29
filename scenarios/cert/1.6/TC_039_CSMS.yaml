@@ -8,10 +8,14 @@ params:
   tag: TAG1
   reply_within: 30s
   operator_within: 10m
+  offline_for: 10m
 tracks:
 - name: precheck
   charger: ${cp}
   steps:
+  - do: set_variable
+    variable: AllowOfflineTxForUnknownId
+    value: true
   - expect:
       state:
         online: true
@@ -21,7 +25,7 @@ tracks:
   - do: swipe
     id_tag: ${tag}
   - do: wait
-    duration: 10m
+    duration: ${offline_for}
   - do: unplug
   - do: connect
   - expect:
@@ -30,6 +34,8 @@ tracks:
         action: StartTransaction
       then:
         message_type: CALLRESULT
+        payload:
+          idTagInfo.status: Accepted
     within: 2m
   - expect:
       frame:

@@ -20,14 +20,14 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 | `partial` | 有场景，但需要特殊的充电桩配置或只覆盖一部分；按文件单独运行 |
 | `not_covered` | 无场景（附原因） |
 
-套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 55、partial 13、not covered 9。Profile：`core`、`cache`、
+套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 61、partial 11、not covered 5。Profile：`core`、`cache`、
 `local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
 security（covered 4、partial 6、not covered 5）：证书安装 / 列表与无效证书的安全事件为 covered（TC_077_CSMS
 需要能为 CSR 签发证书的 CSMS）；AuthorizationKey 更新、证书更新、Basic 认证与 TLS 用例需要充电桩的
 `security_profile`、`password`、`ca_file` 或客户端证书，为 partial；TC_076_CSMS 只报告 SHA256 哈希，为 partial。
 未覆盖：GetLog（安全日志）与 SignedUpdateFirmware（1.6 模拟器未实现）、用 ChangeConfiguration 提升
-SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `ocpp1.6`）。需要 ConnectionTimeOut、
-断电或离线处理无效 tag 的用例同样未覆盖。
+SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `ocpp1.6`）。ConnectionTimeOut（TC_004_2 / TC_011_2）、
+断电（TC_032_1，场景操作 `power_loss`）与离线交易（TC_037_1 / TC_037_3 / TC_039，场景设置 `AllowOfflineTxForUnknownId`）为 covered。
 
 套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 135、partial 18、not covered 98。
 按功能块（covered / partial / not covered）：

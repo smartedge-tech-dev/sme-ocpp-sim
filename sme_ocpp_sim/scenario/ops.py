@@ -24,6 +24,7 @@ action          function                                 route
 ``set_ev``      :func:`set_ev`                           (scenario only)
 ``set_variable`` :func:`set_variable`                    (scenario only)
 ``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
+``power_loss``  :func:`power_loss`                       (scenario only)
 ==============  =======================================  ==========================================
 
 ``wait`` and ``log`` belong to the scenario runner (:mod:`.runner`), they do not touch a charger. Request validation (field types, ranges) stays with
@@ -347,8 +348,9 @@ def set_variable(engine: OcppEngine, cid: str, variable: str, value: Any, compon
                  instance: Optional[str] = None) -> Dict[str, Any]:
     """Change the charger's own setting, as a tester configures a test station before a case: a 2.0.1 / 2.1
     Device Model variable (``component`` + ``variable`` [+ ``instance``]; also ReadOnly ones, e.g.
-    TxCtrlr.TxStartPoint) or a 1.6 configuration key (``variable`` = the key). No message is sent; the change
-    lives until the next reload."""
+    TxCtrlr.TxStartPoint) or a 1.6 configuration key (``variable`` = the key, e.g. ConnectionTimeOut;
+    ``component`` is ignored; also read-only keys, not the derived NumberOfConnectors / SecurityProfile /
+    AuthorizationKey). No message is sent; the change lives until the next reload."""
     rt = runtime(engine, cid)
     setter = getattr(rt.station, "set_variable", None)
     if setter is None:
@@ -375,6 +377,22 @@ async def external_limit(engine: OcppEngine, cid: str, connector: int = 1,
     except ValueError as e:
         raise OpError("invalid", f"external_limit: {e}") from None
     return {"ok": True, "connector": connector, "limit_w": limit_w}
+
+
+@_seq
+def power_loss(engine: OcppEngine, cid: str, reconnect_after_s: Optional[float] = None) -> Dict[str, Any]:
+    """Cut the charger's power: the connection drops and the charger reboots after ``reconnect_after_s``
+    (default ``impairments.down_s``); running transactions end with reason PowerLoss, reported after the new
+    BootNotification and StatusNotifications. OCPP 1.6 only."""
+    rt = runtime(engine, cid)
+    try:
+        rt.power_loss(reconnect_after_s)
+    except NotImplementedError as e:
+        raise OpError("invalid", f"power_loss: {e}") from None
+    except ValueError as e:
+        raise OpError("invalid", f"power_loss: {e}") from None
+    return {"ok": True, "reconnect_after_s": rt.impairments.down_s if reconnect_after_s is None
+            else reconnect_after_s}
 
 
 # ------------------------------------------------------------------ vehicle

@@ -22,7 +22,7 @@ each case really checks.
 | `partial` | A scenario exists but needs a special charger config or covers only part of the case; run it by file |
 | `not_covered` | No scenario (the reason says why) |
 
-Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 55 covered, 13 partial, 9 not covered. Profiles: `core`, `cache`,
+Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 61 covered, 11 partial, 5 not covered. Profiles: `core`, `cache`,
 `local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`, `security`.
 Security (4 covered, 6 partial, 5 not covered): certificate install / list and the invalid certificate security
 events are covered (TC_077_CSMS needs a CSMS that signs the CSR); the AuthorizationKey update, certificate
@@ -30,8 +30,8 @@ renewal, Basic auth and TLS cases are partial, since they need the charger's `se
 `ca_file` or client certificate; TC_076_CSMS is partial because only SHA256 hashes are reported. Not covered:
 GetLog (security log) and SignedUpdateFirmware (not implemented by the 1.6 simulator), raising SecurityProfile
 by ChangeConfiguration (read-only in the simulator) and the subprotocol negotiation (the simulator offers only
-`ocpp1.6`). Also not covered: cases that need ConnectionTimeOut, a power loss or offline handling of an invalid
-tag.
+`ocpp1.6`). ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
+offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
 Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 135 covered, 18 partial, 98 not covered. Per functional
 block (covered / partial / not covered):

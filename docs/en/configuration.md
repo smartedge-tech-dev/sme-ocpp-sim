@@ -213,6 +213,15 @@ charger's `session.target_soc`):
 | `meter_sample_interval_s` | key default | Default `MeterValueSampleInterval` when `config_keys` does not set it; for 2.0.1 the initial `SampledDataCtrlr.TxUpdatedInterval` |
 | `variables` | `[]` | OCPP 2.0.1 chargers only: Device Model overrides and user-defined variables (see below) |
 
+OCPP 1.6 station behaviour (v0.4), set with `config_keys:` or the scenario op `set_variable` (`variable` = the
+key; also read-only keys, not the derived `NumberOfConnectors` / `SecurityProfile` / `AuthorizationKey`):
+`ConnectionTimeOut` (default `60` s, `0` = off) drops an authorized or remotely started id tag when no cable is
+plugged in time (Preparing, then Available; no transaction). Transactions may start offline (an id tag
+authorized from the local list / cache with `LocalAuthorizeOffline`, or an unknown one with
+`AllowOfflineTxForUnknownId: true`): the connector charges at once and the StartTransaction goes out after the
+next accepted boot; when its answer is not Accepted and `StopTransactionOnInvalidId` is true (default), the
+transaction ends with reason `DeAuthorized`.
+
 ### variables (OCPP 2.0.1) { #variables }
 
 A 2.0.1 charger has a Device Model instead of `config_keys`. It ships a minimal set of standard variables the

@@ -21,7 +21,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 | `partial` | シナリオはあるが、特別な充電器設定が必要か一部のみ。ファイル指定で実行する |
 | `not_covered` | シナリオなし（理由を記載） |
 
-スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 55、partial 13、not covered 9。プロファイル：`core`、
+スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 61、partial 11、not covered 5。プロファイル：`core`、
 `cache`、`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、
 `security`。security（covered 4、partial 6、not covered 5）：証明書のインストール / 一覧と無効証明書の
 セキュリティイベントは covered です（TC_077_CSMS は CSR に署名する CSMS が必要）。AuthorizationKey の更新、
@@ -29,7 +29,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 証明書が必要なため partial、TC_076_CSMS は SHA256 のハッシュしか報告しないため partial です。対象外：GetLog
 （セキュリティログ）と SignedUpdateFirmware（1.6 シミュレータ未実装）、ChangeConfiguration による SecurityProfile
 の引き上げ（シミュレータでは読み取り専用）、サブプロトコルのネゴシエーション（シミュレータは `ocpp1.6` のみ提示）。
-ConnectionTimeOut、停電、無効タグのオフライン処理が必要なケースも対象外です。
+ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション（TC_037_1 / TC_037_3 / TC_039、シナリオが `AllowOfflineTxForUnknownId` を設定）は covered です。
 
 スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 135、partial 18、not covered 98。
 機能ブロック別（covered / partial / not covered）：

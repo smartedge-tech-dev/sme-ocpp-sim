@@ -217,7 +217,7 @@ def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, **mini)
 def test_covered_case_runs_green_against_mini_csms(case):
     sc = cert.scenario_of(case, CERT)
     cert.apply_params(sc, {"operator_within": "20s", "heartbeat_within": "20s", "firmware_within": "20s",
-                           "expire_within": "20s"}, strict=False)
+                           "expire_within": "20s", "offline_for": "2s"}, strict=False)
     v = asyncio.run(_run_case(_free_port(), **MINI.get(case.id, {}))(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
@@ -248,7 +248,7 @@ def test_suite_cli_counts_skipped_cases_in_verdict_and_junit(tmp_path, monkeypat
     """Through the CLI: a profile mixing a covered case (no CSMS CALL needed) with partial / not_covered ones."""
     root = tmp_path / "cert"
     (root / "1.6").mkdir(parents=True)
-    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS", "TC_004_2_CSMS")]
+    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS", "TC_079_CSMS")]
     assert sorted(c.status for c in picked) == ["covered", "not_covered", "partial"]
     for c in picked:
         if c.file:
