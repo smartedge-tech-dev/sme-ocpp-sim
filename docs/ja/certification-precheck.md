@@ -31,7 +31,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 の引き上げ（シミュレータでは読み取り専用）、サブプロトコルのネゴシエーション（シミュレータは `ocpp1.6` のみ提示）。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション（TC_037_1 / TC_037_3 / TC_039、シナリオが `AllowOfflineTxForUnknownId` を設定）は covered です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 172、partial 25、not covered 54。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 188、partial 25、not covered 38。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
@@ -49,7 +49,7 @@ ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操
 | K | `smart_charging` | 26 | 0 | 6 |
 | L | `firmware` | 7 | 7 | 5 |
 | M | `certificates` | 13 | 4 | 1 |
-| N | `diagnostics` | 12 | 0 | 18 |
+| N | `diagnostics` | 28 | 0 | 2 |
 | O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
@@ -64,7 +64,7 @@ Mini CSMS で自己テストするには任意設定の `mini_csms.tls` と `min
 
 2.0.1 で対象外のもの：ISO 15118 のケース、充電器 ID 以外の Basic 認証ユーザー名、TLS 1.2 未満、V2G 証明書チェーン、
 シミュレーターが実装していない機能（GetReport、SetNetworkProfile、GetTransactionStatus、NotifyEvent、変数モニタリング、
-CustomerInformation、表示メッセージ、CostUpdated、PublishFirmware、署名付きメーター値）。
+CustomerInformation、表示メッセージ、CostUpdated、PublishFirmware、署名付きメーター値）。このうち残るのは署名付きメーター値のみです。v0.4 の変数モニタリング：TC_N の 16 ケースが covered（ChargingStation.Problem のハードワイヤードモニターと ChargingStation.Power の事前設定モニターがレポート・アラートのケースを支えます。TC_N_17_CSMS は MonitoringCtrlr を無効にして SetMonitoringLevel を `Rejected` にし、TC_N_18_CSMS は ItemsPerMessage[ClearVariableMonitoring] を 2 にし、TC_N_49_CSMS は CSMS の Reset を再起動として使います）。TC_N_48_CSMS は対象外のまま（唯一の WriteOnly 変数 BasicAuthPassword は変更で再接続するため）。
 TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect はステーション側の設定です（v0.4）。開始・終了ポイントのケースはシナリオ操作 `set_variable` で設定します。TC_E_11_CSMS（DataSigned）は署名付き計量値を模擬しないため対象外のままです。v0.4 では時刻同期メーター値（AlignedDataCtrlr.Interval、TC_J_01..03_CSMS）と DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）もステーション側の設定になり、EVSE 単位の Reset（TC_B_25..27_CSMS）に応答し、シナリオ操作 `external_limit` が外部（EMS）制御信号を模擬します（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（署名付き）は対象外のままです。
 
 `cert/2.0.1` には `auth_mode: csms_only` の OCPP 2.0.1 充電器を 1 台用意し、

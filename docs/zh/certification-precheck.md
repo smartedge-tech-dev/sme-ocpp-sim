@@ -29,7 +29,7 @@ security（covered 4、partial 6、not covered 5）：证书安装 / 列表与�
 SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `ocpp1.6`）。ConnectionTimeOut（TC_004_2 / TC_011_2）、
 断电（TC_032_1，场景操作 `power_loss`）与离线交易（TC_037_1 / TC_037_3 / TC_039，场景设置 `AllowOfflineTxForUnknownId`）为 covered。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 172、partial 25、not covered 54。
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 188、partial 25、not covered 38。
 按功能块（covered / partial / not covered）：
 
 | 功能块 | Profile | Covered | Partial | Not covered |
@@ -47,7 +47,7 @@ SecurityProfile（模拟器中只读）、子协议协商（模拟器只提供 `
 | K | `smart_charging` | 26 | 0 | 6 |
 | L | `firmware` | 7 | 7 | 5 |
 | M | `certificates` | 13 | 4 | 1 |
-| N | `diagnostics` | 12 | 0 | 18 |
+| N | `diagnostics` | 28 | 0 | 2 |
 | O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
@@ -60,7 +60,7 @@ OCSP / EXI 请求数据而为 partial。要用 Mini CSMS 自测，请使用可�
 
 2.0.1 未覆盖：ISO 15118 用例、与充电桩 ID 不同的 Basic 认证用户名、低于 1.2 的 TLS、V2G 证书链，以及模拟器未实现的功能（GetReport、
 SetNetworkProfile、GetTransactionStatus、NotifyEvent、变量监控、CustomerInformation、显示消息、CostUpdated、
-PublishFirmware、签名的计量值）。TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect 是充电桩侧的设置（v0.4）：开始 / 结束点的用例通过场景操作 `set_variable` 设置。TC_E_11_CSMS（DataSigned）仍不覆盖：不模拟签名计量值。v0.4 起时钟对齐计量值（AlignedDataCtrlr.Interval，TC_J_01..03_CSMS）与 DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）也是充电桩侧的设置；EVSE 级 Reset 有应答（TC_B_25..27_CSMS）；场景操作 `external_limit` 模拟外部（EMS）控制信号（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（签名）仍不覆盖。
+PublishFirmware、签名的计量值）——其中只剩签名的计量值。v0.4 变量监控：16 个 TC_N 用例为 covered（充电桩在 ChargingStation.Problem 上的硬接线监控与 ChargingStation.Power 上的预配置监控支撑报告与告警用例；TC_N_17_CSMS 关闭 MonitoringCtrlr 使 SetMonitoringLevel 返回 `Rejected`；TC_N_18_CSMS 把 ItemsPerMessage[ClearVariableMonitoring] 设为 2；TC_N_49_CSMS 以 CSMS 的 Reset 作为重启）。TC_N_48_CSMS 仍不覆盖（唯一的 WriteOnly 变量 BasicAuthPassword 变更时会重连）。TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect 是充电桩侧的设置（v0.4）：开始 / 结束点的用例通过场景操作 `set_variable` 设置。TC_E_11_CSMS（DataSigned）仍不覆盖：不模拟签名计量值。v0.4 起时钟对齐计量值（AlignedDataCtrlr.Interval，TC_J_01..03_CSMS）与 DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）也是充电桩侧的设置；EVSE 级 Reset 有应答（TC_B_25..27_CSMS）；场景操作 `external_limit` 模拟外部（EMS）控制信号（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（签名）仍不覆盖。
 
 `cert/2.0.1` 需要一台 `auth_mode: csms_only` 的 OCPP 2.0.1 充电桩，用
 `scenario run --suite cert/2.0.1 -c precheck201.yaml --param cp=CP001` 运行。partial 用例的原因栏写明需事先设置的

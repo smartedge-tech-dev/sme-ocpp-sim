@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 2.0.1 variable monitoring (v0.4, N02 - N08): SetVariableMonitoring (threshold / delta / periodic /
+  clock-aligned monitors, per-item statuses, id replacement), GetMonitoringReport with NotifyMonitoringReport
+  parts, ClearVariableMonitoring, SetMonitoringBase, SetMonitoringLevel and MonitoringCtrlr variables. Triggered
+  monitors send NotifyEvent (`variableMonitoringId`, CustomMonitor / PreconfiguredMonitor / HardWiredMonitor,
+  `cleared` for thresholds) filtered by ActiveMonitoringLevel and queued offline up to OfflineQueuingSeverity.
+  New Device Model variables ChargingStation.Power and ChargingStation.Problem (a built-in hard-wired monitor);
+  `supportsMonitoring` is now `true`. Certification pre-check 2.0.1: 188 covered, 25 partial, 38 not covered
+  (16 TC_N cases newly covered; TC_N_48_CSMS not covered).
 - OCPP 2.0.1 display messages and publish firmware (v0.4 M3b): SetDisplayMessage / GetDisplayMessages /
   ClearDisplayMessage with NotifyDisplayMessages (O01 - O06; DisplayMessageCtrlr variables, messages
   bound to a transaction, start / end times, `display_messages` in the charger state), PublishFirmware /

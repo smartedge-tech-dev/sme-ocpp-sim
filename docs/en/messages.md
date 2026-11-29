@@ -83,8 +83,8 @@ specification leaves a point open, the notes below give the simulator's interpre
 | NotifyDisplayMessages | Supported | Answers GetDisplayMessages in parts of 4 messages (`tbc` on all but the last) |
 | NotifyEVChargingNeeds | Not supported | ISO 15118 |
 | NotifyEVChargingSchedule | Not supported | ISO 15118 |
-| NotifyEvent | Supported | One part per event; sent when `ConnectorPlugRetentionLock.Problem` changes (no variable monitoring yet; a fault is reported only as the `stoppedReason`) |
-| NotifyMonitoringReport | Not supported |  |
+| NotifyEvent | Supported | One part per event; sent when `ConnectorPlugRetentionLock.Problem` changes (`HardWiredNotification`) and when a variable monitor triggers (`Alerting` / `Delta` / `Periodic`, `variableMonitoringId`, `cleared` when a threshold returns; only within `MonitoringCtrlr.ActiveMonitoringLevel`, queued offline up to `OfflineQueuingSeverity`); a connector fault is reported only as the `stoppedReason` |
+| NotifyMonitoringReport | Supported | Answers GetMonitoringReport in parts of `DeviceDataCtrlr.ItemsPerMessage[GetReport]` variables (`seqNo` from 0, `tbc` on all but the last) |
 | NotifyReport | Supported | Answers GetBaseReport in parts (`DeviceDataCtrlr.ItemsPerMessage[GetReport]` entries each, `seqNo` from 0, `tbc` on all but the last) |
 | PublishFirmwareStatusNotification | Supported | Progress of PublishFirmware with its `requestId`: Downloading, Downloaded, ChecksumVerified, Published (with the location `http://<charger id>.local/firmware/<checksum>`), or DownloadFailed / InvalidChecksum / PublishFailed; on TriggerMessage the last status, `Idle` when it was Published or none |
 | ReportChargingProfiles | Supported | Answers GetChargingProfiles: one part per EVSE and `chargingLimitSource`, `tbc` on all but the last |
@@ -115,7 +115,7 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | ClearCache | Supported | Clears the Authorization Cache; `Rejected` while `AuthCacheCtrlr.Enabled` is false |
 | ClearChargingProfile | Supported | `chargingProfileId` wins over the criteria, the criteria are ANDed; external constraints are never cleared by the CSMS |
 | ClearDisplayMessage | Supported | `Accepted` (removed) or `Unknown` for an id that is not configured |
-| ClearVariableMonitoring | Not supported |  |
+| ClearVariableMonitoring | Supported | One result per id: `Accepted`, `NotFound`, `Rejected` for a hard-wired monitor. More ids than `MonitoringCtrlr.ItemsPerMessage[ClearVariableMonitoring]` → CALLERROR `OccurrenceConstraintViolation` |
 | CostUpdated | Supported | The cost is stored per transaction and shown as `last_cost` in the station state (also a `totalCost` in a TransactionEvent answer) |
 | CustomerInformation | Supported | By idToken: the Local Authorization List / Authorization Cache entries and a running transaction are reported, `clear` removes the token (list version kept); customerIdentifier / customerCertificate hold no data. Exactly one key, else `Invalid`; neither report nor clear: `Rejected` |
 | DataTransfer | Supported | Default answer `UnknownVendorId` |
@@ -127,7 +127,7 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | GetInstalledCertificateIds | Supported | SHA256 hash data of the installed CA certificates; `NotFound` when none matches (V2GCertificateChain never does) |
 | GetLocalListVersion | Supported | The stored version; 0 before the first list or while `LocalAuthListCtrlr.Enabled` is false |
 | GetLog | Supported | `Accepted` with `filename` `<id>_<logType>_<time>.log`, or `AcceptedCanceled` when it cancels a running upload; the upload is simulated (`maintenance` settings) |
-| GetMonitoringReport | Not supported |  |
+| GetMonitoringReport | Supported | monitoringCriteria (Threshold / Delta / Periodic) and componentVariable filters; nothing matches: `EmptyResultSet`. Built-in monitors: id 1 hard-wired Delta on ChargingStation.Problem, id 2 pre-configured UpperThreshold on ChargingStation.Power (the station maximum) |
 | GetReport | Supported | componentVariable / componentCriteria filters (a criterion matches a `true` boolean variable of that name); nothing matches: `EmptyResultSet`; NotifyReport parts as for GetBaseReport |
 | GetTransactionStatus | Supported | `messagesInQueue` from the TransactionEvent outbox; `ongoingIndicator` only with a transactionId |
 | GetVariables | Supported | Attribute types Actual / Target / MinSet / MaxSet; `UnknownComponent` / `UnknownVariable` / `NotSupportedAttributeType`; a WriteOnly variable is `Rejected`. More items than `DeviceDataCtrlr.ItemsPerMessage[GetVariables]` → CALLERROR `OccurrenceConstraintViolation` |
@@ -140,10 +140,10 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | SendLocalList | Supported | Full / Differential. `versionNumber` must be > 0 (else CALLERROR `PropertyConstraintViolation`); a Differential update must raise it (`VersionMismatch`). More entries than `LocalAuthListCtrlr.ItemsPerMessage`, duplicate tokens or a Full entry without `idTokenInfo` → `Failed`; `Failed` while `LocalAuthListCtrlr.Enabled` is false |
 | SetChargingProfile | Supported | ChargingStationMaxProfile (EVSE 0 only), TxDefaultProfile, TxProfile; ChargingStationExternalConstraints is `Rejected` from the CSMS (`UnsupportedPurpose`). One `chargingSchedule` only. See [Smart Charging](smart-charging.md#ocpp-201) |
 | SetDisplayMessage | Supported | Stored (nothing is rendered; `display_messages` in the charger state): `Rejected` when DisplayMessageCtrlr.Enabled is false, for a `display` component, or above 10 messages; NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat against the DisplayMessageCtrlr Supported* lists; UnknownTransaction for a transaction that is not running. A known id is replaced, a new AlwaysFront replaces the other AlwaysFront; a transaction's messages go when it ends, a message goes after its `endDateTime` |
-| SetMonitoringBase | Not supported |  |
-| SetMonitoringLevel | Not supported |  |
+| SetMonitoringBase | Supported | All / FactoryDefault / HardWiredOnly (custom monitors removed for the last two, pre-configured ones inactive for HardWiredOnly); `Rejected` while `MonitoringCtrlr.Enabled` is false |
+| SetMonitoringLevel | Supported | Severity 0-9 `Accepted` (events of monitors with a higher severity are not sent), else `Rejected`; `Rejected` while `MonitoringCtrlr.Enabled` is false |
 | SetNetworkProfile | Supported | Slots 1-3 (`NetworkConfigurationPriority` valuesList). Invalid slot / url / a lower securityProfile: `Rejected`; slot of the connection in use: `Failed`; else stored and `Accepted`. The station does not switch to a stored profile |
-| SetVariableMonitoring | Not supported |  |
+| SetVariableMonitoring | Supported | UpperThreshold / LowerThreshold (numeric variables, within min/maxLimit), Delta (> 0), Periodic / PeriodicClockAligned; `UnknownComponent` / `UnknownVariable` / `UnsupportedMonitorType` / `Duplicate` (same type and severity) / `Rejected` (unknown or hard-wired id, severity outside 0-9, monitoring disabled). A given id replaces the monitor; triggered monitors send NotifyEvent. More items than `MonitoringCtrlr.ItemsPerMessage[SetVariableMonitoring]` → CALLERROR |
 | SetVariables | Supported | Values are checked (data type, limits, values list); a ReadOnly variable is `Rejected`; `RebootRequired` for variables marked so. Changes apply at once and are not written back to the YAML file |
 | TriggerMessage | Supported | BootNotification (only while the boot is not accepted), Heartbeat, StatusNotification, MeterValues, TransactionEvent (readings from `TxUpdatedMeasurands`), LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification (current status); other requested messages answer `NotImplemented`. All but BootNotification are `Rejected` before a BootNotification answer and served while Accepted or Pending. Unknown EVSE → `Rejected` |
 | UnlockConnector | Supported | `Unlocked`; `OngoingAuthorizedTransaction` while the EVSE has a transaction (it is not stopped); `UnknownConnector` for an unknown EVSE or a connector other than 1 |
