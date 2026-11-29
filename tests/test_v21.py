@@ -77,6 +77,15 @@ def test_registry_and_version_attributes():
                                                           "operationMode": "CentralSetpoint"}]}]}}),
     ("TriggerMessage", {"requestedMessage": "CustomTrigger", "customTrigger": "x"}),
     ("GetLog", {"logType": "DataCollectorLog", "requestId": 1, "log": {"remoteLocation": "ftp://h/"}}),
+    ("SetVariableMonitoring", {"setMonitoringData": [{"value": 5.0, "type": "TargetDelta", "severity": 3,
+                                                       "component": {"name": "ChargingStation"},
+                                                       "variable": {"name": "Power"}}]}),
+    ("NotifyMonitoringReport", {"requestId": 1, "seqNo": 0, "generatedAt": "2026-01-01T00:00:00.000Z",
+                                "monitor": [{"component": {"name": "ChargingStation"},
+                                             "variable": {"name": "Power"},
+                                             "variableMonitoring": [{"id": 7, "transaction": False, "value": 5.0,
+                                                                     "type": "TargetDeltaRelative", "severity": 3,
+                                                                     "eventNotificationType": "CustomMonitor"}]}]}),
 ])
 def test_2_1_payloads_parse(action, payload):
     model, ignored = c21.parse(action, payload, strict=True)

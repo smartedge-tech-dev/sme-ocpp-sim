@@ -78,6 +78,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 | `send` | `action` + `payload` または `raw`、`validate`、`timeout` | CALL / raw フレームの注入 |
 | `set_ev` | `connector`、`ev_model`、`initial_soc`、`target_soc` | そのコネクターの次のトランザクションの EV（1 回のみ） |
 | `set_variable` | `component`, `variable`, `value`, `instance` | 充電器自身の設定を変更します（テスト用ステーションを設定するのと同じ。メッセージは送りません）。2.0.1 / 2.1 の Device Model 変数で、`TxCtrlr.TxStartPoint` のような ReadOnly の変数も変更できます。1.6 では設定キー（`variable` = キー、例 `ConnectionTimeOut`。`component` は無視）|
+| `set_monitor` | `component`, `evse`, `variable`, `instance`, `type`, `value`, `severity`, `transaction` | OCPP 2.0.1 / 2.1：ステーションに変数モニターを設定します（テスト用ステーションを事前設定するのと同じ。メッセージは送りません）。CSMS 自身が SetVariableMonitoring を送らないケース向けです。`type` は UpperThreshold / LowerThreshold / Delta / Periodic / PeriodicClockAligned、`severity` の既定は 0、`evse` は EVSE コンポーネント、`instance` は変数インスタンスを指定します。SetVariableMonitoring と同じチェックが適用されます（MonitoringCtrlr.Enabled を除く）。モニターは CustomMonitor で、ステップの結果はそのモニター ID です |
 | `power_loss` | `reconnect_after_s` | OCPP 1.6：充電器の電源を断ちます。接続が切れ、`reconnect_after_s`（既定 `impairments.down_s`）後に再起動します。実行中のトランザクションは理由 `PowerLoss` で終了し、その StopTransaction は新しい BootNotification と StatusNotification（接続中は Finishing）の後に送られます |
 | `external_limit` | `connector`（0 = ステーション全体）、`limit_w` | OCPP 2.0.1 / 2.1：外部（EMS）充電制限を設定（`limit_w`、W）または解除（`limit_w` なし）します。ステーションの外部制御システムの役割で、ステーションは NotifyChargingLimit / ClearedChargingLimit を送ります。`SmartChargingCtrlr.ExternalControlSignalsEnabled` が true であること（`set_variable` で設定可） |
 | `wait` | `duration` | 待機（シミュレーション時間） |

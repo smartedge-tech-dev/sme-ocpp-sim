@@ -32,9 +32,13 @@ TAGS = {"INVALID-TAG": "Invalid", "EXPIRED-TAG": "Expired", "BLOCKED-TAG": "Bloc
 #: Mini CSMS settings a case needs beyond the defaults (the CSMS behaviour the case checks).
 PKI = _pki.make_pki(Path(tempfile.mkdtemp(prefix="ocppsim-pki-")))
 SIGNING = {"signing": {"ca_cert_file": PKI["ca"], "ca_key_file": PKI["ca_key"]}}
-MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14_CSMS": SIGNING}
+MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14_CSMS": SIGNING,
+        "TC_I_02_CSMS": {"cost_per_kwh": 0.3}}
 #: Items per GetVariables the driver sends in TC_B_08_CSMS (the station allows 4; 5 = a CSMS ignoring the limit).
 B08_SPLIT = 4
+#: Ids per ClearVariableMonitoring the driver sends in TC_N_18_CSMS (the station allows 2; 3 = a CSMS ignoring it).
+N18_SPLIT = 2
+FW_CHECKSUM = "0123456789abcdef0123456789abcdef"
 OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
 BLOCKS = {"A": 13, "B": 22, "C": 16, "D": 6, "E": 27, "F": 15, "G": 10, "H": 9, "I": 2, "J": 9, "K": 32, "L": 19,
           "M": 18, "N": 30, "O": 21, "P": 2}
@@ -146,6 +150,9 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         part = wanted[n * per:(n + 1) * per]
         return {"getVariableData": [{"component": {"name": c}, "variable": {"name": v, **({"instance": i} if i else {})}}
                                     for c, v, i in part]}
+    if action == "GetVariables" and name == "TC_N_18_CSMS":
+        return {"getVariableData": [{"component": {"name": "MonitoringCtrlr"},
+                                     "variable": {"name": "ItemsPerMessage", "instance": "ClearVariableMonitoring"}}]}
     if action == "GetVariables":
         names = ["OfflineThreshold", "HeartbeatInterval"][: 2 if "getVariableData.1" in f else 1]
         return {"getVariableData": [{"component": {"name": "OCPPCommCtrlr"}, "variable": {"name": v}}
@@ -183,7 +190,7 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
     if action == "SendLocalList":
         full = f.get("updateType") == "Full"
         entries = [] if name == "TC_D_04_CSMS" else [{"idToken": tok, "idTokenInfo": {"status": "Accepted"}}]
-        if name == "TC_D_03_CSMS":
+        if name == "TC_D_03_CSMS" or (name == "TC_N_46_CSMS" and not full):  # an entry without idTokenInfo
             entries = [{"idToken": tok}]
         p = {"versionNumber": n + 1, "updateType": "Full" if full else "Differential"}
         if entries:
@@ -238,6 +245,91 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
     if action == "GetLog":
         return {"logType": _lit(f, "logType", "DiagnosticsLog"), "requestId": n + 1,
                 "log": {"remoteLocation": "https://example.invalid/logs"}}
+    if action == "GetTransactionStatus":
+        return {"transactionId": _tx_id(engine)} if _has(f, "transactionId") else {}
+    if action == "GetReport":
+        return {"requestId": n + 1, "componentCriteria": [f["componentCriteria.0"]],
+                "componentVariable": [{"component": {"name": "EVSE", "evse": {"id": 1}},
+                                       "variable": {"name": "AvailabilityState"}}]}
+    if action == "CostUpdated":
+        return {"totalCost": 1.5, "transactionId": _tx_id(engine)}
+    if action == "SetNetworkProfile":
+        return {"configurationSlot": int(_lit(f, "configurationSlot", 2)), "connectionData": {
+            "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "ws://127.0.0.1:9/ocpp",
+            "messageTimeout": 30, "securityProfile": 0, "ocppInterface": "Wired0"}}
+    if action == "CustomerInformation":
+        p = {"requestId": n + 1, "report": f["report"], "clear": f["clear"]}
+        if _has(f, "customerIdentifier"):
+            p["customerIdentifier"] = "OpenChargeAlliance"
+        elif _has(f, "customerCertificate.serialNumber"):
+            p["customerCertificate"] = {"hashAlgorithm": "SHA256", "issuerNameHash": "00", "issuerKeyHash": "00",
+                                        "serialNumber": "01"}
+        else:
+            p["idToken"] = tok
+        return p
+    if action == "SetDisplayMessage":
+        m = {"id": 1, "priority": _lit(f, "message.priority", "NormalCycle"),
+             "message": {"format": _lit(f, "message.message.format", "UTF8"), "content": "OCPPSim pre-check"}}
+        if _lit(f, "message.state") is not None or _has(f, "message.state"):
+            m["state"] = _lit(f, "message.state", "Charging")
+        if _has(f, "message.transactionId"):
+            m["transactionId"] = "unknown-tx-id" if name == "TC_O_10_CSMS" else _tx_id(engine)
+        if _has(f, "message.startDateTime"):
+            m["startDateTime"] = _now(60)
+        if _has(f, "message.endDateTime"):
+            m["endDateTime"] = _now(3600)
+        return {"message": m}
+    if action == "GetDisplayMessages":
+        p = {"requestId": n + 1}
+        if _has(f, "id.0"):
+            p["id"] = [99 if name == "TC_O_11_CSMS" else 1]
+        for k in ("priority", "state"):
+            if _lit(f, k) is not None:
+                p[k] = f[k]
+        return p
+    if action == "ClearDisplayMessage":
+        return {"id": 1}
+    if action == "PublishFirmware":
+        return {"location": "https://example.invalid/fw.bin", "checksum": FW_CHECKSUM, "requestId": n + 1}
+    if action == "UnpublishFirmware":
+        return {"checksum": FW_CHECKSUM}
+    if action == "GetMonitoringReport":
+        p = {"requestId": n + 1}
+        if _lit(f, "monitoringCriteria.0") is not None:
+            p["monitoringCriteria"] = [f["monitoringCriteria.0"]]
+        cvs = []
+        for i in range(3):
+            if _lit(f, f"componentVariable.{i}.component.name") is None:
+                break
+            c = {"name": f[f"componentVariable.{i}.component.name"]}
+            if _lit(f, f"componentVariable.{i}.component.evse.id") is not None:
+                c["evse"] = {"id": f[f"componentVariable.{i}.component.evse.id"]}
+            cvs.append({"component": c, "variable": {"name": f[f"componentVariable.{i}.variable.name"]}})
+        if cvs:
+            p["componentVariable"] = cvs
+        return p
+    if action == "SetVariableMonitoring":
+        data = []
+        for i in range(3):
+            if _lit(f, f"setMonitoringData.{i}.type") is None:
+                break
+            mtype = f[f"setMonitoringData.{i}.type"]
+            c = {"name": f[f"setMonitoringData.{i}.component.name"]}
+            if _lit(f, f"setMonitoringData.{i}.component.evse.id") is not None:
+                c["evse"] = {"id": f[f"setMonitoringData.{i}.component.evse.id"]}
+            data.append({"type": mtype, "value": _lit(f, f"setMonitoringData.{i}.value", 1),
+                         "severity": _lit(f, f"setMonitoringData.{i}.severity", 8), "component": c,
+                         "variable": {"name": f[f"setMonitoringData.{i}.variable.name"]}})
+        return {"setMonitoringData": data}
+    if action == "ClearVariableMonitoring":
+        if name == "TC_N_18_CSMS":  # 3 ids, split by ItemsPerMessage[ClearVariableMonitoring] (2)
+            ids = [101, 102, 103]
+            return {"id": ids[n * N18_SPLIT:(n + 1) * N18_SPLIT]}
+        return {"id": [_lit(f, "id.0", 1)]}
+    if action == "SetMonitoringBase":
+        return {"monitoringBase": f["monitoringBase"]}
+    if action == "SetMonitoringLevel":
+        return {"severity": f["severity"]}
     return {}
 
 
@@ -302,11 +394,11 @@ def test_suite_cli_runs_a_201_profile(tmp_path):
     cfg = tmp_path / "sim.yaml"
     cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
     out = tmp_path / "v.json"
-    rc = main(["scenario", "run", "--suite", "cert/2.0.1", "--profile", "data_transfer,display", "-c", str(cfg),
+    rc = main(["scenario", "run", "--suite", "cert/2.0.1", "--profile", "data_transfer", "-c", str(cfg),
                "--out", str(out)])
     v = json.loads(out.read_text("utf-8"))
     assert rc == 0 and v["suite"] == "cert/2.0.1" and v["result"] == "pass", v
-    assert v["counts"] == {"pass": 2, "skipped": 21}
+    assert v["counts"] == {"pass": 2}
     assert main(["scenario", "validate", "--suite", "cert/2.0.1", "-c", str(cfg)]) == 0
 
 
@@ -316,10 +408,14 @@ def test_suite_cli_runs_a_201_profile(tmp_path):
     ("TC_F_06_CSMS", False, {}),                                       # the CSMS never sends the UnlockConnector
     ("TC_B_02_CSMS", True, {}),                                        # the CSMS accepts instead of Pending
     ("TC_B_08_CSMS", True, {"b08_split": 5}),                          # the CSMS ignores ItemsPerMessage
+    ("TC_N_18_CSMS", True, {"n18_split": 3}),                          # the CSMS ignores ItemsPerMessage
+    ("TC_I_02_CSMS", True, {}),                                        # the CSMS sends no final totalCost
+    ("TC_O_01_CSMS", False, {}),                                       # the CSMS never sends the message
 ])
 def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini, monkeypatch):
     mini = dict(mini)
     monkeypatch.setattr(sys.modules[__name__], "B08_SPLIT", mini.pop("b08_split", B08_SPLIT))
+    monkeypatch.setattr(sys.modules[__name__], "N18_SPLIT", mini.pop("n18_split", N18_SPLIT))
     sc = cert.scenario_of(next(c for c in CASES if c.id == tc), CERT)
     cert.apply_params(sc, {"operator_within": "2s", "reply_within": "5s"}, strict=False)
     v = asyncio.run(_run_case(_free_port(), drive, **mini)(sc))
@@ -370,6 +466,33 @@ def test_partial_security_case_runs_green_with_its_settings(tc, settings):
     cert.apply_params(sc, {**FAST, "refuse_within": "5s"}, strict=False)
     port = _free_port()
     v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+def test_partial_b44_runs_green_when_the_csms_sends_the_slot_in_use():
+    case = next(c for c in CASES if c.id == "TC_B_44_CSMS")
+    assert case.status == "partial"
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, FAST, strict=False)
+    v = asyncio.run(_run_case(_free_port())(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
+
+#: Partial publish-firmware cases and the charger ``maintenance`` settings their reason names.
+PUBLISH = [("TC_L_24_CSMS", {"fail_download": True}), ("TC_L_19_CSMS", {"fail_checksum": True}),
+           ("TC_L_20_CSMS", {"fail_publish": True}), ("TC_L_23_CSMS", {"download_s": 600})]
+
+
+@pytest.mark.parametrize("tc, maintenance", PUBLISH, ids=[p[0] for p in PUBLISH])
+def test_partial_publish_firmware_case_runs_green_with_its_settings(tc, maintenance):
+    case = next(c for c in CASES if c.id == tc)
+    assert case.status == "partial" and all(k in case.reason for k in maintenance)
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, FAST, strict=False)
+    port = _free_port()
+    cfg = _cfg(port)
+    cfg["chargers"][0]["maintenance"].update(maintenance)
+    v = asyncio.run(_run_case(port, cfg=cfg)(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 

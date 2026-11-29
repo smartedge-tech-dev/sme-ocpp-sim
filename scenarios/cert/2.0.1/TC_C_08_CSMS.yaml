@@ -19,10 +19,8 @@ tracks:
       state:
         online: true
     within: 60s
-  - &id001
-    do: plug
-  - &id002
-    do: swipe
+  - do: plug
+  - do: swipe
     id_tag: ${tag}
   - expect:
       frame:
@@ -53,8 +51,9 @@ tracks:
       then:
         message_type: CALLRESULT
     within: ${reply_within}
-  - *id001
-  - *id002
+  - do: plug
+  - do: swipe
+    id_tag: ${tag}
   - expect:
       frame:
         dir: tx

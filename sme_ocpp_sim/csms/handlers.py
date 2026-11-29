@@ -27,7 +27,7 @@ import functools
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, Tuple
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from ..protocol.v16 import codec as codec16
 from ..protocol.v16 import models as models16
@@ -239,6 +239,24 @@ def _sign(session: "CpSession", ctx: Ctx, p: dict) -> dict:
     return {"status": "Accepted"}
 
 
+def _energy_wh(meter_values: List[Any]) -> Optional[float]:
+    """The highest Energy.Active.Import.Register reading (Wh, kWh scaled) of a TransactionEvent, if any."""
+    best = None
+    for mv in meter_values:
+        for sv in (mv.get("sampledValue") or []) if isinstance(mv, dict) else []:
+            if not isinstance(sv, dict) or sv.get("measurand", "Energy.Active.Import.Register") != \
+                    "Energy.Active.Import.Register" or sv.get("phase") is not None:
+                continue
+            try:
+                v = float(sv.get("value"))
+            except (TypeError, ValueError):
+                continue
+            if ((sv.get("unitOfMeasure") or {}).get("unit")) == "kWh":
+                v *= 1000.0
+            best = v if best is None else max(best, v)
+    return best
+
+
 def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], dict]]:
     def token(p: dict) -> dict:
         tok = p.get("idToken")
@@ -254,9 +272,19 @@ def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], di
             session.tx_start(tx_id, evse, tag, None, p.get("timestamp"))
         session.tx_update(tx_id, tag=tag, state=info.get("chargingState"), trigger=p.get("triggerReason"))
         session.meter_values(evse, tx_id, p.get("meterValue") or [])
+        price = getattr(ctx.cfg, "cost_per_kwh", None)
+        wh = _energy_wh(p.get("meterValue") or [])
+        if price is not None and wh is not None:
+            session.tx_extra(tx_id, cost_start_wh=(session.transactions.get(tx_id) or {}).get("cost_start_wh", wh),
+                             cost_last_wh=wh)
         if kind == "Ended":
             session.tx_stop(tx_id, None, p.get("timestamp"), info.get("stoppedReason"))
-        return {"idTokenInfo": token(p)} if tok is not None else {}
+        out = {"idTokenInfo": token(p)} if tok is not None else {}
+        if price is not None and kind == "Ended":  # I02: the final cost of the transaction
+            t = session.transactions.get(tx_id) or {}
+            used = max(0.0, (t.get("cost_last_wh") or 0.0) - (t.get("cost_start_wh") or 0.0))
+            out["totalCost"] = round(used / 1000.0 * price, 2)
+        return out
 
     def status(p: dict) -> dict:
         session.status(f"{p.get('evseId')}/{p.get('connectorId')}", p.get("connectorStatus"), None,

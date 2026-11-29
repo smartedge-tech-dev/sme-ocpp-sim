@@ -1,0 +1,36 @@
+# OCPPSim pre-certification scenario for TC_N_50_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+# The monitor is pre-configured at the station (set_monitor): TC_N_50_CSMS has no CSMS step for it.
+format: ocppsim-scenario/1
+name: TC_N_50_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (diagnostics): Periodic alert. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  period: 10
+  reply_within: 30s
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: set_monitor
+    component: ChargingStation
+    variable: AvailabilityState
+    type: Periodic
+    value: ${period}
+    severity: 0
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyEvent
+        payload:
+          eventData.0.trigger: Periodic
+          eventData.0.variableMonitoringId:
+            exists: true
+          eventData.0.eventNotificationType: CustomMonitor
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

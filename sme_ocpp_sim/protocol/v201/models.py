@@ -88,6 +88,33 @@ from .enums import (
     UnlockStatusEnumType,
 )
 from .enums import (
+    APNAuthenticationEnumType,
+    ComponentCriterionEnumType,
+    CustomerInformationStatusEnumType,
+    EventNotificationEnumType,
+    EventTriggerEnumType,
+    OCPPInterfaceEnumType,
+    OCPPTransportEnumType,
+    OCPPVersionEnumType,
+    SetNetworkProfileStatusEnumType,
+    VPNEnumType,
+)
+from .enums import (
+    ClearMessageStatusEnumType,
+    DisplayMessageStatusEnumType,
+    GetDisplayMessagesStatusEnumType,
+    MessagePriorityEnumType,
+    MessageStateEnumType,
+)
+from .enums import PublishFirmwareStatusEnumType, UnpublishFirmwareStatusEnumType
+from .enums import (
+    ClearMonitoringStatusEnumType,
+    MonitorEnumType,
+    MonitoringBaseEnumType,
+    MonitoringCriterionEnumType,
+    SetMonitoringStatusEnumType,
+)
+from .enums import (
     CancelReservationStatusEnumType,
     ClearCacheStatusEnumType,
     ConnectorEnumType,
@@ -134,6 +161,9 @@ String16 = Annotated[str, StringConstraints(max_length=16)]
 String2500 = Annotated[str, StringConstraints(max_length=2500)]
 String5500 = Annotated[str, StringConstraints(max_length=5500)]
 String10000 = Annotated[str, StringConstraints(max_length=10000)]
+String6 = Annotated[str, StringConstraints(max_length=6)]
+String64 = Annotated[str, StringConstraints(max_length=64)]
+String500 = Annotated[str, StringConstraints(max_length=500)]
 
 
 class OcppModel(BaseModel):
@@ -992,6 +1022,369 @@ class SecurityEventNotificationResponse(OcppModel):
     custom_data: Optional[CustomDataType] = None
 
 
+# --- v0.4 M3a functional blocks -----------------------------------------------------------
+
+
+class GetTransactionStatusRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    transaction_id: Optional[String36] = None
+
+
+class GetTransactionStatusResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    ongoing_indicator: Optional[bool] = None
+    messages_in_queue: bool
+
+
+class ComponentVariableType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    component: ComponentType
+    variable: Optional[VariableType] = None
+
+
+class GetReportRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    component_variable: Optional[Annotated[list[ComponentVariableType], Field(min_length=1)]] = None
+    request_id: int
+    component_criteria: Optional[Annotated[list[ComponentCriterionEnumType], Field(min_length=1, max_length=4)]] = None
+
+
+class GetReportResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericDeviceModelStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class CostUpdatedRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    total_cost: float
+    transaction_id: String36
+
+
+class CostUpdatedResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class APNType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    apn: String512
+    apn_user_name: Optional[String20] = None
+    apn_password: Optional[String20] = None
+    sim_pin: Optional[int] = None
+    preferred_network: Optional[String6] = None
+    use_only_preferred_network: Optional[bool] = None
+    apn_authentication: APNAuthenticationEnumType
+
+
+class VPNType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    server: String512
+    user: String20
+    group: Optional[String20] = None
+    password: String20
+    key: String255
+    type: VPNEnumType
+
+
+class NetworkConnectionProfileType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    apn: Optional[APNType] = None
+    ocpp_version: OCPPVersionEnumType
+    ocpp_transport: OCPPTransportEnumType
+    ocpp_csms_url: String512
+    message_timeout: int
+    security_profile: int
+    ocpp_interface: OCPPInterfaceEnumType
+    vpn: Optional[VPNType] = None
+
+
+class SetNetworkProfileRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    configuration_slot: int
+    connection_data: NetworkConnectionProfileType
+
+
+class SetNetworkProfileResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: SetNetworkProfileStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class CustomerInformationRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    customer_certificate: Optional[CertificateHashDataType] = None
+    id_token: Optional[IdTokenType] = None
+    request_id: int
+    report: bool
+    clear: bool
+    customer_identifier: Optional[String64] = None
+
+
+class CustomerInformationResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: CustomerInformationStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class NotifyCustomerInformationRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    data: String512
+    tbc: Optional[bool] = None  # schema default false
+    seq_no: int
+    generated_at: DateTime
+    request_id: int
+
+
+class NotifyCustomerInformationResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class EventDataType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    event_id: int
+    timestamp: DateTime
+    trigger: EventTriggerEnumType
+    cause: Optional[int] = None
+    actual_value: String2500
+    tech_code: Optional[String50] = None
+    tech_info: Optional[String500] = None
+    cleared: Optional[bool] = None
+    transaction_id: Optional[String36] = None
+    component: ComponentType
+    variable_monitoring_id: Optional[int] = None
+    event_notification_type: EventNotificationEnumType
+    variable: VariableType
+
+
+class NotifyEventRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    generated_at: DateTime
+    tbc: Optional[bool] = None  # schema default false
+    seq_no: int
+    event_data: Annotated[list[EventDataType], Field(min_length=1)]
+
+
+class NotifyEventResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+# --- v0.4 display messages (O01 - O06) ---------------------------------------------------
+
+
+class MessageInfoType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    display: Optional[ComponentType] = None
+    id: int
+    priority: MessagePriorityEnumType
+    state: Optional[MessageStateEnumType] = None
+    start_date_time: Optional[DateTime] = None
+    end_date_time: Optional[DateTime] = None
+    transaction_id: Optional[String36] = None
+    message: MessageContentType
+
+
+class SetDisplayMessageRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    message: MessageInfoType
+
+
+class SetDisplayMessageResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: DisplayMessageStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class GetDisplayMessagesRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: Optional[Annotated[list[int], Field(min_length=1)]] = None
+    request_id: int
+    priority: Optional[MessagePriorityEnumType] = None
+    state: Optional[MessageStateEnumType] = None
+
+
+class GetDisplayMessagesResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GetDisplayMessagesStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class NotifyDisplayMessagesRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    message_info: Optional[Annotated[list[MessageInfoType], Field(min_length=1)]] = None
+    request_id: int
+    tbc: Optional[bool] = None  # schema default false
+
+
+class NotifyDisplayMessagesResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class ClearDisplayMessageRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: int
+
+
+class ClearDisplayMessageResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: ClearMessageStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+# --- v0.4 variable monitoring (N02 - N08) -------------------------------------------------
+
+
+class SetMonitoringDataType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: Optional[int] = None
+    transaction: Optional[bool] = None  # schema default false
+    value: float
+    type: MonitorEnumType
+    severity: int
+    component: ComponentType
+    variable: VariableType
+
+
+class SetMonitoringResultType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: Optional[int] = None
+    status_info: Optional[StatusInfoType] = None
+    status: SetMonitoringStatusEnumType
+    type: MonitorEnumType
+    component: ComponentType
+    variable: VariableType
+    severity: int
+
+
+class SetVariableMonitoringRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    set_monitoring_data: Annotated[list[SetMonitoringDataType], Field(min_length=1)]
+
+
+class SetVariableMonitoringResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    set_monitoring_result: Annotated[list[SetMonitoringResultType], Field(min_length=1)]
+
+
+class VariableMonitoringType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: int
+    transaction: bool
+    value: float
+    type: MonitorEnumType
+    severity: int
+
+
+class MonitoringDataType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    component: ComponentType
+    variable: VariableType
+    variable_monitoring: Annotated[list[VariableMonitoringType], Field(min_length=1)]
+
+
+class GetMonitoringReportRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    component_variable: Optional[Annotated[list[ComponentVariableType], Field(min_length=1)]] = None
+    request_id: int
+    monitoring_criteria: Optional[Annotated[list[MonitoringCriterionEnumType], Field(min_length=1, max_length=3)]] = None
+
+
+class GetMonitoringReportResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericDeviceModelStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class NotifyMonitoringReportRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    monitor: Optional[Annotated[list[MonitoringDataType], Field(min_length=1)]] = None
+    request_id: int
+    tbc: Optional[bool] = None  # schema default false
+    seq_no: int
+    generated_at: DateTime
+
+
+class NotifyMonitoringReportResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class ClearMonitoringResultType(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: ClearMonitoringStatusEnumType
+    id: int
+    status_info: Optional[StatusInfoType] = None
+
+
+class ClearVariableMonitoringRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    id: Annotated[list[int], Field(min_length=1)]
+
+
+class ClearVariableMonitoringResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    clear_monitoring_result: Annotated[list[ClearMonitoringResultType], Field(min_length=1)]
+
+
+class SetMonitoringBaseRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    monitoring_base: MonitoringBaseEnumType
+
+
+class SetMonitoringBaseResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericDeviceModelStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class SetMonitoringLevelRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    severity: int
+
+
+class SetMonitoringLevelResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+# --- v0.4 publish firmware (L03 / L04) ---------------------------------------------------
+
+
+class PublishFirmwareRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    location: String512
+    retries: Optional[int] = None
+    checksum: String32
+    request_id: int
+    retry_interval: Optional[int] = None
+
+
+class PublishFirmwareResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GenericStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+
+
+class PublishFirmwareStatusNotificationRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: PublishFirmwareStatusEnumType
+    location: Optional[Annotated[list[String512], Field(min_length=1)]] = None
+    request_id: Optional[int] = None
+
+
+class PublishFirmwareStatusNotificationResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+
+
+class UnpublishFirmwareRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    checksum: String32
+
+
+class UnpublishFirmwareResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: UnpublishFirmwareStatusEnumType
+
+
 # --- registry ---------------------------------------------------------------------------
 
 ACTIONS = (
@@ -1042,6 +1435,30 @@ ACTIONS = (
     "DeleteCertificate",
     "GetInstalledCertificateIds",
     "SecurityEventNotification",
+    # v0.4 M3a functional blocks
+    "GetTransactionStatus",
+    "GetReport",
+    "CostUpdated",
+    "SetNetworkProfile",
+    "CustomerInformation",
+    "NotifyCustomerInformation",
+    "NotifyEvent",
+    # v0.4 display messages
+    "SetDisplayMessage",
+    "GetDisplayMessages",
+    "NotifyDisplayMessages",
+    "ClearDisplayMessage",
+    # v0.4 publish firmware
+    "PublishFirmware",
+    "PublishFirmwareStatusNotification",
+    "UnpublishFirmware",
+    # v0.4 variable monitoring
+    "SetVariableMonitoring",
+    "GetMonitoringReport",
+    "NotifyMonitoringReport",
+    "ClearVariableMonitoring",
+    "SetMonitoringBase",
+    "SetMonitoringLevel",
 )
 
 REQUESTS: dict[str, type[OcppModel]] = {a: globals()[f"{a}Request"] for a in ACTIONS}

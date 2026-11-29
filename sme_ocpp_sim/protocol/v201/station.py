@@ -143,6 +143,55 @@ Interpretations (not defined by the spec)
 - Operator fault codes are the fault-type values of ``ReasonEnumType`` (:attr:`Station201.fault_codes`): a 2.0.1
   StatusNotification has no error code, so the code is only the ``stoppedReason`` of an interrupted transaction
   (NotifyEvent is not sent).
+- Functional blocks (v0.4 M3a):
+  GetTransactionStatus (E14): ``messagesInQueue`` is true while a TransactionEvent waits in the outbox (of that
+  transaction when an id is given); ``ongoingIndicator`` is sent only with an id (a running transaction).
+  Interpretation: the outbox is delivered right after a reconnect, so a CSMS asking after the reconnect sees an
+  empty queue. GetReport (B08): selection in :mod:`.device_model`; nothing matches -> ``EmptyResultSet`` and no
+  NotifyReport, else ``Accepted`` and NotifyReport parts as for GetBaseReport. CostUpdated (I02) and a
+  TransactionEvent answer's ``totalCost`` are stored per transaction and as ``last_cost`` in the snapshot (the
+  "display"; currency TariffCostCtrlr.Currency). SetNetworkProfile (B09): a slot outside the
+  NetworkConfigurationPriority valuesList (``1,2,3``), a url that is not ``ws://`` / ``wss://`` (``wss://`` for
+  profile 2 / 3) or a securityProfile lower than the current one is ``Rejected``; interpretation: the slot of
+  the connection in use (the first NetworkConfigurationPriority entry) is ``Failed`` (it cannot be replaced
+  while connected); otherwise the profile is stored (``network_profiles``, a security event is logged) and
+  ``Accepted``. Simplification: the station never switches to a stored profile (not on Reset or reconnect
+  either). CustomerInformation (N09 / N10): exactly one of idToken / customerIdentifier / customerCertificate,
+  else ``Invalid``; ``report`` and ``clear`` both false -> ``Rejected``; otherwise ``Accepted`` and
+  NotifyCustomerInformation parts (512 characters each, ``seqNo`` 0.., ``tbc`` on all but the last) follow, also
+  for a clear without report (a summary line). The data of an idToken are its Local Authorization List and
+  Authorization Cache entries and a running transaction; ``clear`` removes the token from the list (the list
+  version is kept) and the cache. The station holds no data by customerIdentifier / customerCertificate (an
+  empty report, nothing cleared). NotifyEvent (:meth:`Station201.notify_event`, one part, not queued offline):
+  sent when ConnectorPlugRetentionLock.Problem changes (G20). No FiscalMetering NotifyEvent is sent with the
+  clock-aligned values (J01 / J02): the event's variable is not specified for it, so it is left out.
+- Display messages (v0.4, O01 - O06): SetDisplayMessage checks, in this order: DisplayMessageCtrlr.Enabled false
+  -> ``Rejected`` (interpretation: a disabled feature); a priority / state / format not in
+  DisplayMessageCtrlr.SupportedPriorities / SupportedStates / SupportedFormats -> ``NotSupportedPriority`` /
+  ``NotSupportedState`` / ``NotSupportedMessageFormat`` (O01.FR.01 - FR.03); a ``transactionId`` that is not a
+  running transaction -> ``UnknownTransaction`` (O02.FR.01); a ``display`` component -> ``Rejected`` (no Display
+  component is modelled, O01.FR.22); more than DisplayMessages.maxLimit (10) messages -> ``Rejected``
+  (O01.FR.11). Otherwise the message is stored (``Accepted``): one with a known id replaces it, a new
+  AlwaysFront replaces the other AlwaysFront messages (O01.FR.16). A message bound to a transaction is removed
+  when that transaction ends (O02.FR.02); one past its ``endDateTime`` is removed (O01.FR.07, checked whenever
+  the list is used). Simplification: nothing is rendered; the configured messages (with ``shown``: the start
+  time has passed) are ``display_messages`` in the snapshot; they survive a Reset (O01.FR.10) but not a restart
+  of the simulator. GetDisplayMessages (O03 / O04): ``id`` / ``priority`` / ``state`` all have to match (no
+  filter: every message); no match -> ``Unknown``, else ``Accepted`` and NotifyDisplayMessages parts of
+  :data:`DISPLAY_MESSAGES_PER_PART` messages (``tbc`` on all but the last; interpretation: no variable sets the
+  part size). ClearDisplayMessage (O05): ``Accepted`` when the id is configured (removed), else ``Unknown``.
+- PublishFirmware / UnpublishFirmware (v0.4, L03 / L04; the station plays a Local Controller): PublishFirmware is
+  ``Accepted`` and the steps are reported (L03.FR.01): ``Downloading``, after ``maintenance.download_s``
+  ``Downloaded``, ``ChecksumVerified``, ``Published`` with the location the station serves the file at
+  (``http://<charger id>.local/firmware/<checksum>``; interpretation: one protocol, L03.FR.04). Failure
+  injection: ``maintenance.fail_download`` -> ``DownloadFailed``, ``fail_checksum`` -> ``InvalidChecksum``,
+  ``fail_publish`` -> ``PublishFailed`` (L03.FR.06 - FR.08). Nothing is downloaded or checked; ``retries`` /
+  ``retryInterval`` are not modelled (one attempt). One file at a time: a new PublishFirmware replaces a publish
+  in progress and the published file. UnpublishFirmware: ``DownloadOngoing`` while the publish has not ended
+  (interpretation of L04.FR.04: the station's own download), ``Unpublished`` for the published file's checksum
+  (L04.FR.01 / FR.02), else ``NoFirmware`` (L04.FR.03). TriggerMessage PublishFirmwareStatusNotification sends
+  the last sent status with its requestId, ``Idle`` when that was ``Published`` or none was sent (L03.FR.10 /
+  FR.11). ``publish_firmware`` in the snapshot.
 - Smart charging (M5, :mod:`.profiles` / :mod:`.composite`, the 2.0.1 copy of the 1.6 rules): the power model of
   a charging EVSE is stepped with ``composite.limit_at`` (the evaluator that also answers GetCompositeSchedule)
   on every tick, as in the 1.6 station. Set / ClearChargingProfile integrate every charging EVSE up to now at the
@@ -224,9 +273,9 @@ Interpretations (not defined by the spec)
   FR.14, N01.FR.13); FirmwareStatusNotification sends the last sent status with its requestId, ``Idle`` when that
   was ``Installed`` or none was sent (L02.FR.16 / FR.17, F06.FR.16; a stopped charger forgets an unfinished
   update, so it answers ``Idle``). An unknown EVSE or a connector other than 1 is ``Rejected``.
-  SignChargingStationCertificate is ``Accepted`` and sends a SignCertificateRequest (M8, below). The other
-  ``requestedMessage`` values (SignV2GCertificate, SignCombinedCertificate: ISO 15118;
-  PublishFirmwareStatusNotification) answer ``NotImplemented``.
+  SignChargingStationCertificate is ``Accepted`` and sends a SignCertificateRequest (M8, below);
+  PublishFirmwareStatusNotification: see PublishFirmware below. The other ``requestedMessage`` values
+  (SignV2GCertificate, SignCombinedCertificate: ISO 15118) answer ``NotImplemented``.
 - Security (M8, A02 / A04 / M03 - M05; ``runtime.security`` has the shared interpretations): the CSR of a
   SignCertificateRequest (``certificateType`` ChargingStationCertificate) has CN = ``serial`` (the charger id
   without one, A00.FR.511) and O = SecurityCtrlr.OrganizationName (A00.FR.509). CertificateSigned is ``Accepted``
@@ -338,6 +387,8 @@ from ..meter_faults import MeterFaults, impairments_of, meter_faults
 from ..station import StationHost, VersionStation
 from . import device_model as dm
 from . import models as m
+from .monitoring import Event as MonitorEvent
+from .monitoring import MonitorStore
 from .adapter import (LOCAL_TOKEN_TYPE, Adapter201, charging_profile, charging_profile_type, charging_schedule_type,
                       composite_schedule_type, connector_status, id_token, id_token_info, meter_value)
 from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at
@@ -352,7 +403,13 @@ from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeA
                     SendLocalListStatusEnumType, TransactionEventEnumType, TriggerMessageStatusEnumType,
                     TriggerReasonEnumType, UnlockStatusEnumType, UpdateEnumType, UpdateFirmwareStatusEnumType,
                     UploadLogStatusEnumType)
-from .enums import (CertificateSignedStatusEnumType, CertificateSigningUseEnumType, DeleteCertificateStatusEnumType,
+from .enums import GenericStatusEnumType, PublishFirmwareStatusEnumType, UnpublishFirmwareStatusEnumType
+from .enums import GenericDeviceModelStatusEnumType as GDM, MonitoringBaseEnumType
+from .enums import (ClearMessageStatusEnumType, DisplayMessageStatusEnumType, GetDisplayMessagesStatusEnumType,
+                    MessagePriorityEnumType)
+from .enums import (CustomerInformationStatusEnumType, EventNotificationEnumType, EventTriggerEnumType,
+                    SetNetworkProfileStatusEnumType)
+from .enums import (CertificateSignedStatusEnumType,CertificateSigningUseEnumType, DeleteCertificateStatusEnumType,
                     GetCertificateIdUseEnumType, GetInstalledCertificateStatusEnumType, HashAlgorithmEnumType,
                     InstallCertificateStatusEnumType)
 from .profiles import (REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT, ChargingProfile, ChargingSchedule, ClearStatus,
@@ -378,6 +435,10 @@ RESET_DRAIN_POLL_S = 0.05
 EVSE_RESET_S = 1.0
 #: Longest wait of the clock-aligned meter value loop between two looks at the clock (s).
 ALIGNED_POLL_S = 1.0
+#: How often live values and periodic variable monitors are checked (v0.4, N07 / N08).
+MONITOR_POLL_S = 1.0
+#: Most monitor events held while offline (N07.FR.04); the oldest are dropped beyond it.
+MONITOR_BACKLOG_MAX = 1000
 #: The firmware steps this station reports (M7): every ``FirmwareStatusEnumType`` step the simulation has.
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
@@ -396,6 +457,14 @@ REASON_NO_TX = "NoTransaction"
 REASON_INVALID_DURATION = "InvalidDuration"
 REASON_RESERVED = "Reserved"
 REASON_DISABLED = "Disabled"
+#: NotifyCustomerInformation ``data`` when the station holds nothing about the customer (N09), and the part size.
+NO_CUSTOMER_DATA = "No data held for this customer"
+CUSTOMER_DATA_PART = 512
+#: Messages per NotifyDisplayMessages part (O03 / O04; interpretation, no variable sets it).
+DISPLAY_MESSAGES_PER_PART = 4
+REASON_DISPLAY_DISABLED = REASON_DISABLED
+REASON_UNKNOWN_DISPLAY = "UnknownDisplay"
+REASON_TOO_MANY_MESSAGES = "TooManyMessages"
 REASON_INVALID_EXPIRY = "ExpiryNotInFuture"
 REASON_TOO_MANY_ITEMS = "TooManyItems"
 REASON_INVALID_LIST = "InvalidList"
@@ -425,7 +494,7 @@ REASON_INVALID_CERTIFICATE = "InvalidCertificate"
 #: TriggerMessage values this station serves; every other one is NotImplemented.
 TRIGGERABLE = frozenset({MT.boot_notification, MT.heartbeat, MT.status_notification, MT.meter_values,
                          MT.transaction_event, MT.log_status_notification, MT.firmware_status_notification,
-                         MT.sign_charging_station_certificate})
+                         MT.sign_charging_station_certificate, MT.publish_firmware_status_notification})
 #: idToken types a RequestStartTransaction never authorizes, also with AuthorizeRemoteStart (F01.FR.02).
 NOT_AUTHORIZED_TYPES = frozenset({IdTokenEnumType.central, IdTokenEnumType.no_authorization})
 _ACCEPTED, _PENDING = d.BootStatus.ACCEPTED.value, d.BootStatus.PENDING.value
@@ -457,6 +526,7 @@ class _Tx:
     data: Optional[TxDataBuffer] = None  # readings for the Ended meterValue (TxEndedInterval)
     authorized: bool = True  # False: started before a token (TxStartPoint EVConnected / ParkingBayOccupancy)
     stop_reason: Optional[ReasonEnumType] = None  # a stop was asked; the transaction waits for a TxStopPoint
+    total_cost: Optional[float] = None  # the CSMS's running / final cost (CostUpdated, TransactionEvent answer)
 
     def seq(self) -> int:
         n, self.next_seq = self.next_seq, self.next_seq + 1
@@ -527,6 +597,8 @@ class Station201(VersionStation):
         self._meter_faults: Dict[int, MeterFaults] = {}  # impairments.meter per EVSE
         #: Local Authorization List / Authorization Cache / reservations by id (M6).
         self.local_list = LocalAuthList(dm.LOCAL_LIST_MAX)
+        #: Display messages by id (v0.4, O01 - O06): the MessageInfoType the CSMS set.
+        self.display_messages: Dict[int, Any] = {}
         self.cache = AuthCache(dm.AUTH_CACHE_MAX)
         self.reservations: Dict[int, Reservation] = {}
         #: Security log / events, CA certificates, client certificate (M8).
@@ -539,8 +611,15 @@ class Station201(VersionStation):
                            power_w=self._power_w, profile_count=lambda: len(self.profiles.profiles()),
                            list_entries=lambda: len(self.local_list),
                            certificate_entries=lambda: self.security.certificate_entries,
-                           extra=self._extra_variables(cfg))
+                           extra=self._extra_variables(cfg)
+                           + dm.display_message_variables(lambda: len(self._live_messages()))
+                           + dm.monitoring_variables())
         self.dm.models = self.models
+        #: Variable monitors (v0.4, N02 - N08; ``monitoring``); events held while offline (N07.FR.04).
+        self.monitors = MonitorStore(self.dm)
+        self._monitor_backlog: Deque[Callable[[], Optional[int]]] = deque(maxlen=MONITOR_BACKLOG_MAX)
+        self._offline_poll: Optional[asyncio.TimerHandle] = None
+        self.dm.watchers.append(self._variable_changed)
         self._hb_wake = asyncio.Event()
         self.dm.on_change(dm.HEARTBEAT_INTERVAL, lambda v: self._wake_heartbeat())
         self.dm.on_change(dm.TX_UPDATED_INTERVAL, lambda v: self._restart_meters())
@@ -593,11 +672,41 @@ class Station201(VersionStation):
             self.models.InstallCertificateRequest: self._install_certificate,
             self.models.DeleteCertificateRequest: self._delete_certificate,
             self.models.GetInstalledCertificateIdsRequest: self._get_installed_certificate_ids,
+            # v0.4 M3a functional blocks
+            self.models.GetTransactionStatusRequest: self._get_transaction_status,
+            self.models.GetReportRequest: self._get_report,
+            self.models.CostUpdatedRequest: self._cost_updated,
+            self.models.SetNetworkProfileRequest: self._set_network_profile,
+            self.models.CustomerInformationRequest: self._customer_information,
+            # v0.4 display messages
+            self.models.SetDisplayMessageRequest: self._set_display_message,
+            self.models.GetDisplayMessagesRequest: self._get_display_messages,
+            self.models.ClearDisplayMessageRequest: self._clear_display_message,
+            # v0.4 publish firmware
+            self.models.PublishFirmwareRequest: self._publish_firmware,
+            self.models.UnpublishFirmwareRequest: self._unpublish_firmware,
+            # v0.4 variable monitoring
+            self.models.SetVariableMonitoringRequest: self._set_variable_monitoring,
+            self.models.GetMonitoringReportRequest: self._get_monitoring_report,
+            self.models.ClearVariableMonitoringRequest: self._clear_variable_monitoring,
+            self.models.SetMonitoringBaseRequest: self._set_monitoring_base,
+            self.models.SetMonitoringLevelRequest: self._set_monitoring_level,
         }
+        #: PublishFirmware (L03 / L04): the running publish, the last sent (status, requestId), the published file.
+        self._publish_task: Optional[asyncio.Task] = None
+        self.publish_status: Optional[Tuple[PublishFirmwareStatusEnumType, Optional[int]]] = None
+        self.published_firmware: Optional[Dict[str, Any]] = None
+        #: The last cost the CSMS sent (CostUpdated / TransactionEvent answer), shown in the snapshot (I02).
+        self.last_cost: Optional[Dict[str, Any]] = None
+        #: Accepted SetNetworkProfile slots (B09): slot -> NetworkConnectionProfileType; slot 1 is the YAML one.
+        self.network_profiles: Dict[int, Any] = {}
+        self._event_id = 0
+        self.dm.on_change(dm.LOCK_PROBLEM, self._lock_problem_changed)
 
     def _extra_variables(self, cfg: Any) -> List[dm.Variable]:
-        """Device Model variables a later OCPP version adds to the 2.0.1 set (none here; see ``protocol.v21``)."""
-        return []
+        """Device Model variables beyond the standard set: the 2.0.1 TariffCostCtrlr (I02); ``protocol.v21``
+        replaces them with its 2.1 set."""
+        return dm.tariff_cost_variables()
 
     # ================================================================== session (called by the shell)
 
@@ -621,6 +730,11 @@ class Station201(VersionStation):
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
         self.host.spawn(self._aligned_loop())
+        self._stop_offline_poll()
+        self.host.spawn(self._monitor_loop())
+        backlog, self._monitor_backlog = self._monitor_backlog, deque(maxlen=MONITOR_BACKLOG_MAX)
+        for send in backlog:  # N07.FR.04: the events queued while offline
+            send()
         for e in self.evses.values():
             if e.tx is not None:
                 self._start_meter(e)
@@ -638,6 +752,7 @@ class Station201(VersionStation):
             self.host.use_client_certificate(*files, reconnect=False)
 
     def on_session_ended(self) -> None:
+        self._start_offline_poll()
         for e in self.evses.values():
             e.meter_task = None  # cancelled with the other session tasks
             e.reported = None
@@ -672,6 +787,7 @@ class Station201(VersionStation):
             if e.tx is not None:
                 tx = {"tx_id": e.tx.tx_id, "id_tag": e.tx.id_token, "meter_start_wh": e.tx.meter_start_wh,
                       "started_at": e.tx.started_at.isoformat(), "seq_no": e.tx.next_seq,
+                      "total_cost": e.tx.total_cost,
                       "charging_state": e.tx.charging_state.value if e.tx.charging_state else None}
             r = self._specific(e)
             return {"id": e.id, "evse_id": e.id, "connector_id": CONNECTOR_ID, "status": e.status.value,
@@ -685,6 +801,15 @@ class Station201(VersionStation):
         return {
             "tx_queue": sum(1 for x in self._outq if x.transactional),
             "local_list_version": self.local_list.version,
+            "last_cost": self.last_cost,
+            "display_messages": self._message_views(),
+            "publish_firmware": {
+                "status": self.publish_status[0].value if self.publish_status else None,
+                "request_id": self.publish_status[1] if self.publish_status else None,
+                "published": dict(self.published_firmware) if self.published_firmware else None},
+            "network_profiles": {slot: {"url": p.ocpp_csms_url, "security_profile": p.security_profile,
+                                        "ocpp_version": p.ocpp_version.value, "interface": p.ocpp_interface.value}
+                                 for slot, p in sorted(self.network_profiles.items())},
             "reservations": [_reservation_view(r) for r in self.reservations.values()],
             # 2.0.1 has no station-level status; the 1.6-shaped key keeps the Web UI working.
             "station": {"status": S.AVAILABLE.value if self.station_operative else S.UNAVAILABLE.value,
@@ -777,6 +902,8 @@ class Station201(VersionStation):
     def _on_tx_answer(self, item: _Out, res: m.TransactionEventResponse) -> None:
         """A CSMS that does not accept the token of a running transaction ends it (TxCtrlr.StopTxOnInvalidId)."""
         e, tx, req = item.evse, item.tx, item.req
+        if res.total_cost is not None and tx is not None:
+            self._record_cost(tx.tx_id, res.total_cost, tx)  # I02: the cost shown to the driver
         if res.id_token_info is not None and req is not None and req.id_token is not None:
             self._remember(req.id_token.id_token, id_token_info(res.id_token_info))  # C10.FR.05
         if res.id_token_info is None or e is None or tx is None or req is None or req.id_token is None:
@@ -1165,6 +1292,8 @@ class Station201(VersionStation):
             self._queue_event(e, tx, TransactionEventEnumType.updated, T.meter_value_periodic,
                               self.models.TransactionType(transaction_id=tx.tx_id), samples=late,
                               context=ReadingContextEnumType.sample_periodic, not_before=not_before)
+        for mid in [i for i, msg in self.display_messages.items() if msg.transaction_id == tx.tx_id]:
+            del self.display_messages[mid]  # O02.FR.02
         if e.pending_operative is not None:  # a Scheduled ChangeAvailability takes effect now
             self._set_operative(e, e.pending_operative)
         if e.reset_pending:  # a Scheduled (OnIdle) or Immediate EVSE Reset runs now (it refreshes the EVSE)
@@ -1367,6 +1496,7 @@ class Station201(VersionStation):
                 e.pending_timer.cancel()
                 e.pending_timer = None
             self._cancel_evse_reset(e)
+        self._stop_offline_poll()
         self.maint.close()
         files = self.security.close()  # renewed certificates do not outlive the run (runtime.security)
         if files is not None and self.cfg.client_cert_file is not None:
@@ -1486,6 +1616,349 @@ class Station201(VersionStation):
                                         status_info=self._info(REASON_DISABLED))  # C11.FR.04
         self.cache.clear()
         return self.models.ClearCacheResponse(status=ClearCacheStatusEnumType.accepted)  # C11.FR.03
+
+    # ================================================================== functional blocks (v0.4 M3a)
+
+    def _get_transaction_status(self, req: m.GetTransactionStatusRequest) -> m.GetTransactionStatusResponse:
+        """E14: ``messagesInQueue`` = a queued TransactionEvent (of that transaction when an id is given);
+        ``ongoingIndicator`` only with an id: a running transaction has it (an unknown id: false / false)."""
+        queued = [x for x in self._outq if x.transactional]
+        if req.transaction_id is None:
+            return self.models.GetTransactionStatusResponse(messages_in_queue=bool(queued))
+        tid = req.transaction_id
+        ongoing = any(e.tx is not None and e.tx.tx_id == tid for e in self.evses.values())
+        return self.models.GetTransactionStatusResponse(
+            ongoing_indicator=ongoing, messages_in_queue=any(x.tx is not None and x.tx.tx_id == tid for x in queued))
+
+    def _get_report(self, req: m.GetReportRequest) -> m.GetReportResponse:
+        """B08: ``EmptyResultSet`` when nothing matches, else ``Accepted`` and the NotifyReport parts (as for
+        GetBaseReport; selection: ``DeviceModel.custom_report``)."""
+        criteria = [c.value for c in req.component_criteria or ()]
+        data = self.dm.custom_report(req.component_variable, criteria)
+        if not data:
+            return self.models.GetReportResponse(status=GenericDeviceModelStatusEnumType.empty_result_set)
+        per = self.dm.int_value(dm.ITEMS_PER_MESSAGE, dm.INSTANCE_GET_REPORT)
+        parts = [data[i:i + per] for i in range(0, len(data), per)]
+        self.host.after_reply(functools.partial(self._send_report, req.request_id, parts, self.host.clock()))
+        return self.models.GetReportResponse(status=GenericDeviceModelStatusEnumType.accepted)
+
+    def _cost_updated(self, req: m.CostUpdatedRequest) -> m.CostUpdatedResponse:
+        """I02: the running cost is stored and shown (an unknown transaction id is stored as well)."""
+        tx = next((e.tx for e in self.evses.values() if e.tx is not None and e.tx.tx_id == req.transaction_id), None)
+        self._record_cost(req.transaction_id, req.total_cost, tx)
+        return self.models.CostUpdatedResponse()
+
+    def _record_cost(self, tx_id: str, total: float, tx: Optional[_Tx]) -> None:
+        if tx is not None:
+            tx.total_cost = total
+        currency = self.dm.value(dm.TARIFF_CURRENCY)
+        self.last_cost = {"transaction_id": tx_id, "total_cost": total, "currency": currency}
+        log.info("%s: total cost of transaction %s: %s %s", self.cfg.id, tx_id, total, currency)
+
+    def _set_network_profile(self, req: m.SetNetworkProfileRequest) -> m.SetNetworkProfileResponse:
+        """B09 (see the module docstring): validate, store the slot, answer; no connection switch is modelled."""
+        R, S = self.models.SetNetworkProfileResponse, SetNetworkProfileStatusEnumType
+        p, slot = req.connection_data, req.configuration_slot
+        url = p.ocpp_csms_url
+        active = self.dm.list_value(dm.NETWORK_CONFIGURATION_PRIORITY)
+        if str(slot) not in dm.NETWORK_SLOTS:
+            return R(status=S.rejected, status_info=self._info("InvalidSlot"))
+        if not (url.startswith("ws://") or url.startswith("wss://")) or (p.security_profile >= 2
+                                                                         and not url.startswith("wss://")):
+            return R(status=S.rejected, status_info=self._info("InvalidURL"))
+        if not 0 <= p.security_profile <= 3 or p.security_profile < self.dm.int_value(dm.SECURITY_PROFILE):
+            return R(status=S.rejected, status_info=self._info("InvalidProfile"))
+        if active and str(slot) == active[0]:
+            return R(status=S.failed, status_info=self._info("SlotInUse"))  # the connection now in use
+        self.network_profiles[slot] = p
+        self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, f"network profile slot {slot} set",
+                             connected=self.host.connected)
+        return R(status=S.accepted)
+
+    def _customer_information(self, req: m.CustomerInformationRequest) -> m.CustomerInformationResponse:
+        """N09 / N10 (see the module docstring): report and / or clear the data of one customer key."""
+        R, S = self.models.CustomerInformationResponse, CustomerInformationStatusEnumType
+        keys = [k for k in (req.id_token, req.customer_identifier, req.customer_certificate) if k is not None]
+        if len(keys) != 1:
+            return R(status=S.invalid, status_info=self._info("OneKeyExpected"))
+        if not req.report and not req.clear:
+            return R(status=S.rejected, status_info=self._info("NothingToDo"))
+        lines = self._customer_data(req.id_token.id_token) if req.id_token is not None else []
+        if req.clear and req.id_token is not None:
+            self.local_list.remove(req.id_token.id_token)
+            self.cache.remove(req.id_token.id_token)
+        if req.report:
+            text = "; ".join(lines) or NO_CUSTOMER_DATA
+        else:
+            text = f"cleared {len(lines)} entries"
+        chunks = [text[i:i + CUSTOMER_DATA_PART] for i in range(0, len(text), CUSTOMER_DATA_PART)]
+        self.host.after_reply(functools.partial(self._send_customer_information, req.request_id, chunks,
+                                                self.host.clock()))
+        return R(status=S.accepted)
+
+    def _customer_data(self, token: str) -> List[str]:
+        """What the station holds about ``token``: Local Authorization List / Authorization Cache entries and a
+        running transaction."""
+        out = []
+        entry = self.local_list.get(token)
+        if entry is not None:
+            out.append(f"LocalAuthList {token}: {entry.status.value}")
+        if token in self.cache.tokens():
+            cached = self.cache.get(token, self.host.clock())
+            if cached is not None:
+                out.append(f"AuthCache {token}: {cached.status.value}")
+        for e in self.evses.values():
+            if e.tx is not None and e.tx.id_token == token:
+                out.append(f"Transaction {e.tx.tx_id} on EVSE {e.id}: {token}")
+        return out
+
+    async def _send_customer_information(self, request_id: int, chunks: Sequence[str], generated_at: datetime) -> None:
+        """NotifyCustomerInformation parts ``seqNo`` 0.. with ``tbc`` on all but the last; stops at a failed part."""
+        for seq, data in enumerate(chunks):
+            req = self.models.NotifyCustomerInformationRequest(
+                data=data, seq_no=seq, generated_at=generated_at, request_id=request_id,
+                tbc=True if seq < len(chunks) - 1 else None)
+            if await self.host.safe(self._adapter.send_notify_customer_information(req),
+                                    "NotifyCustomerInformation") is None:
+                return
+
+    # ================================================================== display messages (v0.4, O01 - O06)
+
+    def _live_messages(self) -> Dict[int, Any]:
+        """The configured messages, after removing those past their endDateTime (O01.FR.07)."""
+        now = self.host.clock()
+        for mid in [i for i, msg in self.display_messages.items()
+                    if msg.end_date_time is not None and _aware(msg.end_date_time) <= now]:
+            del self.display_messages[mid]
+        return self.display_messages
+
+    def _message_views(self) -> List[Dict[str, Any]]:
+        now = self.host.clock()
+        out = []
+        for msg in self._live_messages().values():
+            start, end = _aware(msg.start_date_time), _aware(msg.end_date_time)
+            out.append({"id": msg.id, "priority": msg.priority.value,
+                        "state": msg.state.value if msg.state is not None else None,
+                        "format": msg.message.format.value, "language": msg.message.language,
+                        "content": msg.message.content, "transaction_id": msg.transaction_id,
+                        "start": start.isoformat() if start else None, "end": end.isoformat() if end else None,
+                        "shown": start is None or start <= now})
+        return out
+
+    def _set_display_message(self, req: m.SetDisplayMessageRequest) -> m.SetDisplayMessageResponse:
+        """O01 / O02 (see the module docstring for the order of the checks)."""
+        S = DisplayMessageStatusEnumType
+
+        def answer(status: DisplayMessageStatusEnumType, code: Optional[str] = None) -> m.SetDisplayMessageResponse:
+            return self.models.SetDisplayMessageResponse(status=status, status_info=self._info(code))
+
+        msg = req.message
+        if not self.dm.bool_value(dm.DISPLAY_ENABLED):
+            return answer(S.rejected, REASON_DISPLAY_DISABLED)
+        if msg.priority.value not in self.dm.list_value(dm.DISPLAY_PRIORITIES):
+            return answer(S.not_supported_priority)
+        if msg.state is not None and msg.state.value not in self.dm.list_value(dm.DISPLAY_STATES):
+            return answer(S.not_supported_state)
+        if msg.message.format.value not in self.dm.list_value(dm.DISPLAY_FORMATS):
+            return answer(S.not_supported_message_format)
+        if msg.transaction_id is not None and not any(
+                e.tx is not None and e.tx.tx_id == msg.transaction_id for e in self.evses.values()):
+            return answer(S.unknown_transaction, REASON_UNKNOWN_TX)
+        if msg.display is not None:
+            return answer(S.rejected, REASON_UNKNOWN_DISPLAY)
+        live = self._live_messages()
+        if msg.id not in live and len(live) >= dm.DISPLAY_MESSAGES_MAX:
+            return answer(S.rejected, REASON_TOO_MANY_MESSAGES)
+        if msg.priority.value == MessagePriorityEnumType.always_front.value:  # O01.FR.16
+            for mid in [i for i, old in live.items() if old.priority.value == msg.priority.value]:
+                del live[mid]
+        live[msg.id] = msg
+        return answer(S.accepted)
+
+    def _get_display_messages(self, req: m.GetDisplayMessagesRequest) -> m.GetDisplayMessagesResponse:
+        """O03 / O04: the matching messages in NotifyDisplayMessages parts, ``Unknown`` when none."""
+        found = [msg for msg in self._live_messages().values()
+                 if (req.id is None or msg.id in req.id)
+                 and (req.priority is None or msg.priority.value == req.priority.value)
+                 and (req.state is None or (msg.state is not None and msg.state.value == req.state.value))]
+        if not found:
+            return self.models.GetDisplayMessagesResponse(status=GetDisplayMessagesStatusEnumType.unknown)
+        per = DISPLAY_MESSAGES_PER_PART
+        parts = [found[i:i + per] for i in range(0, len(found), per)]
+        self.host.after_reply(functools.partial(self._send_display_messages, req.request_id, parts))
+        return self.models.GetDisplayMessagesResponse(status=GetDisplayMessagesStatusEnumType.accepted)
+
+    async def _send_display_messages(self, request_id: int, parts: Sequence[Sequence[Any]]) -> None:
+        """NotifyDisplayMessages parts with ``tbc`` on all but the last; stops at a failed part."""
+        for n, part in enumerate(parts):
+            req = self.models.NotifyDisplayMessagesRequest(request_id=request_id, message_info=list(part),
+                                                           tbc=True if n < len(parts) - 1 else None)
+            if await self.host.safe(self._adapter.send_notify_display_messages(req), "NotifyDisplayMessages") is None:
+                return
+
+    def _clear_display_message(self, req: m.ClearDisplayMessageRequest) -> m.ClearDisplayMessageResponse:
+        """O05: remove a configured message (``Accepted``), ``Unknown`` for an id that is not configured."""
+        if self._live_messages().pop(req.id, None) is None:
+            return self.models.ClearDisplayMessageResponse(status=ClearMessageStatusEnumType.unknown)
+        return self.models.ClearDisplayMessageResponse(status=ClearMessageStatusEnumType.accepted)
+
+    def notify_event(self, component: str, variable: str, actual_value: str, *,
+                     trigger: EventTriggerEnumType = EventTriggerEnumType.delta,
+                     kind: EventNotificationEnumType = EventNotificationEnumType.hard_wired_notification,
+                     evse_id: Optional[int] = None, connector_id: Optional[int] = None,
+                     component_instance: Optional[str] = None, variable_instance: Optional[str] = None,
+                     cleared: Optional[bool] = None, transaction_id: Optional[str] = None,
+                     tech_info: Optional[str] = None, variable_monitoring_id: Optional[int] = None,
+                     timestamp: Optional[datetime] = None) -> Optional[int]:
+        """Send one NotifyEvent (N07 shape, one part) for a component / variable; returns its ``eventId``, or
+        ``None`` when it was not sent (not registered; a monitor event may be queued by ``_emit_monitor_events``).
+        A monitor event gives ``kind`` / ``trigger`` / ``variable_monitoring_id`` (N07.FR.06)."""
+        if not self.host.connected or self.host.registration != d.BootStatus.ACCEPTED.value:
+            return None
+        self._event_id += 1
+        evse = self.models.EVSEType(id=evse_id, connector_id=connector_id) if evse_id is not None else None
+        event = self.models.EventDataType(
+            event_id=self._event_id, timestamp=timestamp or self.host.clock(), trigger=trigger,
+            actual_value=actual_value, variable_monitoring_id=variable_monitoring_id,
+            cleared=cleared, transaction_id=transaction_id, tech_info=tech_info, event_notification_type=kind,
+            component=self.models.ComponentType(name=component, instance=component_instance, evse=evse),
+            variable=self.models.VariableType(name=variable, instance=variable_instance))
+        req = self.models.NotifyEventRequest(generated_at=self.host.clock(), seq_no=0, event_data=[event])
+        self.host.spawn(self.host.safe(self._adapter.send_notify_event(req), "NotifyEvent"))
+        return self._event_id
+
+    # ================================================================== variable monitoring (v0.4, N02 - N08)
+
+    def _monitor_active(self, mon: Any) -> bool:
+        """A ``transaction`` monitor triggers only while a transaction runs on its EVSE (any EVSE at station level)."""
+        if not mon.transaction:
+            return True
+        e = self.evses.get(mon.var.evse_id) if mon.var.evse_id is not None else None
+        return e.tx is not None if e is not None else any(x.tx is not None for x in self.evses.values())
+
+    def _variable_changed(self, var: dm.Variable) -> None:
+        self._emit_monitor_events(self.monitors.changed(var, self._monitor_active))
+
+    async def _monitor_loop(self) -> None:
+        """Session task: live values (power, availability) and periodic monitors, once a second."""
+        while True:
+            self._emit_monitor_events(self.monitors.poll(self.host.clock(), self._monitor_active))
+            await asyncio.sleep(MONITOR_POLL_S)
+
+    def _start_offline_poll(self) -> None:
+        """Offline (between sessions): evaluate the monitors once a second as well, so live-value and periodic
+        events are queued per OfflineQueuingSeverity (N07.FR.04) instead of being missed."""
+        self._stop_offline_poll()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no event loop (a synchronous test): nothing to schedule
+            return
+
+        def tick() -> None:
+            self._emit_monitor_events(self.monitors.poll(self.host.clock(), self._monitor_active))
+            self._offline_poll = loop.call_later(MONITOR_POLL_S, tick)
+
+        self._offline_poll = loop.call_later(MONITOR_POLL_S, tick)
+
+    def _stop_offline_poll(self) -> None:
+        if self._offline_poll is not None:
+            self._offline_poll.cancel()
+            self._offline_poll = None
+
+    def _emit_monitor_events(self, events: Sequence[MonitorEvent]) -> None:
+        """Send the events of the monitors within ActiveMonitoringLevel (N07.FR.15 / N08.FR.03); offline, queue
+        those within OfflineQueuingSeverity (N07.FR.04), at most :data:`MONITOR_BACKLOG_MAX` (the oldest are
+        dropped). Nothing while MonitoringCtrlr.Enabled is false."""
+        if not events or not self.dm.bool_value(dm.MONITORING_ENABLED):
+            return
+        level = self.dm.int_value(dm.ACTIVE_MONITORING_LEVEL)
+        for ev in events:
+            mon, var = ev.monitor, ev.monitor.var
+            if mon.severity > level:
+                continue
+            send = functools.partial(
+                self.notify_event, var.component, var.variable, ev.actual_value, trigger=ev.trigger, kind=mon.kind,
+                evse_id=var.evse_id, connector_id=var.connector_id, component_instance=var.component_instance,
+                variable_instance=var.variable_instance, cleared=ev.cleared, variable_monitoring_id=mon.id,
+                timestamp=self.host.clock())
+            if send() is None and mon.severity <= self.dm.int_value(dm.OFFLINE_QUEUING_SEVERITY):
+                self._monitor_backlog.append(send)
+
+    def _set_variable_monitoring(self, req: m.SetVariableMonitoringRequest) -> m.SetVariableMonitoringResponse:
+        """N04 (checks: ``monitoring``); more items than ItemsPerMessage[SetVariableMonitoring] is a CALLERROR."""
+        self._check_items(len(req.set_monitoring_data), dm.INSTANCE_SET_MONITORING, dm.MONITORING_ITEMS)
+        enabled, now, out = self.dm.bool_value(dm.MONITORING_ENABLED), self.host.clock(), []
+        for item in req.set_monitoring_data:
+            status, mid = self.monitors.set(item, enabled=enabled, now=now)
+            out.append(self.models.SetMonitoringResultType(
+                id=mid, status=status.value, type=item.type.value, severity=item.severity,
+                component=item.component, variable=item.variable))
+        return self.models.SetVariableMonitoringResponse(set_monitoring_result=out)
+
+    def _variable_monitoring(self, mon: Any) -> Any:
+        kw = {}
+        if "event_notification_type" in self.models.VariableMonitoringType.model_fields:  # OCPP 2.1
+            kw["event_notification_type"] = mon.kind.value
+        return self.models.VariableMonitoringType(id=mon.id, transaction=mon.transaction, value=mon.value,
+                                                  type=mon.type.value, severity=mon.severity, **kw)
+
+    def _get_monitoring_report(self, req: m.GetMonitoringReportRequest) -> m.GetMonitoringReportResponse:
+        """N02: the selected monitors in NotifyMonitoringReport parts of ItemsPerMessage[GetReport] variables;
+        ``EmptyResultSet`` when none matches (N02.FR.10)."""
+        self._check_items(len(req.component_variable or ()), dm.INSTANCE_GET_REPORT)  # N02.FR.07
+        groups = self.monitors.select(req.component_variable,
+                                      [c.value for c in req.monitoring_criteria or ()])
+        if not groups:
+            return self.models.GetMonitoringReportResponse(
+                status=GDM.empty_result_set.value)
+        data = [self.models.MonitoringDataType(
+            component=dm.component_type(var, models=self.models),
+            variable=self.models.VariableType(name=var.variable, instance=var.variable_instance),
+            variable_monitoring=[self._variable_monitoring(x) for x in mons]) for var, mons in groups]
+        per = self.dm.int_value(dm.ITEMS_PER_MESSAGE, dm.INSTANCE_GET_REPORT)
+        parts = [data[i:i + per] for i in range(0, len(data), per)]
+        self.host.after_reply(functools.partial(self._send_monitoring_report, req.request_id, parts,
+                                                self.host.clock()))
+        return self.models.GetMonitoringReportResponse(status=GenericDeviceModelStatusEnumType.accepted.value)
+
+    async def _send_monitoring_report(self, request_id: int, parts: Sequence[Sequence[Any]],
+                                      generated_at: datetime) -> None:
+        """NotifyMonitoringReport parts ``seqNo`` 0.. (N02.FR.09) with ``tbc`` on all but the last."""
+        for seq, part in enumerate(parts):
+            req = self.models.NotifyMonitoringReportRequest(request_id=request_id, generated_at=generated_at,
+                                                            seq_no=seq, monitor=list(part),
+                                                            tbc=True if seq < len(parts) - 1 else None)
+            sent = await self.host.safe(self._adapter.send_notify_monitoring_report(req), "NotifyMonitoringReport")
+            if sent is None:
+                return
+
+    def _clear_variable_monitoring(self, req: m.ClearVariableMonitoringRequest) -> m.ClearVariableMonitoringResponse:
+        """N06: one result per id (N06.FR.05); more ids than ItemsPerMessage[ClearVariableMonitoring] is a
+        CALLERROR (N06.FR.06)."""
+        self._check_items(len(req.id), dm.INSTANCE_CLEAR_MONITORING, dm.MONITORING_ITEMS)
+        return self.models.ClearVariableMonitoringResponse(clear_monitoring_result=[
+            self.models.ClearMonitoringResultType(id=i, status=self.monitors.clear(i)) for i in req.id])
+
+    def _set_monitoring_base(self, req: m.SetMonitoringBaseRequest) -> m.SetMonitoringBaseResponse:
+        """N03: every base is supported; ``Rejected`` while monitoring is disabled (AMBIGUOUS)."""
+        if not self.dm.bool_value(dm.MONITORING_ENABLED):
+            return self.models.SetMonitoringBaseResponse(status=GDM.rejected.value)
+        base = MonitoringBaseEnumType(req.monitoring_base.value)
+        self.monitors.set_base(base, self.host.clock())
+        self.dm.put(dm.ACTIVE_MONITORING_BASE, base.value)
+        return self.models.SetMonitoringBaseResponse(status=GenericDeviceModelStatusEnumType.accepted.value)
+
+    def _set_monitoring_level(self, req: m.SetMonitoringLevelRequest) -> m.SetMonitoringLevelResponse:
+        """N05: severity 0 - 9 is ``Accepted`` (N05.FR.01), else ``Rejected`` (FR.02); also ``Rejected`` while
+        monitoring is disabled (AMBIGUOUS)."""
+        if not self.dm.bool_value(dm.MONITORING_ENABLED) or not 0 <= req.severity <= 9:
+            return self.models.SetMonitoringLevelResponse(status=GenericStatusEnumType.rejected.value)
+        self.dm.put(dm.ACTIVE_MONITORING_LEVEL, str(req.severity))
+        return self.models.SetMonitoringLevelResponse(status=GenericStatusEnumType.accepted.value)
+
+    def _lock_problem_changed(self, value: str) -> None:
+        """ConnectorPlugRetentionLock.Problem changed (the scenario op ``set_variable``, G20): report it."""
+        self.notify_event(dm.LOCK_COMPONENT, "Problem", value)
 
     # ================================================================== CSMS commands
 
@@ -1844,6 +2317,11 @@ class Station201(VersionStation):
             fw_ev = (d.FirmwareStatus(last, self.maint.firmware_request_id)
                      if last not in (None, d.FirmwareState.INSTALLED) else d.FirmwareStatus(d.FirmwareState.IDLE))
             self.host.after_reply(functools.partial(self._send_firmware_status, fw_ev, triggered=True))
+        elif what is MT.publish_firmware_status_notification:  # L03.FR.10 / FR.11
+            last = self.publish_status
+            status, rid = ((PublishFirmwareStatusEnumType.idle, None)
+                           if last is None or last[0] is PublishFirmwareStatusEnumType.published else last)
+            self.host.after_reply(functools.partial(self._send_publish_status, status, rid, triggered=True))
         elif what is MT.sign_charging_station_certificate:  # A02.FR.02: after the TriggerMessageResponse
             self.host.after_reply(self._sign_certificate)
         elif what is MT.heartbeat:
@@ -1972,6 +2450,63 @@ class Station201(VersionStation):
         return self.models.GetLogResponse(status=LogStatusEnumType.accepted_canceled if canceled else LogStatusEnumType.accepted,
                                 filename=name)
 
+    def _publishing(self) -> bool:
+        return self._publish_task is not None and not self._publish_task.done()
+
+    def _publish_firmware(self, req: m.PublishFirmwareRequest) -> m.PublishFirmwareResponse:
+        """L03 (see the module docstring): accept, then report the publishing steps."""
+        if self._publishing():
+            self._publish_task.cancel()
+        self.published_firmware = None
+        job = {"location": req.location, "checksum": req.checksum, "request_id": req.request_id}
+
+        def start() -> None:
+            self._publish_task = self.host.spawn(self._run_publish(job))
+
+        self.host.after_reply(start)
+        return self.models.PublishFirmwareResponse(status=GenericStatusEnumType.accepted)
+
+    async def _run_publish(self, job: Dict[str, Any]) -> None:
+        P, mc, rid = PublishFirmwareStatusEnumType, self.cfg.maintenance, job["request_id"]
+        await self._send_publish_status(P.downloading, rid)
+        await asyncio.sleep(mc.download_s)
+        if mc.fail_download:
+            await self._send_publish_status(P.download_failed, rid)
+            return
+        await self._send_publish_status(P.downloaded, rid)
+        if mc.fail_checksum:
+            await self._send_publish_status(P.invalid_checksum, rid)
+            return
+        await self._send_publish_status(P.checksum_verified, rid)
+        if mc.fail_publish:
+            await self._send_publish_status(P.publish_failed, rid)
+            return
+        locations = [f"http://{self.cfg.id}.local/firmware/{job['checksum']}"]
+        self.published_firmware = {"checksum": job["checksum"], "source": job["location"], "locations": locations}
+        await self._send_publish_status(P.published, rid, locations)
+
+    async def _send_publish_status(self, status: PublishFirmwareStatusEnumType, request_id: Optional[int],
+                                   locations: Optional[List[str]] = None, *, triggered: bool = False) -> None:
+        if not triggered:
+            self.publish_status = (status, request_id)
+        req = self.models.PublishFirmwareStatusNotificationRequest(status=status, location=locations,
+                                                                    request_id=request_id)
+        if self.host.connected if triggered else self.host.online:
+            await self.host.safe(self._adapter.send_publish_firmware_status_notification(req),
+                                 "PublishFirmwareStatusNotification")
+        else:
+            log.info("%s: PublishFirmwareStatusNotification %s not sent (not online)", self.cfg.id, status.value)
+
+    def _unpublish_firmware(self, req: m.UnpublishFirmwareRequest) -> m.UnpublishFirmwareResponse:
+        """L04 (see the module docstring)."""
+        U = UnpublishFirmwareStatusEnumType
+        if self._publishing():
+            return self.models.UnpublishFirmwareResponse(status=U.download_ongoing)
+        if self.published_firmware is None or self.published_firmware["checksum"] != req.checksum:
+            return self.models.UnpublishFirmwareResponse(status=U.no_firmware)
+        self.published_firmware = None
+        return self.models.UnpublishFirmwareResponse(status=U.unpublished)
+
     async def _trigger_send(self, what: str, send: Callable[[], Awaitable[Any]]) -> None:
         await self.host.safe(send(), what)
 
@@ -2068,8 +2603,8 @@ class Station201(VersionStation):
 
     # ================================================================== Device Model (M4)
 
-    def _check_items(self, count: int, instance: str) -> None:
-        limit = self.dm.int_value(dm.ITEMS_PER_MESSAGE, instance)
+    def _check_items(self, count: int, instance: str, name: Tuple[str, str] = dm.ITEMS_PER_MESSAGE) -> None:
+        limit = self.dm.int_value(name, instance)
         if count > limit:
             raise CallError(self._adapter.error_codes.occurrence_constraint_violation,
                             f"{count} items, ItemsPerMessage[{instance}] is {limit}")
@@ -2388,6 +2923,22 @@ class Station201(VersionStation):
         except dm.InvalidValue as err:
             raise ValueError(f"set_variable: {component}.{variable}: {err}") from None
         return self.dm.value((component, variable), instance)
+
+    def set_monitor(self, component: str, variable: str, type_: str, value: float, *, severity: int = 0,
+                    evse: Optional[int] = None, instance: Optional[str] = None, transaction: bool = False) -> int:
+        """The station's own monitor (scenario op ``set_monitor``, a tester pre-configuring a test station): one
+        SetMonitoringData through the SetVariableMonitoring checks (MonitoringCtrlr.Enabled aside); returns the
+        new monitor id, ``ValueError`` with the status when it is not ``Accepted``."""
+        item = self.models.SetMonitoringDataType(
+            value=value, type=type_, severity=severity, transaction=transaction,
+            component=self.models.ComponentType(name=component,
+                                                evse=self.models.EVSEType(id=evse) if evse is not None else None),
+            variable=self.models.VariableType(name=variable, instance=instance))
+        status, mid = self.monitors.set(item, enabled=True, now=self.host.clock())
+        if mid is None:
+            where = component + (f"[evse {evse}]" if evse is not None else "") + "." + variable
+            raise ValueError(f"set_monitor: {where} {type_}: {status.value}")
+        return mid
 
     def has_transaction(self, connector: int) -> bool:
         return self._evse(connector).tx is not None

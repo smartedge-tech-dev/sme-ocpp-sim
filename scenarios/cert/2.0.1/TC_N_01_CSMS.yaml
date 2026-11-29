@@ -1,0 +1,66 @@
+# OCPPSim pre-certification scenario for TC_N_01_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_N_01_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (diagnostics): Monitoring report by criteria. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: GetMonitoringReport
+      prompt: 'From the CSMS: send GetMonitoringReport to ${cp} now (monitoringCriteria DeltaMonitoring, no componentVariable)'
+      payload:
+        requestId:
+          exists: true
+        monitoringCriteria.0: DeltaMonitoring
+        monitoringCriteria.1:
+          exists: false
+        componentVariable:
+          exists: false
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetMonitoringReport
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - await_csms:
+      action: GetMonitoringReport
+      prompt: 'From the CSMS: send GetMonitoringReport to ${cp} now (monitoringCriteria ThresholdMonitoring, no componentVariable)'
+      payload:
+        requestId:
+          exists: true
+        monitoringCriteria.0: ThresholdMonitoring
+        monitoringCriteria.1:
+          exists: false
+        componentVariable:
+          exists: false
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetMonitoringReport
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyMonitoringReport
+        payload:
+          monitor.0.variableMonitoring.0.id:
+            exists: true
+          monitor.0.variableMonitoring.0.type: UpperThreshold
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

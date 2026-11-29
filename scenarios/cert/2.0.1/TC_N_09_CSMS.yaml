@@ -1,0 +1,45 @@
+# OCPPSim pre-certification scenario for TC_N_09_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_N_09_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (diagnostics): Set several monitors. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: SetVariableMonitoring
+      prompt: 'From the CSMS: send one SetVariableMonitoring to ${cp} now with two monitors: EVSE 1 AvailabilityState and
+        ChargingStation AvailabilityState, both Delta, value 1, severity 8'
+      payload:
+        setMonitoringData.0.type: Delta
+        setMonitoringData.0.component.name: EVSE
+        setMonitoringData.0.variable.name: AvailabilityState
+        setMonitoringData.0.value: 1
+        setMonitoringData.0.severity: 8
+        setMonitoringData.0.component.evse.id: 1
+        setMonitoringData.1.type: Delta
+        setMonitoringData.1.component.name: ChargingStation
+        setMonitoringData.1.variable.name: AvailabilityState
+        setMonitoringData.1.value: 1
+        setMonitoringData.1.severity: 8
+        setMonitoringData.2:
+          exists: false
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SetVariableMonitoring
+        message_type: CALLRESULT
+        payload:
+          setMonitoringResult.0.status: Accepted
+          setMonitoringResult.1.status: Accepted
+    within: ${reply_within}

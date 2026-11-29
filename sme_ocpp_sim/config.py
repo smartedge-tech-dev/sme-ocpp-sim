@@ -296,6 +296,9 @@ class MaintenanceConfig(StrictModel):
     fail_download: bool = False
     fail_install: bool = False
     fail_upload: bool = False
+    #: OCPP 2.0.1 PublishFirmware (L03, the station as a Local Controller): the MD5 check / the publishing fails.
+    fail_checksum: bool = False
+    fail_publish: bool = False
 
 
 class MeterOptions(StrictModel):
@@ -638,6 +641,9 @@ class MiniCsmsConfig(StrictModel):
     plan: List[MiniCsmsPlanItem] = Field(default_factory=list)
     #: OCPP 2.1 only (E16.FR.02 / F07.FR.02): limits sent in the TransactionEventResponse to every Started event.
     transaction_limit: Optional["MiniCsmsTxLimit"] = None
+    #: OCPP 2.0.1 / 2.1 (I02): with a price the TransactionEventResponse to an Ended event carries ``totalCost`` =
+    #: price x the energy register increase seen in the transaction's events (kWh). ``None``: no totalCost.
+    cost_per_kwh: Optional[float] = Field(None, ge=0)
     tls: Optional[MiniCsmsTls] = None
     signing: Optional[MiniCsmsSigning] = None
 

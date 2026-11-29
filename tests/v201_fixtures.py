@@ -121,6 +121,10 @@ CHARGING_PROFILE_FULL = {
 EVSE_FULL = {"customData": CUSTOM, "id": 1, "connectorId": 1}
 COMPONENT_FULL = {"customData": CUSTOM, "evse": EVSE_FULL, "name": "EVSE", "instance": "Main"}
 VARIABLE_FULL = {"customData": CUSTOM, "name": "AvailabilityState", "instance": "Default"}
+MESSAGE_INFO_MIN = {"id": 1, "priority": "NormalCycle", "message": {"format": "ASCII", "content": ""}}
+MESSAGE_INFO_FULL = {"customData": CUSTOM, "display": COMPONENT_FULL, "id": 2, "priority": "AlwaysFront",
+                     "state": "Charging", "startDateTime": T1, "endDateTime": T1, "transactionId": "t" * 36,
+                     "message": MESSAGE_CONTENT_FULL}
 
 
 FIXTURES: dict = {
@@ -542,4 +546,167 @@ FIXTURES: dict = {
         "full": {"customData": CUSTOM, "type": "InvalidCsmsCertificate", "timestamp": T1, "techInfo": "x" * 255},
     },
     ("SecurityEventNotification", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    # --- v0.4 M3a functional blocks
+    ("GetTransactionStatus", "request"): {"min": {}, "full": {"customData": CUSTOM, "transactionId": "t" * 36}},
+    ("GetTransactionStatus", "response"): {
+        "min": {"messagesInQueue": False},
+        "full": {"customData": CUSTOM, "ongoingIndicator": True, "messagesInQueue": True},
+    },
+    ("GetReport", "request"): {
+        "min": {"requestId": 1},
+        "full": {"customData": CUSTOM, "requestId": 2, "componentCriteria": ["Active", "Available", "Enabled", "Problem"],
+                 "componentVariable": [{"customData": CUSTOM, "component": COMPONENT_FULL, "variable": VARIABLE_FULL},
+                                       {"component": {"name": "OCPPCommCtrlr"}}]},
+    },
+    ("GetReport", "response"): {
+        "min": {"status": "EmptyResultSet"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("CostUpdated", "request"): {
+        "min": {"totalCost": 0, "transactionId": "tx1"},
+        "full": {"customData": CUSTOM, "totalCost": 12.34, "transactionId": "t" * 36},
+    },
+    ("CostUpdated", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("SetNetworkProfile", "request"): {
+        "min": {"configurationSlot": 2, "connectionData": {
+            "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "wss://csms.example/ocpp",
+            "messageTimeout": 30, "securityProfile": 2, "ocppInterface": "Wired0"}},
+        "full": {"customData": CUSTOM, "configurationSlot": 3, "connectionData": {
+            "customData": CUSTOM, "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "u" * 512,
+            "messageTimeout": 30, "securityProfile": 3, "ocppInterface": "Wireless1",
+            "apn": {"customData": CUSTOM, "apn": "a" * 512, "apnUserName": "u" * 20, "apnPassword": "p" * 20,
+                    "simPin": 1234, "preferredNetwork": "n" * 6, "useOnlyPreferredNetwork": True,
+                    "apnAuthentication": "AUTO"},
+            "vpn": {"customData": CUSTOM, "server": "s" * 512, "user": "u" * 20, "group": "g" * 20,
+                    "password": "p" * 20, "key": "k" * 255, "type": "IKEv2"}}},
+    },
+    ("SetNetworkProfile", "response"): {
+        "min": {"status": "Failed"},
+        "full": {"customData": CUSTOM, "status": "Rejected", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("CustomerInformation", "request"): {
+        "min": {"requestId": 1, "report": True, "clear": False},
+        "full": {"customData": CUSTOM, "requestId": 2, "report": True, "clear": True, "idToken": ID_TOKEN_FULL,
+                 "customerIdentifier": "c" * 64, "customerCertificate": {**HASH_DATA, "customData": CUSTOM}},
+    },
+    ("CustomerInformation", "response"): {
+        "min": {"status": "Invalid"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("NotifyCustomerInformation", "request"): {
+        "min": {"data": "", "seqNo": 0, "generatedAt": T1, "requestId": 1},
+        "full": {"customData": CUSTOM, "data": "d" * 512, "tbc": True, "seqNo": 1, "generatedAt": T1, "requestId": 2},
+    },
+    ("NotifyCustomerInformation", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("NotifyEvent", "request"): {
+        "min": {"generatedAt": T1, "seqNo": 0, "eventData": [{
+            "eventId": 1, "timestamp": T1, "trigger": "Delta", "actualValue": "true",
+            "component": {"name": "ConnectorPlugRetentionLock"}, "variable": {"name": "Problem"},
+            "eventNotificationType": "HardWiredNotification"}]},
+        "full": {"customData": CUSTOM, "generatedAt": T1, "tbc": True, "seqNo": 2, "eventData": [{
+            "customData": CUSTOM, "eventId": 2, "timestamp": T2, "trigger": "Periodic", "cause": 1,
+            "actualValue": "v" * 2500, "techCode": "c" * 50, "techInfo": "i" * 500, "cleared": True,
+            "transactionId": "t" * 36, "component": COMPONENT_FULL, "variableMonitoringId": 3,
+            "eventNotificationType": "CustomMonitor", "variable": VARIABLE_FULL}]},
+    },
+    ("NotifyEvent", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    # v0.4 display messages
+    ("SetDisplayMessage", "request"): {
+        "min": {"message": MESSAGE_INFO_MIN},
+        "full": {"customData": CUSTOM, "message": MESSAGE_INFO_FULL},
+    },
+    ("SetDisplayMessage", "response"): {
+        "min": {"status": "NotSupportedState"},
+        "full": {"customData": CUSTOM, "status": "UnknownTransaction", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("GetDisplayMessages", "request"): {
+        "min": {"requestId": 1},
+        "full": {"customData": CUSTOM, "id": [1, 2], "requestId": 2, "priority": "InFront", "state": "Idle"},
+    },
+    ("GetDisplayMessages", "response"): {
+        "min": {"status": "Unknown"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("NotifyDisplayMessages", "request"): {
+        "min": {"requestId": 1},
+        "full": {"customData": CUSTOM, "messageInfo": [MESSAGE_INFO_MIN, MESSAGE_INFO_FULL], "requestId": 2,
+                 "tbc": True},
+    },
+    ("NotifyDisplayMessages", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("ClearDisplayMessage", "request"): {"min": {"id": 1}, "full": {"customData": CUSTOM, "id": 2}},
+    ("ClearDisplayMessage", "response"): {
+        "min": {"status": "Unknown"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    # v0.4 publish firmware
+    ("PublishFirmware", "request"): {
+        "min": {"location": "", "checksum": "", "requestId": 1},
+        "full": {"customData": CUSTOM, "location": "l" * 512, "retries": 2, "checksum": "c" * 32, "requestId": 2,
+                 "retryInterval": 30},
+    },
+    ("PublishFirmware", "response"): {
+        "min": {"status": "Rejected"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("PublishFirmwareStatusNotification", "request"): {
+        "min": {"status": "Idle"},
+        "full": {"customData": CUSTOM, "status": "Published", "location": ["l" * 512, "ftp://x"], "requestId": 3},
+    },
+    ("PublishFirmwareStatusNotification", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("UnpublishFirmware", "request"): {"min": {"checksum": ""}, "full": {"customData": CUSTOM, "checksum": "c" * 32}},
+    ("UnpublishFirmware", "response"): {"min": {"status": "NoFirmware"},
+                                        "full": {"customData": CUSTOM, "status": "DownloadOngoing"}},
+    # v0.4 variable monitoring
+    ("SetVariableMonitoring", "request"): {
+        "min": {"setMonitoringData": [{"value": 1, "type": "Delta", "severity": 8, "component": {"name": "EVSE"},
+                                       "variable": {"name": "AvailabilityState"}}]},
+        "full": {"customData": CUSTOM, "setMonitoringData": [
+            {"customData": CUSTOM, "id": 3, "transaction": True, "value": 1.5, "type": "UpperThreshold",
+             "severity": 0, "component": COMPONENT_FULL, "variable": VARIABLE_FULL}]},
+    },
+    ("SetVariableMonitoring", "response"): {
+        "min": {"setMonitoringResult": [{"status": "Duplicate", "type": "Periodic", "severity": 9,
+                                         "component": {"name": "EVSE"}, "variable": {"name": "Power"}}]},
+        "full": {"customData": CUSTOM, "setMonitoringResult": [
+            {"customData": CUSTOM, "id": 3, "statusInfo": STATUS_INFO_FULL, "status": "Accepted",
+             "type": "PeriodicClockAligned", "component": COMPONENT_FULL, "variable": VARIABLE_FULL,
+             "severity": 1}]},
+    },
+    ("GetMonitoringReport", "request"): {
+        "min": {"requestId": 1},
+        "full": {"customData": CUSTOM, "componentVariable": [{"customData": CUSTOM, "component": COMPONENT_FULL,
+                                                              "variable": VARIABLE_FULL}],
+                 "requestId": 2, "monitoringCriteria": ["ThresholdMonitoring", "DeltaMonitoring",
+                                                        "PeriodicMonitoring"]},
+    },
+    ("GetMonitoringReport", "response"): {
+        "min": {"status": "EmptyResultSet"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("NotifyMonitoringReport", "request"): {
+        "min": {"requestId": 1, "seqNo": 0, "generatedAt": "2026-01-01T00:00:00.000Z"},
+        "full": {"customData": CUSTOM, "monitor": [{"customData": CUSTOM, "component": COMPONENT_FULL,
+                                                    "variable": VARIABLE_FULL, "variableMonitoring": [
+                                                        {"customData": CUSTOM, "id": 1, "transaction": False,
+                                                         "value": 1, "type": "LowerThreshold", "severity": 2}]}],
+                 "requestId": 2, "tbc": True, "seqNo": 1, "generatedAt": "2026-01-01T00:00:00.000Z"},
+    },
+    ("NotifyMonitoringReport", "response"): {"min": {}, "full": {"customData": CUSTOM}},
+    ("ClearVariableMonitoring", "request"): {"min": {"id": [1]}, "full": {"customData": CUSTOM, "id": [1, 2]}},
+    ("ClearVariableMonitoring", "response"): {
+        "min": {"clearMonitoringResult": [{"status": "NotFound", "id": 1}]},
+        "full": {"customData": CUSTOM, "clearMonitoringResult": [
+            {"customData": CUSTOM, "status": "Rejected", "id": 1, "statusInfo": STATUS_INFO_FULL}]},
+    },
+    ("SetMonitoringBase", "request"): {"min": {"monitoringBase": "All"},
+                                       "full": {"customData": CUSTOM, "monitoringBase": "HardWiredOnly"}},
+    ("SetMonitoringBase", "response"): {
+        "min": {"status": "NotSupported"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
+    ("SetMonitoringLevel", "request"): {"min": {"severity": 4}, "full": {"customData": CUSTOM, "severity": 9}},
+    ("SetMonitoringLevel", "response"): {
+        "min": {"status": "Rejected"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
+    },
 }

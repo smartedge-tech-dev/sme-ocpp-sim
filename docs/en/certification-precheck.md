@@ -33,27 +33,29 @@ by ChangeConfiguration (read-only in the simulator) and the subprotocol negotiat
 `ocpp1.6`). ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
 offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 135 covered, 18 partial, 98 not covered. Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 188 covered, 25 partial, 38 not covered. Per functional
 block (covered / partial / not covered):
 
 | Block | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 8 | 4 |
-| B | `provisioning` | 16 | 0 | 6 |
+| B | `provisioning` | 18 | 1 | 3 |
 | C | `authorization` | 5 | 2 | 9 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 20 | 0 | 7 |
+| E | `transactions` | 22 | 0 | 5 |
 | F | `remote_control` | 14 | 1 | 0 |
-| G | `availability` | 9 | 0 | 1 |
+| G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 8 | 0 | 1 |
-| I | `tariff_cost` | 0 | 0 | 2 |
-| J | `meter_values` | 7 | 0 | 2 |
+| I | `tariff_cost` | 2 | 0 | 0 |
+| J | `meter_values` | 5 | 2 | 2 |
 | K | `smart_charging` | 26 | 0 | 6 |
-| L | `firmware` | 4 | 3 | 12 |
+| L | `firmware` | 7 | 7 | 5 |
 | M | `certificates` | 13 | 4 | 1 |
-| N | `diagnostics` | 4 | 0 | 26 |
-| O | `display` | 0 | 0 | 21 |
+| N | `diagnostics` | 28 | 0 | 2 |
+| O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
+
+v0.4 functional blocks: TC_B_44_CSMS is partial (the simulator answers `Failed` only for configurationSlot 1, the slot in use); TC_I_02_CSMS needs a CSMS that returns `totalCost` for the Ended event (the Mini CSMS with `mini_csms.cost_per_kwh`). TC_E_29/31/33_CSMS stay not covered (queued TransactionEvents are delivered right after the reconnect), as do TC_A_19_CSMS (no profile switch) and TC_N_29_CSMS. v0.4 display messages and publish firmware: the 21 TC_O cases are covered (the station-side settings they need, e.g. DisplayMessageCtrlr.SupportedPriorities or Enabled, are set by the scenario op `set_variable`); TC_L_17/21/22_CSMS are covered and TC_L_19/20/23/24_CSMS partial (they need `maintenance.fail_checksum`, `fail_publish`, `fail_download` or a long `download_s`). TC_J_01/02_CSMS are partial: the case also expects a FiscalMetering NotifyEvent whose variable is not specified, so the simulator does not send it.
 
 Security (A), certificate management (M) and secure firmware (L) cases: the Basic auth / TLS cases are partial,
 since they need the charger's `security_profile`, `password`, `ca_file` and client certificate (each case's reason
@@ -63,7 +65,7 @@ To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mi
 
 Not covered in 2.0.1: ISO 15118 cases, a Basic auth username other than the charger id, TLS below 1.2, the V2G
 certificate chain, and what the simulator does not implement (GetReport, SetNetworkProfile, GetTransactionStatus, NotifyEvent, variable monitoring,
-CustomerInformation, display messages, CostUpdated, PublishFirmware, signed meter values).
+CustomerInformation, display messages, CostUpdated, PublishFirmware, signed meter values) — of these only signed meter values remain. v0.4 variable monitoring: 16 TC_N cases are covered (the station's hard-wired monitor on ChargingStation.Problem and pre-configured one on ChargingStation.Power serve the report and alert cases; TC_N_17_CSMS disables MonitoringCtrlr so SetMonitoringLevel is `Rejected`; TC_N_18_CSMS sets ItemsPerMessage[ClearVariableMonitoring] to 2; TC_N_49_CSMS uses a CSMS Reset as the reboot; TC_N_24/49/50_CSMS have no CSMS SetVariableMonitoring step, so their monitor is pre-configured at the station with the scenario op `set_monitor`). TC_N_48_CSMS stays not covered (the only WriteOnly variable, BasicAuthPassword, reconnects the station when it changes).
 TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4): the start / stop point cases set them with the scenario op `set_variable`. TC_E_11_CSMS (DataSigned) stays not covered: signed meter values are not modelled. Also station settings (v0.4): clock-aligned meter values (AlignedDataCtrlr.Interval, TC_J_01..03_CSMS), DeviceDataCtrlr.ItemsPerMessage (TC_B_08_CSMS); EVSE-level Reset is answered (TC_B_25..27_CSMS) and the scenario op `external_limit` plays the external (EMS) control signal (TC_K_48/50/51/52_CSMS). TC_J_04_CSMS (signed) stays not covered.
 
 ## Running it

@@ -541,3 +541,170 @@ class GetCertificateIdUseEnumType(str, Enum):
 class GetInstalledCertificateStatusEnumType(str, Enum):
     accepted = "Accepted"
     not_found = "NotFound"
+
+
+# --- v0.4 M3a functional blocks ----------------------------------------------------------------
+
+
+class ComponentCriterionEnumType(str, Enum):
+    active = "Active"
+    available = "Available"
+    enabled = "Enabled"
+    problem = "Problem"
+
+
+class EventTriggerEnumType(str, Enum):
+    alerting = "Alerting"
+    delta = "Delta"
+    periodic = "Periodic"
+
+
+class EventNotificationEnumType(str, Enum):
+    hard_wired_notification = "HardWiredNotification"
+    hard_wired_monitor = "HardWiredMonitor"
+    preconfigured_monitor = "PreconfiguredMonitor"
+    custom_monitor = "CustomMonitor"
+
+
+class CustomerInformationStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    rejected = "Rejected"
+    invalid = "Invalid"
+
+
+class SetNetworkProfileStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    rejected = "Rejected"
+    failed = "Failed"
+
+
+class APNAuthenticationEnumType(str, Enum):
+    chap = "CHAP"
+    none = "NONE"
+    pap = "PAP"
+    auto = "AUTO"
+
+
+class OCPPInterfaceEnumType(str, Enum):
+    wired0 = "Wired0"
+    wired1 = "Wired1"
+    wired2 = "Wired2"
+    wired3 = "Wired3"
+    wireless0 = "Wireless0"
+    wireless1 = "Wireless1"
+    wireless2 = "Wireless2"
+    wireless3 = "Wireless3"
+
+
+class OCPPTransportEnumType(str, Enum):
+    json = "JSON"
+    soap = "SOAP"
+
+
+class OCPPVersionEnumType(str, Enum):
+    ocpp12 = "OCPP12"
+    ocpp15 = "OCPP15"
+    ocpp16 = "OCPP16"
+    ocpp20 = "OCPP20"
+
+
+class VPNEnumType(str, Enum):
+    ik_ev2 = "IKEv2"
+    ip_sec = "IPSec"
+    l2_tp = "L2TP"
+    pptp = "PPTP"
+
+
+# ---------------------------------------------------------------- v0.4 display messages (O01 - O06)
+
+
+class MessagePriorityEnumType(str, Enum):
+    always_front = "AlwaysFront"
+    in_front = "InFront"
+    normal_cycle = "NormalCycle"
+
+
+class MessageStateEnumType(str, Enum):
+    charging = "Charging"
+    faulted = "Faulted"
+    idle = "Idle"
+    unavailable = "Unavailable"
+
+
+class DisplayMessageStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    not_supported_message_format = "NotSupportedMessageFormat"
+    rejected = "Rejected"
+    not_supported_priority = "NotSupportedPriority"
+    not_supported_state = "NotSupportedState"
+    unknown_transaction = "UnknownTransaction"
+
+
+class GetDisplayMessagesStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    unknown = "Unknown"
+
+
+class ClearMessageStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    unknown = "Unknown"
+
+
+# ---------------------------------------------------------------- v0.4 publish firmware (L03 / L04)
+
+
+class PublishFirmwareStatusEnumType(str, Enum):
+    idle = "Idle"
+    download_scheduled = "DownloadScheduled"
+    downloading = "Downloading"
+    downloaded = "Downloaded"
+    published = "Published"
+    download_failed = "DownloadFailed"
+    download_paused = "DownloadPaused"
+    invalid_checksum = "InvalidChecksum"
+    checksum_verified = "ChecksumVerified"
+    publish_failed = "PublishFailed"
+
+
+class UnpublishFirmwareStatusEnumType(str, Enum):
+    download_ongoing = "DownloadOngoing"
+    no_firmware = "NoFirmware"
+    unpublished = "Unpublished"
+
+
+# ---------------------------------------------------------------- v0.4 variable monitoring (N02 - N08)
+
+
+class MonitorEnumType(str, Enum):
+    upper_threshold = "UpperThreshold"
+    lower_threshold = "LowerThreshold"
+    delta = "Delta"
+    periodic = "Periodic"
+    periodic_clock_aligned = "PeriodicClockAligned"
+
+
+class MonitoringBaseEnumType(str, Enum):
+    all = "All"
+    factory_default = "FactoryDefault"
+    hard_wired_only = "HardWiredOnly"
+
+
+class MonitoringCriterionEnumType(str, Enum):
+    threshold_monitoring = "ThresholdMonitoring"
+    delta_monitoring = "DeltaMonitoring"
+    periodic_monitoring = "PeriodicMonitoring"
+
+
+class SetMonitoringStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    unknown_component = "UnknownComponent"
+    unknown_variable = "UnknownVariable"
+    unsupported_monitor_type = "UnsupportedMonitorType"
+    rejected = "Rejected"
+    duplicate = "Duplicate"
+
+
+class ClearMonitoringStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    rejected = "Rejected"
+    not_found = "NotFound"

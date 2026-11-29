@@ -17,13 +17,10 @@ tracks:
       state:
         online: true
     within: 60s
-  - &id001
-    do: plug
-  - &id002
-    do: swipe
+  - do: plug
+  - do: swipe
     id_tag: ${tag}
-  - &id003
-    expect:
+  - expect:
       frame:
         dir: tx
         action: Authorize
@@ -41,10 +38,8 @@ tracks:
       then:
         message_type: CALLRESULT
     within: ${reply_within}
-  - &id004
-    do: unplug
-  - &id005
-    expect:
+  - do: unplug
+  - expect:
       frame:
         dir: tx
         action: TransactionEvent
@@ -54,9 +49,18 @@ tracks:
       then:
         message_type: CALLRESULT
     within: ${reply_within}
-  - *id001
-  - *id002
-  - *id003
+  - do: plug
+  - do: swipe
+    id_tag: ${tag}
+  - expect:
+      frame:
+        dir: tx
+        action: Authorize
+      then:
+        message_type: CALLRESULT
+        payload:
+          idTokenInfo.status: Accepted
+    within: ${reply_within}
   - expect:
       frame:
         dir: tx
@@ -67,5 +71,14 @@ tracks:
       then:
         message_type: CALLRESULT
     within: ${reply_within}
-  - *id004
-  - *id005
+  - do: unplug
+  - expect:
+      frame:
+        dir: tx
+        action: TransactionEvent
+        payload:
+          eventType: Ended
+          transactionInfo.stoppedReason: EVDisconnected
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}

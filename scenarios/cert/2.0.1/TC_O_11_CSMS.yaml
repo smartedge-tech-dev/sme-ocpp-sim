@@ -1,0 +1,53 @@
+# OCPPSim pre-certification scenario for TC_O_11_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_O_11_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (display): Get message, unknown parameters. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: SetDisplayMessage
+      prompt: 'From the CSMS: send SetDisplayMessage to ${cp} now (any id, priority and format)'
+      payload:
+        message.id:
+          exists: true
+        message.priority:
+          exists: true
+        message.message.format:
+          exists: true
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SetDisplayMessage
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - await_csms:
+      action: GetDisplayMessages
+      prompt: 'From the CSMS: send GetDisplayMessages to ${cp} now (an id other than the one just set)'
+      payload:
+        requestId:
+          exists: true
+        id.0:
+          exists: true
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetDisplayMessages
+        message_type: CALLRESULT
+        payload:
+          status: Unknown
+    within: ${reply_within}

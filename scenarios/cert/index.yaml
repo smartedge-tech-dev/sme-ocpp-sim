@@ -476,7 +476,7 @@ suites:
       title: Upgrade security profile
       profile: security
       status: not_covered
-      reason: SetNetworkProfile is not implemented by the 2.0.1 simulator
+      reason: switching to a SetNetworkProfile slot on Reset / reconnect is not modelled by the simulator
     - id: TC_B_01_CSMS
       title: Cold boot, accepted
       profile: provisioning
@@ -540,8 +540,8 @@ suites:
     - id: TC_B_18_CSMS
       title: Custom report
       profile: provisioning
-      status: not_covered
-      reason: GetReport is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_B_18_CSMS.yaml
     - id: TC_B_20_CSMS
       title: Reset OnIdle, no transaction
       profile: provisioning
@@ -575,13 +575,14 @@ suites:
     - id: TC_B_42_CSMS
       title: Set network profile, accepted
       profile: provisioning
-      status: not_covered
-      reason: SetNetworkProfile is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_B_42_CSMS.yaml
     - id: TC_B_44_CSMS
       title: Set network profile, failed
       profile: provisioning
-      status: not_covered
-      reason: SetNetworkProfile is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_B_44_CSMS.yaml
+      reason: the simulator answers Failed only for the slot of the connection in use, so the CSMS must send the profile for configurationSlot 1
     - id: TC_B_58_CSMS
       title: WebSocket subprotocol check
       profile: provisioning
@@ -808,27 +809,27 @@ suites:
       title: Transaction status, ongoing, queued
       profile: transactions
       status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      reason: the simulator delivers its queued TransactionEvents right after reconnecting, so a queued message cannot be shown to GetTransactionStatus
     - id: TC_E_30_CSMS
       title: Transaction status, ongoing
       profile: transactions
-      status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_E_30_CSMS.yaml
     - id: TC_E_31_CSMS
       title: Transaction status, ended, queued
       profile: transactions
       status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      reason: the simulator delivers its queued TransactionEvents right after reconnecting and in seqNo order, so a queued message cannot be shown to GetTransactionStatus
     - id: TC_E_33_CSMS
       title: Transaction status, no id, queued
       profile: transactions
       status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      reason: the simulator delivers its queued TransactionEvents right after reconnecting, so a queued message cannot be shown to GetTransactionStatus
     - id: TC_E_34_CSMS
       title: Transaction status, no id
       profile: transactions
-      status: not_covered
-      reason: GetTransactionStatus is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_E_34_CSMS.yaml
     - id: TC_E_53_CSMS
       title: New transaction starts at seqNo 0
       profile: transactions
@@ -958,8 +959,8 @@ suites:
     - id: TC_G_20_CSMS
       title: Connector lock failure event
       profile: availability
-      status: not_covered
-      reason: NotifyEvent is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_G_20_CSMS.yaml
     - id: TC_H_01_CSMS
       title: Reserve an EVSE and use it
       profile: reservation
@@ -1008,23 +1009,25 @@ suites:
     - id: TC_I_01_CSMS
       title: Running cost during charging
       profile: tariff_cost
-      status: not_covered
-      reason: CostUpdated is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_I_01_CSMS.yaml
     - id: TC_I_02_CSMS
       title: Final cost after charging
       profile: tariff_cost
-      status: not_covered
-      reason: tariff / cost display is not modelled for 2.0.1
+      status: covered
+      file: 2.0.1/TC_I_02_CSMS.yaml
     - id: TC_J_01_CSMS
       title: Clock-aligned values, idle
       profile: meter_values
-      status: covered
+      status: partial
       file: 2.0.1/TC_J_01_CSMS.yaml
+      reason: the case also expects a FiscalMetering NotifyEvent with the clock-aligned values; its variable is not specified, so the simulator does not send it
     - id: TC_J_02_CSMS
       title: Clock-aligned values, transaction
       profile: meter_values
-      status: covered
+      status: partial
       file: 2.0.1/TC_J_02_CSMS.yaml
+      reason: the case also expects a FiscalMetering NotifyEvent with the clock-aligned values; its variable is not specified, so the simulator does not send it
     - id: TC_J_03_CSMS
       title: Clock-aligned values at end
       profile: meter_values
@@ -1286,38 +1289,42 @@ suites:
     - id: TC_L_17_CSMS
       title: Publish firmware
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_L_17_CSMS.yaml
     - id: TC_L_24_CSMS
       title: Publish firmware, download failed
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_L_24_CSMS.yaml
+      reason: 'needs maintenance.fail_download: true in the charger config'
     - id: TC_L_19_CSMS
       title: Publish firmware, bad checksum
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_L_19_CSMS.yaml
+      reason: 'needs maintenance.fail_checksum: true in the charger config'
     - id: TC_L_20_CSMS
       title: Publish firmware, failed
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_L_20_CSMS.yaml
+      reason: 'needs maintenance.fail_publish: true in the charger config'
     - id: TC_L_21_CSMS
       title: Unpublish firmware
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_L_21_CSMS.yaml
     - id: TC_L_22_CSMS
       title: Unpublish firmware, none
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_L_22_CSMS.yaml
     - id: TC_L_23_CSMS
       title: Unpublish firmware, download ongoing
       profile: firmware
-      status: not_covered
-      reason: PublishFirmware / UnpublishFirmware is not implemented by the simulator
+      status: partial
+      file: 2.0.1/TC_L_23_CSMS.yaml
+      reason: needs maintenance.download_s longer than the CSMS takes to send UnpublishFirmware (for example 600) in the charger config
     - id: TC_M_01_CSMS
       title: Install CSMS root
       profile: certificates
@@ -1415,63 +1422,64 @@ suites:
     - id: TC_N_01_CSMS
       title: Monitoring report by criteria
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_01_CSMS.yaml
     - id: TC_N_02_CSMS
       title: Monitoring report by variable
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_02_CSMS.yaml
     - id: TC_N_03_CSMS
       title: Monitoring report by criteria and variable
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_03_CSMS.yaml
     - id: TC_N_60_CSMS
       title: Monitoring report, several
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_60_CSMS.yaml
     - id: TC_N_05_CSMS
       title: Set monitoring base
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_05_CSMS.yaml
     - id: TC_N_08_CSMS
       title: Set one monitor
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_08_CSMS.yaml
     - id: TC_N_09_CSMS
       title: Set several monitors
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_09_CSMS.yaml
     - id: TC_N_16_CSMS
       title: Set monitoring level
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_16_CSMS.yaml
     - id: TC_N_17_CSMS
       title: Set monitoring level, out of range
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_17_CSMS.yaml
     - id: TC_N_18_CSMS
       title: Clear monitors, too many
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_18_CSMS.yaml
     - id: TC_N_21_CSMS
       title: Hard-wired monitor alert
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_21_CSMS.yaml
     - id: TC_N_24_CSMS
       title: Periodic monitor
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_24_CSMS.yaml
+      reason: the monitor is pre-configured at the station (set_monitor); the case has no CSMS SetVariableMonitoring step
     - id: TC_N_25_CSMS
       title: Diagnostics log upload
       profile: diagnostics
@@ -1480,43 +1488,43 @@ suites:
     - id: TC_N_27_CSMS
       title: Customer info with data
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_27_CSMS.yaml
     - id: TC_N_28_CSMS
       title: Customer info, no data
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_28_CSMS.yaml
     - id: TC_N_29_CSMS
       title: Customer info, not accepted
       profile: diagnostics
       status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      reason: the simulator has no switch to refuse a valid CustomerInformation request
     - id: TC_N_30_CSMS
       title: Clear customer info, report with data
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_30_CSMS.yaml
     - id: TC_N_31_CSMS
       title: Clear customer info, report no data
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_31_CSMS.yaml
     - id: TC_N_32_CSMS
       title: Clear customer info, no report
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_32_CSMS.yaml
     - id: TC_N_62_CSMS
       title: Clear customer info by identifier
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_62_CSMS.yaml
     - id: TC_N_63_CSMS
       title: Clear customer info by certificate
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_63_CSMS.yaml
     - id: TC_N_34_CSMS
       title: Log upload rejected
       profile: diagnostics
@@ -1535,138 +1543,141 @@ suites:
     - id: TC_N_44_CSMS
       title: Clear monitors, rejected
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_44_CSMS.yaml
     - id: TC_N_46_CSMS
       title: Clear customer info, local list
       profile: diagnostics
-      status: not_covered
-      reason: CustomerInformation is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_46_CSMS.yaml
     - id: TC_N_47_CSMS
       title: Monitoring report, all
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_47_CSMS.yaml
     - id: TC_N_48_CSMS
       title: Alert on a write-only variable
       profile: diagnostics
       status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      reason: the station's only WriteOnly variable is SecurityCtrlr.BasicAuthPassword, whose change reconnects it
     - id: TC_N_49_CSMS
       title: Threshold alert after reboot
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_49_CSMS.yaml
+      reason: the monitor is pre-configured at the station (set_monitor); the case has no CSMS SetVariableMonitoring step
     - id: TC_N_50_CSMS
       title: Periodic alert
       profile: diagnostics
-      status: not_covered
-      reason: variable monitoring is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_N_50_CSMS.yaml
+      reason: the monitor is pre-configured at the station (set_monitor); the case has no CSMS SetVariableMonitoring step
     - id: TC_O_01_CSMS
       title: Set message
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_01_CSMS.yaml
     - id: TC_O_02_CSMS
       title: Get all messages
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_02_CSMS.yaml
     - id: TC_O_03_CSMS
       title: Get messages, none
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_03_CSMS.yaml
     - id: TC_O_04_CSMS
       title: Clear message
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_04_CSMS.yaml
     - id: TC_O_05_CSMS
       title: Clear message, unknown
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_05_CSMS.yaml
     - id: TC_O_06_CSMS
       title: Message for a transaction
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_06_CSMS.yaml
     - id: TC_O_07_CSMS
       title: Get message by id
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_07_CSMS.yaml
     - id: TC_O_08_CSMS
       title: Get message by priority
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_08_CSMS.yaml
     - id: TC_O_09_CSMS
       title: Get message by state
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_09_CSMS.yaml
     - id: TC_O_10_CSMS
       title: Message for an unknown transaction
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_10_CSMS.yaml
     - id: TC_O_11_CSMS
       title: Get message, unknown parameters
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_11_CSMS.yaml
     - id: TC_O_12_CSMS
       title: Replace a message
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_12_CSMS.yaml
     - id: TC_O_13_CSMS
       title: Message at start time
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_13_CSMS.yaml
     - id: TC_O_14_CSMS
       title: Message after end time
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_14_CSMS.yaml
     - id: TC_O_17_CSMS
       title: Unsupported priority
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_17_CSMS.yaml
     - id: TC_O_18_CSMS
       title: Unsupported state
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_18_CSMS.yaml
     - id: TC_O_19_CSMS
       title: Unsupported format
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_19_CSMS.yaml
     - id: TC_O_25_CSMS
       title: Message for a state
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_25_CSMS.yaml
     - id: TC_O_26_CSMS
       title: Set message, rejected
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_26_CSMS.yaml
+      reason: 'interpretation: the station rejects SetDisplayMessage while DisplayMessageCtrlr.Enabled is false (set by the scenario); the case does not say how the station comes to reject'
     - id: TC_O_27_CSMS
       title: Transaction message at start time
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_27_CSMS.yaml
     - id: TC_O_28_CSMS
       title: Transaction message after end time
       profile: display
-      status: not_covered
-      reason: Display messages is not implemented by the simulator
+      status: covered
+      file: 2.0.1/TC_O_28_CSMS.yaml
     - id: TC_P_02_CSMS
       title: Data transfer to the CSMS, unknown vendor
       profile: data_transfer

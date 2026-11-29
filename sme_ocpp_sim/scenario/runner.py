@@ -325,6 +325,9 @@ class ScenarioRunner:
         sync = {"drop": lambda: ops.drop(eng, cid, s.mode, s.reconnect_after_s),
                 "set_ev": lambda: ops.set_ev(eng, cid, s.connector, s.ev_model, s.initial_soc, s.target_soc),
                 "set_variable": lambda: ops.set_variable(eng, cid, s.variable, s.value, s.component, s.instance),
+                "set_monitor": lambda: ops.set_monitor(eng, cid, s.component, s.variable, s.type, s.value,
+                                                       severity=s.severity, evse=s.evse, instance=s.instance,
+                                                       transaction=s.transaction),
                 "power_loss": lambda: ops.power_loss(eng, cid, s.reconnect_after_s)}
         out = sync[s.do]() if s.do in sync else await calls[s.do]()
         rec.message = _short(out)

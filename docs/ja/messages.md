@@ -79,14 +79,14 @@ Web UI や HTTP API が「コネクター」と言う場合は EVSE id を指し
 | LogStatusNotification | 対応 | GetLog の進捗（Uploading → Uploaded / UploadFailure。新しい GetLog で取り消した送信には AcceptedCanceled）。TriggerMessage では送信中は `Uploading`、それ以外は `Idle` |
 | MeterValues | 対応 | TriggerMessage で送信します（context `Trigger`、計測項目は `AlignedDataCtrlr.Measurands`）。トランザクション中の計測値は TransactionEvent で送ります。`AlignedDataCtrlr.Interval` ごとの時刻同期値も送信します（context `Sample.Clock`、evseId 0 とトランザクションのない EVSE。v0.4） |
 | NotifyChargingLimit | 対応 | 外部制限値を設定したとき（`chargingLimitSource` `EMS`。`SmartChargingCtrlr.NotifyChargingLimitWithSchedules` が true ならスケジュール付き）。Boot 受理中のみ。[Smart Charging](smart-charging.md#ocpp-201) を参照 |
-| NotifyCustomerInformation | Not supported |  |
-| NotifyDisplayMessages | Not supported |  |
+| NotifyCustomerInformation | 対応 | CustomerInformation への応答を分割して送信します（各 512 文字、`seqNo` は 0 から、最後以外は `tbc`） |
+| NotifyDisplayMessages | 対応 | GetDisplayMessages への応答として 4 件ずつ分割して送信（最後以外は `tbc`） |
 | NotifyEVChargingNeeds | Not supported | ISO 15118 |
 | NotifyEVChargingSchedule | Not supported | ISO 15118 |
-| NotifyEvent | Not supported | 故障は中断されたトランザクションの `stoppedReason` としてのみ通知します |
-| NotifyMonitoringReport | Not supported |  |
+| NotifyEvent | 対応 | イベントごとに 1 パート。`ConnectorPlugRetentionLock.Problem` の変更時（`HardWiredNotification`）と変数モニターの発火時（`Alerting` / `Delta` / `Periodic`、`variableMonitoringId`、閾値復帰で `cleared`。`MonitoringCtrlr.ActiveMonitoringLevel` 以内のみ、オフライン中は `OfflineQueuingSeverity` 以内をキュー）に送信。コネクター故障は `stoppedReason` のみで報告 |
+| NotifyMonitoringReport | 対応 | GetMonitoringReport に `DeviceDataCtrlr.ItemsPerMessage[GetReport]` 変数ずつのパートで応答（`seqNo` は 0 から、最後以外は `tbc`） |
 | NotifyReport | 対応 | GetBaseReport への応答を分割して送信します（各 `DeviceDataCtrlr.ItemsPerMessage[GetReport]` 件、`seqNo` は 0 から、最後以外は `tbc`） |
-| PublishFirmwareStatusNotification | Not supported |  |
+| PublishFirmwareStatusNotification | 対応 | PublishFirmware の進捗（`requestId` 付き）: Downloading、Downloaded、ChecksumVerified、Published（配信場所 `http://<充電器 ID>.local/firmware/<checksum>` 付き）、または DownloadFailed / InvalidChecksum / PublishFailed。TriggerMessage では最後の状態、Published または未送信なら `Idle` |
 | ReportChargingProfiles | 対応 | GetChargingProfiles への応答: EVSE と `chargingLimitSource` ごとに 1 通、最後以外は `tbc` |
 | ReservationStatusUpdate | 対応 | `expiryDateTime` で `Expired`、予約した EVSE（`evseId` なしの場合はステーション）が Faulted / Unavailable になると `Removed` |
 | SecurityEventNotification | 対応 | StartupOfTheDevice、ResetOrReboot、FirmwareUpdated、InvalidCsmsCertificate、InvalidTLSVersion、FailedToAuthenticateAtCsms、InvalidChargingStationCertificate、DiscardedRenewedClientCertificate、ReconfigurationOfSecurityParameters。critical なイベントはオフライン中もキューに保持し、次に Boot が受理された後に送信。それ以外は接続中に発生したものだけ送信 |
@@ -114,40 +114,40 @@ Boot 受理後に再送します（CSMS は `transactionId` + `seqNo` で重複�
 | ChangeAvailability | 対応 | `evse` なし、または EVSE 0 はステーション自体の可用性で、EVSE の可用性とは別に保持します（EVSE の `Operative` はステーションの `Inoperative` を解除しません）。トランザクション中（その EVSE、ステーションならいずれかの EVSE）に Inoperative にする場合は `Scheduled` で、終了時に反映します。ステーションの Inoperative では空いている EVSE はすぐに Unavailable になります |
 | ClearCache | 対応 | 認証キャッシュを消去します。`AuthCacheCtrlr.Enabled` が false の間は `Rejected` |
 | ClearChargingProfile | 対応 | `chargingProfileId` が条件より優先し、条件は AND。外部制約は CSMS からは削除されません |
-| ClearDisplayMessage | Not supported |  |
-| ClearVariableMonitoring | Not supported |  |
-| CostUpdated | Not supported |  |
-| CustomerInformation | Not supported |  |
+| ClearDisplayMessage | 対応 | `Accepted`（削除）、設定されていない id は `Unknown` |
+| ClearVariableMonitoring | 対応 | id ごとに結果：`Accepted`、`NotFound`、ハードワイヤードモニターは `Rejected`。`MonitoringCtrlr.ItemsPerMessage[ClearVariableMonitoring]` を超える id は CALLERROR `OccurrenceConstraintViolation` |
+| CostUpdated | 対応 | 料金をトランザクションごとに保持し、ステーション状態の `last_cost` に表示します（TransactionEvent 応答の `totalCost` も同様） |
+| CustomerInformation | 対応 | idToken 指定時は Local Authorization List / Authorization Cache のエントリと実行中トランザクションを報告し、`clear` でトークンを削除します（リストのバージョンは維持）。customerIdentifier / customerCertificate のデータは保持しません。キーが 1 つでなければ `Invalid`、report も clear も false なら `Rejected` |
 | DataTransfer | 対応 | 既定の応答は `UnknownVendorId` |
 | DeleteCertificate | 対応 | ハッシュデータ（SHA256 / SHA384 / SHA512）で `Accepted` / `NotFound`。クライアント証明書は削除できない（`Failed`） |
 | GetBaseReport | 対応 | ConfigurationInventory（ReadOnly 以外の全変数）、FullInventory、SummaryInventory。応答の後に NotifyReport を送信します |
 | GetChargingProfiles | 対応 | 一致するプロファイルがあれば `Accepted`、なければ `NoProfiles`。応答の後に ReportChargingProfiles を送信します |
 | GetCompositeSchedule | 対応 | 実際の電力制限と同じ評価関数。期間の値はハードウェア最大値で頭打ちになり、最大値は「制限なし」も表します。未知の EVSE または duration < 1 は `Rejected`。`SmartChargingCtrlr.RateUnit` にない `chargingRateUnit` は `Rejected`（`UnsupportedRateUnit`） |
-| GetDisplayMessages | Not supported |  |
+| GetDisplayMessages | 対応 | `id` / `priority` / `state` で絞り込み（すべて一致が条件）。一致なしは `Unknown`、それ以外は `Accepted` と NotifyDisplayMessages |
 | GetInstalledCertificateIds | 対応 | インストール済み CA 証明書の SHA256 ハッシュデータ。該当なしは `NotFound`（V2GCertificateChain は常に該当なし） |
 | GetLocalListVersion | 対応 | 保持しているバージョン。最初のリストを受け取るまで、または `LocalAuthListCtrlr.Enabled` が false の間は 0 |
 | GetLog | 対応 | `Accepted` と `filename` `<id>_<logType>_<時刻>.log`。実行中の送信を取り消したときは `AcceptedCanceled`。送信は模擬（`maintenance` の設定） |
-| GetMonitoringReport | Not supported |  |
-| GetReport | Not supported | GetBaseReport を使用してください |
-| GetTransactionStatus | Not supported |  |
+| GetMonitoringReport | 対応 | monitoringCriteria（Threshold / Delta / Periodic）と componentVariable で絞り込み、該当なしは `EmptyResultSet`。組み込みモニター：id 1 = ChargingStation.Problem のハードワイヤード Delta、id 2 = ChargingStation.Power の事前設定 UpperThreshold（ステーション最大値） |
+| GetReport | 対応 | componentVariable / componentCriteria で絞り込みます（criterion は同名の boolean 変数が `true` の場合に一致）。該当なしは `EmptyResultSet`。NotifyReport は GetBaseReport と同じく分割送信 |
+| GetTransactionStatus | 対応 | `messagesInQueue` は TransactionEvent 送信キューから判定。`ongoingIndicator` は transactionId 指定時のみ |
 | GetVariables | 対応 | 属性タイプ Actual / Target / MinSet / MaxSet。`UnknownComponent` / `UnknownVariable` / `NotSupportedAttributeType`。WriteOnly の変数は `Rejected`。`DeviceDataCtrlr.ItemsPerMessage[GetVariables]` を超える件数は CALLERROR `OccurrenceConstraintViolation` |
 | InstallCertificate | 対応 | 現在有効な PEM 証明書 1 枚のみ。それ以外や CA 証明書が 20 枚に達した場合は `Rejected`。インストールした CSMS ルート証明書は次の TLS 接続で信頼される。メモリ上のみ保持 |
-| PublishFirmware | Not supported |  |
+| PublishFirmware | 対応 | ステーションが Local Controller として振る舞います。模擬のみ（ダウンロードも検証もしません）: `Accepted` の後、`maintenance.download_s` 経過後に PublishFirmwareStatusNotification の各段階。失敗注入: `maintenance.fail_download` / `fail_checksum` / `fail_publish`。`retries` / `retryInterval` は未モデル化。新しい要求は実行中の配信と配信済みファイルを置き換えます |
 | RequestStartTransaction | 対応 | `remoteStartId` と任意の `chargingProfile`（`transactionId` なしの TxProfile。新しいトランザクションに紐付けて設定）。`evseId` がなければケーブル接続済みで開始可能な最初の EVSE を使います。`AuthCtrlr.AuthorizeRemoteStart` が true ならトークンを提示時と同様に認証します。type が `Central` / `NoAuthorization` のトークンは認証しません。これで開始したトランザクションの `triggerReason` は、ケーブルが後から接続された場合も `RemoteStart` です。`TxCtrlr.EVConnectionTimeOut` を過ぎてもケーブルを待っているトークンは破棄します |
 | RequestStopTransaction | 対応 | このステーションで実行中のトランザクションなら `Accepted`（`RemoteStop` で終了）、それ以外は `Rejected` |
 | ReserveNow | 対応 | EVSE の状態に応じて Faulted / Unavailable / Occupied、それ以外は Accepted。同じ `id` は予約を置き換えます。`evseId` なしの予約では EVSE を 1 つ空けておきます（`ReservationCtrlr.NonEvseSpecific` が false の間は `Rejected`）。`connectorType` は模擬しません。`ReservationCtrlr.Enabled` が false の間は `Rejected`。予約された EVSE は `Reserved` を報告し、予約した `idToken` かその `groupIdToken` のトークンでのみ開始します。`reservationId` は `Started` イベントで送ります |
 | Reset | 対応 | `Immediate` / `OnIdle`（トランザクション中は `Scheduled`）。次の BootNotification の reason は `RemoteReset`。EVSE 単位のリセットは `Rejected` |
 | SendLocalList | 対応 | Full / Differential。`versionNumber` は 1 以上（0 以下は CALLERROR `PropertyConstraintViolation`）。Differential はバージョンを上げる必要があります（`VersionMismatch`）。`LocalAuthListCtrlr.ItemsPerMessage` を超える件数、重複トークン、`idTokenInfo` のない Full のエントリは `Failed`。`LocalAuthListCtrlr.Enabled` が false の間も `Failed` |
 | SetChargingProfile | 対応 | ChargingStationMaxProfile（EVSE 0 のみ）、TxDefaultProfile、TxProfile。CSMS からの ChargingStationExternalConstraints は `Rejected`（`UnsupportedPurpose`）。`chargingSchedule` は 1 つのみ。[Smart Charging](smart-charging.md#ocpp-201) を参照 |
-| SetDisplayMessage | Not supported |  |
-| SetMonitoringBase | Not supported |  |
-| SetMonitoringLevel | Not supported |  |
-| SetNetworkProfile | Not supported |  |
-| SetVariableMonitoring | Not supported |  |
+| SetDisplayMessage | 対応 | 保存のみ（表示はしません。充電器状態の `display_messages`）。DisplayMessageCtrlr.Enabled が false、`display` コンポーネント指定、10 件超は `Rejected`。DisplayMessageCtrlr の Supported* にない値は NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat。実行中でないトランザクションは UnknownTransaction。既存 id は置き換え、新しい AlwaysFront は他の AlwaysFront を置き換えます。トランザクションのメッセージはその終了時に、`endDateTime` を過ぎたものは削除します |
+| SetMonitoringBase | 対応 | All / FactoryDefault / HardWiredOnly（後の 2 つはカスタムモニターを削除、HardWiredOnly は事前設定モニターを無効化）。`MonitoringCtrlr.Enabled` が false の間は `Rejected` |
+| SetMonitoringLevel | 対応 | 重大度 0-9 は `Accepted`（それより重大度番号の大きいモニターのイベントは送らない）、それ以外は `Rejected`。`MonitoringCtrlr.Enabled` が false の間は `Rejected` |
+| SetNetworkProfile | 対応 | スロット 1〜3（`NetworkConfigurationPriority` の valuesList）。不正なスロット / URL / 現在より低い securityProfile は `Rejected`、使用中接続のスロットは `Failed`、それ以外は保存して `Accepted`。保存したプロファイルへの切り替えは行いません |
+| SetVariableMonitoring | 対応 | UpperThreshold / LowerThreshold（数値変数、min/maxLimit 内）、Delta（> 0）、Periodic / PeriodicClockAligned。`UnknownComponent` / `UnknownVariable` / `UnsupportedMonitorType` / `Duplicate`（同じ種別と重大度）/ `Rejected`（不明またはハードワイヤードの id、重大度が 0-9 外、モニタリング無効）。id 指定で置換。発火したモニターは NotifyEvent を送信。`MonitoringCtrlr.ItemsPerMessage[SetVariableMonitoring]` 超過は CALLERROR |
 | SetVariables | 対応 | 値を検査します（データ型、上下限、値リスト）。ReadOnly の変数は `Rejected`。該当する変数は `RebootRequired`。変更は即時に反映され、YAML ファイルには書き戻されません |
-| TriggerMessage | 対応 | BootNotification（Boot 未受理の間のみ）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（計測項目は `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification（現在の status）。それ以外の要求メッセージは `NotImplemented`。BootNotification 以外は BootNotification の応答前は `Rejected`、Accepted と Pending の間は送信します。未知の EVSE は `Rejected` |
+| TriggerMessage | 対応 | BootNotification（Boot 未受理の間のみ）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（計測項目は `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification（現在の status）。それ以外の要求メッセージは `NotImplemented`。BootNotification 以外は BootNotification の応答前は `Rejected`、Accepted と Pending の間は送信します。未知の EVSE は `Rejected` |
 | UnlockConnector | 対応 | `Unlocked`。EVSE がトランザクション中なら `OngoingAuthorizedTransaction`（停止はしません）。未知の EVSE やコネクター 1 以外は `UnknownConnector` |
-| UnpublishFirmware | Not supported |  |
+| UnpublishFirmware | 対応 | 配信処理中は `DownloadOngoing`、配信済みファイルの checksum なら `Unpublished`、それ以外は `NoFirmware` |
 | UpdateFirmware | 対応 | 模擬のみ（ダウンロードも検証もしません）。DownloadScheduled（`retrieveDateTime` が未来）→ Downloading → Downloaded → SignatureVerified（`signature` があるとき）→ InstallScheduled（`installDateTime` が未来）→ トランザクションのない EVSE はトランザクションがなくなるまで `Unavailable` → Installing → InstallRebooting → 再起動（BootNotification reason `FirmwareUpdate`）→ Installed。ダウンロード失敗時は `retries` / `retryInterval`。インストール前の更新を取り消したときは `AcceptedCanceled`、インストール中は `Rejected`。時間と失敗注入は充電器ごとの `maintenance` |
 
 ## OCPP 2.1 { #ocpp-21 }

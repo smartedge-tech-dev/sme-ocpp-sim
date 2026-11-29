@@ -1,0 +1,70 @@
+# OCPPSim pre-certification scenario for TC_N_18_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+format: ocppsim-scenario/1
+name: TC_N_18_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (diagnostics): Clear monitors, too many. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  items: 2
+  clear_count: 3
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - do: set_variable
+    component: MonitoringCtrlr
+    variable: ItemsPerMessage
+    value: ${items}
+    instance: ClearVariableMonitoring
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - await_csms:
+      action: GetVariables
+      prompt: 'From the CSMS: read MonitoringCtrlr ItemsPerMessage [ClearVariableMonitoring] of ${cp} now'
+      payload:
+        getVariableData.0.component.name: MonitoringCtrlr
+        getVariableData.0.variable.name: ItemsPerMessage
+        getVariableData.0.variable.instance: ClearVariableMonitoring
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: GetVariables
+        message_type: CALLRESULT
+        payload:
+          getVariableResult.0.attributeValue: '2'
+    within: ${reply_within}
+  - await_csms:
+      action: ClearVariableMonitoring
+      prompt: 'From the CSMS: clear ${clear_count} monitor ids of ${cp} (they need not exist), at most ${items} ids per ClearVariableMonitoring'
+      payload:
+        id.0:
+          exists: true
+        id.2:
+          exists: false
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: ClearVariableMonitoring
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - await_csms:
+      action: ClearVariableMonitoring
+      prompt: 'From the CSMS: (the remaining ids, at most ${items} per request)'
+      payload:
+        id.0:
+          exists: true
+        id.2:
+          exists: false
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: ClearVariableMonitoring
+        message_type: CALLRESULT
+    within: ${reply_within}

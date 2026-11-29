@@ -44,7 +44,8 @@ Interpretations (not defined by the spec)
   ``ReadOnly`` (B07.FR.07); ``SummaryInventory`` (B07.FR.09) = ChargingStation.AvailabilityState and each
   EVSE's AvailabilityState (the Connector's equals its EVSE's, one connector per EVSE, so it is left out; no
   Problem / Tripped / Overload / Fallback variables are modelled), plus YAML variables with ``summary: true``.
-  ``supportsMonitoring`` is ``false`` (monitoring is not modelled).
+  ``supportsMonitoring`` is ``true`` (v0.4: a monitor may be set on any variable, N04; which monitor types fit
+  is checked by ``monitoring``).
 - "Fixed" variables are required by the spec, but the behaviour they configure is not modelled: they are
   ``ReadOnly`` (where the spec allows ReadWrite, too) with the value that describes what the simulator does, and
   YAML may not override them.
@@ -62,8 +63,10 @@ Interpretations (not defined by the spec)
   OCPPCommCtrlr.MessageAttemptInterval          integer s  ReadWrite   retry step of a TransactionEvent
   [TransactionEvent]                                                   (default 10)
   OCPPCommCtrlr.FileTransferProtocols (2.1.4)   MemberList ReadOnly    fixed: empty (no file transfer)
-  OCPPCommCtrlr.NetworkConfigurationPriority    SequenceL. ReadOnly    fixed: ``1``, the one connection of
-  (2.1.6)                                                              the YAML (valuesList ``1``)
+  OCPPCommCtrlr.NetworkConfigurationPriority    SequenceL. ReadWrite   ``1`` (slot 1 = the connection of the
+  (2.1.6)                                                              YAML); valuesList ``1,2,3`` = the
+                                                                       SetNetworkProfile slots (v0.4, B09;
+                                                                       stored, no switching, see the station)
   OCPPCommCtrlr                                 integer    ReadOnly    fixed: 3 (the shell retries with
   .NetworkProfileConnectionAttempts (2.1.7)                            back-off, there is no fallback)
   OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadOnly    fixed: 60 (informative)
@@ -204,7 +207,43 @@ Interpretations (not defined by the spec)
   EVSE(evse i).SupplyPhases (CSV, required)     integer    ReadOnly    ``phases`` of the charger
   Connector(evse i, connector 1).Available /    boolean /  ReadOnly    true; the connectorStatus of EVSE i
   AvailabilityState (CSV)                       OptionList
+  TariffCostCtrlr.Available / Enabled           boolean    ReadOnly /  true (v0.4, I02: CostUpdated and a
+  [Tariff] / [Cost] (2.9)                                  ReadWrite   ``totalCost`` are stored and shown)
+  TariffCostCtrlr.Currency (2.9)                string     ReadWrite   ``EUR``
+  TariffCostCtrlr.TariffFallbackMessage /       string     ReadWrite   informative texts (no display is
+  TotalCostFallbackMessage (2.9)                                       modelled)
+  ConnectorPlugRetentionLock.Enabled / Problem  boolean    ReadOnly    true / false; the station level (one
+  (CSV)                                                                lock stands for all connectors); a
+                                                                       ``set_variable`` of Problem sends a
+                                                                       NotifyEvent (v0.4, G20)
+  ChargingStation.Power (CSV)                   decimal W  ReadOnly    live: the sum of the EVSE powers
+                                                                       (v0.4, N; a pre-configured monitor)
+  ChargingStation.Problem (CSV)                 boolean    ReadOnly    false; ``set_variable`` stands for a
+                                                                       station fault (v0.4, the hard-wired
+                                                                       monitor of N07)
+  MonitoringCtrlr.Available / Enabled (2.10)    boolean    ReadOnly /  true / true (v0.4, N02 - N08); Enabled
+                                                           ReadWrite   false: no monitor events, Set* Rejected
+  MonitoringCtrlr.ItemsPerMessage /             integer    ReadOnly    50 / 65000 per instance
+  BytesPerMessage [SetVariableMonitoring,                              (Items enforced, N04.FR.09 / N06.FR.06)
+  ClearVariableMonitoring]
+  MonitoringCtrlr.ActiveMonitoringBase /        OptionList ReadOnly    All / 9; set by SetMonitoringBase /
+  ActiveMonitoringLevel                         / integer              SetMonitoringLevel
+  MonitoringCtrlr.OfflineQueuingSeverity        integer    ReadWrite   0: monitor events of severity <= it
+                                                                       are queued while offline (N07.FR.04)
+  DisplayMessageCtrlr.Available / Enabled (2.8) boolean    ReadOnly /  true / true (v0.4, O01 - O06); Enabled
+                                                           ReadWrite   false: SetDisplayMessage ``Rejected``
+  DisplayMessageCtrlr.DisplayMessages (2.8)     integer    ReadOnly    live: the messages now configured;
+                                                                       maxLimit 10 (O01.FR.11)
+  DisplayMessageCtrlr.SupportedFormats /        MemberList ReadOnly    every MessageFormat / Priority /
+  SupportedPriorities / SupportedStates (2.8)                          State value (``set_variable`` narrows
+                                                                       them for a test)
   ============================================  =========  ==========  ==================================
+
+- GetReport (v0.4, B08): the ``componentVariable`` entries select variables (a component matches on its name,
+  and on its instance / EVSE / connector when the entry gives them; without ``variable`` every variable of the
+  component); ``componentCriteria`` then keeps the components that have a boolean variable named like a
+  criterion (Active / Available / Enabled / Problem) whose Actual value is ``true`` (several criteria: any of
+  them). Interpretation: a component without such a variable does not match that criterion.
 
 - The ReadOnly variables derived from other settings or the station state (the charger id, the CSMS url, the
   CALL timeout, the transaction start / stop points, the availability, the power) and the fixed ones cannot be
@@ -341,6 +380,41 @@ AUTH_CACHE_MAX = 1000
 LOCAL_LIST_MAX = 1000
 DEFAULT_LOCAL_LIST_ITEMS_PER_MESSAGE = 100
 RATE_UNITS = ("A", "W")
+#: v0.4 M3a: SetNetworkProfile slots (B09) and the TariffCostCtrlr (I02).
+NETWORK_CONFIGURATION_PRIORITY = (OCPP_COMM, "NetworkConfigurationPriority")
+NETWORK_SLOTS = ("1", "2", "3")
+TARIFF_COST = "TariffCostCtrlr"
+INSTANCE_TARIFF = "Tariff"
+INSTANCE_COST = "Cost"
+TARIFF_CURRENCY = (TARIFF_COST, "Currency")
+#: The cable lock (G20): Problem ``true`` set by the station (scenario op ``set_variable``) sends a NotifyEvent.
+LOCK_COMPONENT = "ConnectorPlugRetentionLock"
+LOCK_PROBLEM = (LOCK_COMPONENT, "Problem")
+#: The DisplayMessageCtrlr (v0.4, O01 - O06).
+DISPLAY = "DisplayMessageCtrlr"
+DISPLAY_ENABLED = (DISPLAY, "Enabled")
+DISPLAY_MESSAGES = (DISPLAY, "DisplayMessages")
+DISPLAY_FORMATS = (DISPLAY, "SupportedFormats")
+DISPLAY_PRIORITIES = (DISPLAY, "SupportedPriorities")
+DISPLAY_STATES = (DISPLAY, "SupportedStates")
+DISPLAY_MESSAGES_MAX = 10
+#: v0.4 variable monitoring (N02 - N08)
+MONITORING = "MonitoringCtrlr"
+MONITORING_ENABLED = (MONITORING, "Enabled")
+MONITORING_ITEMS = (MONITORING, "ItemsPerMessage")
+ACTIVE_MONITORING_BASE = (MONITORING, "ActiveMonitoringBase")
+ACTIVE_MONITORING_LEVEL = (MONITORING, "ActiveMonitoringLevel")
+OFFLINE_QUEUING_SEVERITY = (MONITORING, "OfflineQueuingSeverity")
+INSTANCE_SET_MONITORING = "SetVariableMonitoring"
+INSTANCE_CLEAR_MONITORING = "ClearVariableMonitoring"
+MONITORING_BASES = ("All", "FactoryDefault", "HardWiredOnly")
+STATION_POWER = (CHARGING_STATION, "Power")
+STATION_PROBLEM = (CHARGING_STATION, "Problem")
+MESSAGE_FORMATS = ("ASCII", "HTML", "URI", "UTF8")
+MESSAGE_PRIORITIES = ("AlwaysFront", "InFront", "NormalCycle")
+MESSAGE_STATES = ("Charging", "Faulted", "Idle", "Unavailable")
+#: GetReport ``componentCriteria`` values (B08), matched against the component's boolean variables.
+COMPONENT_CRITERIA = ("Active", "Available", "Enabled", "Problem")
 #: ``TxStartPoint`` / ``TxStopPoint`` values (OCPP 2.0.1 E01; the station uses PowerPathClosed only).
 TX_POINTS = ("ParkingBayOccupancy", "EVConnected", "Authorized", "DataSigned", "PowerPathClosed",
              "EnergyTransfer")
@@ -509,6 +583,8 @@ class DeviceModel:
         self._vars: Dict[Key, Variable] = {}
         self._components: Dict[ComponentKey, int] = {}
         self._listeners: Dict[Key, Listener] = {}
+        #: Called with the variable after any stored ``Actual`` changed (SetVariables / ``configure``; monitors).
+        self.watchers: List[Callable[[Variable], None]] = []
         for v in variables:
             self.add(v)
 
@@ -567,12 +643,20 @@ class DeviceModel:
         fn = self._listeners.get(var.key)
         if fn is not None:
             fn(var.values[AT.actual])
+        self._watch(var)
+
+    def _watch(self, var: Variable) -> None:
+        for fn in list(self.watchers):
+            fn(var)
 
     def on_change(self, name: Tuple[str, str], fn: Listener, instance: Optional[str] = None) -> None:
         """Call ``fn(new_actual_value)`` after an accepted SetVariables changed that variable's ``Actual``."""
         self._listeners[self._var(name, instance).key] = fn
 
     # ------------------------------------------------------------------ GetVariables / SetVariables
+
+    def find(self, c: m.ComponentType, v: m.VariableType) -> Tuple[Optional[str], Optional[Variable]]:
+        return self._find(c, v)
 
     def _find(self, c: m.ComponentType, v: m.VariableType) -> Tuple[Optional[str], Optional[Variable]]:
         """``(status, variable)``: status ``None`` when found, else UnknownComponent / UnknownVariable."""
@@ -635,6 +719,8 @@ class DeviceModel:
         listener = self._listeners.get(var.key)
         if changed and attr is AT.actual and listener is not None:
             listener(value)
+        if changed and attr is AT.actual:
+            self._watch(var)
         return result(SS.accepted)
 
     # ------------------------------------------------------------------ GetBaseReport
@@ -648,6 +734,34 @@ class DeviceModel:
         else:
             chosen = [v for v in self._vars.values() if v.summary]
         return [report_data(v, models=self.models) for v in chosen]
+
+    def custom_report(self, component_variables: Optional[Sequence[m.ComponentVariableType]],
+                      criteria: Optional[Sequence[str]]) -> List[m.ReportDataType]:
+        """The ``reportData`` of a GetReport (B08; selection rules: see the module docstring)."""
+        def selected(v: Variable) -> bool:
+            for cv in component_variables or ():
+                c = cv.component
+                if c.name != v.component or (c.instance is not None and c.instance != v.component_instance):
+                    continue
+                if c.evse is not None and (c.evse.id != v.evse_id or (
+                        c.evse.connector_id is not None and c.evse.connector_id != v.connector_id)):
+                    continue
+                if cv.variable is not None and (cv.variable.name != v.variable or (
+                        cv.variable.instance is not None and cv.variable.instance != v.variable_instance)):
+                    continue
+                return True
+            return not component_variables
+
+        def matches(v: Variable) -> bool:
+            if not criteria:
+                return True
+            for name in criteria:
+                flag = self._vars.get((v.component, v.component_instance, v.evse_id, v.connector_id, name, None))
+                if flag is not None and flag.data_type is DT.boolean and flag.value(AT.actual) == "true":
+                    return True
+            return False
+
+        return [report_data(v, models=self.models) for v in self.variables() if selected(v) and matches(v)]
 
     def view(self) -> List[Dict[str, Any]]:
         """JSON view for the Web API (``WriteOnly`` values are left out)."""
@@ -676,7 +790,7 @@ def report_data(var: Variable, models: Any = m) -> m.ReportDataType:
              for a in ATTRIBUTE_ORDER if var.value(a) is not None]
     chars = models.VariableCharacteristicsType(
         unit=var.unit, data_type=var.data_type, min_limit=var.min_limit, max_limit=var.max_limit,
-        values_list=",".join(var.values_list) if var.values_list is not None else None, supports_monitoring=False)
+        values_list=",".join(var.values_list) if var.values_list is not None else None, supports_monitoring=True)
     return models.ReportDataType(component=component_type(var, models=models),
                             variable=models.VariableType(name=var.variable, instance=var.variable_instance),
                             variable_attribute=attrs, variable_characteristics=chars)
@@ -690,6 +804,56 @@ def _b(flag: bool) -> str:
 
 #: 1 / 2 / 3 as the shell connects; 0 without credentials is a simulator-only value (Part 2 §2.2.5 / A00).
 security_profile = derived_security_profile
+
+
+def tariff_cost_variables() -> List[Variable]:
+    """The 2.0.1 TariffCostCtrlr set (I02; module docstring table). OCPP 2.1 replaces it with its own."""
+    out = []
+    for instance in (INSTANCE_TARIFF, INSTANCE_COST):
+        out += [Variable(TARIFF_COST, "Available", DT.boolean, {AT.actual: "true"}, variable_instance=instance,
+                         mutability=MU.read_only, derived=True),
+                Variable(TARIFF_COST, "Enabled", DT.boolean, {AT.actual: "true"}, variable_instance=instance)]
+    return out + [
+        Variable(TARIFF_COST, "Currency", DT.string, {AT.actual: "EUR"}, max_limit=3),
+        Variable(TARIFF_COST, "TariffFallbackMessage", DT.string, {AT.actual: "Tariff information is not available"},
+                 max_limit=255),
+        Variable(TARIFF_COST, "TotalCostFallbackMessage", DT.string, {AT.actual: "The total cost is not available"},
+                 max_limit=255),
+    ]
+
+
+def display_message_variables(count: Callable[[], int]) -> List[Variable]:
+    """The DisplayMessageCtrlr set (O01 - O06; module docstring table); ``count()`` = the configured messages."""
+    def ro(name: str, data_type: DataEnumType, value: str, **kw: Any) -> Variable:
+        return Variable(DISPLAY, name, data_type, {AT.actual: value}, mutability=MU.read_only, **kw)
+
+    return [
+        ro("Available", DT.boolean, "true", derived=True),
+        Variable(DISPLAY, "Enabled", DT.boolean, {AT.actual: "true"}),
+        ro("DisplayMessages", DT.integer, "0", derived=True, max_limit=DISPLAY_MESSAGES_MAX,
+           getter=lambda: str(count())),
+        ro("SupportedFormats", DT.member_list, ",".join(MESSAGE_FORMATS), values_list=MESSAGE_FORMATS),
+        ro("SupportedPriorities", DT.member_list, ",".join(MESSAGE_PRIORITIES), values_list=MESSAGE_PRIORITIES),
+        ro("SupportedStates", DT.member_list, ",".join(MESSAGE_STATES), values_list=MESSAGE_STATES),
+    ]
+
+
+def monitoring_variables() -> List[Variable]:
+    """The MonitoringCtrlr set (v0.4, N02 - N08; module docstring table)."""
+    def ro(name: str, data_type: DataEnumType, value: str, **kw: Any) -> Variable:
+        return Variable(MONITORING, name, data_type, {AT.actual: value}, mutability=MU.read_only, **kw)
+
+    out = [ro("Available", DT.boolean, "true", derived=True),
+           Variable(MONITORING, "Enabled", DT.boolean, {AT.actual: "true"})]
+    for instance in (INSTANCE_SET_MONITORING, INSTANCE_CLEAR_MONITORING):
+        out += [ro("ItemsPerMessage", DT.integer, str(DEFAULT_ITEMS_PER_MESSAGE), variable_instance=instance,
+                   min_limit=1),
+                ro("BytesPerMessage", DT.integer, str(DEFAULT_BYTES_PER_MESSAGE), variable_instance=instance,
+                   min_limit=1)]
+    out += [ro("ActiveMonitoringBase", DT.option_list, "All", values_list=MONITORING_BASES, derived=True),
+            ro("ActiveMonitoringLevel", DT.integer, "9", min_limit=0, max_limit=9, derived=True),
+            Variable(MONITORING, "OfflineQueuingSeverity", DT.integer, {AT.actual: "0"}, min_limit=0, max_limit=9)]
+    return out
 
 
 def _decimal(x: float) -> str:
@@ -742,7 +906,7 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         var(MESSAGE_ATTEMPT_INTERVAL, DT.integer, str(DEFAULT_MESSAGE_ATTEMPT_INTERVAL_S), unit="s", min_limit=0,
             variable_instance=INSTANCE_TX_EVENT),
         ro((OCPP_COMM, "FileTransferProtocols"), DT.member_list, "", values_list=FILE_TRANSFER_PROTOCOLS),
-        ro((OCPP_COMM, "NetworkConfigurationPriority"), DT.sequence_list, "1", values_list=("1",)),
+        var(NETWORK_CONFIGURATION_PRIORITY, DT.sequence_list, "1", values_list=NETWORK_SLOTS),
         ro((OCPP_COMM, "NetworkProfileConnectionAttempts"), DT.integer, "3"),
         ro((OCPP_COMM, "OfflineThreshold"), DT.integer, "60", unit="s"),
         ro((OCPP_COMM, "UnlockOnEVSideDisconnect"), DT.boolean, "true"),
@@ -809,6 +973,10 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         ro((RESERVATION, "Available"), DT.boolean, "true"),
         var(RESERVATION_NON_EVSE_SPECIFIC, DT.boolean, "true", mutability=MU.read_only),
     ]
+    out += [
+        ro((LOCK_COMPONENT, "Enabled"), DT.boolean, "true"),
+        var(LOCK_PROBLEM, DT.boolean, "false", mutability=MU.read_only),
+    ]
     for instance in (INSTANCE_GET_REPORT, INSTANCE_GET_VARIABLES, INSTANCE_SET_VARIABLES):
         out.append(var(ITEMS_PER_MESSAGE, DT.integer, str(DEFAULT_ITEMS_PER_MESSAGE), mutability=MU.read_only,
                        variable_instance=instance, min_limit=1))
@@ -819,6 +987,10 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         ro((CHARGING_STATION, "Available"), DT.boolean, "true"),
         ro((CHARGING_STATION, "AvailabilityState"), DT.option_list, "Available", values_list=AVAILABILITY_STATES,
            summary=True, getter=lambda: station_availability([state(i) for i in evses])),
+        # v0.4 variable monitoring: the pre-configured / hard-wired monitors watch these two
+        ro(STATION_POWER, DT.decimal, "0", unit="W", max_limit=cfg.max_power_w * cfg.connectors if cfg.max_power_w else None,
+           getter=(lambda: _decimal(sum(power_w(i) for i in evses))) if power_w is not None else None),
+        var(STATION_PROBLEM, DT.boolean, "false", mutability=MU.read_only),
     ]
     for evse in evses:
         live = (lambda i=evse: state(i))  # type: ignore[misc]

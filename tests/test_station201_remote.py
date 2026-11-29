@@ -332,7 +332,7 @@ def test_trigger_boot_notification_while_pending():
     _scenario(body, {"boot_statuses": ["Pending"], "retry_interval": 60})
 
 
-@pytest.mark.parametrize("message", ["PublishFirmwareStatusNotification",
+@pytest.mark.parametrize("message", [
                                      "SignV2GCertificate", "SignCombinedCertificate"])
 def test_trigger_message_other_values_not_implemented(message):
     async def body(peer, rt):

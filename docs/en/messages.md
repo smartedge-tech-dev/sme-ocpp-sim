@@ -79,14 +79,14 @@ specification leaves a point open, the notes below give the simulator's interpre
 | LogStatusNotification | Supported | Progress of GetLog (Uploading → Uploaded / UploadFailure; AcceptedCanceled for an upload a new GetLog cancelled); on TriggerMessage `Uploading` while uploading, else `Idle` |
 | MeterValues | Supported | Sent on TriggerMessage (context `Trigger`, measurands from `AlignedDataCtrlr.Measurands`); transaction readings travel in TransactionEvent; clock-aligned every `AlignedDataCtrlr.Interval` (context `Sample.Clock`, evseId 0 and EVSEs without a transaction; v0.4) |
 | NotifyChargingLimit | Supported | When the external limit is set (`chargingLimitSource` `EMS`; with the schedule when `SmartChargingCtrlr.NotifyChargingLimitWithSchedules` is true); only while the boot is accepted, see [Smart Charging](smart-charging.md#ocpp-201) |
-| NotifyCustomerInformation | Not supported |  |
-| NotifyDisplayMessages | Not supported |  |
+| NotifyCustomerInformation | Supported | Answers CustomerInformation in parts (512 characters each, `seqNo` from 0, `tbc` on all but the last) |
+| NotifyDisplayMessages | Supported | Answers GetDisplayMessages in parts of 4 messages (`tbc` on all but the last) |
 | NotifyEVChargingNeeds | Not supported | ISO 15118 |
 | NotifyEVChargingSchedule | Not supported | ISO 15118 |
-| NotifyEvent | Not supported | A fault is reported only as the `stoppedReason` of the interrupted transaction |
-| NotifyMonitoringReport | Not supported |  |
+| NotifyEvent | Supported | One part per event; sent when `ConnectorPlugRetentionLock.Problem` changes (`HardWiredNotification`) and when a variable monitor triggers (`Alerting` / `Delta` / `Periodic`, `variableMonitoringId`, `cleared` when a threshold returns; only within `MonitoringCtrlr.ActiveMonitoringLevel`, queued offline up to `OfflineQueuingSeverity`); a connector fault is reported only as the `stoppedReason` |
+| NotifyMonitoringReport | Supported | Answers GetMonitoringReport in parts of `DeviceDataCtrlr.ItemsPerMessage[GetReport]` variables (`seqNo` from 0, `tbc` on all but the last) |
 | NotifyReport | Supported | Answers GetBaseReport in parts (`DeviceDataCtrlr.ItemsPerMessage[GetReport]` entries each, `seqNo` from 0, `tbc` on all but the last) |
-| PublishFirmwareStatusNotification | Not supported |  |
+| PublishFirmwareStatusNotification | Supported | Progress of PublishFirmware with its `requestId`: Downloading, Downloaded, ChecksumVerified, Published (with the location `http://<charger id>.local/firmware/<checksum>`), or DownloadFailed / InvalidChecksum / PublishFailed; on TriggerMessage the last status, `Idle` when it was Published or none |
 | ReportChargingProfiles | Supported | Answers GetChargingProfiles: one part per EVSE and `chargingLimitSource`, `tbc` on all but the last |
 | ReservationStatusUpdate | Supported | `Expired` at `expiryDateTime`, `Removed` when the reserved EVSE (no `evseId`: the station) becomes Faulted / Unavailable |
 | SecurityEventNotification | Supported | StartupOfTheDevice, ResetOrReboot, FirmwareUpdated, InvalidCsmsCertificate, InvalidTLSVersion, FailedToAuthenticateAtCsms, InvalidChargingStationCertificate, DiscardedRenewedClientCertificate, ReconfigurationOfSecurityParameters. Critical events are queued while offline and sent after the next accepted boot; non-critical ones only when they happen while connected |
@@ -114,40 +114,40 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | ChangeAvailability | Supported | No `evse` or EVSE 0 sets the station's own availability, kept apart from the EVSEs' (an EVSE `Operative` does not undo a station `Inoperative`). Going Inoperative while a transaction runs (on the EVSE, or on any EVSE for the station) is `Scheduled` until it ends; idle EVSEs follow a station Inoperative at once |
 | ClearCache | Supported | Clears the Authorization Cache; `Rejected` while `AuthCacheCtrlr.Enabled` is false |
 | ClearChargingProfile | Supported | `chargingProfileId` wins over the criteria, the criteria are ANDed; external constraints are never cleared by the CSMS |
-| ClearDisplayMessage | Not supported |  |
-| ClearVariableMonitoring | Not supported |  |
-| CostUpdated | Not supported |  |
-| CustomerInformation | Not supported |  |
+| ClearDisplayMessage | Supported | `Accepted` (removed) or `Unknown` for an id that is not configured |
+| ClearVariableMonitoring | Supported | One result per id: `Accepted`, `NotFound`, `Rejected` for a hard-wired monitor. More ids than `MonitoringCtrlr.ItemsPerMessage[ClearVariableMonitoring]` → CALLERROR `OccurrenceConstraintViolation` |
+| CostUpdated | Supported | The cost is stored per transaction and shown as `last_cost` in the station state (also a `totalCost` in a TransactionEvent answer) |
+| CustomerInformation | Supported | By idToken: the Local Authorization List / Authorization Cache entries and a running transaction are reported, `clear` removes the token (list version kept); customerIdentifier / customerCertificate hold no data. Exactly one key, else `Invalid`; neither report nor clear: `Rejected` |
 | DataTransfer | Supported | Default answer `UnknownVendorId` |
 | DeleteCertificate | Supported | `Accepted` / `NotFound` by the hash data (any of SHA256 / SHA384 / SHA512); the client certificate cannot be deleted (`Failed`) |
 | GetBaseReport | Supported | ConfigurationInventory (every variable that is not ReadOnly), FullInventory, SummaryInventory; the NotifyReport parts follow the answer |
 | GetChargingProfiles | Supported | `Accepted` when a profile matches, else `NoProfiles`; the ReportChargingProfiles parts follow the answer |
 | GetCompositeSchedule | Supported | Same evaluator as the live power limit; periods are capped at the hardware maximum, which also stands for "no limit". Unknown EVSE or duration < 1 → `Rejected`; a `chargingRateUnit` not in `SmartChargingCtrlr.RateUnit` → `Rejected` (`UnsupportedRateUnit`) |
-| GetDisplayMessages | Not supported |  |
+| GetDisplayMessages | Supported | Filters `id` / `priority` / `state` (all must match); `Unknown` when nothing matches, else `Accepted` and NotifyDisplayMessages |
 | GetInstalledCertificateIds | Supported | SHA256 hash data of the installed CA certificates; `NotFound` when none matches (V2GCertificateChain never does) |
 | GetLocalListVersion | Supported | The stored version; 0 before the first list or while `LocalAuthListCtrlr.Enabled` is false |
 | GetLog | Supported | `Accepted` with `filename` `<id>_<logType>_<time>.log`, or `AcceptedCanceled` when it cancels a running upload; the upload is simulated (`maintenance` settings) |
-| GetMonitoringReport | Not supported |  |
-| GetReport | Not supported | Use GetBaseReport |
-| GetTransactionStatus | Not supported |  |
+| GetMonitoringReport | Supported | monitoringCriteria (Threshold / Delta / Periodic) and componentVariable filters; nothing matches: `EmptyResultSet`. Built-in monitors: id 1 hard-wired Delta on ChargingStation.Problem, id 2 pre-configured UpperThreshold on ChargingStation.Power (the station maximum) |
+| GetReport | Supported | componentVariable / componentCriteria filters (a criterion matches a `true` boolean variable of that name); nothing matches: `EmptyResultSet`; NotifyReport parts as for GetBaseReport |
+| GetTransactionStatus | Supported | `messagesInQueue` from the TransactionEvent outbox; `ongoingIndicator` only with a transactionId |
 | GetVariables | Supported | Attribute types Actual / Target / MinSet / MaxSet; `UnknownComponent` / `UnknownVariable` / `NotSupportedAttributeType`; a WriteOnly variable is `Rejected`. More items than `DeviceDataCtrlr.ItemsPerMessage[GetVariables]` → CALLERROR `OccurrenceConstraintViolation` |
 | InstallCertificate | Supported | One PEM certificate, valid now; `Rejected` for anything else or when 20 CA certificates are installed. Installed CSMS root certificates are trusted for the next TLS connection. Kept in memory only |
-| PublishFirmware | Not supported |  |
+| PublishFirmware | Supported | The station plays a Local Controller; simulated, nothing is downloaded or checked: `Accepted`, then the PublishFirmwareStatusNotification steps after `maintenance.download_s`. Failure injection: `maintenance.fail_download` / `fail_checksum` / `fail_publish`. `retries` / `retryInterval` are not modelled; a new request replaces the publish in progress and the published file |
 | RequestStartTransaction | Supported | `remoteStartId` and an optional `chargingProfile` (a TxProfile without `transactionId`, installed bound to the new transaction). Without `evseId` the first startable EVSE with a plugged cable is used. With `AuthCtrlr.AuthorizeRemoteStart` true the token is authorized like a presented one. A token of type `Central` or `NoAuthorization` is never authorized. A transaction started by it has `triggerReason` `RemoteStart`, also when the cable comes later. A token still waiting for the cable after `TxCtrlr.EVConnectionTimeOut` is dropped |
 | RequestStopTransaction | Supported | `Accepted` for a running transaction of this station (it ends with `RemoteStop`), else `Rejected` |
 | ReserveNow | Supported | Faulted / Unavailable / Occupied by the EVSE state, else Accepted; the same `id` replaces a reservation; without `evseId` one EVSE is kept free (`Rejected` while `ReservationCtrlr.NonEvseSpecific` is false); `connectorType` is not modelled; `Rejected` while `ReservationCtrlr.Enabled` is false. A reserved EVSE reports `Reserved` and starts only for the reserved `idToken` or a token of its `groupIdToken`; the `reservationId` goes with the `Started` event |
 | Reset | Supported | `Immediate` / `OnIdle` (`Scheduled` while a transaction runs); the next BootNotification has reason `RemoteReset`. An EVSE reset is `Rejected` |
 | SendLocalList | Supported | Full / Differential. `versionNumber` must be > 0 (else CALLERROR `PropertyConstraintViolation`); a Differential update must raise it (`VersionMismatch`). More entries than `LocalAuthListCtrlr.ItemsPerMessage`, duplicate tokens or a Full entry without `idTokenInfo` → `Failed`; `Failed` while `LocalAuthListCtrlr.Enabled` is false |
 | SetChargingProfile | Supported | ChargingStationMaxProfile (EVSE 0 only), TxDefaultProfile, TxProfile; ChargingStationExternalConstraints is `Rejected` from the CSMS (`UnsupportedPurpose`). One `chargingSchedule` only. See [Smart Charging](smart-charging.md#ocpp-201) |
-| SetDisplayMessage | Not supported |  |
-| SetMonitoringBase | Not supported |  |
-| SetMonitoringLevel | Not supported |  |
-| SetNetworkProfile | Not supported |  |
-| SetVariableMonitoring | Not supported |  |
+| SetDisplayMessage | Supported | Stored (nothing is rendered; `display_messages` in the charger state): `Rejected` when DisplayMessageCtrlr.Enabled is false, for a `display` component, or above 10 messages; NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat against the DisplayMessageCtrlr Supported* lists; UnknownTransaction for a transaction that is not running. A known id is replaced, a new AlwaysFront replaces the other AlwaysFront; a transaction's messages go when it ends, a message goes after its `endDateTime` |
+| SetMonitoringBase | Supported | All / FactoryDefault / HardWiredOnly (custom monitors removed for the last two, pre-configured ones inactive for HardWiredOnly); `Rejected` while `MonitoringCtrlr.Enabled` is false |
+| SetMonitoringLevel | Supported | Severity 0-9 `Accepted` (events of monitors with a higher severity are not sent), else `Rejected`; `Rejected` while `MonitoringCtrlr.Enabled` is false |
+| SetNetworkProfile | Supported | Slots 1-3 (`NetworkConfigurationPriority` valuesList). Invalid slot / url / a lower securityProfile: `Rejected`; slot of the connection in use: `Failed`; else stored and `Accepted`. The station does not switch to a stored profile |
+| SetVariableMonitoring | Supported | UpperThreshold / LowerThreshold (numeric variables, within min/maxLimit), Delta (> 0), Periodic / PeriodicClockAligned; `UnknownComponent` / `UnknownVariable` / `UnsupportedMonitorType` / `Duplicate` (same type and severity) / `Rejected` (unknown or hard-wired id, severity outside 0-9, monitoring disabled). A given id replaces the monitor; triggered monitors send NotifyEvent. More items than `MonitoringCtrlr.ItemsPerMessage[SetVariableMonitoring]` → CALLERROR |
 | SetVariables | Supported | Values are checked (data type, limits, values list); a ReadOnly variable is `Rejected`; `RebootRequired` for variables marked so. Changes apply at once and are not written back to the YAML file |
-| TriggerMessage | Supported | BootNotification (only while the boot is not accepted), Heartbeat, StatusNotification, MeterValues, TransactionEvent (readings from `TxUpdatedMeasurands`), LogStatusNotification / FirmwareStatusNotification (current status); other requested messages answer `NotImplemented`. All but BootNotification are `Rejected` before a BootNotification answer and served while Accepted or Pending. Unknown EVSE → `Rejected` |
+| TriggerMessage | Supported | BootNotification (only while the boot is not accepted), Heartbeat, StatusNotification, MeterValues, TransactionEvent (readings from `TxUpdatedMeasurands`), LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification (current status); other requested messages answer `NotImplemented`. All but BootNotification are `Rejected` before a BootNotification answer and served while Accepted or Pending. Unknown EVSE → `Rejected` |
 | UnlockConnector | Supported | `Unlocked`; `OngoingAuthorizedTransaction` while the EVSE has a transaction (it is not stopped); `UnknownConnector` for an unknown EVSE or a connector other than 1 |
-| UnpublishFirmware | Not supported |  |
+| UnpublishFirmware | Supported | `DownloadOngoing` while a publish runs, `Unpublished` for the published file's checksum, else `NoFirmware` |
 | UpdateFirmware | Supported | Simulated, nothing is downloaded or verified: DownloadScheduled (future `retrieveDateTime`) → Downloading → Downloaded → SignatureVerified (with `signature`) → InstallScheduled (future `installDateTime`) → EVSEs without a transaction `Unavailable` until none is left → Installing → InstallRebooting → reboot (BootNotification reason `FirmwareUpdate`) → Installed. `retries` / `retryInterval` on a download failure; `AcceptedCanceled` when it cancels an update that is not installing yet, `Rejected` while installing. Timings and failure injection: `maintenance` per charger |
 
 ## OCPP 2.1 { #ocpp-21 }

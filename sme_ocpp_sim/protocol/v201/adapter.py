@@ -88,7 +88,16 @@ REMOTE_ACTIONS = ("RequestStartTransaction", "RequestStopTransaction", "UnlockCo
                   # M7 firmware management, diagnostics, answered the same way
                   "UpdateFirmware", "GetLog",
                   # M8 certificate management, answered the same way
-                  "CertificateSigned", "InstallCertificate", "DeleteCertificate", "GetInstalledCertificateIds")
+                  "CertificateSigned", "InstallCertificate", "DeleteCertificate", "GetInstalledCertificateIds",
+                  # v0.4 M3a functional blocks, answered the same way
+                  "GetTransactionStatus", "GetReport", "CostUpdated", "SetNetworkProfile", "CustomerInformation",
+                  # v0.4 display messages, answered the same way
+                  "SetDisplayMessage", "GetDisplayMessages", "ClearDisplayMessage",
+                  # v0.4 publish firmware (the station as a Local Controller), answered the same way
+                  "PublishFirmware", "UnpublishFirmware",
+                  # v0.4 variable monitoring, answered the same way
+                  "SetVariableMonitoring", "GetMonitoringReport", "ClearVariableMonitoring", "SetMonitoringBase",
+                  "SetMonitoringLevel")
 
 _DOMAIN_AUTH = {a.value for a in (d.AuthResult.ACCEPTED, d.AuthResult.BLOCKED, d.AuthResult.EXPIRED,
                                   d.AuthResult.INVALID, d.AuthResult.CONCURRENT_TX)}
@@ -264,6 +273,30 @@ class Adapter201(d.VersionAdapter):
     async def send_notify_report(self, req: m.NotifyReportRequest) -> m.NotifyReportResponse:
         """One NotifyReport part of a GetBaseReport (built by ``Station201``)."""
         return await self._send("NotifyReport", req)
+
+    async def send_notify_event(self, req: m.NotifyEventRequest) -> m.NotifyEventResponse:
+        """One NotifyEvent part (built by ``Station201.notify_event``)."""
+        return await self._send("NotifyEvent", req)
+
+    async def send_notify_customer_information(
+            self, req: m.NotifyCustomerInformationRequest) -> m.NotifyCustomerInformationResponse:
+        """One NotifyCustomerInformation part of a CustomerInformation (built by ``Station201``)."""
+        return await self._send("NotifyCustomerInformation", req)
+
+    async def send_publish_firmware_status_notification(
+            self, req: m.PublishFirmwareStatusNotificationRequest) -> m.PublishFirmwareStatusNotificationResponse:
+        """One step of a PublishFirmware (built by ``Station201``)."""
+        return await self._send("PublishFirmwareStatusNotification", req)
+
+    async def send_notify_monitoring_report(
+            self, req: m.NotifyMonitoringReportRequest) -> m.NotifyMonitoringReportResponse:
+        """One NotifyMonitoringReport part of a GetMonitoringReport (built by ``Station201``)."""
+        return await self._send("NotifyMonitoringReport", req)
+
+    async def send_notify_display_messages(
+            self, req: m.NotifyDisplayMessagesRequest) -> m.NotifyDisplayMessagesResponse:
+        """One NotifyDisplayMessages part of a GetDisplayMessages (built by ``Station201``)."""
+        return await self._send("NotifyDisplayMessages", req)
 
     async def send_report_charging_profiles(
             self, req: m.ReportChargingProfilesRequest) -> m.ReportChargingProfilesResponse:

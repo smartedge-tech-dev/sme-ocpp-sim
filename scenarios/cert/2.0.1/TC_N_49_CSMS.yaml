@@ -1,0 +1,86 @@
+# OCPPSim pre-certification scenario for TC_N_49_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
+# it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+# The monitor is pre-configured at the station (set_monitor): TC_N_49_CSMS has no CSMS step for it. The
+# cleared event is searched from the scenario start: a CSMS that re-sets HeartbeatInterval after the boot
+# clears the alert itself.
+format: ocppsim-scenario/1
+name: TC_N_49_CSMS
+description: 'OCPP 2.0.1 CSMS pre-check (diagnostics): Threshold alert after reboot. OCPPSim''s own steps, not an OCA test.'
+params:
+  cp: CP1
+  threshold: 1000
+  above: '2000'
+  below: '300'
+  reply_within: 30s
+  operator_within: 10m
+tracks:
+- name: precheck
+  charger: ${cp}
+  steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: set_monitor
+    component: OCPPCommCtrlr
+    variable: HeartbeatInterval
+    type: UpperThreshold
+    value: ${threshold}
+    severity: 0
+  - do: set_variable
+    component: OCPPCommCtrlr
+    variable: HeartbeatInterval
+    value: ${above}
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyEvent
+        payload:
+          eventData.0.trigger: Alerting
+          eventData.0.cleared:
+            exists: false
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - await_csms:
+      action: Reset
+      prompt: 'From the CSMS: send Reset Immediate to ${cp} now (the reboot)'
+      payload:
+        type: Immediate
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: Reset
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: BootNotification
+      then:
+        message_type: CALLRESULT
+    within: 60s
+  - expect:
+      state:
+        online: true
+    within: 60s
+  - do: set_variable
+    component: OCPPCommCtrlr
+    variable: HeartbeatInterval
+    value: ${below}
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyEvent
+        payload:
+          eventData.0.trigger: Alerting
+          eventData.0.cleared: true
+          eventData.0.component.name: OCPPCommCtrlr
+          eventData.0.variable.name: HeartbeatInterval
+      then:
+        message_type: CALLRESULT
+    from: scenario_start
+    within: ${reply_within}

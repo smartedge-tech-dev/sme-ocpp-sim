@@ -144,7 +144,7 @@ REQUIRED = {
     ("Connector", "Available", None, 1, 1): ("boolean", "ReadOnly", None),
     ("Connector", "AvailabilityState", None, 2, 1): ("OptionList", "ReadOnly", None),
     ("OCPPCommCtrlr", "FileTransferProtocols", None, None, None): ("MemberList", "ReadOnly", None),
-    ("OCPPCommCtrlr", "NetworkConfigurationPriority", None, None, None): ("SequenceList", "ReadOnly", None),
+    ("OCPPCommCtrlr", "NetworkConfigurationPriority", None, None, None): ("SequenceList", "ReadWrite", None),
     ("OCPPCommCtrlr", "NetworkProfileConnectionAttempts", None, None, None): ("integer", "ReadOnly", None),
     ("OCPPCommCtrlr", "OfflineThreshold", None, None, None): ("integer", "ReadOnly", "s"),
     ("OCPPCommCtrlr", "ResetRetries", None, None, None): ("integer", "ReadOnly", None),
@@ -164,8 +164,10 @@ def test_required_variables_exist_with_their_characteristics():
         assert (var.data_type.value, var.mutability.value, var.unit) == (data_type, mutability, unit), var.label()
         # YAML may not override them. Exempt: TxCtrlr.StopTxOnEVSideDisconnect is ReadOnly to the CSMS but, since
         # v0.4, the charger's own setting (`variables:` / the `set_variable` op choose E10 suspend vs. end), so it
-        # is a stored variable, not one derived from the config.
-        assert var.derived or (c, v) == ("TxCtrlr", "StopTxOnEVSideDisconnect"), var.label()
+        # is a stored variable, not one derived from the config. OCPPCommCtrlr.NetworkConfigurationPriority is
+        # ReadWrite since v0.4 (the SetNetworkProfile slots, B09).
+        assert var.derived or (c, v) in (("TxCtrlr", "StopTxOnEVSideDisconnect"),
+                                         ("OCPPCommCtrlr", "NetworkConfigurationPriority")), var.label()
     assert model.lookup("EVSE", "Power", evse_id=1).max_limit == 7400.0
     assert model.lookup("EVSE", "SupplyPhases", evse_id=1).value() == "3"
     assert model.lookup("OCPPCommCtrlr", "FileTransferProtocols").values_list == dm.FILE_TRANSFER_PROTOCOLS

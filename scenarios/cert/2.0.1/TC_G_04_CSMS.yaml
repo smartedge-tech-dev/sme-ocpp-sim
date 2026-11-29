@@ -22,7 +22,7 @@ tracks:
       payload:
         operationalStatus: Inoperative
         evse.id: 1
-        evse.connectorId: &id001
+        evse.connectorId:
           exists: false
     within: ${operator_within}
   - expect:
@@ -38,7 +38,8 @@ tracks:
       payload:
         operationalStatus: Operative
         evse.id: 1
-        evse.connectorId: *id001
+        evse.connectorId:
+          exists: false
     within: ${operator_within}
   - expect:
       frame:

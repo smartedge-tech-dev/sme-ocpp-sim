@@ -52,13 +52,6 @@ String18000 = Annotated[str, StringConstraints(max_length=18000)]
 String32768 = Annotated[str, StringConstraints(max_length=32768)]
 
 
-class APNAuthenticationEnumType(str, Enum):
-    pap = 'PAP'
-    chap = 'CHAP'
-    none = 'NONE'
-    auto = 'AUTO'
-
-
 class BatterySwapEventEnumType(str, Enum):
     battery_in = 'BatteryIn'
     battery_out = 'BatteryOut'
@@ -95,23 +88,8 @@ class ChargingProfilePurposeEnumTypeExt21(str, Enum):
     local_generation = 'LocalGeneration'
 
 
-class ClearMessageStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    unknown = 'Unknown'
+class ClearMessageStatusEnumTypeExt21(str, Enum):
     rejected = 'Rejected'
-
-
-class ClearMonitoringStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    rejected = 'Rejected'
-    not_found = 'NotFound'
-
-
-class ComponentCriterionEnumType(str, Enum):
-    active = 'Active'
-    available = 'Available'
-    enabled = 'Enabled'
-    problem = 'Problem'
 
 
 class ControlModeEnumType(str, Enum):
@@ -127,12 +105,6 @@ class CostDimensionEnumType(str, Enum):
     min_power = 'MinPower'
     idle_t_ime = 'IdleTIme'
     charging_time = 'ChargingTime'
-
-
-class CustomerInformationStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    rejected = 'Rejected'
-    invalid = 'Invalid'
 
 
 class DERControlEnumType(str, Enum):
@@ -186,13 +158,7 @@ class DayOfWeekEnumType(str, Enum):
     sunday = 'Sunday'
 
 
-class DisplayMessageStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    not_supported_message_format = 'NotSupportedMessageFormat'
-    rejected = 'Rejected'
-    not_supported_priority = 'NotSupportedPriority'
-    not_supported_state = 'NotSupportedState'
-    unknown_transaction = 'UnknownTransaction'
+class DisplayMessageStatusEnumTypeExt21(str, Enum):
     language_not_supported = 'LanguageNotSupported'
 
 
@@ -210,19 +176,6 @@ class EnergyTransferModeEnumType(str, Enum):
     wpt = 'WPT'
 
 
-class EventNotificationEnumType(str, Enum):
-    hard_wired_notification = 'HardWiredNotification'
-    hard_wired_monitor = 'HardWiredMonitor'
-    preconfigured_monitor = 'PreconfiguredMonitor'
-    custom_monitor = 'CustomMonitor'
-
-
-class EventTriggerEnumType(str, Enum):
-    alerting = 'Alerting'
-    delta = 'Delta'
-    periodic = 'Periodic'
-
-
 class EvseKindEnumType(str, Enum):
     ac = 'AC'
     dc = 'DC'
@@ -235,11 +188,6 @@ class GetCertificateIdUseEnumTypeExt21(str, Enum):
 class GetCertificateStatusEnumType(str, Enum):
     accepted = 'Accepted'
     failed = 'Failed'
-
-
-class GetDisplayMessagesStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    unknown = 'Unknown'
 
 
 class GridEventFaultEnumType(str, Enum):
@@ -329,17 +277,7 @@ class MessageFormatEnumTypeExt21(str, Enum):
     qrcode = 'QRCODE'
 
 
-class MessagePriorityEnumType(str, Enum):
-    always_front = 'AlwaysFront'
-    in_front = 'InFront'
-    normal_cycle = 'NormalCycle'
-
-
-class MessageStateEnumType(str, Enum):
-    charging = 'Charging'
-    faulted = 'Faulted'
-    idle = 'Idle'
-    unavailable = 'Unavailable'
+class MessageStateEnumTypeExt21(str, Enum):
     suspended = 'Suspended'
     discharging = 'Discharging'
 
@@ -354,26 +292,9 @@ class MobilityNeedsModeEnumType(str, Enum):
     evcc_secc = 'EVCC_SECC'
 
 
-class MonitorEnumType(str, Enum):
-    upper_threshold = 'UpperThreshold'
-    lower_threshold = 'LowerThreshold'
-    delta = 'Delta'
-    periodic = 'Periodic'
-    periodic_clock_aligned = 'PeriodicClockAligned'
+class MonitorEnumTypeExt21(str, Enum):
     target_delta = 'TargetDelta'
     target_delta_relative = 'TargetDeltaRelative'
-
-
-class MonitoringBaseEnumType(str, Enum):
-    all = 'All'
-    factory_default = 'FactoryDefault'
-    hard_wired_only = 'HardWiredOnly'
-
-
-class MonitoringCriterionEnumType(str, Enum):
-    threshold_monitoring = 'ThresholdMonitoring'
-    delta_monitoring = 'DeltaMonitoring'
-    periodic_monitoring = 'PeriodicMonitoring'
 
 
 class NotifyAllowedEnergyTransferStatusEnumType(str, Enum):
@@ -388,28 +309,11 @@ class NotifyEVChargingNeedsStatusEnumType(str, Enum):
     no_charging_profile = 'NoChargingProfile'
 
 
-class OCPPInterfaceEnumType(str, Enum):
-    wired0 = 'Wired0'
-    wired1 = 'Wired1'
-    wired2 = 'Wired2'
-    wired3 = 'Wired3'
-    wireless0 = 'Wireless0'
-    wireless1 = 'Wireless1'
-    wireless2 = 'Wireless2'
-    wireless3 = 'Wireless3'
+class OCPPInterfaceEnumTypeExt21(str, Enum):
     any = 'Any'
 
 
-class OCPPTransportEnumType(str, Enum):
-    soap = 'SOAP'
-    json = 'JSON'
-
-
-class OCPPVersionEnumType(str, Enum):
-    ocpp12 = 'OCPP12'
-    ocpp15 = 'OCPP15'
-    ocpp16 = 'OCPP16'
-    ocpp20 = 'OCPP20'
+class OCPPVersionEnumTypeExt21(str, Enum):
     ocpp201 = 'OCPP201'
     ocpp21 = 'OCPP21'
 
@@ -450,19 +354,6 @@ class PriorityChargingStatusEnumType(str, Enum):
     no_profile = 'NoProfile'
 
 
-class PublishFirmwareStatusEnumType(str, Enum):
-    idle = 'Idle'
-    download_scheduled = 'DownloadScheduled'
-    downloading = 'Downloading'
-    downloaded = 'Downloaded'
-    published = 'Published'
-    download_failed = 'DownloadFailed'
-    download_paused = 'DownloadPaused'
-    invalid_checksum = 'InvalidChecksum'
-    checksum_verified = 'ChecksumVerified'
-    publish_failed = 'PublishFailed'
-
-
 class ReasonEnumTypeExt21(str, Enum):
     req_energy_transfer_rejected = 'ReqEnergyTransferRejected'
 
@@ -473,21 +364,6 @@ class ReservationUpdateStatusEnumTypeExt21(str, Enum):
 
 class ResetEnumTypeExt21(str, Enum):
     immediate_and_resume = 'ImmediateAndResume'
-
-
-class SetMonitoringStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    unknown_component = 'UnknownComponent'
-    unknown_variable = 'UnknownVariable'
-    unsupported_monitor_type = 'UnsupportedMonitorType'
-    rejected = 'Rejected'
-    duplicate = 'Duplicate'
-
-
-class SetNetworkProfileStatusEnumType(str, Enum):
-    accepted = 'Accepted'
-    rejected = 'Rejected'
-    failed = 'Failed'
 
 
 class TariffChangeStatusEnumType(str, Enum):
@@ -541,19 +417,6 @@ class TriggerReasonEnumTypeExt21(str, Enum):
     tx_resumed = 'TxResumed'
 
 
-class UnpublishFirmwareStatusEnumType(str, Enum):
-    download_ongoing = 'DownloadOngoing'
-    no_firmware = 'NoFirmware'
-    unpublished = 'Unpublished'
-
-
-class VPNEnumType(str, Enum):
-    ik_ev2 = 'IKEv2'
-    ip_sec = 'IPSec'
-    l2_tp = 'L2TP'
-    pptp = 'PPTP'
-
-
 class ACChargingParametersType(OcppModel):
     energy_amount: float
     ev_min_current: float
@@ -569,7 +432,7 @@ class APNType(OcppModel):
     sim_pin: Optional[int] = None
     preferred_network: Optional[String6] = None
     use_only_preferred_network: Optional[bool] = None
-    apn_authentication: APNAuthenticationEnumType
+    apn_authentication: e201.APNAuthenticationEnumType
     custom_data: Optional[CustomDataType] = None
 
 
@@ -788,7 +651,7 @@ class ClearChargingProfileType(OcppModel):
 
 
 class ClearMonitoringResultType(OcppModel):
-    status: ClearMonitoringStatusEnumType
+    status: e201.ClearMonitoringStatusEnumType
     id: int
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
@@ -1012,7 +875,7 @@ class EnterServiceType(OcppModel):
 class EventDataType(OcppModel):
     event_id: int
     timestamp: DateTime
-    trigger: EventTriggerEnumType
+    trigger: e201.EventTriggerEnumType
     cause: Optional[int] = None
     actual_value: String2500
     tech_code: Optional[String50] = None
@@ -1021,7 +884,7 @@ class EventDataType(OcppModel):
     transaction_id: Optional[String36] = None
     component: ComponentType
     variable_monitoring_id: Optional[int] = None
-    event_notification_type: EventNotificationEnumType
+    event_notification_type: e201.EventNotificationEnumType
     variable: VariableType
     severity: Optional[int] = None
     custom_data: Optional[CustomDataType] = None
@@ -1187,8 +1050,8 @@ class MessageContentType(OcppModel):
 class MessageInfoType(OcppModel):
     display: Optional[ComponentType] = None
     id: int
-    priority: MessagePriorityEnumType
-    state: Optional[MessageStateEnumType] = None
+    priority: e201.MessagePriorityEnumType
+    state: Optional[Union[e201.MessageStateEnumType, MessageStateEnumTypeExt21]] = None
     start_date_time: Optional[DateTime] = None
     end_date_time: Optional[DateTime] = None
     transaction_id: Optional[String36] = None
@@ -1218,9 +1081,9 @@ class MonitoringDataType(OcppModel):
 
 class NetworkConnectionProfileType(OcppModel):
     apn: Optional[APNType] = None
-    ocpp_version: Optional[OCPPVersionEnumType] = None
-    ocpp_interface: OCPPInterfaceEnumType
-    ocpp_transport: OCPPTransportEnumType
+    ocpp_version: Optional[Union[e201.OCPPVersionEnumType, OCPPVersionEnumTypeExt21]] = None
+    ocpp_interface: Union[e201.OCPPInterfaceEnumType, OCPPInterfaceEnumTypeExt21]
+    ocpp_transport: e201.OCPPTransportEnumType
     message_timeout: int
     ocpp_csms_url: String2000
     security_profile: int
@@ -1356,7 +1219,7 @@ class SetMonitoringDataType(OcppModel):
     periodic_event_stream: Optional[PeriodicEventStreamParamsType] = None
     transaction: Optional[bool] = None
     value: float
-    type: MonitorEnumType
+    type: Union[e201.MonitorEnumType, MonitorEnumTypeExt21]
     severity: int
     component: ComponentType
     variable: VariableType
@@ -1366,8 +1229,8 @@ class SetMonitoringDataType(OcppModel):
 class SetMonitoringResultType(OcppModel):
     id: Optional[int] = None
     status_info: Optional[StatusInfoType] = None
-    status: SetMonitoringStatusEnumType
-    type: MonitorEnumType
+    status: e201.SetMonitoringStatusEnumType
+    type: Union[e201.MonitorEnumType, MonitorEnumTypeExt21]
     component: ComponentType
     variable: VariableType
     severity: int
@@ -1624,7 +1487,7 @@ class VPNType(OcppModel):
     group: Optional[String50] = None
     password: String64
     key: String255
-    type: VPNEnumType
+    type: e201.VPNEnumType
     custom_data: Optional[CustomDataType] = None
 
 
@@ -1652,9 +1515,9 @@ class VariableMonitoringType(OcppModel):
     id: int
     transaction: bool
     value: float
-    type: MonitorEnumType
+    type: Union[e201.MonitorEnumType, MonitorEnumTypeExt21]
     severity: int
-    event_notification_type: EventNotificationEnumType
+    event_notification_type: e201.EventNotificationEnumType
     custom_data: Optional[CustomDataType] = None
 
 
@@ -1825,7 +1688,7 @@ class ClearDisplayMessageRequest(OcppModel):
 
 
 class ClearDisplayMessageResponse(OcppModel):
-    status: ClearMessageStatusEnumType
+    status: Union[e201.ClearMessageStatusEnumType, ClearMessageStatusEnumTypeExt21]
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
 
@@ -1891,7 +1754,7 @@ class CustomerInformationRequest(OcppModel):
 
 
 class CustomerInformationResponse(OcppModel):
-    status: CustomerInformationStatusEnumType
+    status: e201.CustomerInformationStatusEnumType
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
 
@@ -2027,13 +1890,13 @@ class GetDERControlResponse(OcppModel):
 class GetDisplayMessagesRequest(OcppModel):
     id: Optional[Annotated[list[int], Field(min_length=1)]] = None
     request_id: int
-    priority: Optional[MessagePriorityEnumType] = None
-    state: Optional[MessageStateEnumType] = None
+    priority: Optional[e201.MessagePriorityEnumType] = None
+    state: Optional[Union[e201.MessageStateEnumType, MessageStateEnumTypeExt21]] = None
     custom_data: Optional[CustomDataType] = None
 
 
 class GetDisplayMessagesResponse(OcppModel):
-    status: GetDisplayMessagesStatusEnumType
+    status: e201.GetDisplayMessagesStatusEnumType
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
 
@@ -2078,7 +1941,7 @@ class GetLogResponse(OcppModel):
 class GetMonitoringReportRequest(OcppModel):
     component_variable: Optional[Annotated[list[ComponentVariableType], Field(min_length=1)]] = None
     request_id: int
-    monitoring_criteria: Optional[Annotated[list[MonitoringCriterionEnumType], Field(min_length=1, max_length=3)]] = None
+    monitoring_criteria: Optional[Annotated[list[e201.MonitoringCriterionEnumType], Field(min_length=1, max_length=3)]] = None
     custom_data: Optional[CustomDataType] = None
 
 
@@ -2100,7 +1963,7 @@ class GetPeriodicEventStreamResponse(OcppModel):
 class GetReportRequest(OcppModel):
     component_variable: Optional[Annotated[list[ComponentVariableType], Field(min_length=1)]] = None
     request_id: int
-    component_criteria: Optional[Annotated[list[ComponentCriterionEnumType], Field(min_length=1, max_length=4)]] = None
+    component_criteria: Optional[Annotated[list[e201.ComponentCriterionEnumType], Field(min_length=1, max_length=4)]] = None
     custom_data: Optional[CustomDataType] = None
 
 
@@ -2399,7 +2262,7 @@ class PublishFirmwareResponse(OcppModel):
 
 
 class PublishFirmwareStatusNotificationRequest(OcppModel):
-    status: PublishFirmwareStatusEnumType
+    status: e201.PublishFirmwareStatusEnumType
     location: Optional[Annotated[list[String2000], Field(min_length=1)]] = None
     request_id: Optional[int] = None
     status_info: Optional[StatusInfoType] = None
@@ -2606,13 +2469,13 @@ class SetDisplayMessageRequest(OcppModel):
 
 
 class SetDisplayMessageResponse(OcppModel):
-    status: DisplayMessageStatusEnumType
+    status: Union[e201.DisplayMessageStatusEnumType, DisplayMessageStatusEnumTypeExt21]
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
 
 
 class SetMonitoringBaseRequest(OcppModel):
-    monitoring_base: MonitoringBaseEnumType
+    monitoring_base: e201.MonitoringBaseEnumType
     custom_data: Optional[CustomDataType] = None
 
 
@@ -2640,7 +2503,7 @@ class SetNetworkProfileRequest(OcppModel):
 
 
 class SetNetworkProfileResponse(OcppModel):
-    status: SetNetworkProfileStatusEnumType
+    status: e201.SetNetworkProfileStatusEnumType
     status_info: Optional[StatusInfoType] = None
     custom_data: Optional[CustomDataType] = None
 
@@ -2751,7 +2614,7 @@ class UnpublishFirmwareRequest(OcppModel):
 
 
 class UnpublishFirmwareResponse(OcppModel):
-    status: UnpublishFirmwareStatusEnumType
+    status: e201.UnpublishFirmwareStatusEnumType
     custom_data: Optional[CustomDataType] = None
 
 
