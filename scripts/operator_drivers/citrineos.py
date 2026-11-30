@@ -222,7 +222,8 @@ def defaults(action: str, ev: Dict[str, Any], state: Dict[str, Any]) -> Optional
         "ReserveNow": lambda: {"id": new_id(state, "reservation"), "expiryDateTime": now(3600), "idToken": token,
                                "evseId": 1},
         "CancelReservation": lambda: {"reservationId": state.get("reservation", 1)},
-        "SendLocalList": lambda: {"versionNumber": state.setdefault("list_version", 0) + 1, "updateType": "Full",
+        # CitrineOS refuses a version not above the one it stored; the clock always is
+        "SendLocalList": lambda: {"versionNumber": int(time.time()), "updateType": "Full",
                                   "localAuthorizationList": [{"idToken": token,
                                                               "idTokenInfo": {"status": "Accepted"}}]},
         "GetLocalListVersion": lambda: {},
@@ -453,7 +454,9 @@ def await_csms(ev: Dict[str, Any]) -> int:
     log(f"{ev.get('case')} {ev.get('step')} {action} {json.dumps(body)} -> {res['http']} "
         f"{json.dumps(res['reply'])[:300]}")
     reply = res["reply"]
-    failed = res["http"] >= 300 or (isinstance(reply, dict) and reply.get("success") is False)
+    # the message API answers a list of confirmations, one per identifier
+    confirmations = reply if isinstance(reply, list) else [reply]
+    failed = res["http"] >= 300 or any(isinstance(c, dict) and c.get("success") is False for c in confirmations)
     if failed:
         sys.stderr.write(f"CitrineOS {action}: HTTP {res['http']} {json.dumps(reply)[:180]}\n")
         return 1
