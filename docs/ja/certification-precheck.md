@@ -195,7 +195,7 @@ argv に入ることはなく、イベントは stdin にだけ渡ります。�
 以降の各ケースの前に、トランザクションが残っていないことを確認してから戻します。トランザクションがまだ開いている場合は、
 そのケースでは戻さずにログに記録します。
 
-- **ケース間で戻すもの：** 1.6 の設定キー、2.0.1 / 2.1 のデバイスモデル変数（書き込み可能な変数の全属性値。ReadOnly の変数は
+- **ケース間で戻すもの：** 1.6 の設定キー、2.0.1 / 2.1 のデバイスモデル変数（書き込み可能な変数の全属性値と、ステーション生成後に `set_variable` / configure で設定された ReadOnly の変数（例：TxCtrlr.TxStopPoint。下記の認証情報は除く）。それ以外の ReadOnly の変数は
   充電器の状態から導出されます）と変数モニター（NotifyEvent なしで戻します）、CSMS が設定した充電プロファイル、ローカル認証
   リストとそのバージョン、認証キャッシュ、コネクタ / EVSE と充電器全体の可用性（Inoperative から Operative へ。
   StatusNotification 付き）、2.0.1 / 2.1 の表示メッセージ、インストール済み CA 証明書、Reset 待ちの 1.6 SecurityProfile 変更、
@@ -203,12 +203,16 @@ argv に入ることはなく、イベントは stdin にだけ渡ります。�
   ReservationStatusUpdate なしで破棄します。基準状態には通常予約がなく、基準状態の後にキャンセルされた予約は作り直しません。
   変更された設定のリスナーは、受理された ChangeConfiguration / SetVariables の後と同様に動きます（例：ハートビート間隔が
   反映されます）。
+- **同じく戻すもの：** ケースの `impair` ステップ（充電器の `impairments` を、この実行が最初にその充電器に来たときの値へ、次のケースの前と
+  実行の終わり（中止時も）に戻します。例：TC_E_31 の `hold_queue`。プレチェック中に UI で変えた障害注入も上書きされます）、使われなかった `set_ev`、`external_limit`（充電プロファイルです）、`set_monitor`、
+  `cache_token`、シミュレーター専用の証明書ハッシュ設定。トランザクションは TxStopPoint に関係なく終了させます（Ended、StopAuthorized / Local）。ケーブルを抜いた後に停止され、
+  ケーブルのイベントを待っているものも同様です。
 - **戻さないもの：** 接続の認証情報とネットワーク設定。CSMS は新しい値を前提にしているため、戻すと充電器が接続できなく
   なります。1.6 では `AuthorizationKey` と `SecurityProfile`、2.0.1 / 2.1 では `SecurityCtrlr.SecurityProfile`、
   `SecurityCtrlr.BasicAuthPassword`、`OCPPCommCtrlr.NetworkConfigurationPriority` と SetNetworkProfile で設定された
   ネットワークプロファイルです。CertificateSigned でインストールされたクライアント証明書もそのまま残ります。さらに次も戻しません：
   ファームウェア更新 / ログアップロードのジョブとセキュリティイベントログ（設定ではなく履歴）、電力量レジスタとトランザクション
-  ID（実機と同様に増え続けます）、ユーザーが設定したシミュレーションのスイッチ（障害注入、DataTransfer の応答）、CSMS 自身の
+  ID（実機と同様に増え続けます）、ユーザーが設定したシミュレーションのスイッチ（DataTransfer の応答）、`disconnect` ステップ（次のケースの最初のステップが充電器のオンラインを待ちます。`drop` と `power_loss` は自分で再接続します）、CSMS 自身の
   状態（オペレーターフックの `before_case` イベントで戻してください）。
 
 | 領域 | 内容 |

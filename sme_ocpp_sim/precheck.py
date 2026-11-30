@@ -191,6 +191,7 @@ class PrecheckRun:
         self._steps: Dict[str, List[Dict[str, Any]]] = {}   # case -> its step records (finished cases)
         self._dia: Dict[str, Dict[str, Any]] = {}       # case -> {tracks: {runner track: diagram track}, items}
         self._task: Optional[asyncio.Task] = None
+        self._impairments: Dict[str, Any] = {}          # charger id -> its impairments when the run reached it
 
     # ------------------------------------------------------------ control
 
@@ -261,6 +262,11 @@ class PrecheckRun:
             log.exception("pre-check %s", self.suite)
             self.error = f"{type(e).__name__}: {e}"
         finally:
+            try:   # the last case's impair step does not outlive the run (also after an abort / a cancel)
+                for cid in list(self._impairments):
+                    await self._restore_impairments("(end of run)", cid)
+            except BaseException as e:  # noqa: BLE001 - e.g. cancelled again while restoring: logged only
+                log.warning("pre-check %s: end-of-run impairment restore: %s: %s", self.suite, type(e).__name__, e)
             self.current, self.waiting, self.state = None, {}, "done"
 
     async def _step_gate(self, track: str, ps: Any) -> None:
@@ -340,7 +346,8 @@ class PrecheckRun:
 
     async def _reset(self, sc: Any) -> None:
         """Instead of the CLI's fresh engine: end what an earlier case (or the user) left on the case's chargers -
-        stop transactions, unplug, clear faults -, wait until no transaction is left and their frames settle (no
+        end transactions (whatever TxStopPoint says), unplug, clear faults; from the second case on also the
+        impairments and an unused ``set_ev`` -, wait until no transaction is left and their frames settle (no
         new frame for :data:`SETTLE_S`, at most :data:`SETTLE_MAX_S`), so they do not land in the case's frame
         window, then restore the chargers' persistent state (:meth:`_restore`) and let its frames settle too. A
         problem is logged; the case still runs."""
@@ -360,18 +367,28 @@ class PrecheckRun:
             except Exception:  # noqa: BLE001 - unknown charger: the runner reports it
                 continue
             rts[cid] = rt
+            if cid in self._impairments:   # from the second case on: what the user set before the run stays
+                # First the impairments (e.g. TC_E_31's hold_queue): a held queue would keep back the events below
+                touched |= await self._restore_impairments(sc.name, cid)
+                rt.next_vehicle.clear()   # a set_ev the previous case did not use up
+            else:
+                self._impairments_baseline(sc.name, cid)
             for conn in range(1, n + 1):
-                for fn in (ops.stop, ops.unplug, ops.clear_fault):
-                    try:
-                        if fn is ops.stop and not rt.has_transaction(conn):
-                            continue
-                        await fn(self.engine, cid, conn)
-                        touched = True
-                    except ops.OpError:
-                        pass   # nothing to undo (not plugged, no fault, offline)
-                    except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
-                        log.warning("pre-check %s: reset %s %s connector %s: %s: %s", sc.name, cid,
-                                    fn.__name__, conn, type(e).__name__, e)
+                try:
+                    # End it whatever TxStopPoint says: a plain stop only stops a transaction until its next stop
+                    # point, e.g. a cable event that never comes once the cable is out (StopTxOnEVSideDisconnect
+                    # false); then unplug and clear a fault
+                    touched |= await rt.station.force_end_tx(conn)
+                    await ops.unplug(self.engine, cid, conn)
+                    touched = True
+                    await ops.clear_fault(self.engine, cid, conn)
+                except ops.OpError:
+                    pass   # nothing to undo (no fault, offline)
+                except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
+                    log.warning("pre-check %s: reset %s connector %s: %s: %s", sc.name, cid, conn,
+                                type(e).__name__, e)
+                if rt.has_transaction(conn):
+                    log.warning("pre-check %s: %s connector %s: the transaction did not end", sc.name, cid, conn)
         if touched:
             await self._settle(lambda: all(self._idle(rt) for rt in rts.values()))
         restored = False
@@ -379,6 +396,41 @@ class PrecheckRun:
             restored |= self._restore(sc.name, cid, rt)
         if restored:
             await self._settle(lambda: True)
+
+    def _impairments_baseline(self, case: str, cid: str) -> None:
+        """Save ``cid``'s ``impairments`` as this run first finds them (for :meth:`_restore_impairments`)."""
+        from .config import ImpairmentConfig
+        from .scenario import ops
+
+        try:
+            saved = self._impairments[cid] = ops.charger_cfg(self.engine, cid)[1].impairments.model_copy(deep=True)
+        except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
+            log.warning("pre-check %s: %s impairments: %s: %s", case, cid, type(e).__name__, e)
+            return
+        if saved != ImpairmentConfig():
+            log.warning("pre-check %s: %s has impairments set before the run; every case starts with them", case,
+                        cid)
+
+    async def _restore_impairments(self, case: str, cid: str) -> bool:
+        """Put ``cid``'s ``impairments`` block back to what it was when this run first reached it: a case's
+        ``impair`` step changes the engine's configuration (the CLI starts every case from the file instead), so
+        e.g. TC_E_31's ``hold_queue`` would otherwise keep every later case's TransactionEvents back. An impairment
+        edit made in the UI during the run is overwritten too. True when it changed something.
+
+        The write goes through :func:`.ops.impair`, i.e. an engine reload, which takes the engine lock like every
+        other configuration change (taking it here as well would deadlock: the lock is not re-entrant)."""
+        from .scenario import ops
+
+        try:
+            current = ops.charger_cfg(self.engine, cid)[1].impairments
+            saved = self._impairments.get(cid)
+            if saved is None or current == saved:
+                return False
+            await ops.impair(self.engine, cid, saved)
+            return True
+        except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
+            log.warning("pre-check %s: restore %s impairments: %s: %s", case, cid, type(e).__name__, e)
+            return False
 
     async def _settle(self, ready: Any) -> None:
         """Wait until ``ready()`` holds and no new frame came for :data:`SETTLE_S` (at most :data:`SETTLE_MAX_S`)."""

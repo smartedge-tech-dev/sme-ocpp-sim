@@ -41,6 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Web UI pre-check: the reset between cases now ends a transaction that was stopped after its cable was pulled
+  (StopTxOnEVSideDisconnect false; it waited for a cable event, the reset timed out and skipped the restore, e.g.
+  TC_G_11 -> TC_G_14 against CitrineOS); a case's `impair` step (e.g. TC_E_31's `hold_queue`, which held back every
+  later case's TransactionEvents) and an unused `set_ev` are undone; the 2.0.1 / 2.1 restore also puts back ReadOnly
+  variables a case's `set_variable` changed (TxCtrlr.TxStopPoint, StopTxOnEVSideDisconnect ...), and both versions
+  restore the simulator-only certificate hash setting.
+
 - Web UI pre-check: station state no longer leaks between cases. The cases share the running engine, so a setting
   one case changed stayed for the next (TC_004_2's `ConnectionTimeOut=5` made TC_011_1 time out waiting for the
   cable). Each case now starts from the station's state when it was first used by a pre-check while online and idle

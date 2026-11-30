@@ -182,17 +182,20 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
 且没有交易的用例时保存；在此之前不恢复任何内容。基准状态在应用运行期间一直保留，之后的预检运行也会复用它。之后每个用例之前，
 在确认没有遗留交易后恢复它；如果仍有交易未结束，则该用例跳过恢复并记录日志。
 
-- **用例之间恢复：** 1.6 配置键；2.0.1 / 2.1 设备模型变量（可写变量的所有属性值；ReadOnly 变量由充电桩状态派生）和变量监视器
+- **用例之间恢复：** 1.6 配置键；2.0.1 / 2.1 设备模型变量（可写变量的所有属性值，以及充电桩构建后经 `set_variable` / configure 设置过的 ReadOnly 变量，例如 TxCtrlr.TxStopPoint，下述凭据除外；其余 ReadOnly 变量由充电桩状态派生）和变量监视器
   （恢复时不发送 NotifyEvent）；CSMS 安装的充电配置文件；本地授权列表及其版本、授权缓存；连接器 / EVSE 和整站的可用性
   （Inoperative 恢复为 Operative，并发送 StatusNotification）；2.0.1 / 2.1 显示消息；已安装的 CA 证书；等待 Reset 的 1.6
   SecurityProfile 变更；2.1 的 DER 控制、周期事件流、默认费率、允许的能量传输和 AFRR 信号。基准状态之后新建的预约会被丢弃，
   不发送 ReservationStatusUpdate。基准状态通常没有预约，基准状态之后被取消的预约不会重新创建。被修改设置的监听器会像接受
   ChangeConfiguration / SetVariables 后一样执行（例如心跳间隔会生效）。
+- **同样撤销：** 用例的 `impair` 步骤（充电桩的 `impairments` 恢复为本次运行首次用到它时的值，在下一个用例之前和运行结束时（中止时也）执行；预检期间在 UI 中修改的故障注入也会被覆盖；
+  例如 TC_E_31 的 `hold_queue`）、未用掉的 `set_ev`、`external_limit`（它是一个充电配置文件）、`set_monitor`、`cache_token` 以及
+  仿真器专用的证书哈希设置。交易无论 TxStopPoint 如何都会被结束（Ended，StopAuthorized / Local），包括拔掉电缆后才被停止、正在等待电缆事件的交易。
 - **不恢复：** 连接凭据和网络设置，因为 CSMS 已按新值工作，恢复会导致充电桩无法连接。1.6 为 `AuthorizationKey` 和
   `SecurityProfile`；2.0.1 / 2.1 为 `SecurityCtrlr.SecurityProfile`、`SecurityCtrlr.BasicAuthPassword`、
   `OCPPCommCtrlr.NetworkConfigurationPriority` 以及 SetNetworkProfile 设置的网络配置文件。CertificateSigned 安装的客户端证书
   也保持不变。此外也不恢复：固件更新 / 日志上传任务和安全事件日志（属于历史而非设置）；电能寄存器和交易 ID（与真实充电桩一样
-  继续累加）；用户设置的仿真开关（故障注入、DataTransfer 应答）；CSMS 自身的状态（请用操作员钩子的 `before_case` 事件重置）。
+  继续累加）；用户设置的仿真开关（DataTransfer 应答）；`disconnect` 步骤（下一个用例的第一步会等待充电桩上线；`drop` 和 `power_loss` 会自行重连）；CSMS 自身的状态（请用操作员钩子的 `before_case` 事件重置）。
 
 | 区域 | 作用 |
 |---|---|
