@@ -195,7 +195,9 @@ def post(action: str, cp: str, body: Dict[str, Any], state: Dict[str, Any]) -> D
 def defaults(action: str, ev: Dict[str, Any], state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     tag = str((ev.get("params") or {}).get("tag") or "5AE1C201")
     token = {"idToken": tag, "type": "ISO14443"}
-    schedule = {"id": 1, "startSchedule": now(-60), "chargingRateUnit": "A",
+    # a fresh schedule id: CitrineOS keeps schedules unique per (station, tenant, id), a reused one fails with a
+    # unique constraint ("Validation error")
+    schedule = {"id": random.randint(1000, 999999), "startSchedule": now(-60), "chargingRateUnit": "A",
                 "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 16.0}]}
     profile = {"id": 0, "stackLevel": 0, "chargingProfilePurpose": "TxDefaultProfile",
                "chargingProfileKind": "Absolute", "chargingSchedule": [schedule]}
@@ -266,10 +268,11 @@ def defaults(action: str, ev: Dict[str, Any], state: Dict[str, Any]) -> Optional
 FILL = {
     "chargingProfileCriteria": {"chargingProfilePurpose": "TxDefaultProfile"},
     "chargingProfileId": lambda st: st.get("profile", 1),
-    "chargingProfile": {"id": 1, "stackLevel": 0, "chargingProfilePurpose": "TxProfile",
-                        "chargingProfileKind": "Relative",
-                        "chargingSchedule": [{"id": 1, "chargingRateUnit": "A",
-                                              "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 16.0}]}]},
+    "chargingProfile": lambda st: {"id": random.randint(1000, 999999), "stackLevel": 0,
+                                   "chargingProfilePurpose": "TxProfile", "chargingProfileKind": "Relative",
+                                   "chargingSchedule": [{"id": random.randint(1000, 999999), "chargingRateUnit": "A",
+                                                         "chargingSchedulePeriod": [{"startPeriod": 0,
+                                                                                     "limit": 16.0}]}]},
     "chargingLimitSource": ["CSO"], "stackLevel": 0, "chargingProfilePurpose": "TxDefaultProfile",
     "groupIdToken": {"idToken": "OCPPSIMGROUP", "type": "Central"}, "connectorType": "cType2",
     "installDateTime": lambda st: now(60), "retrieveDateTime": lambda st: now(),
@@ -290,16 +293,47 @@ def _key(seg: str) -> Any:
     return int(seg) if seg.isdigit() else seg
 
 
-def _container(root: Any, path: List[Any], create: bool) -> Any:
-    """The parent of the last path segment, created on the way when ``create``; None when absent."""
-    cur = root
+#: Items for a list a step wants longer than the default (by the list's field name), the first one not in it yet.
+ITEMS = {"certificateType": ["CSMSRootCertificate", "V2GRootCertificate", "MORootCertificate",
+                             "ManufacturerRootCertificate"],
+         "monitoringCriteria": ["ThresholdMonitoring", "DeltaMonitoring", "PeriodicMonitoring"],
+         "componentCriteria": ["Active", "Available", "Enabled", "Problem"],
+         "chargingLimitSource": ["CSO", "EMS", "SO", "Other"]}
+#: Integer id lists, counted up from the id the driver last used (state key).
+ID_ITEMS = {"id": "display", "chargingProfileId": "profile"}
+
+
+def _item(lst: List[Any], key: Any, state: Dict[str, Any]) -> Any:
+    """A new item for list ``lst`` (field ``key``): a value of the right type, never an empty object for a list of
+    strings or integers."""
+    choices = ITEMS.get(key)
+    if key in ID_ITEMS:
+        base = int(state.get(ID_ITEMS[key]) or 1)
+        choices = [base + n for n in range(len(lst) + 2)]
+    if choices:
+        return next((c for c in choices if c not in lst), choices[-1])
+    return copy.deepcopy(lst[-1]) if lst else {}
+
+
+def _grow(lst: List[Any], key: Any, upto: int, state: Dict[str, Any]) -> None:
+    while len(lst) <= upto:
+        lst.append(_item(lst, key, state))
+
+
+def _container(root: Any, path: List[Any], create: bool, state: Optional[Dict[str, Any]] = None) -> Any:
+    """The parent of the last path segment, created on the way when ``create`` (a missing object starts from its
+    :data:`FILL` default, so its required fields are there); None when absent."""
+    state = {} if state is None else state
+    cur, key = root, None
     for i, seg in enumerate(path[:-1]):
         nxt_is_index = isinstance(path[i + 1], int)
         if isinstance(seg, int):
             if not isinstance(cur, list):
                 return None
-            while create and len(cur) <= seg:
-                cur.append(copy.deepcopy(cur[-1]) if cur else ([] if nxt_is_index else {}))
+            if create:
+                _grow(cur, key, seg, state)
+                if not isinstance(cur[seg], (dict, list)):
+                    cur[seg] = [] if nxt_is_index else {}
             if seg >= len(cur):
                 return None
             cur = cur[seg]
@@ -309,8 +343,9 @@ def _container(root: Any, path: List[Any], create: bool) -> Any:
             if seg not in cur:
                 if not create:
                     return None
-                cur[seg] = [] if nxt_is_index else {}
-            cur = cur[seg]
+                fill = _fill_value(seg, state)
+                cur[seg] = fill if isinstance(fill, list if nxt_is_index else dict) else ([] if nxt_is_index else {})
+            cur, key = cur[seg], seg
     return cur
 
 
@@ -338,6 +373,7 @@ def apply_match(body: Dict[str, Any], match: Dict[str, Any], state: Dict[str, An
     for dotted, m in sorted((match or {}).items(), key=lambda kv: kv[0].count(".")):
         path = [_key(s) for s in str(dotted).split(".")]
         last = path[-1]
+        list_key = path[-2] if len(path) > 1 else None   # the field of the list when ``last`` is an index
         if isinstance(m, dict) and set(m) <= {"exists", "re", "in", "gt", "ge", "lt", "le"}:
             if m.get("exists") is False:
                 parent = _container(body, path, create=False)
@@ -351,10 +387,9 @@ def apply_match(body: Dict[str, Any], match: Dict[str, Any], state: Dict[str, An
             elif any(k in m for k in ("gt", "ge", "lt", "le")):
                 value = m.get("ge", m.get("le", (m.get("gt", 0) + 1) if "gt" in m else (m.get("lt", 1) - 1)))
             else:   # exists: true / re: keep what the default has, else fill
-                parent = _container(body, path, create=True)
+                parent = _container(body, path, create=True, state=state)
                 if isinstance(parent, list) and isinstance(last, int):
-                    while len(parent) <= last:
-                        parent.append(copy.deepcopy(parent[-1]) if parent else {})
+                    _grow(parent, list_key, last, state)
                     continue
                 if isinstance(parent, dict) and last not in parent:
                     if last in TX_FIELDS:
@@ -367,12 +402,11 @@ def apply_match(body: Dict[str, Any], match: Dict[str, Any], state: Dict[str, An
                 continue
         else:
             value = m
-        parent = _container(body, path, create=True)
+        parent = _container(body, path, create=True, state=state)
         if isinstance(parent, dict):
             parent[last] = _coerce(value, parent.get(last))
         elif isinstance(parent, list) and isinstance(last, int):
-            while len(parent) <= last:
-                parent.append(copy.deepcopy(parent[-1]) if parent else None)
+            _grow(parent, list_key, last, state)
             parent[last] = _coerce(value, parent[last])
     return want_tx
 
