@@ -158,7 +158,7 @@ operator_hook:
 
 `await_csms` 时驱动让 CSMS 发出命令；`before_case` 时重置上一个用例遗留的 CSMS 状态。
 真实的 CSMS 在用例之间必须重置状态，否则遗留的交易或预约会让下一个用例失败。
-各驱动的用法、设置和限制见 [README](https://github.com/smartedge-tech-dev/sme-ocpp-sim/tree/main/scripts/operator_drivers)。
+驱动从环境变量读取凭据；`before_case` 会修改被测 CSMS 中的数据（结束交易、取消预约等），请只用于测试环境，不要用于有真实数据的 CSMS。各驱动的用法、设置和限制见 [README](https://github.com/smartedge-tech-dev/sme-ocpp-sim/tree/main/scripts/operator_drivers)。
 
 `TC_E_38_CSMS`（2.0.1）：SuspendedEV 在约 1100 模拟秒后（SoC 97 → 100）才出现，因此该场景以 120 倍运行模拟时钟
 （`clock.time_scale`）；用 `--time-scale 1` 时需要 `--param reply_within=20m`。

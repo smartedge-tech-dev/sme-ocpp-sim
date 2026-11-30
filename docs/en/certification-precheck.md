@@ -172,7 +172,7 @@ operator_hook:
 
 On `await_csms` the driver makes the CSMS send the command; on `before_case` it resets the CSMS state the previous case
 left behind. On a real CSMS the state must be reset between cases, otherwise a leftover transaction or reservation fails
-the next case. Usage, settings and limits of each driver: [README](https://github.com/smartedge-tech-dev/sme-ocpp-sim/tree/main/scripts/operator_drivers).
+the next case. The drivers read credentials from environment variables, and `before_case` changes data in the CSMS under test (it ends transactions, cancels reservations, ...): use a test installation, never a CSMS with real data. Usage, settings and limits of each driver: [README](https://github.com/smartedge-tech-dev/sme-ocpp-sim/tree/main/scripts/operator_drivers).
 
 `TC_E_38_CSMS` (2.0.1): the SuspendedEV message comes only after about 1100 sim seconds (SoC 97 to 100), so the
 scenario runs its sim clock at 120x (`clock.time_scale`); with `--time-scale 1` it needs `--param reply_within=20m`.

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Example operator driver for SteVe (OCPP 1.6): makes SteVe send the command a pre-check step awaits.
 
 OCPPSim runs this script as its operator hook (see docs/en/certification-precheck.md, "No operator and the operator
@@ -6,15 +7,17 @@ hook"). Each event arrives as one JSON object on stdin:
 - ``await_csms``: the script submits the matching operation form of SteVe's web UI
   (``/manager/operations/v1.6/<Action>``), filled from the event's ``match``, ``params`` and ``prompt``. An action it
   cannot drive is answered with ``{"skip": "<why>"}`` on stdout, so the step ends as ``no_operator`` at once.
-- ``before_case``: the script resets SteVe's state for the charger through its database: it ends leftover active
-  transactions (they would make the next StartTransaction get ConcurrentTx), cancels leftover reservations and
-  removes the id tags SteVe registered on its own for an unknown idTag (SteVe then answers Blocked, not Invalid).
+- ``before_case``: the script resets SteVe's state through its database. For the event's charger only: it ends
+  leftover active transactions (they would make the next StartTransaction get ConcurrentTx) and cancels leftover
+  reservations. Not scoped to the charger (SteVe's id tags are shared by all chargers): it removes the id tags SteVe
+  registered on its own for an unknown idTag (note "This unknown idTag was used in a transaction ...") that have no
+  transaction in SteVe's history (SteVe then answers Blocked, not Invalid). A tag that has transactions stays.
 
 Config (OCPPSim)::
 
     operator_hook:
       exec: [python, scripts/operator_drivers/steve.py]
-      timeout_s: 30
+      timeout_s: 30        # more than STEVE_BUDGET_S
 
 Environment (all optional):
 
@@ -23,8 +26,11 @@ Environment (all optional):
     STEVE_PASSWORD      web UI password (default: SteVe's documented default password)
     STEVE_DB_CONTAINER  docker container of SteVe's MariaDB (default src-db-1, SteVe's docker compose)
     STEVE_DB_USER / STEVE_DB_PASSWORD / STEVE_DB_NAME
-                        database login (default: the values of SteVe's docker compose)
-    STEVE_DRIVER_DELAY  seconds to wait before submitting a form (default 1)
+                        database login (default: the values of SteVe's docker compose); the password goes to
+                        ``docker exec -e MYSQL_PWD``, never on a command line
+    STEVE_DELAY_S       seconds to wait before submitting a form (default 1; the old name STEVE_DRIVER_DELAY is
+                        still read when STEVE_DELAY_S is not set)
+    STEVE_BUDGET_S      time budget of one run in seconds (default 25): SQL, HTTP and waits stop there
     STEVE_DRIVER_LOG    append a line per event to this file
     STEVE_CERT_FILE     a PEM test certificate for InstallCertificate / SignedUpdateFirmware (else: skip)
 
@@ -32,6 +38,10 @@ Not driven (skip): ChangeConfiguration of SecurityProfile / AuthorizationKey (th
 and CertificateSigned (SteVe has no form for it; it answers SignCertificate itself).
 
 Debug: ``python steve.py --form Reset`` prints the fields and options of one operation form.
+
+Credentials come from the environment (``STEVE_PASSWORD`` / ``STEVE_DB_PASSWORD``); the defaults are only SteVe's
+documented test logins. stdout is informational apart from ``{"skip": ...}``: a JSON line, ``{"ok": true}`` on
+success. Exit 1 with the reason on stderr when something failed.
 
 Standard library only. The database is reached with ``docker exec <container> mariadb``.
 """
@@ -58,8 +68,35 @@ DB_CONTAINER = os.environ.get("STEVE_DB_CONTAINER", "src-db-1")
 DB_USER = os.environ.get("STEVE_DB_USER", "steve")
 DB_PASSWORD = os.environ.get("STEVE_DB_PASSWORD", "changeme")
 DB_NAME = os.environ.get("STEVE_DB_NAME", "stevedb")
-DELAY_S = float(os.environ.get("STEVE_DRIVER_DELAY", "1"))
 OPS = "/manager/operations/v1.6/"
+
+
+def _env_float(names, default: float) -> float:
+    """The first set variable of ``names`` as a number; ``default`` when none is set or the value is not a number."""
+    for name in names:
+        raw = os.environ.get(name)
+        if raw:
+            try:
+                return float(raw)
+            except ValueError:
+                return default
+    return default
+
+
+#: Global time budget of this process (one process per event): every SQL / HTTP call and every wait checks it, so
+#: the script ends before OCPPSim's ``timeout_s`` (30 in the examples) and reports why.
+BUDGET_S = _env_float(("STEVE_BUDGET_S",), 25.0)
+_DEADLINE = time.monotonic() + BUDGET_S
+
+
+def left(cap: float) -> float:
+    """Seconds a call may take: ``cap``, but never past the budget; raises when the budget is used up."""
+    remaining = _DEADLINE - time.monotonic()
+    if remaining <= 0.5:
+        raise TimeoutError(f"time budget of {BUDGET_S:g} s used up (STEVE_BUDGET_S)")
+    return min(cap, remaining)
+
+DELAY_S = _env_float(("STEVE_DELAY_S", "STEVE_DRIVER_DELAY"), 1.0)
 
 #: Description of the charging profiles this driver stores in SteVe (reused across runs).
 PROFILE_NOTE = "ocppsim-operator-driver"
@@ -73,9 +110,11 @@ class Skip(Exception):
 
 def sql(query: str) -> List[List[str]]:
     """Run ``query`` in SteVe's database; rows as lists of strings (tab separated output, no header)."""
-    cmd = ["docker", "exec", "-i", DB_CONTAINER, "mariadb", f"-u{DB_USER}", f"-p{DB_PASSWORD}", DB_NAME,
+    # the password travels in the environment of ``docker exec -e MYSQL_PWD`` (not in an argument: ps shows those)
+    cmd = ["docker", "exec", "-e", "MYSQL_PWD", DB_CONTAINER, "mariadb", f"-u{DB_USER}", DB_NAME,
            "-B", "-N", "-e", query]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=left(20),
+                         env=dict(os.environ, MYSQL_PWD=DB_PASSWORD))
     if out.returncode != 0:
         raise RuntimeError(f"SQL failed: {out.stderr.strip()[:200]}")
     return [line.split("\t") for line in out.stdout.splitlines() if line]
@@ -131,7 +170,8 @@ def ensure_profile(purpose: str) -> str:
 
 
 def reset_state(cp: str) -> List[str]:
-    """``before_case``: end active transactions and reservations of ``cp``, drop auto-registered id tags."""
+    """``before_case``: end the active transactions and reservations of ``cp``; drop the auto-registered id tags
+    that have no transactions (all chargers share the id tags; a tag with transactions is kept)."""
     done = []
     rows = sql("SELECT COUNT(*) FROM `transaction` t JOIN evse e ON t.evse_pk = e.evse_pk "
                f"WHERE e.charge_box_id = {q(cp)} AND t.stop_value IS NULL")
@@ -152,16 +192,14 @@ def reset_state(cp: str) -> List[str]:
     if rows and rows[0][0] != "0":
         sql(f"DELETE FROM ocpp_tag WHERE {auto}")
         done.append(f"removed {rows[0][0]} auto-registered tag(s)")
-    # a tag with transactions cannot be deleted (FK): put it back to unknown-like by deleting its history
-    rows = sql("SELECT id_tag FROM ocpp_tag WHERE max_active_transaction_count = 0 "
-               "AND note LIKE 'This unknown idTag was used in a transaction%'")
-    for (tag,) in rows:
-        sql(f"DELETE FROM transaction_start WHERE id_tag = {q(tag)}; DELETE FROM ocpp_tag WHERE id_tag = {q(tag)}")
-        done.append(f"removed auto-registered tag {tag} with its transactions")
     return done
 
 
 # --------------------------------------------------------------------------------------------- web UI
+
+_VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+                   "track", "wbr"})
+
 
 class _Form(HTMLParser):
     """Hidden inputs, select / checkbox / radio options and text input names of a page."""
@@ -194,13 +232,13 @@ class _Form(HTMLParser):
                 self.options.setdefault(name, [])
         elif tag == "option" and self._select:
             self.options[self._select].append(a.get("value") or "")
-        if self._err or (tag == "div" and "error" in (a.get("class") or "").split()):
+        if tag not in _VOID and (self._err or (tag == "div" and "error" in (a.get("class") or "").split())):
             self._err += 1
 
     def handle_endtag(self, tag):
         if tag == "select":
             self._select = None
-        if self._err:
+        if self._err and tag not in _VOID:   # a void element has no end tag (or opened no level)
             self._err -= 1
 
     def handle_data(self, data):
@@ -214,7 +252,7 @@ class Steve:
 
     def _open(self, path: str, fields=None) -> Tuple[str, str]:
         data = urllib.parse.urlencode(fields, doseq=True).encode() if fields is not None else None
-        with self.opener.open(BASE + path, data=data, timeout=20) as r:
+        with self.opener.open(BASE + path, data=data, timeout=left(20)) as r:
             return r.geturl(), r.read().decode("utf-8", "replace")
 
     @staticmethod
@@ -281,6 +319,12 @@ def _connector(ev: Dict[str, Any], default: int = 1) -> int:
     return int(n) if n is not None else default
 
 
+def _idval(v: Any) -> Any:
+    """``v`` when it is a plain id (int or str, not a bool), else None: a matcher such as ``{"exists": true}`` is not
+    an id (the caller then looks the id up in SteVe's database)."""
+    return v if isinstance(v, (int, str)) and not isinstance(v, bool) and v != "" else None
+
+
 def _str(match: Dict[str, Any], key: str) -> Optional[str]:
     v = match.get(key)
     return v if isinstance(v, str) else None
@@ -292,7 +336,7 @@ def drive(ev: Dict[str, Any], st: Steve) -> str:
     match = ev.get("match") or {}
     params = ev.get("params") or {}
     prompt = ev.get("prompt") or ""
-    tag = _str(match, "idTag") or _hint(prompt, r"idTag ([A-Za-z0-9.:_#-]+)") or params.get("tag") or "TAG1"
+    tag = _str(match, "idTag") or _hint(prompt, r"idTag ([A-Za-z0-9.:_#-]+)") or _idval(params.get("tag")) or "TAG1"
 
     if action == "RemoteStartTransaction":
         fields = [("connectorId", _connector(ev)), ("idTag", tag)]
@@ -300,7 +344,7 @@ def drive(ev: Dict[str, Any], st: Steve) -> str:
             fields.append(("chargingProfilePk", ensure_profile("TxProfile")))
         return st.submit(action, cp, fields)
     if action == "RemoteStopTransaction":
-        tx = match.get("transactionId") or open_transaction(cp) or last_transaction(cp)
+        tx = _idval(match.get("transactionId")) or open_transaction(cp) or last_transaction(cp)
         if tx is None:
             raise Skip("no transaction of this charger in SteVe to stop")
         return st.submit(action, cp, [("transactionId", tx)])
@@ -357,7 +401,7 @@ def drive(ev: Dict[str, Any], st: Steve) -> str:
         return st.submit(action, cp, [("connectorId", _connector(ev)), ("idTag", tag),
                                       ("expiry", db_time(2 if short else 60))])
     if action == "CancelReservation":
-        rid = match.get("reservationId") or last_reservation(cp)
+        rid = _idval(match.get("reservationId")) or last_reservation(cp)
         if rid is None:
             raise Skip("no reservation of this charger in SteVe to cancel")
         return st.submit(action, cp, [("reservationId", rid)])
@@ -378,7 +422,7 @@ def drive(ev: Dict[str, Any], st: Steve) -> str:
         return st.submit(action, cp, [("location", "ftp://diagnostics.invalid/upload"), ("retries", 1),
                                       ("retryInterval", 10)])
     if action == "DataTransfer":
-        vendor = _str(match, "vendorId") or params.get("vendor_id") or "org.ocppsim.precheck"
+        vendor = _str(match, "vendorId") or _idval(params.get("vendor_id")) or "org.ocppsim.precheck"
         return st.submit(action, cp, [("vendorId", vendor), ("messageId", _str(match, "messageId") or ""),
                                       ("data", _str(match, "data") or "")])
     # security extension (SteVe's "improved security" v1.6 forms)
@@ -396,13 +440,13 @@ def drive(ev: Dict[str, Any], st: Steve) -> str:
         # The form's certificate select is filled by JavaScript; SteVe keeps what the last GetInstalledCertificateIds
         # answer reported in charge_box_certificate_installed, so the id comes from there.
         ids: List[List[str]] = []
-        for _ in range(10):
+        for _ in range(3):
             ids = sql("SELECT i.id FROM charge_box_certificate_installed i JOIN charge_box b "
                       f"ON i.charge_box_pk = b.charge_box_pk WHERE b.charge_box_id = {q(cp)} "
                       "ORDER BY i.id DESC LIMIT 1")
             if ids:
                 break
-            time.sleep(1)
+            time.sleep(min(1.0, left(1)))
         if not ids:
             raise Skip("SteVe lists no installed certificate of this charger to delete")
         return st.submit(action, cp, [("installedCertificateId", ids[0][0])])
@@ -424,7 +468,7 @@ def _pem(action: str) -> str:
     path = os.environ.get("STEVE_CERT_FILE")
     if not path or not os.path.isfile(path):
         raise Skip(f"{action} needs a PEM certificate: set STEVE_CERT_FILE")
-    with open(path, encoding="ascii") as f:
+    with open(path, encoding="utf-8-sig") as f:
         return f.read().strip()
 
 
@@ -446,12 +490,13 @@ def handle(ev: Dict[str, Any]) -> Dict[str, Any]:
             return {}
         if kind == "await_csms":
             if DELAY_S > 0:
-                time.sleep(DELAY_S)
+                time.sleep(min(DELAY_S, left(DELAY_S)))
             st = Steve()
             st.login()
             url = drive(ev, st)
             _log(f"await_csms {ev.get('case')} {ev.get('step')} {ev.get('action')}: {url.rsplit('/', 1)[-1]}")
             return {}
+        _log(f"{kind}: ignored (not an event of this driver)")
         return {}
     except Skip as e:
         _log(f"{kind} {ev.get('case')} {ev.get('step')} {ev.get('action')}: skip: {e}")
@@ -466,14 +511,14 @@ def main() -> int:
         print(json.dumps({"inputs": f.inputs, "options": f.options,
                           "hidden": sorted(k for k in f.hidden if k != "_csrf")}, indent=1))
         return 0
-    ev = json.loads(sys.stdin.read() or "{}")
+    ev = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")   # a BOM (PowerShell pipes) is fine
     try:
         reply = handle(ev)
     except Exception as e:  # noqa: BLE001 - reported by OCPPSim as "hook: exec: exit 1: ..."
         _log(f"{ev.get('event')} {ev.get('case')} {ev.get('action')}: error: {e}")
         print(str(e), file=sys.stderr)
         return 1
-    print(json.dumps(reply))
+    print(json.dumps(reply or {"ok": True}))
     return 0
 
 

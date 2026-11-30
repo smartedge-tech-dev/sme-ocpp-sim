@@ -7,7 +7,7 @@ Usage (OCPPSim config)::
 
     operator_hook:
       exec: [python, scripts/operator_drivers/citrineos.py]
-      timeout_s: 20
+      timeout_s: 30        # more than CITRINE_BUDGET_S
 
 or ``sme-ocpp-sim scenario run --suite cert/2.0.1 --operator-exec "python scripts/operator_drivers/citrineos.py"``.
 
@@ -19,19 +19,27 @@ The hook gets one event JSON object on stdin:
   ``{"exists": true}`` / ``{"re": ...}`` keep or fill it, ``{"in": [...]}`` takes the first value) and ``params``
   (``tag``). Values the CSMS has to know (the active transaction id) are read from CitrineOS' database. An action the
   REST API cannot send answers ``{"skip": "<why>"}``, which ends the step as ``no_operator``.
-* ``before_case``: resets the CSMS state between cases: marks every active transaction inactive
-  (``update "Transactions" set "isActive"=false where "isActive"``) and clears the driver's own state file.
+* ``before_case``: resets the CSMS state of the event's station (``cp``, which must match ``[A-Za-z0-9._:-]+``)
+  between cases: marks its active transactions inactive (``"Transactions"`` of that station) and its active charging
+  profiles inactive (``"ChargingProfiles"`` of that station; skipped, and logged, when the table has no
+  ``"stationId"`` column), and clears the driver's own state file. Other stations' rows are not touched, but a
+  station's rows in CitrineOS are shared with whoever else uses that CitrineOS.
 
 Environment (all optional):
 
 * ``CITRINE_URL`` (``http://127.0.0.1:8080``), ``CITRINE_TENANT`` (``1``)
-* ``CITRINE_TOKEN`` - bearer token of the REST API; default: one minted by the local stack's ``POST /dev/token``
+* ``CITRINE_TOKEN`` - bearer token of the REST API; default: one minted by the local stack's ``POST /dev/token`` on
+  every run and kept in memory only (never written to disk). Credentials come from the environment, not from files.
 * ``CITRINE_SQL`` - the command that runs one SQL statement, the statement is appended as the last argument
   (default ``docker exec citrineos-core-ocpp-db-1 psql -U citrine -d citrine -At -c``); set it to e.g.
   ``psql -h 127.0.0.1 -U citrine -d citrine -At -c`` without Docker
 * ``CITRINE_DELAY_S`` (``0.5``) - wait before sending, so the station has settled after the previous step
-* ``CITRINE_STATE`` - the driver's state file (ids of reservations, display messages, ...), default in the temp dir
+* ``CITRINE_BUDGET_S`` (``25``) - time budget of one run: SQL, HTTP and waits stop there (``timeout_s`` is larger)
+* ``CITRINE_STATE`` - the driver's state file (ids of reservations, display messages, ...; no token), default
+  ``~/.ocppsim/citrineos-driver.json`` (directory mode 0700, file mode 0600)
 * ``CITRINE_DRIVER_LOG`` - append one line per event (request and response) to this file
+
+stdout is informational apart from ``{"skip": ...}``; an event of another kind is ignored (``{"ok": true}``).
 
 Standard library only. Exit 0 with a JSON line on success, exit 1 with the reason on stderr when CitrineOS refuses
 (the step message then shows it, the step itself keeps waiting).
@@ -43,10 +51,10 @@ import copy
 import json
 import os
 import random
+import re
 import shlex
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -58,9 +66,39 @@ from typing import Any, Dict, List, Optional
 BASE = os.environ.get("CITRINE_URL", "http://127.0.0.1:8080").rstrip("/")
 TENANT = os.environ.get("CITRINE_TENANT", "1")
 SQL_CMD = os.environ.get("CITRINE_SQL", "docker exec citrineos-core-ocpp-db-1 psql -U citrine -d citrine -At -c")
-DELAY_S = float(os.environ.get("CITRINE_DELAY_S", "0.5"))
-STATE_FILE = os.environ.get("CITRINE_STATE", os.path.join(tempfile.gettempdir(), "ocppsim-citrineos-driver.json"))
+STATE_FILE = os.environ.get("CITRINE_STATE") or os.path.join(os.path.expanduser("~"), ".ocppsim",
+                                                          "citrineos-driver.json")
 LOG_FILE = os.environ.get("CITRINE_DRIVER_LOG")
+
+
+def _env_float(names, default: float) -> float:
+    """The first set variable of ``names`` as a number; ``default`` when none is set or the value is not a number."""
+    for name in names:
+        raw = os.environ.get(name)
+        if raw:
+            try:
+                return float(raw)
+            except ValueError:
+                return default
+    return default
+
+
+#: Global time budget of this process (one process per event): every SQL / HTTP call and every wait checks it, so
+#: the script ends before OCPPSim's ``timeout_s`` (30 in the examples) and reports why.
+BUDGET_S = _env_float(("CITRINE_BUDGET_S",), 25.0)
+_DEADLINE = time.monotonic() + BUDGET_S
+
+
+def left(cap: float) -> float:
+    """Seconds a call may take: ``cap``, but never past the budget; raises when the budget is used up."""
+    remaining = _DEADLINE - time.monotonic()
+    if remaining <= 0.5:
+        raise TimeoutError(f"time budget of {BUDGET_S:g} s used up (CITRINE_BUDGET_S)")
+    return min(cap, remaining)
+
+DELAY_S = _env_float(("CITRINE_DELAY_S",), 0.5)
+#: An OCPP station identity as the driver accepts it in SQL and URLs.
+CP_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
 
 #: A self-signed test root certificate (EC P-256, valid 2026-2035) for InstallCertificate / CertificateSigned.
 TEST_CERT = """-----BEGIN CERTIFICATE-----
@@ -119,15 +157,21 @@ def log(text: str) -> None:
 def load_state() -> Dict[str, Any]:
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
     except (OSError, ValueError):
         return {}
+    if isinstance(state, dict):
+        state.pop("token", None)   # an older driver version cached the bearer token here: never keep it
+        return state
+    return {}
 
 
 def save_state(state: Dict[str, Any]) -> None:
     try:
-        with open(STATE_FILE, "w", encoding="utf-8") as f:
-            json.dump(state, f)
+        os.makedirs(os.path.dirname(STATE_FILE) or ".", mode=0o700, exist_ok=True)
+        fd = os.open(STATE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # per-user, owner-only
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({k: v for k, v in state.items() if k != "token"}, f)
     except OSError:
         pass
 
@@ -142,44 +186,46 @@ def new_id(state: Dict[str, Any], key: str) -> int:
 
 def sql(statement: str) -> str:
     out = subprocess.run(shlex.split(SQL_CMD, posix=os.name != "nt") + [statement], capture_output=True, text=True,
-                         timeout=15)
+                         timeout=left(15))
     if out.returncode != 0:
         raise RuntimeError(f"sql: exit {out.returncode}: {out.stderr.strip()[-200:]}")
     return out.stdout.strip()
 
 
+def check_cp(cp: str) -> str:
+    """``cp`` when it is a plain station identity (it goes into SQL and a URL), else ValueError."""
+    if not CP_RE.match(cp):
+        raise ValueError(f"unsafe or missing station identity {cp!r} (allowed: letters, digits, . _ : -)")
+    return cp
+
+
 def active_tx(cp: str) -> Optional[str]:
-    cp_q = cp.replace("'", "''")
+    cp_q = check_cp(cp).replace("'", "''")
     # Transactions."stationId" is the integer key of ChargingStations, not the OCPP identity
     rows = sql(f'select t."transactionId" from "Transactions" t join "ChargingStations" s on s.id = t."stationId" '
                f'where t."isActive" and s."ocppConnectionName" = \'{cp_q}\' order by t."updatedAt" desc limit 1')
     return rows.splitlines()[0] if rows else None
 
 
-def bearer(state: Dict[str, Any]) -> str:
-    """``CITRINE_TOKEN``, else a token from the local stack's development endpoint ``POST /dev/token`` (cached in
-    the state file for 10 minutes)."""
+def bearer() -> str:
+    """``CITRINE_TOKEN``, else a token from the local stack's development endpoint ``POST /dev/token``; fetched on
+    every run (one process per event) and kept in memory only."""
     if os.environ.get("CITRINE_TOKEN"):
         return os.environ["CITRINE_TOKEN"]
-    cached = state.get("token") or {}
-    if cached.get("value") and time.time() - cached.get("at", 0) < 600:
-        return cached["value"]
     req = urllib.request.Request(f"{BASE}/dev/token", data=b"{}", method="POST",
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        value = json.loads(r.read().decode("utf-8"))["accessToken"]
-    state["token"] = {"value": value, "at": time.time()}
-    return value
+    with urllib.request.urlopen(req, timeout=left(15)) as r:
+        return json.loads(r.read().decode("utf-8"))["accessToken"]
 
 
-def post(action: str, cp: str, body: Dict[str, Any], state: Dict[str, Any]) -> Dict[str, Any]:
-    query = urllib.parse.urlencode({"identifier": cp, "tenantId": TENANT})
+def post(action: str, cp: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    query = urllib.parse.urlencode({"identifier": check_cp(cp), "tenantId": TENANT})
     url = f"{BASE}/ocpp/2.0.1/{MODULES[action]}/{action[0].lower()}{action[1:]}?{query}"
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json",
-                                          "Authorization": "Bearer " + bearer(state)})
+                                          "Authorization": "Bearer " + bearer()})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=left(15)) as r:
             text = r.read().decode("utf-8", "replace")
             code = r.status
     except urllib.error.HTTPError as e:
@@ -485,13 +531,21 @@ def fixups(action: str, body: Dict[str, Any], cp: str, want_tx: List[str], state
 # --- events ---------------------------------------------------------------------------------------------------------
 
 def before_case(ev: Dict[str, Any]) -> int:
-    sql('update "Transactions" set "isActive"=false where "isActive"')
+    cp = check_cp(str(ev.get("cp") or "")).replace("'", "''")
+    mine = f"""(select s.id from "ChargingStations" s where s."ocppConnectionName" = '{cp}')"""
+    sql(f'update "Transactions" set "isActive"=false where "isActive" and "stationId" in {mine}')
     # the station starts each case from its baseline (no profiles); CitrineOS still holds the ones of earlier cases
     # and refuses a new profile with the same purpose and stack level ("No two charging profiles ...")
-    sql('update "ChargingProfiles" set "isActive"=false where "isActive"')
-    token = load_state().get("token")
-    save_state({"token": token} if token else {})
-    log(f"before_case {ev.get('case')}: transactions reset")
+    has_station = sql("select 1 from information_schema.columns where table_name = 'ChargingProfiles' "
+                      "and column_name = 'stationId'")
+    if has_station:
+        sql(f"""update "ChargingProfiles" set "isActive"=false where "isActive" and "stationId"::text in
+                (select s.id::text from "ChargingStations" s where s."ocppConnectionName" = '{cp}'
+                 union select '{cp}')""")
+    else:
+        log("before_case: ChargingProfiles has no stationId column, profiles not reset")
+    save_state({})
+    log(f"before_case {ev.get('case')}: transactions" + (" and profiles" if has_station else "") + f" of {cp} reset")
     print(json.dumps({"ok": True}))
     return 0
 
@@ -513,8 +567,8 @@ def await_csms(ev: Dict[str, Any]) -> int:
         print(json.dumps({"skip": reason}))
         return 0
     if DELAY_S > 0:
-        time.sleep(DELAY_S)
-    res = post(action, cp, body, state)
+        time.sleep(min(DELAY_S, left(DELAY_S)))
+    res = post(action, cp, body)
     save_state(state)
     log(f"{ev.get('case')} {ev.get('step')} {action} {json.dumps(body)} -> {res['http']} "
         f"{json.dumps(res['reply'])[:300]}")
@@ -536,6 +590,8 @@ def main() -> int:
             return before_case(ev)
         if ev.get("event") == "await_csms":
             return await_csms(ev)
+        log(f"{ev.get('event')}: ignored (not an event of this driver)")
+        print(json.dumps({"ok": True}))
     except Exception as e:  # noqa: BLE001 - reported to the step message
         log(f"{ev.get('case')} {ev.get('action')}: {type(e).__name__}: {e}")
         sys.stderr.write(f"{type(e).__name__}: {e}\n")

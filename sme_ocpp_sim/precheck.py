@@ -313,6 +313,11 @@ class PrecheckRun:
     def _idle(rt: Any) -> bool:
         return not any(rt.has_transaction(c) for c in range(1, rt.connector_count + 1))
 
+    @staticmethod
+    def _not_installing(rt: Any) -> bool:
+        """No firmware install (or its reboot) is running: the reset does not cancel one, it waits for it."""
+        return not getattr(getattr(rt.station, "maint", None), "installing", False)
+
     def _restore(self, case: str, cid: str, rt: Any) -> bool:
         """Save or restore the persistent state of ``cid``'s station (configuration keys / variables and monitors,
         charging profiles, local list and cache, reservations, availability, display messages, CA certificates:
@@ -391,16 +396,22 @@ class PrecheckRun:
                     log.warning("pre-check %s: %s connector %s: the transaction did not end", sc.name, cid, conn)
             # A firmware update / log upload an earlier case started would go on in this case: TC_L_13's update
             # installed and rebooted the station during the next case, and a new UpdateFirmware answered
-            # AcceptedCanceled instead of Accepted
+            # AcceptedCanceled instead of Accepted. An update that is already installing (or rebooting) is NOT
+            # cancelled: an install cannot be undone half way, and a cancel would leave the hold / reboot state
+            # inconsistent; the settle below waits for it to finish (Maintenance.installing ends with the boot).
             maint = getattr(rt.station, "maint", None)
             if maint is not None:
-                canceled = [n for n, fn in (("firmware update", maint.cancel_firmware), ("log upload", maint.cancel_log))
-                            if fn()]
+                canceled = []
+                if not maint.installing and maint.cancel_firmware():
+                    canceled.append("firmware update")
+                if maint.cancel_log():
+                    canceled.append("log upload")
                 if canceled:
+                    touched = True   # frames of the cancelled jobs (and the released connectors) settle below
                     log.info("pre-check %s: %s: cancelled the %s of an earlier case", sc.name, cid,
                              " and ".join(canceled))
         if touched:
-            await self._settle(lambda: all(self._idle(rt) for rt in rts.values()))
+            await self._settle(lambda: all(self._idle(rt) and self._not_installing(rt) for rt in rts.values()))
         restored = False
         for cid, rt in rts.items():
             restored |= self._restore(sc.name, cid, rt)

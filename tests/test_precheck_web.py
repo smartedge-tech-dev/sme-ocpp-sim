@@ -505,24 +505,35 @@ def test_201_reset_undoes_a_case_impairment(tmp_path):
         assert ops.charger_cfg(engine, "CP1")[1].impairments.hold_queue is False
 
 
-def test_201_reset_cancels_a_firmware_update_of_an_earlier_case(tmp_path):
+def test_201_reset_cancels_a_firmware_update_and_log_upload_of_an_earlier_case(tmp_path):
     """TC_L_13 -> next case against CitrineOS: L_13's update installed (BootNotification FirmwareUpdate) during the
-    next case, and a later UpdateFirmware answered AcceptedCanceled."""
+    next case, and a later UpdateFirmware answered AcceptedCanceled. A log upload is cancelled the same way."""
     from datetime import datetime, timedelta, timezone
 
-    from sme_ocpp_sim.runtime.maintenance import FirmwareJob
+    from sme_ocpp_sim.runtime.maintenance import FirmwareJob, LogJob
 
     client, engine = _client(tmp_path, "2.0.1")
     with client as c:
-        _online_station(engine)
-        maint = engine.chargers["CP1"].station.maint
+        st = _online_station(engine)
+        maint = st.maint
 
         async def change():
             later = datetime.now(timezone.utc) + timedelta(hours=1)
             maint.start_firmware(FirmwareJob("http://fw.invalid/fw.bin", later, request_id=7))
+            maint.start_log(LogJob("ftp://logs.invalid/up", "CP1_log.log", request_id=8))
+            assert maint.firmware_busy and maint.log_busy
 
         _two_cases(c, engine, "cert/2.0.1", "TC_L_13_CSMS", "TC_L_17_CSMS", change)
         assert not maint.firmware_busy and maint.firmware_request_id is None
+        assert not maint.log_busy
+
+        async def next_case_request():
+            req = st.models.UpdateFirmwareRequest.model_validate(
+                {"requestId": 9, "firmware": {"location": "http://fw.invalid/fw2.bin",
+                                              "retrieveDateTime": "2030-01-01T00:00:00Z"}})
+            return st._update_firmware(req).status.value
+
+        assert c.portal.call(next_case_request) == "Accepted"
 
 
 def test_201_end_of_run_undoes_the_last_case_impairment(tmp_path):

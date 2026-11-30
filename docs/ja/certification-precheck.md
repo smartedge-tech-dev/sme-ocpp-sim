@@ -167,7 +167,7 @@ operator_hook:
 
 `await_csms` ではドライバーが CSMS にコマンドを送らせ、`before_case` では前のケースが残した CSMS の状態をリセットします。
 実際の CSMS ではケース間で状態をリセットする必要があります（残ったトランザクションや予約で次のケースが失敗します）。
-各ドライバーの使い方・設定・制限は [README](https://github.com/smartedge-tech-dev/sme-ocpp-sim/tree/main/scripts/operator_drivers) を参照してください。
+ドライバーは認証情報を環境変数から読みます。また `before_case` は試験対象の CSMS のデータ（トランザクションの終了、予約の取消など）を変更するため、実データのある CSMS ではなくテスト用の環境で使ってください。各ドライバーの使い方・設定・制限は [README](https://github.com/smartedge-tech-dev/sme-ocpp-sim/tree/main/scripts/operator_drivers) を参照してください。
 
 `TC_E_38_CSMS`（2.0.1）：SuspendedEV はシミュレーション時間で約 1100 秒後（SoC 97 → 100）に出るため、シナリオは
 シミュレーション時計を 120 倍で動かします（`clock.time_scale`）。`--time-scale 1` では `--param reply_within=20m` が必要です。

@@ -10,13 +10,21 @@ OCPPSim starts the driver once per event, with the event JSON on stdin:
   `prompt`, `params`, `within_s` ... The driver triggers the command in the CSMS and exits. It answers
   `{"skip": "<why>"}` on stdout when it cannot trigger the action: the step then ends at once as `no_operator`
   (the case is `incomplete`) instead of waiting out its window.
-- `before_case` (before each suite case): the driver resets the CSMS state the previous case left behind.
+- `before_case` (before each suite case): the driver resets the CSMS state the previous case left behind. This
+  changes data in the CSMS under test (transactions, reservations, ...): use a test installation, never a CSMS
+  with real data. Each driver's section says exactly what it touches.
 
 ```yaml
 operator_hook:
   exec: [python, scripts/operator_drivers/<csms>.py]   # run from the repository root
-  timeout_s: 30
+  timeout_s: 30   # more than the driver's time budget (<STEVE|CITRINE>_BUDGET_S, default 25 s)
 ```
+
+Credentials (web UI login, database password, bearer token) are read from environment variables, never from files
+and never put in a command line; the defaults are only the documented logins of a local test stack. A driver stops
+at its time budget (`<STEVE|CITRINE>_BUDGET_S`, default 25 s: every SQL call, HTTP call and wait is bounded by it).
+stdout is informational apart from `{"skip": "<why>"}`: success prints `{"ok": true}`, a failure exits 1 with the
+reason on stderr, and an event of another kind is ignored (`{"ok": true}`).
 
 These are examples for one local test installation each, not supported integrations: CSMS versions, URLs and
 logins differ. Every driver is a single stdlib-only Python script; read its module docstring for its settings.
@@ -35,9 +43,10 @@ endpoint `ws://localhost:8180/steve/websocket/CentralSystemService/<chargeBoxId>
   ReserveNow / SendLocalList, and the charging profiles of SetChargingProfile / RemoteStart with a profile
   (SteVe's profile form needs JavaScript, so the driver stores its own profiles, description
   `ocppsim-operator-driver <purpose>`).
-- `before_case`: ends the charger's active transactions (a leftover one gives ConcurrentTx), cancels its active
-  reservations and removes the id tags SteVe registered by itself for an unknown idTag (SteVe answers them
-  `Blocked`, not `Invalid`, afterwards).
+- `before_case`: for the event's charger, ends its active transactions (a leftover one gives ConcurrentTx) and
+  cancels its active reservations. Not scoped to the charger, because SteVe's id tags are shared: it deletes the id
+  tags SteVe registered by itself for an unknown idTag (note "This unknown idTag was used in a transaction ...")
+  that have no transaction in SteVe's history, so SteVe answers that idTag `Invalid` again, not `Blocked`. A tag that already has transactions is left alone (so it may still answer `Blocked`).
 - Security extension: ExtendedTriggerMessage, InstallCertificate, GetInstalledCertificateIds, DeleteCertificate,
   GetLog and SignedUpdateFirmware use SteVe's "improved security" forms. InstallCertificate and
   SignedUpdateFirmware need a PEM test certificate in `STEVE_CERT_FILE` (the signature is a dummy).
@@ -45,8 +54,9 @@ endpoint `ws://localhost:8180/steve/websocket/CentralSystemService/<chargeBoxId>
   would change) and CertificateSigned (SteVe has no form for it).
 
 Settings (environment): `STEVE_URL`, `STEVE_USER` / `STEVE_PASSWORD` (default: SteVe's documented test login),
-`STEVE_DB_CONTAINER` (default `src-db-1`), `STEVE_DB_USER` / `STEVE_DB_PASSWORD` / `STEVE_DB_NAME`,
-`STEVE_DRIVER_DELAY` (default 1 s before a form is posted), `STEVE_DRIVER_LOG` (a line per event).
+`STEVE_DB_CONTAINER` (default `src-db-1`), `STEVE_DB_USER` / `STEVE_DB_PASSWORD` (passed to `docker exec -e MYSQL_PWD`) / `STEVE_DB_NAME`,
+`STEVE_DELAY_S` (default 1 s before a form is posted; the old name `STEVE_DRIVER_DELAY` is still read),
+`STEVE_BUDGET_S` (default 25), `STEVE_DRIVER_LOG` (a line per event).
 `python scripts/operator_drivers/steve.py --form Reset` prints the fields of one SteVe form.
 
 SteVe settings the suite also depends on: register the charge box and the tags of the suite parameters
@@ -62,7 +72,7 @@ OCPP 2.0.1, security profile 0) through its REST message API, so the cert/2.0.1 
 # OCPPSim config
 operator_hook:
   exec: [python, scripts/operator_drivers/citrineos.py]
-  timeout_s: 20
+  timeout_s: 30   # more than CITRINE_BUDGET_S (default 25)
 ```
 
 The path is relative to the directory OCPPSim was started in. The CLI equivalent is
@@ -76,11 +86,13 @@ The path is relative to the directory OCPPSim was started in. The CLI equivalent
   PublishFirmware / UnpublishFirmware, GetLog, the certificate calls, display messages, CustomerInformation, the
   monitoring calls, SetNetworkProfile, GetTransactionStatus and CostUpdated. A transaction id the step needs comes
   from CitrineOS' database; without an active transaction the driver answers `{"skip": ...}` (`no_operator`).
-- `before_case`: marks leftover transactions inactive
-  (`update "Transactions" set "isActive"=false where "isActive"`), otherwise the next case's start answers
-  `ConcurrentTx`.
+- `before_case`: for the event's station only (`cp`, which must match `[A-Za-z0-9._:-]+`), marks its active
+  `"Transactions"` inactive (otherwise the next case's start answers `ConcurrentTx`) and its active
+  `"ChargingProfiles"` inactive (CitrineOS refuses a new profile with the purpose and stack level of an old one;
+  skipped with a log line when the table has no `"stationId"` column), and clears the driver's state file. Other
+  stations' rows are not touched; the rows of this station are shared with anyone else using the CitrineOS.
 - The REST API wants a bearer token: by default one is minted by the development endpoint `POST /dev/token` of the
-  local stack; set `CITRINE_TOKEN` otherwise.
+  local stack on every run and kept in memory only (never written to disk); set `CITRINE_TOKEN` otherwise.
 
 | Variable | Default | |
 |---|---|---|
@@ -89,7 +101,8 @@ The path is relative to the directory OCPPSim was started in. The CLI equivalent
 | `CITRINE_TOKEN` | from `/dev/token` | bearer token |
 | `CITRINE_SQL` | `docker exec citrineos-core-ocpp-db-1 psql -U citrine -d citrine -At -c` | runs one SQL statement (appended) |
 | `CITRINE_DELAY_S` | `0.5` | wait before sending |
-| `CITRINE_STATE` | `<tmp>/ocppsim-citrineos-driver.json` | ids between events (reservation, display message, ...) |
+| `CITRINE_BUDGET_S` | `25` | time budget of one run (SQL, HTTP, waits) |
+| `CITRINE_STATE` | `~/.ocppsim/citrineos-driver.json` | ids between events (reservation, display message, ...); no token; directory 0700, file 0600 |
 | `CITRINE_DRIVER_LOG` | unset | one line per request and answer |
 
 A refusal by CitrineOS (HTTP error or `success: false`) exits 1: the step message shows `hook: exec: exit 1: ...`
