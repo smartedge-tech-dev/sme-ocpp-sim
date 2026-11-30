@@ -223,6 +223,20 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 ブートの後に送られます。その応答が Accepted でなく `StopTransactionOnInvalidId` が true（既定）なら、
 トランザクションは理由 `DeAuthorized` で終了します。
 
+### maintenance { #maintenance }
+
+充電器ごとのファームウェア更新と診断 / ログアップロードのシミュレーション（`chargers[].maintenance`）。ファイルのダウンロード / アップロードは行わず、各ステップは所要時間（実時間の秒）だけ待ちます。`fail_*` を立てると、そのステップの全試行が失敗します（障害注入）。
+
+| 項目 | 既定値 | 意味 |
+|---|---|---|
+| `maintenance.download_s` / `install_s` / `upload_s` | `2` / `2` / `2` | ダウンロード・インストール・アップロードの各ステップの所要秒数 |
+| `maintenance.retry_interval_s` | `5` | CSMS の要求に `retryInterval` がないときの試行間隔（秒） |
+| `maintenance.fail_download` / `fail_install` / `fail_upload` | `false` | そのステップの全試行が失敗 |
+| `maintenance.fail_signature` | `false` | 署名付きファームウェア更新（2.0.1 の署名付き UpdateFirmware、1.6 の SignedUpdateFirmware）が、ダウンロード後に `SignatureVerified` ではなく `InvalidSignature` を報告（署名は実際には検証しません） |
+| `maintenance.fail_install_verification` | `false` | セキュア更新（2.0.1、1.6 の SignedUpdateFirmware）のインストールが `Installing` の後 `InstallVerificationFailed` で終了。それ以外は `InstallationFailed` |
+| `maintenance.uncancellable` | `false` | 実行中のファームウェア更新はキャンセルできない：終わるまで新しい (Signed)UpdateFirmware は置き換え（`AcceptedCanceled`）ではなく `Rejected`（1.6 の UpdateFirmware は無視） |
+| `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充電器が Local Controller として動作）：MD5 チェック / 公開が失敗 |
+
 ### variables（OCPP 2.0.1） { #variables }
 
 2.0.1 の充電器は `config_keys` の代わりに Device Model を持ちます。シミュレーターが動作に使う最小限の標準変数を
@@ -315,3 +329,21 @@ Web UI では、2.0.1 の充電器の **変数（Device Model）** 表にこれ�
 
 `enabled`、`host`、`port` を変えると Mini CSMS は再起動します（ステーションは再接続）。その他の変更は即時反映されます
 （計画の変更は次の接続から）。ポートを確保できない場合はイベントログとパネルに表示されます。
+
+## operator_hook { #operator_hook }
+
+省略可。シナリオランナーと[プレチェック](certification-precheck.md#operator-hook)のオペレーターフック：`await_csms` ステップの開始時と、プレチェックのスイートの各ケースの前に JSON イベントを渡して呼び出し、ステップが待っている CSMS のコマンドをスクリプトから発行できます。`exec` と `url` のどちらか一方は必須で、両方指定もできます。`scenario run` のコマンドラインフラグ `--operator-exec`・`--operator-url`・`--operator-timeout` がこれらのキーより優先されます。
+
+| 項目 | 既定値 | 意味 |
+|---|---|---|
+| `exec` | なし | ローカルコマンド（argv のリスト。空でなく、空要素なし）。シェルを介さず実行し、イベント JSON を標準入力に渡します |
+| `url` | なし | `http://` または `https://` の URL。イベント JSON を HTTP POST で送ります |
+| `timeout_s` | `30` | 1 回の呼び出しの制限時間（秒。0 より大きく 3600 以下） |
+
+例（`configs/demo-site.yaml` 末尾のコメント参照）：
+
+```yaml
+operator_hook:
+  exec: ["python", "scripts/operator_drivers/steve.py"]
+  timeout_s: 30
+```

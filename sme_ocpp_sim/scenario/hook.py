@@ -8,6 +8,11 @@ that exits != 0, times out, cannot start or answers with an HTTP error is noted 
 never fails the step by itself. A hook may answer (stdout / response body) with ``{"skip": "reason"}``: the action
 cannot be triggered automatically, the step ends at once as ``no_operator`` with that reason.
 
+A suite run (CLI ``scenario run --suite`` and the web pre-check) also sends a ``before_case`` event before each case
+(``suite``, ``case``, ``cp``, ``ocpp_version``, ``params``), e.g. to reset the CSMS state between cases
+(:func:`.cert.before_case`). It is awaited before the case starts (given up on an abort); its reply is ignored, a
+``{"skip": ...}`` included: only an ``await_csms`` step can be skipped.
+
 Nothing the CSMS sent is put into the argv: the command is exactly the configured one, the event goes to stdin.
 """
 

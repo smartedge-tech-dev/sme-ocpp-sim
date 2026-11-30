@@ -32,6 +32,7 @@ charging power follows the Smart Charging profiles your CSMS sends.
   SecurityEventNotification. See [Security profiles](security-profiles.md).
 - **Built-in Mini CSMS.** A simple OCPP 1.6J / 2.0.1 CSMS on port 9000 in the same process: try the
   simulator without an external CSMS and send any CALL from a JSON editor. See [Mini CSMS](mini-csms.md).
+- **Pre-certification checks (pre-check).** The OCA test cases of OCPP 1.6 and 2.0.1 as scenarios you run against your CSMS, from the web UI (sequence diagram, next-actor banner, step mode) or the command line, with an operator hook for CSMS-side steps. A pre-check, not a certification. See [Certification pre-check](certification-precheck.md).
 - **Excel and charger templates.** Import / export the charger list as an Excel workbook and add many
   chargers at once from a template. See [Excel import / export and charger templates](excel-templates.md).
 - **Frame log.** Every OCPP frame, filterable by charger, action and direction, with JSON Lines export.

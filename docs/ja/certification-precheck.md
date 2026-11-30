@@ -100,7 +100,7 @@ covered のケースを 1 件ずつ、毎回新しく起動したエンジン（
   `counts`、ケースごとの `id`・`profile`・`status`・`result`（`pass` / `fail` / `incomplete` / `error` / `skipped`）・最初の問題
   （`message`）・シナリオ判定全体。
 - `--junit`：テストケース ID ごとに 1 テストケース。partial / not covered は理由付きの `skipped`。
-- 終了コード 0 合格、1 不合格、2 エラー、3 incomplete（オペレーター不在：下記）。
+- 終了コード 0 合格、1 不合格、2 エラーまたは中止、3 incomplete（オペレーター不在：下記）。
 
 **partial のケースは同梱されますが、スイートでは実行されません**（判定と JUnit では `skipped`）。索引の `reason`
 にある設定（例 `maintenance.fail_download: true`）を有効にしてから、そのファイルを単独で実行してください。実行
@@ -205,7 +205,7 @@ operator_hook:
 前のケースが充電器に加えた変更を後のケースが引き継がないよう（例：TC_004_2 の `ConnectionTimeOut=5` により TC_011_1
 のケーブル待ちがタイムアウトする）、各ケースは「オンラインかつアイドルの状態で事前チェックが最初にその充電器を使ったときの
 状態」から始まります。この基準状態は、充電器がオンライン（BootNotification 受理済み）でトランザクションがない最初のケースで
-保存されます。それまでは何も戻しません。基準状態はアプリが動いている間保持され、後の事前チェック実行でも再利用されます。
+保存されます。それまでは何も戻しません。基準状態は次の実行には持ち越されません。各実行の終わり（中止時も）に、充電器は実行開始時の状態へ戻され、実行ごとに最初のケース（オンラインかつアイドル）で新しい基準状態を取り直すため、実行の合間に行った変更は保たれます。
 以降の各ケースの前に、トランザクションが残っていないことを確認してから戻します。トランザクションがまだ開いている場合は、
 そのケースでは戻さずにログに記録します。
 
@@ -217,7 +217,7 @@ operator_hook:
   ReservationStatusUpdate なしで破棄します。基準状態には通常予約がなく、基準状態の後にキャンセルされた予約は作り直しません。
   変更された設定のリスナーは、受理された ChangeConfiguration / SetVariables の後と同様に動きます（例：ハートビート間隔が
   反映されます）。
-- **同じく戻すもの：** ケースの `impair` ステップ（充電器の `impairments` を、この実行が最初にその充電器に来たときの値へ、次のケースの前と
+- **同じく戻すもの：** 前のケースが残したファームウェア更新 / ログアップロード（キャンセルします。更新のインストール中はキャンセルが完了を待つため、次のケースの最中に充電器が再起動することはありません）、ケースの `impair` ステップ（充電器の `impairments` を、この実行が最初にその充電器に来たときの値へ、次のケースの前と
   実行の終わり（中止時も）に戻します。例：TC_E_31 の `hold_queue`。プレチェック中に UI で変えた障害注入も上書きされます）、使われなかった `set_ev`、`external_limit`（充電プロファイルです）、`set_monitor`、
   `cache_token`、シミュレーター専用の証明書ハッシュ設定。トランザクションは TxStopPoint に関係なく終了させます（Ended、StopAuthorized / Local）。ケーブルを抜いた後に停止され、
   ケーブルのイベントを待っているものも同様です。
@@ -225,7 +225,7 @@ operator_hook:
   なります。1.6 では `AuthorizationKey` と `SecurityProfile`、2.0.1 / 2.1 では `SecurityCtrlr.SecurityProfile`、
   `SecurityCtrlr.BasicAuthPassword`、`OCPPCommCtrlr.NetworkConfigurationPriority` と SetNetworkProfile で設定された
   ネットワークプロファイルです。CertificateSigned でインストールされたクライアント証明書もそのまま残ります。さらに次も戻しません：
-  ファームウェア更新 / ログアップロードのジョブとセキュリティイベントログ（設定ではなく履歴）、電力量レジスタとトランザクション
+  セキュリティイベントログ（設定ではなく履歴）、電力量レジスタとトランザクション
   ID（実機と同様に増え続けます）、ユーザーが設定したシミュレーションのスイッチ（DataTransfer の応答）、`disconnect` ステップ（次のケースの最初のステップが充電器のオンラインを待ちます。`drop` と `power_loss` は自分で再接続します）、CSMS 自身の
   状態（オペレーターフックの `before_case` イベントで戻してください）。
 
@@ -242,10 +242,9 @@ operator_hook:
 
 同じ機能は REST（`/api/precheck/suites`、`/cases?suite=`、`/diagram?suite=&case=`、`POST /run`、`/current`、
 `POST /next`、`POST /mode`、`POST /operator`、`POST /abort`、`/step`、`/result?format=json|junit`）と MCP ツール
-（`list_precheck_suites`、`run_precheck`、`get_precheck_status`、`precheck_next_step`、`precheck_operator`、
-`abort_precheck`、`get_precheck_result` など）でも使えます。
+（`list_precheck_suites`、`list_precheck_cases`、`run_precheck`、`get_precheck_status`、`precheck_next_step`、`precheck_operator`、`precheck_set_mode`、`get_precheck_step`、`abort_precheck`、`get_precheck_result`）でも使えます。
 
-## シーケンス図
+## シーケンス図 { #sequence-diagrams }
 
 ケースを実行する前に流れを確認するには、シーケンス図として描きます。図はケースのシナリオ YAML だけから作られます。
 レーンはオペレーター（強調表示）、CSMS、ステーション、そしてプラグ挿入やトークン提示がある場合は EV / ユーザーです。

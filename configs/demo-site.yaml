@@ -44,3 +44,10 @@ chargers:
     phases: 3
     line_to_line: true
     session: { ev_model: "demo-60kwh", initial_soc: 20, target_soc: 80 }
+
+# Operator hook (optional): called when an await_csms step starts and before each pre-check suite case, e.g. to
+# trigger the CSMS command the step waits for. Example drivers: scripts/operator_drivers/. See the docs, "Pre-check".
+# operator_hook:
+#   exec: ["python", "scripts/operator_drivers/steve.py"]   # argv list, event JSON on stdin (no shell)
+#   # url: "http://localhost:8099/operator"                  # or: HTTP POST of the event JSON
+#   timeout_s: 30

@@ -89,7 +89,7 @@ The path is relative to the directory OCPPSim was started in. The CLI equivalent
 - `before_case`: for the event's station only (`cp`, which must match `[A-Za-z0-9._:-]+`), marks its active
   `"Transactions"` inactive (otherwise the next case's start answers `ConcurrentTx`) and its active
   `"ChargingProfiles"` inactive (CitrineOS refuses a new profile with the purpose and stack level of an old one;
-  rows whose `"ocppConnectionName"` is the station), and clears the driver's state file. Other
+  rows whose `"ocppConnectionName"` is the station), and clears this station's entry in the driver's state file. Other
   stations' rows are not touched; the rows of this station are shared with anyone else using the CitrineOS.
 - The REST API wants a bearer token: by default one is minted by the development endpoint `POST /dev/token` of the
   local stack on every run and kept in memory only (never written to disk); set `CITRINE_TOKEN` otherwise.

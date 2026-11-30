@@ -72,7 +72,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 | `start` | `connector`、`id_tag`（既定：充電器の最初のタグ） | `plug` + `swipe` |
 | `stop` | `connector` | トランザクションをローカルで停止 |
 | `fault` / `clear_fault` | `connector`、`error_code` | コネクター故障の発生 / 解除 |
-| `connect` / `disconnect` | | 接続ループの開始 / 切断保持 |
+| `connect` / `disconnect` | `security_profile`（`connect` のみ：`0`〜`3` または `previous`） | 接続ループの開始 / 切断保持。`security_profile` はその接続実行に限り、充電器の以前のセキュリティプロファイルで接続（`previous` は直近の SecurityProfile 変更の 1 つ前） |
 | `drop` | `mode`（`abort` / `close`）、`reconnect_after_s` | 接続を即時切断 |
 | `impair` | `impairments`（ブロック全体） | 充電器の [impairments](http-api.md#transaction-and-response-anomalies) を即時置換 |
 | `send` | `action` + `payload` または `raw`、`validate`、`timeout` | CALL / raw フレームの注入 |
@@ -102,7 +102,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 - `expect.frame`：`dir`（`tx` = 充電器が送信、`rx` = 受信）、`action`、`message_type`（`CALL` / `CALLRESULT` /
   `CALLERROR`）、`payload` の matcher。`then:` は一致した CALL への応答（同じメッセージ ID）を検査します：
   `message_type` と `payload`（CALLERROR の payload は `errorCode` / `errorDescription` / `errorDetails`）。
-- `expect.state`：`connector`、`status`、`has_transaction`、`power_w`、`soc_pct`、`meter_wh`、`online`、`connected`、`connect_failure`（その充電器の現在の実行で最後に失敗した接続の種類：`unauthorized` = HTTP 401、`forbidden` / `bad_request` / `not_found` / `http_error`、`subprotocol`、`client_cert_rejected`、`network`、`timeout` など。ハンドシェイク成功後は無し ＝ `exists: false`）。CSMS がハンドシェイクを拒否したのか、到達できなかったのかを区別できます。
+- `expect.state`：`connector`、`status`、`has_transaction`、`power_w`、`soc_pct`、`meter_wh`、`online`、`connected`、`connect_failure`（その充電器の現在の実行で最後に失敗した接続の種類：`unauthorized` = HTTP 401、`forbidden` / `bad_request` / `not_found` / `http_error`、`subprotocol`、`client_cert_rejected` / `client_cert_required`、`network`、`timeout`、`tls_verify` など。ハンドシェイク成功後は無し ＝ `exists: false`）。CSMS がハンドシェイクを拒否したのか、到達できなかったのかを区別できます。
 - `expect_not`：フレーム条件。期間内に一致が現れた時点で fail。
 - `await_csms`：CSMS からの CALL（CSMS 側でのオペレーター操作）を待ちます。待機中は `prompt` がステータスと
   イベントログに表示されます。
@@ -141,7 +141,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 
 ```json
 {"format": "ocppsim-verdict/1", "scenario": "plug-charge-unplug", "result": "pass", "error": null, "seed": 7,
- "started": "2026-11-28T17:12:16+09:00", "wall_s": 2.1, "sim_s": 7423.0, "tool_version": "0.3.0",
+ "started": "2026-11-28T17:12:16+09:00", "wall_s": 2.1, "sim_s": 7423.0, "tool_version": "0.4.0",
  "trace": null, "steps": [{"id": "4", "track": "session", "kind": "expect", "status": "pass",
  "t_wall": 0.02, "t_sim": 60.0, "message": "StartTransaction: seq 7, answer seq 8", "evidence": [7, 8]}]}
 ```
@@ -153,16 +153,22 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 ## コマンドライン
 
 ```bash
-sme-ocpp-sim scenario run FILE [-c CONFIG] [--out verdict.json] [--junit junit.xml] [--trace frames.jsonl]
-                              [--time-scale N] [-v] [--log-format json]
-sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario run FILE [-c CONFIG] [--param NAME=VALUE] [--out verdict.json] [--junit junit.xml]
+                               [--trace trace.jsonl] [--time-scale N] [-v] [--log-format json]
+                               [--operator-exec CMD] [--operator-url URL] [--operator-timeout S]
 sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
+                               [--operator-exec CMD] [--operator-url URL] [--operator-timeout S]
+sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario validate --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG]
+sme-ocpp-sim scenario diagram FILE | --suite cert/1.6 [--format mermaid|json|html] [--out PATH]
 ```
+
+`--operator-*` は[オペレーターフック](certification-precheck.md#operator-hook)の指定、`diagram` はシナリオまたはスイートをシーケンス図に描きます（[シーケンス図](certification-precheck.md#sequence-diagrams)を参照）。
 
 `run` は Web UI なしでエンジン（設定で有効なら Mini CSMS も）を起動してシナリオを実行し、判定結果を書き出して
 （`--out` がなければ標準出力）、**0** pass、**1** fail、**2** error / aborted / シナリオまたは設定が不正、で終了します。
 `--junit` は判定ごと（と失敗したアクションごと）に 1 テストケース、`--trace` はシナリオの充電器のフレームを
-JSON Lines（フレームログのエクスポート形式）で書き出します。
+トレースファイル（`ocppsim-trace/1`、[トレースの記録と解析](trace-replay.md)を参照）に書き出します。
 
 ### オペレーター不在・終了コード 3・オペレーターフック
 
@@ -213,7 +219,7 @@ Web UI では **シミュレーション → シナリオ…** でシナリオ�
 
 - 生成トラック（`steps` の代わりに `generate:`、`until` が必要）：[トラフィックジェネレーター](traffic.md#scenarios)を参照。`seed` はその種になります。
 - `send` は充電器 → CSMS の CALL を注入します。CSMS 側のステップは `await_csms`（または Mini CSMS API）です。
-- トレースファイルは現行のフレームログ形式です（実行中に書き出し）。バージョン付きトレース形式は後で追加されます。
+- `--trace` は実行中に `ocppsim-trace/1` ファイルを書き出します（[トレースの記録と解析](trace-replay.md)を参照）。
 - `repeat`（最大 1000 回）では `at: "+dur"` は各回の開始から数えます。時刻 / 日時の `at` は使えません。
 - `clock.time_scale` は実行後に戻します（途中で速度が変更された場合を除く）。`clock.start_at` はエンジンの
   シミュレーション時刻を再開させ、実行後もそのままです。

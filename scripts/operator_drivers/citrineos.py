@@ -21,8 +21,8 @@ The hook gets one event JSON object on stdin:
   REST API cannot send answers ``{"skip": "<why>"}``, which ends the step as ``no_operator``.
 * ``before_case``: resets the CSMS state of the event's station (``cp``, which must match ``[A-Za-z0-9._:-]+``)
   between cases: marks its active transactions inactive (``"Transactions"`` of that station) and its active charging
-  profiles inactive (``"ChargingProfiles"`` rows whose ``"ocppConnectionName"`` is the station), and clears the
-  driver's own state file. Other stations' rows are not touched, but a
+  profiles inactive (``"ChargingProfiles"`` rows whose ``"ocppConnectionName"`` is the station), and clears that
+  station's entry in the driver's own state file. Other stations' rows (and state entries) are not touched, but a
   station's rows in CitrineOS are shared with whoever else uses that CitrineOS.
 
 Environment (all optional):
@@ -35,7 +35,8 @@ Environment (all optional):
   ``psql -h 127.0.0.1 -U citrine -d citrine -At -c`` without Docker
 * ``CITRINE_DELAY_S`` (``0.5``) - wait before sending, so the station has settled after the previous step
 * ``CITRINE_BUDGET_S`` (``25``) - time budget of one run: SQL, HTTP and waits stop there (``timeout_s`` is larger)
-* ``CITRINE_STATE`` - the driver's state file (ids of reservations, display messages, ...; no token), default
+* ``CITRINE_STATE`` - the driver's state file (per station: ids of reservations, display messages, ...; no
+  token), default
   ``~/.ocppsim/citrineos-driver.json`` (directory mode 0700, file mode 0600)
 * ``CITRINE_DRIVER_LOG`` - append one line per event (request and response) to this file
 
@@ -155,14 +156,16 @@ def log(text: str) -> None:
 # --- state between events (one process per event) ------------------------------------------------------------------
 
 def load_state() -> Dict[str, Any]:
+    """The state file: station identity -> that station's ids (remote start, profile, display, ...)."""
     try:
         with open(STATE_FILE, encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError):
         return {}
     if isinstance(state, dict):
-        state.pop("token", None)   # an older driver version cached the bearer token here: never keep it
-        return state
+        # one entry per station; an older driver version kept one flat object (and cached the bearer token in
+        # it): those top-level values are dropped
+        return {k: v for k, v in state.items() if isinstance(v, dict)}
     return {}
 
 
@@ -171,7 +174,7 @@ def save_state(state: Dict[str, Any]) -> None:
         os.makedirs(os.path.dirname(STATE_FILE) or ".", mode=0o700, exist_ok=True)
         fd = os.open(STATE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # per-user, owner-only
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({k: v for k, v in state.items() if k != "token"}, f)
+            json.dump({k: v for k, v in state.items() if isinstance(v, dict)}, f)
     except OSError:
         pass
 
@@ -192,6 +195,11 @@ def sql(statement: str) -> str:
     return out.stdout.strip()
 
 
+def q(value: str) -> str:
+    """A SQL string literal (PostgreSQL, standard_conforming_strings: only the quote is doubled)."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 def check_cp(cp: str) -> str:
     """``cp`` when it is a plain station identity (it goes into SQL and a URL), else ValueError."""
     if not CP_RE.match(cp):
@@ -200,10 +208,10 @@ def check_cp(cp: str) -> str:
 
 
 def active_tx(cp: str) -> Optional[str]:
-    cp_q = check_cp(cp).replace("'", "''")
+    cp_q = q(check_cp(cp))
     # Transactions."stationId" is the integer key of ChargingStations, not the OCPP identity
     rows = sql(f'select t."transactionId" from "Transactions" t join "ChargingStations" s on s.id = t."stationId" '
-               f'where t."isActive" and s."ocppConnectionName" = \'{cp_q}\' order by t."updatedAt" desc limit 1')
+               f'where t."isActive" and s."ocppConnectionName" = {cp_q} order by t."updatedAt" desc limit 1')
     return rows.splitlines()[0] if rows else None
 
 
@@ -533,14 +541,16 @@ def fixups(action: str, body: Dict[str, Any], cp: str, want_tx: List[str], state
 # --- events ---------------------------------------------------------------------------------------------------------
 
 def before_case(ev: Dict[str, Any]) -> int:
-    cp = check_cp(str(ev.get("cp") or "")).replace("'", "''")
-    mine = f"""(select s.id from "ChargingStations" s where s."ocppConnectionName" = '{cp}')"""
+    cp = check_cp(str(ev.get("cp") or ""))
+    mine = f"""(select s.id from "ChargingStations" s where s."ocppConnectionName" = {q(cp)})"""
     sql(f'update "Transactions" set "isActive"=false where "isActive" and "stationId" in {mine}')
     # the station starts each case from its baseline (no profiles); CitrineOS still holds the ones of earlier cases
     # and refuses a new profile with the same purpose and stack level ("No two charging profiles ...")
     # CitrineOS 2.1.0 keys ChargingProfiles by the OCPP identity ("ocppConnectionName"), not by the station id
-    sql(f'update "ChargingProfiles" set "isActive"=false where "isActive" and "ocppConnectionName" = \'{cp}\'')
-    save_state({})
+    sql(f'update "ChargingProfiles" set "isActive"=false where "isActive" and "ocppConnectionName" = {q(cp)}')
+    whole = load_state()   # only this station's ids start over: another station's case may share the file
+    whole.pop(cp, None)
+    save_state(whole)
     log(f"before_case {ev.get('case')}: transactions and profiles of {cp} reset")
     print(json.dumps({"ok": True}))
     return 0
@@ -553,19 +563,20 @@ def await_csms(ev: Dict[str, Any]) -> int:
         log(f"{ev.get('case')} {ev.get('step')} {action}: skip ({reason})")
         print(json.dumps({"skip": reason}))
         return 0
-    state = load_state()
+    whole = load_state()
+    state = whole.setdefault(cp, {})
     body = defaults(action, ev, state)
     want_tx = apply_match(body, ev.get("match") or {}, state)
     reason = fixups(action, body, cp, want_tx, state, str(ev.get("prompt") or ""))
     if reason is not None:
-        save_state(state)
+        save_state(whole)
         log(f"{ev.get('case')} {ev.get('step')} {action}: skip ({reason})")
         print(json.dumps({"skip": reason}))
         return 0
     if DELAY_S > 0:
         time.sleep(min(DELAY_S, left(DELAY_S)))
     res = post(action, cp, body)
-    save_state(state)
+    save_state(whole)
     log(f"{ev.get('case')} {ev.get('step')} {action} {json.dumps(body)} -> {res['http']} "
         f"{json.dumps(res['reply'])[:300]}")
     reply = res["reply"]

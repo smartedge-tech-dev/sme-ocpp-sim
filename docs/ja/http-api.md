@@ -10,6 +10,7 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 
 | メソッド | パス | 意味 |
 |---|---|---|
+| GET | `/healthz` | 死活確認（`200` `{"status": "ok", ...}`。[ヘルスチェック](mcp.md) を参照） |
 | GET | `/api/version` | バージョン |
 | GET | `/api/state` | 状態のスナップショット（充電器、コネクター、値） |
 | GET / PUT | `/api/config` | 現在の設定（PUT で新しい設定を適用。再接続するのは変更した充電器のみ） |
@@ -150,7 +151,7 @@ CSMS 側がタイムアウトします。フレームログでは受信した CA
 |---|---|---|
 | GET | `/api/chargers/{id}/profiles?connector=` | インストール済みの充電プロファイル |
 | GET | `/api/chargers/{id}/composite?connector=&duration=&unit=` | GetCompositeSchedule の応答をローカルで計算した結果（`connector` 0 = 充電器全体。別名 `evse` も可） |
-| POST | `/api/chargers/{id}/external-limit` | ボディ `{"connector": 0, "limit_w": 7000}`（`limit_w` が `null` で解除）。外部（エネルギーマネジメント）制限値: OCPP 2.0.1 は ChargingStationExternalConstraints プロファイルを設定し NotifyChargingLimit / ClearedChargingLimit を送信。OCPP 1.6 は 400（未対応） |
+| POST | `/api/chargers/{id}/external-limit` | ボディ `{"connector": 0, "limit_w": 7000}`（`limit_w` が `null` で解除）。外部（エネルギーマネジメント）制限値: OCPP 2.0.1 / 2.1 は ChargingStationExternalConstraints プロファイルを設定し NotifyChargingLimit / ClearedChargingLimit を送信。OCPP 1.6 は 400（未対応） |
 | POST | `/api/chargers/{id}/der-alarm` | ボディ `{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage", "alarm_ended": false, "extra_info": null}`。OCPP 2.1 のみ: NotifyDERAlarm を送信（オフライン中は送信せず、応答の `online` で送信できたかが分かります）。他のバージョンや不明な列挙値は 400 |
 
 OCPP 2.0.1 の充電器では `connector` は EVSE id です（0 = ステーション全体）。
@@ -176,12 +177,12 @@ OCPP 2.0.1 の充電器では `connector` は EVSE id です（0 = ステーシ�
 
 | メソッド | パス | 意味 |
 |---|---|---|
-| POST | `/api/scenarios/run` | シナリオを開始。本文：YAML（または JSON）テキスト。不正・未知の充電器は 400、実行中は 409 |
+| POST | `/api/scenarios/run` | シナリオを開始。本文：YAML（または JSON）テキスト。不正・未知の充電器は 400、実行中、またはプレチェック実行中は 409 |
 | GET | `/api/scenarios/current` | 現在 / 直前のシナリオの状態（なければ `{"state": "idle"}`） `?steps=true` を付けると `step_list`（各ステップのその時点の状態）が加わります（Web UI のパネルが使用）。 |
 | POST | `/api/scenarios/abort` | 実行中のシナリオを停止（なければ 409） |
 | GET | `/api/scenarios/builtin` | 組み込みシナリオの一覧：`{"scenarios": [{"name", "title", "description"}]}` |
 | GET | `/api/scenarios/builtin/{name}` | 組み込みシナリオの YAML テキスト（不明なら 404） |
-| POST | `/api/scenarios/builtin/{name}/run` | 組み込みシナリオを開始（`POST /api/scenarios/run` に本文 `builtin:<name>` でも可） |
+| POST | `/api/scenarios/builtin/{name}/run` | 組み込みシナリオを開始（`POST /api/scenarios/run` に本文 `builtin:<name>` でも可）。409 は `run` と同じ |
 | GET | `/api/scenarios/result?format=json\|junit` | 終了したシナリオの判定結果（なし 404、実行中 409） |
 | POST | `/api/frames/expect` | `since` 以降で `charger` / `dir` / `action` / `message_type` / `payload` matcher に一致するフレームを最大 `within` 秒（上限 300）待つ。`{"matched": bool, "frame": ...}` |
 
@@ -192,12 +193,35 @@ OCPP 2.0.1 の充電器では `connector` は EVSE id です（0 = ステーシ�
 | メソッド | パス | 意味 |
 |---|---|---|
 | GET | `/api/traffic` | 状態、`traffic:` の設定、カウンター、実行中セッション数、合計電力、最近のイベント |
-| PUT | `/api/traffic` | `traffic:` ブロックを置き換え（リロード。不正なら 400） |
-| POST | `/api/traffic/start` | 常駐トラフィックを今すぐ起動、保存しない（タグや充電器がなければ 400） |
+| PUT | `/api/traffic` | `traffic:` ブロックを置き換え（リロード。不正なら 400。プレチェック実行中の `enabled: true` は 409） |
+| POST | `/api/traffic/start` | 常駐トラフィックを今すぐ起動、保存しない（タグや充電器がなければ 400。プレチェック実行中、またはエンジン停止中は 409） |
 | POST | `/api/traffic/stop` | 停止。セッションは停止してプラグを抜く（動作中でなければ 409） |
 | GET | `/api/traffic/plan?hours=&charger=&limit=&start=` | 計画された到着のプレビュー（シードと開始時刻で決定的） |
 
 [トラフィックジェネレーター](traffic.md)を参照してください。
+
+## プレチェック { #precheck }
+
+[事前チェック（プレチェック）のスイート](certification-precheck.md)を、起動中のアプリの中で実行します。同時に 1 つだけ:
+プレチェック・シナリオ・トラフィックジェネレーターのいずれかが動いている間、`run` は `409` を返します。ケースは OCA のテストケース ID で識別します。
+
+| メソッド | パス | 意味 |
+|---|---|---|
+| GET | `/api/precheck/suites` | `{"suites": [...]}`：名前、タイトル、カバレッジ状態別のケース数、プロファイル、パラメーター（名前 -> 既定値） |
+| GET | `/api/precheck/cases?suite=` | スイートのケース一覧（id、タイトル、プロファイル、状態 `covered` / `partial` / `not_covered`、ファイル、理由）。実行されるのは covered のみ |
+| GET | `/api/precheck/diagram?suite=&case=` | ケースのシーケンス図：SVG（ステップのグループに `data-step` / `data-track`）とそのモデル |
+| POST | `/api/precheck/run` | ボディ `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}`（`cases` 省略：covered の全ケース）。応答に `ignored_params`（スイートが知らないパラメーター）と実行状態を含みます。プレチェック・シナリオ・トラフィックジェネレーターの実行中は `409` |
+| GET | `/api/precheck/current?case=` | 現在 / 直前のプレチェックの状態（なければ `{"state": "idle"}`）：ケース別の結果、トラックごとの次 / 実行中のステップ（誰が・何を・残り秒）、現在のケース（または `case`）のステップ記録 |
+| POST | `/api/precheck/next` | ステップモード：手前で止まっているステップを進める（待っているものがなければ `409`） |
+| POST | `/api/precheck/mode` | ボディ `{"mode": "auto" \| "step"}`：実行中のプレチェックのモードを切り替え（実行中でなければ `409`） |
+| POST | `/api/precheck/operator` | ボディ `{"action": "done" \| "skip"}`：待機中の `await_csms` ステップへの応答。`done` は了承（CSMS のコマンドは引き続き待つ）、`skip` は `no_operator` で終了。待機中のステップがなければ `409` |
+| POST | `/api/precheck/abort` | 実行中のプレチェックを停止（実行中でなければ `409`）。終了を最大 15 秒待ち、間に合わなければ応答の state は `aborting` となり、バックグラウンドで終了します |
+| GET | `/api/precheck/step?case=&track=&step=` | 1 ステップ：期待（計画どおり、パラメーター展開済み）と実際（記録と証拠フレーム）。この実行にないステップは `404` |
+| GET | `/api/precheck/result?format=json\|junit` | 直前に終了したプレチェックのスイート判定（`ocppsim-suite-verdict/1` JSON、または JUnit XML）。実行履歴がなければ `404`、実行中・判定なしで終了なら `409` |
+
+ケースの結果は `pass` / `fail` / `incomplete` / `error` / `aborted`（未着手は `not_run`）。`incomplete` は、`await_csms` ステップが
+期待する CSMS CALL を一度も受けず（`no_operator`）、かつ失敗がない場合です。失敗したケースがなく incomplete があるとき、スイートの結果は `incomplete` になります。
+詳細は[プレチェック](certification-precheck.md)と[オペレーターなしとオペレーターフック](certification-precheck.md#operator-hook)を参照してください。
 
 ## Mini CSMS { #mini-csms }
 

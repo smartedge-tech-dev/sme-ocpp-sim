@@ -46,3 +46,22 @@ def test_since_scans_from_the_right_with_filters_and_limit():
     assert log.since(250) == [] and log.since(999) == []
     log.clear()
     assert log.since(0) == []
+
+
+def test_get_by_seq():
+    from types import SimpleNamespace
+
+    from sme_ocpp_sim.framelog import FrameLog
+
+    flog = FrameLog(maxlen=3)
+    assert flog.get(1) is None
+    for i in range(5):
+        flog.add("CP1", SimpleNamespace(direction="tx", message_type=2, uid=str(i), action="Heartbeat", raw="[]"))
+    assert flog.get(1) is None and flog.get(6) is None
+    assert [flog.get(s).seq for s in (3, 4, 5)] == [3, 4, 5]
+
+
+def test_exit_codes():
+    from sme_ocpp_sim.scenario import verdict
+
+    assert [verdict.exit_code(r) for r in ("pass", "fail", "error", "aborted", "incomplete", "?")] == [0, 1, 2, 2, 3, 2]

@@ -4,8 +4,10 @@ Exit codes of the headless run: 0 pass, 1 fail, 2 error / aborted (and a scenari
 
 JUnit: ``testsuites`` with one ``testsuite`` (the scenario), one ``testcase`` per assertion step (``expect`` /
 ``expect_not`` / ``await_csms``) and per action step that did not pass (an action error is a JUnit error);
-``classname`` = track; a ``no_operator`` step is ``skipped`` ("no operator: ..."). A setup error or an abort adds a ``scenario`` case with an ``error``. Characters XML 1.0
-cannot carry are removed.
+``classname`` = track; a ``no_operator`` step is ``skipped`` ("no operator: ..."). A setup error or an abort adds a
+``scenario`` case with an ``error``; the steps an abort cut short are ``skipped``. (The suite JUnit,
+:func:`.cert.suite_junit`, has one test case per case instead and reports an aborted case as an ``error``.)
+Characters XML 1.0 cannot carry are removed.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, Union
 
-EXIT_CODES = {"pass": 0, "fail": 1, "incomplete": 3}
+EXIT_CODES = {"pass": 0, "fail": 1, "error": 2, "aborted": 2, "incomplete": 3}   # anything else: 2
 _XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 

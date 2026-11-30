@@ -61,6 +61,11 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway \
 | `--host 127.0.0.1` | Web UI の待ち受けアドレス（既定は localhost のみ。`0.0.0.0` で LAN に公開） |
 | `--http-port 8082` | Web UI のポート |
 | `--no-browser` | 起動時にブラウザを開かない |
+| `--browser` | 起動時にブラウザを開く（既定。`--no-browser` の逆） |
+| `--log-format text\|json` | ログ出力：テキスト（既定）または 1 行 1 JSON オブジェクト |
+| `--mini-csms` | 内蔵の [Mini CSMS](mini-csms.md) を有効化（`mini_csms` ブロックより優先） |
+| `--csms-host HOST`、`--csms-port PORT` | Mini CSMS の待ち受けホスト（Docker では `0.0.0.0`）とポート（既定 9000） |
+| `--trace FILE` | 起動時からすべての充電器を[トレース](trace-replay.md)ファイルに記録（`trace.path` より優先） |
 | `-v, --verbose` | デバッグログ |
 | `--version` | バージョンを表示 |
 

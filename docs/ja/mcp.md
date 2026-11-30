@@ -45,7 +45,7 @@ stdio だけに対応したクライアント（Claude Desktop など）は `npx
 | `start_transaction` / `stop_transaction` | `POST /api/chargers/{id}/start` / `stop` | プラグ接続 + ID タグ / ローカル停止 |
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | CSMS へ DataTransfer を送信 |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | コネクタの故障 |
-| `set_external_limit` | `POST /api/chargers/{id}/external-limit` | 外部充電制限（2.0.1） |
+| `set_external_limit` | `POST /api/chargers/{id}/external-limit` | 外部充電制限（2.0.1 / 2.1） |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | コマンドブロック、遅延、定期切断、リモート開始・メーター値・応答遅延の異常 |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | 接続を今すぐ切断 |
 | `send_frame` | `POST /api/chargers/{id}/send` | CALL または生フレームの注入（上級者向け） |
@@ -65,12 +65,23 @@ stdio だけに対応したクライアント（Claude Desktop など）は `npx
 | `analyze_frames` | `GET /api/frames/analyze` | フレームログの解析 |
 | `preview_traffic_plan` | `GET /api/traffic/plan` | 計画された到着（シードで決定的） |
 | `expect_frame` | `POST /api/frames/expect` | 条件と payload matcher に一致するフレームを待つ |
+| `list_precheck_suites` | `GET /api/precheck/suites` | [事前チェックのスイート](certification-precheck.md)：ケース数、プロファイル、パラメーター |
+| `list_precheck_cases` | `GET /api/precheck/cases` | スイートのケース一覧（引数 `suite`）と状態・理由 |
+| `run_precheck` | `POST /api/precheck/run` | スイートを実行（引数 `suite`、`cases`、`params`、`mode` は `auto` / `step`） |
+| `get_precheck_status` | `GET /api/precheck/current` | プレチェックの状態、ケース別の結果、次のステップ（別ケースのステップは引数 `case`） |
+| `precheck_next_step` | `POST /api/precheck/next` | ステップモード：手前で止まっているステップを進める |
+| `precheck_operator` | `POST /api/precheck/operator` | 待機中の `await_csms` ステップへの応答（引数 `action`：`done` / `skip`） |
+| `precheck_set_mode` | `POST /api/precheck/mode` | 実行中のプレチェックを `auto` と `step` で切り替え |
+| `get_precheck_step` | `GET /api/precheck/step` | 1 ステップの期待と実際（引数 `case`、`track`、`step`） |
+| `abort_precheck` | `POST /api/precheck/abort` | 実行中のプレチェックを停止 |
+| `get_precheck_result` | `GET /api/precheck/result` | 終了したプレチェックのスイート判定 |
 
-充電器のアクションのツール（`plug_in`、`start_charging`、`send_frame` など）は `last_seq`（アクション前のフレームログの
-シーケンス番号）を返します。`expect_frame` の `since` に渡すと、アクションが起こしたフレームを取りこぼしません。エラー結果には `last_seq` は含まれません。一括のツールはバッチ全体で 1 つを返します。
+充電器のアクションのツール（`plug_in`、`start_transaction`、`send_frame` など）は `last_seq`（アクション前のフレームログの
+シーケンス番号）を返します。`expect_frame` の `since` に渡すと、アクションが起こしたフレームを取りこぼしません。エラー結果には `last_seq` は含まれません。
 
-読み取り専用のツールには `readOnlyHint`、`disconnect_charger`・`drop_connection`・`set_impairments`・`send_frame`・`mini_csms_call` には `destructiveHint`
-が付いているので、クライアントは呼び出し前に確認を求められます。
+読み取り専用のツールには `readOnlyHint`、次のツールには `destructiveHint` が付いているので、クライアントは呼び出し前に確認を求められます：`disconnect_charger`、`drop_connection`、
+`set_impairments`、`send_frame`、`mini_csms_call`、`run_scenario`、`abort_scenario`、`run_precheck`、`precheck_next_step`、
+`precheck_operator`、`precheck_set_mode`、`abort_precheck`、`set_traffic`、`start_traffic`、`stop_traffic`。正式な一覧は `tools/list` です。
 
 ## ヘルスチェック
 

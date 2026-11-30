@@ -32,6 +32,10 @@
   // The run state only counts for the suite on screen (another suite's run is not shown as this one's).
   const runOf = () => (PC.st && PC.st.state !== "idle" && PC.st.suite === PC.suite ? PC.st : null);
   const running = () => !!PC.st && (PC.st.state === "running" || PC.st.state === "aborting");
+  // A step's diagram track / step id: a run's records carry them as dtrack / sid (beside the runner's track / id),
+  // the planned steps of /diagram only as track / id.
+  const dtrackOf = (s) => s.dtrack ?? s.track;
+  const sidOf = (s) => s.sid ?? s.id;
   const PAD_PX = 10;   // the diagram box's top / bottom padding (style.css .pc-diagram)
   const svgScale = (svg) => (svg ? svg.getBoundingClientRect().width / svg.viewBox.baseVal.width || 1 : 1);
   const stepName = (s) => (s.label && s.label.kind ? `${t(`pc.kind.${s.label.kind}`)}: ${s.label.subject}`
@@ -250,7 +254,8 @@
   function renderViewSteps() {
     const run = runOf();
     const steps = viewSteps();
-    renderSteps(steps);
+    // a running pre-check that does not include the case on screen: its planned steps, with a note
+    renderSteps(steps, running() && !!run && !!PC.view && !caseResult(PC.view));
     markDiagram(steps, run && run.case === PC.view ? run.next : []);
   }
 
@@ -258,7 +263,7 @@
   function markDiagram(steps, next) {
     const box = $("pcDiagram");
     const by = new Map();
-    for (const s of steps) by.set(`${s.dtrack}\u0000${s.sid}`, s);
+    for (const s of steps) by.set(`${dtrackOf(s)}\u0000${sidOf(s)}`, s);
     const nextKeys = new Set((next || []).map((n) => `${n.dtrack}\u0000${n.sid}`));
     for (const old of box.querySelectorAll(".sq-hl")) old.remove();
     for (const g of box.querySelectorAll(".sq-step")) {
@@ -288,17 +293,18 @@
     PC.scrolledTo = key;
   }
 
-  function renderSteps(steps) {
+  function renderSteps(steps, notInRun) {
     const box = $("pcSteps");
+    const note = notInRun ? h("p", { class: "muted" }, t("pc.steps.not_in_run")) : null;
     if (!steps.length) {
-      box.replaceChildren(h("p", { class: "empty" }, t("pc.steps.none")));
+      box.replaceChildren(...[note, h("p", { class: "empty" }, t("pc.steps.none"))].filter(Boolean));
       return;
     }
     const multi = new Set(steps.map((s) => s.track)).size > 1;
-    box.replaceChildren(h("table", { class: "tbl pc-steptbl" },
+    box.replaceChildren(...[note].filter(Boolean), h("table", { class: "tbl pc-steptbl" },
       h("thead", null, h("tr", null, ...["pc.col.step", "pc.col.kind", "pc.col.status", "pc.col.message"]
         .map((k) => h("th", null, t(k))))),
-      h("tbody", null, ...steps.map((s) => h("tr", { onclick: () => openStep(PC.view, s.dtrack, s.sid, s) },
+      h("tbody", null, ...steps.map((s) => h("tr", { onclick: () => openStep(PC.view, dtrackOf(s), sidOf(s), s) },
         h("td", null, multi ? `${s.track} ${s.id}` : s.id),
         h("td", null, stepName(s)),
         h("td", null, h("span", { class: `badge ${STEP_CLASS[s.status] || ""}` }, t(`pc.step.${s.status}`)),
@@ -407,7 +413,8 @@
         PC.st = st;
         // while a run is active the page shows its suite
         if (running() && st.suite !== PC.suite) await selectSuite(st.suite);
-        if (st.state === "running" && $("pcMode").value !== st.mode) $("pcMode").value = st.mode;
+        // not while the user's own mode change is on its way (the answer would flip the select back)
+        if (st.state === "running" && !PC.modePosting && $("pcMode").value !== st.mode) $("pcMode").value = st.mode;
         const run = runOf();
         if (PC.follow && run && run.current && run.current !== PC.view) await showCase(run.current, false);
         renderControls();
@@ -448,7 +455,12 @@
 
   async function changeMode() {
     renderControls();
-    if (running()) await post("/api/precheck/mode", { mode: $("pcMode").value });
+    if (!running()) return;
+    PC.modePosting = true;
+    try { await api("POST", "/api/precheck/mode", { mode: $("pcMode").value }); }
+    catch (e) { notice(String(e.message || e), "err"); }
+    finally { PC.modePosting = false; }
+    await refresh();
   }
 
   // ------------------------------------------------------------------ step details
@@ -456,7 +468,7 @@
   async function openStep(caseId, dtrack, sid, rec) {
     const steps = PC.st && PC.st.case === caseId ? PC.st.steps || [] : [];
     const s = rec && rec.status !== "planned" ? rec
-      : [...steps].reverse().find((x) => x.dtrack === dtrack && x.sid === sid);
+      : [...steps].reverse().find((x) => dtrackOf(x) === dtrack && sidOf(x) === sid);
     if (!s) { notice(t("pc.step.not_run"), "err"); return; }
     let d;
     try {

@@ -4,7 +4,9 @@
 ``id`` (the OCA test case ID), ``title`` (OCPPSim's own short title), ``profile``, ``status`` (``covered`` /
 ``partial`` / ``not_covered``), ``file`` (relative to ``scenarios/cert/``, none for ``not_covered``) and ``reason``.
 ``scenario run --suite cert/<version>`` runs the ``covered`` cases one after another, each on a freshly started
-engine (a fresh boot of the charger), and writes one suite verdict plus a JUnit report with one test case per ID.
+engine (a fresh boot of the charger; the web pre-check, :mod:`sme_ocpp_sim.precheck`, runs them on the running engine
+and resets the chargers between cases instead), and writes one suite verdict plus a JUnit report with one test case
+per ID.
 ``partial`` cases ship a scenario but the suite never runs them (JUnit: skipped): run such a file on its own after
 enabling the setting its ``reason`` names. A case that cannot run (engine start failure, runner error) is recorded
 as ``error`` and the suite goes on. A case whose scenario is ``incomplete`` (an ``await_csms`` step got no CSMS

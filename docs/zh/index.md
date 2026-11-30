@@ -27,6 +27,7 @@ description: 免费开源的 OCPP 充电桩模拟器（仿真软件），支持 
   以及带 TLS 客户端证书的 `wss://`，并支持证书管理和 SecurityEventNotification。详见 [安全配置文件](security-profiles.md)。
 - **内置 Mini CSMS。** 在同一进程中运行于端口 9000 的简易 OCPP 1.6J / 2.0.1 CSMS：无需外部 CSMS 即可试用，
   并可用 JSON 编辑器发送任意 CALL。详见 [Mini CSMS](mini-csms.md)。
+- **认证预检（pre-check）。** 把 OCPP 1.6 / 2.0.1 的 OCA 测试用例做成场景，对你的 CSMS 运行；可在 Web UI（时序图、下一步提示、单步模式）或命令行中执行，CSMS 侧的步骤可用操作员钩子。这是预检，不是认证。详见[认证预检](certification-precheck.md)。
 - **Excel 与充电桩模板。** 以 Excel 工作簿导入 / 导出充电桩列表，并可从模板一次添加多台充电桩。
   详见 [Excel 导入导出与充电桩模板](excel-templates.md)。
 - **帧日志。** 记录每一个 OCPP 帧，可按充电桩、action 和方向过滤，并导出为 JSON Lines。

@@ -40,7 +40,7 @@ Web UI 中的按钮相同。充电桩相关工具通过 `cid` 接收充电桩 ID
 | `start_transaction` / `stop_transaction` | `POST /api/chargers/{id}/start` / `stop` | 插枪 + ID 标签 / 本地停止 |
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | 向 CSMS 发送 DataTransfer |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | 连接器故障 |
-| `set_external_limit` | `POST /api/chargers/{id}/external-limit` | 外部充电限制（2.0.1） |
+| `set_external_limit` | `POST /api/chargers/{id}/external-limit` | 外部充电限制（2.0.1 / 2.1） |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | 命令屏蔽、延迟、周期断线、远程启动 / 计量值 / 慢响应异常 |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | 立即断开连接 |
 | `send_frame` | `POST /api/chargers/{id}/send` | 注入 CALL 或原始帧（专家用途） |
@@ -60,12 +60,23 @@ Web UI 中的按钮相同。充电桩相关工具通过 `cid` 接收充电桩 ID
 | `analyze_frames` | `GET /api/frames/analyze` | 帧日志分析 |
 | `preview_traffic_plan` | `GET /api/traffic/plan` | 计划的到达（对 seed 确定） |
 | `expect_frame` | `POST /api/frames/expect` | 等待匹配条件与 payload matcher 的帧 |
+| `list_precheck_suites` | `GET /api/precheck/suites` | [预检套件](certification-precheck.md)：用例数、profile、参数 |
+| `list_precheck_cases` | `GET /api/precheck/cases` | 套件的用例（参数 `suite`），含状态与原因 |
+| `run_precheck` | `POST /api/precheck/run` | 运行套件（参数 `suite`、`cases`、`params`、`mode` 取 `auto` / `step`） |
+| `get_precheck_status` | `GET /api/precheck/current` | 预检的状态、各用例结果、下一步（查看其它用例的步骤用参数 `case`） |
+| `precheck_next_step` | `POST /api/precheck/next` | 单步模式：执行暂停在前面的步骤 |
+| `precheck_operator` | `POST /api/precheck/operator` | 回应正在等待的 `await_csms` 步骤（参数 `action`：`done` / `skip`） |
+| `precheck_set_mode` | `POST /api/precheck/mode` | 在 `auto` 与 `step` 之间切换运行中的预检 |
+| `get_precheck_step` | `GET /api/precheck/step` | 一个步骤的期望与实际（参数 `case`、`track`、`step`） |
+| `abort_precheck` | `POST /api/precheck/abort` | 停止运行中的预检 |
+| `get_precheck_result` | `GET /api/precheck/result` | 已结束预检的套件判定 |
 
-充电桩动作类工具（`plug_in`、`start_charging`、`send_frame` 等）返回 `last_seq`（动作之前的帧日志序号）：
-作为 `since` 传给 `expect_frame`，就不会漏掉动作引起的帧。出错的结果不含 `last_seq`；批量工具对整批只返回一个。
+充电桩动作类工具（`plug_in`、`start_transaction`、`send_frame` 等）返回 `last_seq`（动作之前的帧日志序号）：
+作为 `since` 传给 `expect_frame`，就不会漏掉动作引起的帧。出错的结果不含 `last_seq`。
 
-只读工具标有 `readOnlyHint`；`disconnect_charger`、`drop_connection`、`set_impairments`、`send_frame` 和 `mini_csms_call` 标有 `destructiveHint`，
-客户端可以在调用前请求确认。
+只读工具标有 `readOnlyHint`；下列工具标有 `destructiveHint`，客户端可以在调用前请求确认：`disconnect_charger`、`drop_connection`、
+`set_impairments`、`send_frame`、`mini_csms_call`、`run_scenario`、`abort_scenario`、`run_precheck`、`precheck_next_step`、
+`precheck_operator`、`precheck_set_mode`、`abort_precheck`、`set_traffic`、`start_traffic`、`stop_traffic`。以 `tools/list` 为准。
 
 ## 健康检查
 
