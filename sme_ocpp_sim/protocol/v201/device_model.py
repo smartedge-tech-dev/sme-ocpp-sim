@@ -605,6 +605,8 @@ class DeviceModel:
         self._vars: Dict[Key, Variable] = {}
         self._components: Dict[ComponentKey, int] = {}
         self._listeners: Dict[Key, Listener] = {}
+        #: Variables the station's own configuration (:meth:`configure`) ever set: restored even when ReadOnly.
+        self._configured: set = set()
         #: Called with the variable after any stored ``Actual`` changed (SetVariables / ``configure``; monitors).
         self.watchers: List[Callable[[Variable], None]] = []
         for v in variables:
@@ -662,6 +664,7 @@ class DeviceModel:
         if var.derived:
             raise InvalidValue("ReadOnly", f"{var.label()} is derived from other settings")
         var.values[AT.actual] = normalize(var, value)
+        self._configured.add(var.key)
         fn = self._listeners.get(var.key)
         if fn is not None:
             fn(var.values[AT.actual])
@@ -674,7 +677,8 @@ class DeviceModel:
     def restore_values(self, saved: Dict[Key, Dict[AttributeEnumType, str]],
                        keep: Iterable[Tuple[str, str]] = (), *, watch: bool = True) -> None:
         """Put back the values of :meth:`save_values`, except the variables named ``(component, variable)`` in
-        ``keep`` and the ReadOnly ones (derived from the station's settings / state). The listener of a changed
+        ``keep`` and the ReadOnly ones (derived from the station's settings / state) that :meth:`configure` never
+        set (a scenario's ``set_variable`` of e.g. TxCtrlr.StopTxOnEVSideDisconnect is undone). The listener of a changed
         ``Actual`` is called as after an accepted SetVariables, the watchers (monitors) only with ``watch``; a
         failing one is logged, the rest is still restored.
 
@@ -682,8 +686,8 @@ class DeviceModel:
         skip = set(keep)
         for k, values in saved.items():
             var = self._vars.get(k)
-            if (var is None or (var.component, var.variable) in skip or var.mutability is MU.read_only
-                    or var.values == values):
+            if (var is None or (var.component, var.variable) in skip
+                    or (var.mutability is MU.read_only and k not in self._configured) or var.values == values):
                 continue
             changed = var.values.get(AT.actual) != values.get(AT.actual)
             var.values = dict(values)

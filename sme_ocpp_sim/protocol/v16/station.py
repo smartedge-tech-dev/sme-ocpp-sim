@@ -504,7 +504,8 @@ class Station16(VersionStation):
                 "reservations": {i: replace(r, timer=None) for i, r in self.reservations.items()},
                 "station_operative": self._station_operative,
                 "operative": {i: c.operative for i, c in self.conns.items()},
-                "roots": {k: list(v) for k, v in self.security.roots.items()}}
+                "roots": {k: list(v) for k, v in self.security.roots.items()},
+                "hash_algorithm": self.security.hash_algorithm}
 
     def restore_state(self, state: Any) -> bool:
         self.store.restore(state["config"], keep=self._KEEP_KEYS)
@@ -512,6 +513,7 @@ class Station16(VersionStation):
         put_attrs(self.local_list, state["local_list"])
         put_attrs(self.cache, state["cache"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
+        self.security.hash_algorithm = state["hash_algorithm"]   # set_variable of the simulator-only setting
         self._pending_profile = None
         frames = False
         for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);

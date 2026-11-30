@@ -815,7 +815,8 @@ class Station201(VersionStation):
                 "display_messages": dict(self.display_messages),
                 "station_operative": self.station_operative,
                 "operative": {i: e.operative for i, e in self.evses.items()},
-                "roots": {k: list(v) for k, v in self.security.roots.items()}, **self._save_more()}
+                "roots": {k: list(v) for k, v in self.security.roots.items()},
+                "hash_algorithm": self.security.hash_algorithm, **self._save_more()}
 
     def _save_more(self) -> Dict[str, Any]:
         """Version state for :meth:`save_state` beside the 2.0.1 one (2.1: DER controls, streams ...)."""
@@ -832,6 +833,7 @@ class Station201(VersionStation):
         put_attrs(self.cache, state["cache"])
         self.display_messages = dict(state["display_messages"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
+        self.security.hash_algorithm = state["hash_algorithm"]   # set_variable of the simulator-only setting
         frames = False
         for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);
             if rid not in state["reservations"]:          # one cancelled since is not re-created
