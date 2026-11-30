@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
 ### Added
 
 - OCPP 2.1 DER control (v0.4, 2.1-M4, R04 / R05): SetDERControl applies the priority / supersede rules
