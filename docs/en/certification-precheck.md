@@ -95,10 +95,10 @@ sme-ocpp-sim scenario validate --suite cert/1.6 -c precheck.yaml --param cp=CP00
 Each covered case runs on a freshly started engine (a fresh boot of the charger), one after another. The output:
 
 - `--out`: the suite verdict (`format: ocppsim-suite-verdict/1`): `result` (`pass` only when every run case passed),
-  `counts`, and per case `id`, `profile`, `status`, `result` (`pass` / `fail` / `error` / `skipped`), the first
+  `counts`, and per case `id`, `profile`, `status`, `result` (`pass` / `fail` / `incomplete` / `error` / `skipped`), the first
   problem as `message` and the full scenario verdict.
 - `--junit`: one test case per test case ID; partial and not covered cases are `skipped` with the reason.
-- Exit code 0 pass, 1 fail, 2 error.
+- Exit code 0 pass, 1 fail, 2 error, 3 incomplete (no operator: see below).
 
 **Partial cases ship but the suite never runs them** (they appear as `skipped` in the verdict and JUnit). Enable
 the setting their `reason` in the index names (for example `maintenance.fail_download: true`) and run the file on its
@@ -112,6 +112,53 @@ For `cert/2.0.1` use one OCPP 2.0.1 charger with `auth_mode: csms_only` and run
 set first (for example `AuthCtrlr.AuthorizeRemoteStart=true` via SetVariables from your CSMS).
 
 One case alone, or a partial one: run its file, e.g. `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`.
+
+### No operator and the operator hook { #operator-hook }
+
+A step that waits for a CSMS request and sees **no CALL of that action at all** in its window ends as
+`no_operator` (nobody triggered it), not `fail`; a CALL of that action with an unexpected payload is still `fail`.
+A case with a `no_operator` step and no failed step is `incomplete`: in the suite verdict it is counted on its own
+(`counts.incomplete`), JUnit reports it as `<skipped message="no operator: ...">`, the summary line shows the
+count, and the suite result is `incomplete` (exit code **3**) when nothing failed or errored. Precedence:
+error > fail > incomplete > pass. Like a failure, `no_operator` stops the case (later steps are `skipped`).
+
+To run the suite without a person, configure an **operator hook**: a local command and / or a URL that gets one JSON
+object per event and triggers the request in your CSMS (through its API).
+
+```yaml
+operator_hook:
+  exec: [python, tools/trigger.py]   # argv list; the event JSON on stdin; same working directory
+  url: http://127.0.0.1:8099/hook    # HTTP POST, Content-Type application/json
+  timeout_s: 30                      # per call (default 30)
+```
+
+```bash
+sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
+  --operator-exec "python tools/trigger.py" --operator-url http://127.0.0.1:8099/hook --operator-timeout 20
+```
+
+The flags override the config field by field. Events:
+
+- `await_csms`, when such a step starts: `{"event": "await_csms", "suite": "cert/1.6", "case": "TC_013_CSMS",
+  "step": "4", "track": "precheck", "cp": "CP001", "ocpp_version": "1.6", "action": "RemoteStartTransaction",
+  "match": {"idTag": "TAG1"}, "prompt": "...", "params": {...}, "within_s": 600, "window": "wall"}` (`match` = the
+  expected payload as in the scenario, references resolved; `suite` is null outside a suite). The hook runs beside
+  the wait: the step's window starts with the step, not when the hook returns.
+- `before_case`, before each suite case (awaited, bounded by `timeout_s`): `{"event": "before_case", "suite": ...,
+  "case": ..., "cp": ..., "ocpp_version": ..., "params": {...}}`. Use it to reset the CSMS state between cases
+  (for example end a transaction a timed-out case left open, which would make the next case get ConcurrentTx).
+
+A hook that exits non-zero, times out, cannot start or gets an HTTP error is noted in the step message (`hook: ...`)
+and logged; it never fails the step by itself. A hook may answer (stdout, or the response body) with
+`{"skip": "reason"}` when the action cannot be triggered automatically: the step ends at once as `no_operator` with
+that reason instead of waiting out its window.
+
+**Security**: `exec` runs a local command you configured, without a shell. Nothing received from the CSMS is put
+into its argv; the event goes to stdin only. The hook also runs for scenarios started from the web UI / REST API
+when the config has `operator_hook`.
+
+`TC_E_38_CSMS` (2.0.1): the SuspendedEV message comes only after about 1100 sim seconds (SoC 97 to 100), so the
+scenario runs its sim clock at 120x (`clock.time_scale`); with `--time-scale 1` it needs `--param reply_within=20m`.
 
 ### Parameters
 

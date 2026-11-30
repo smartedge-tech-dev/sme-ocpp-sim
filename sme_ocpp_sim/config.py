@@ -745,6 +745,21 @@ class TrafficConfig(StrictModel):
     vehicles: Optional[Dict[str, Annotated[float, Field(ge=0)]]] = None
 
 
+class OperatorHookConfig(StrictModel):
+    """Operator hook of the scenario runner (``operator_hook:``): called when an ``await_csms`` step starts, so a
+    script can trigger the awaited CSMS command (:mod:`.scenario.hook`). ``exec``: a local command (argv list, the
+    event JSON on stdin); ``url``: HTTP POST of the event JSON. Both may be set; ``timeout_s`` bounds each call."""
+    exec: Optional[List[Annotated[str, Field(min_length=1)]]] = Field(None, min_length=1)
+    url: Optional[Annotated[str, Field(pattern=r"^https?://\S+$")]] = None
+    timeout_s: float = Field(30.0, gt=0, le=3600)
+
+    @model_validator(mode="after")
+    def _one_form(self) -> "OperatorHookConfig":
+        if not self.exec and not self.url:
+            raise ValueError("give exec and / or url")
+        return self
+
+
 class SimConfig(StrictModel):
     simulation: SimulationConfig = Field(default_factory=SimulationConfig)
     frame_log: FrameLogConfig = Field(default_factory=FrameLogConfig)
@@ -754,6 +769,7 @@ class SimConfig(StrictModel):
     chargers: List[ChargerConfig] = Field(default_factory=list)
     mini_csms: MiniCsmsConfig = Field(default_factory=MiniCsmsConfig)
     traffic: TrafficConfig = Field(default_factory=TrafficConfig)
+    operator_hook: Optional[OperatorHookConfig] = None
 
     @model_validator(mode="after")
     def _check_traffic(self) -> "SimConfig":

@@ -141,7 +141,7 @@ payload，以及 `expect` / `expect_not` / `await_csms` 的 payload matcher）�
 ```
 
 `result`：`pass`、`fail`（断言失败）、`error`（动作被拒绝或场景无法启动）、`aborted`（被外部停止）。
-步骤 `status`：`pass` / `fail` / `error` / `skipped` / `aborted`。`evidence` 是帧序号（帧日志 / `--trace` 文件）。
+步骤 `status`：`pass` / `fail` / `no_operator` / `error` / `skipped` / `aborted`（结果 `incomplete`：见下文）。`evidence` 是帧序号（帧日志 / `--trace` 文件）。
 
 ## 命令行
 
@@ -155,6 +155,15 @@ sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c 
 `run` 不带 Web UI 启动引擎（配置启用时也启动 Mini CSMS），运行场景并写出判定结果（无 `--out` 时输出到 stdout），
 退出码 **0** pass、**1** fail、**2** error / aborted / 场景或配置无效。`--junit` 每个断言（及每个失败的动作）一个测试用例；
 `--trace` 以 JSON Lines（帧日志导出格式）写出场景所用充电桩的帧。
+
+### 无操作员、退出码 3、操作员钩子
+
+`await_csms` 步骤在等待时间内完全没有收到该 action 的 CSMS CALL（不看 payload）时为 `no_operator`，而不是 `fail`；
+收到该 action 的 CALL 但 payload 不匹配时仍为 `fail`。有 `no_operator` 步骤且没有 fail / error 步骤的场景结果为
+`incomplete`（优先级 aborted > error > fail > incomplete > pass），`scenario run` 以退出码 **3** 结束。JUnit 中该步骤为
+skipped（`no operator: ...`）。`no_operator` 与失败一样遵循 `on_fail`。操作员钩子（配置 `operator_hook:`，参数
+`--operator-exec` / `--operator-url` / `--operator-timeout`）在 `await_csms` 步骤开始时调用，可在 CSMS 中触发命令，或返回
+`{"skip": "原因"}`：见[认证预检](certification-precheck.md#operator-hook)。
 
 ## 内置场景 { #builtin }
 

@@ -7,7 +7,8 @@
 engine (a fresh boot of the charger), and writes one suite verdict plus a JUnit report with one test case per ID.
 ``partial`` cases ship a scenario but the suite never runs them (JUnit: skipped): run such a file on its own after
 enabling the setting its ``reason`` names. A case that cannot run (engine start failure, runner error) is recorded
-as ``error`` and the suite goes on.
+as ``error`` and the suite goes on. A case whose scenario is ``incomplete`` (an ``await_csms`` step got no CSMS
+command: no operator) counts as ``incomplete``, not as a failure (JUnit: skipped, "no operator: ...").
 
 The suite folder is looked up beside the built-in scenarios (:func:`.builtin.folder`) but only through this module,
 so it can later ship as a separate pack. Passing a suite is a pre-check of the CSMS, not a certification.
@@ -148,6 +149,9 @@ def _first_problem(verdict: Dict[str, Any]) -> Optional[str]:
     for s in verdict.get("steps", []):
         if s.get("status") in ("fail", "error", "aborted"):
             return f"step {s.get('id')} ({s.get('kind')}): {s.get('message')}"
+    for s in verdict.get("steps", []):
+        if s.get("status") == "no_operator":
+            return f"step {s.get('id')} ({s.get('kind')}): {s.get('message')}"
     return None
 
 
@@ -156,7 +160,8 @@ async def run_suite(name: str, run_case: Callable[[Scenario], Awaitable[Dict[str
                     root: Optional[Path] = None,
                     on_case: Optional[Callable[[CertCase, Dict[str, Any]], None]] = None) -> Dict[str, Any]:
     """Run the ``covered`` cases of suite ``name`` one after another (``run_case`` runs one scenario and returns its
-    verdict) and return the suite verdict: ``result`` pass only when every run case passed."""
+    verdict) and return the suite verdict: ``result`` pass only when every run case passed; error / aborted >
+    fail > incomplete (some case had no operator, none failed) > pass."""
     started = datetime.now().astimezone()
     t0 = time.monotonic()
     out: List[Dict[str, Any]] = []
@@ -189,8 +194,10 @@ async def run_suite(name: str, run_case: Callable[[Scenario], Awaitable[Dict[str
         result = "pass"
     elif any(c["result"] in ("error", "aborted") for c in ran):
         result = "error"
-    else:
+    elif any(c["result"] == "fail" for c in ran) or not all(c["result"] in ("pass", "incomplete") for c in ran):
         result = "fail"
+    else:
+        result = "incomplete"
     return {"format": VERDICT_FORMAT, "suite": PREFIX + suite_name(name), "profiles": profiles or None,
             "result": result, "started": started.isoformat(), "wall_s": round(time.monotonic() - t0, 3),
             "tool_version": __version__, "note": "pre-certification check, not a certification",
@@ -203,7 +210,7 @@ def suite_junit(verdict: Dict[str, Any]) -> str:
     ts = ET.Element("testsuite", name=verdict["suite"], tests=str(len(cs)),
                     failures=str(sum(c["result"] == "fail" for c in cs)),
                     errors=str(sum(c["result"] in ("error", "aborted") for c in cs)),
-                    skipped=str(sum(c["result"] == "skipped" for c in cs)))
+                    skipped=str(sum(c["result"] in ("skipped", "incomplete") for c in cs)))
     for c in cs:
         tc = ET.SubElement(ts, "testcase", classname=f"{verdict['suite']}.{c['profile']}", name=c["id"],
                            time=str(c.get("wall_s") or 0))
@@ -214,6 +221,8 @@ def suite_junit(verdict: Dict[str, Any]) -> str:
             ET.SubElement(tc, "error", message=msg or c["result"])
         elif c["result"] == "skipped":
             ET.SubElement(tc, "skipped", message=f"{c['status']}: {msg}")
+        elif c["result"] == "incomplete":
+            ET.SubElement(tc, "skipped", message=f"no operator: {msg}")
     root = ET.Element("testsuites", name=verdict["suite"], tests=ts.get("tests"), failures=ts.get("failures"),
                       errors=ts.get("errors"))
     root.append(ts)

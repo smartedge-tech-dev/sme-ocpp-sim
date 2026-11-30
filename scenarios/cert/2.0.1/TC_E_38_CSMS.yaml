@@ -1,5 +1,7 @@
 # OCPPSim pre-certification scenario for TC_E_38_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
 # it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
+# The SuspendedEV frame comes only after about 1100 sim s (SoC 97 -> 100), so the scenario runs its sim clock
+# at 120x (clock.time_scale; --time-scale overrides it). At 1x it needs reply_within >= 20m.
 format: ocppsim-scenario/1
 name: TC_E_38_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (transactions): EV not ready. OCPPSim''s own steps, not an OCA test. Needs: set_ev
@@ -9,6 +11,8 @@ params:
   cp: CP1
   tag: TAG1
   reply_within: 30s
+clock:
+  time_scale: 120
 tracks:
 - name: precheck
   charger: ${cp}

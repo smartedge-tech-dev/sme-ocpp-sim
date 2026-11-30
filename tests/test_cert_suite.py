@@ -392,7 +392,8 @@ def test_a_wrong_csms_makes_the_case_fail(tc, drive, mini):
     sc = cert.scenario_of(next(c for c in CASES_16 if c.id == tc), CERT)
     cert.apply_params(sc, {"operator_within": "2s", "reply_within": "5s"}, strict=False)
     v = asyncio.run(_run_case(_free_port(), drive, **mini)(sc))
-    assert v["result"] == "fail", v["result"]
+    # a CSMS that never sends the awaited command: no operator (incomplete), not a failure
+    assert v["result"] == ("fail" if drive else "incomplete"), v["result"]
 
 
 # ------------------------------------------------------------------ security profile cases (partial: they need settings)

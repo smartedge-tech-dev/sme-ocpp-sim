@@ -13,7 +13,8 @@
   const POLL_MS = 1000;
   const PLAN_LIMIT = 200;
   const RECENT_ROWS = 20;
-  const STEP_CLASS = { pass: "b-ok", running: "b-warn", fail: "b-bad", error: "b-bad", aborted: "b-bad" };
+  const STEP_CLASS = { pass: "b-ok", running: "b-warn", no_operator: "b-warn", fail: "b-bad", error: "b-bad",
+    aborted: "b-bad" };
   const COUNTERS = ["arrivals", "started", "completed", "rejected", "skipped", "aborted", "failed", "preempted",
     "cancelled"];
 
