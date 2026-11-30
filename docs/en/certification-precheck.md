@@ -160,6 +160,20 @@ that reason instead of waiting out its window.
 into its argv; the event goes to stdin only. The hook also runs for scenarios started from the web UI / REST API
 when the config has `operator_hook`.
 
+#### Operator drivers
+
+`scripts/operator_drivers/` holds example operator drivers for **SteVe** (`steve.py`) and **CitrineOS** (`citrineos.py`). They are
+examples for one local test installation each, not part of the installed package. Wire one up with:
+
+```yaml
+operator_hook:
+  exec: [python, scripts/operator_drivers/steve.py]   # run from the repository root
+```
+
+On `await_csms` the driver makes the CSMS send the command; on `before_case` it resets the CSMS state the previous case
+left behind. On a real CSMS the state must be reset between cases, otherwise a leftover transaction or reservation fails
+the next case. The drivers read credentials from environment variables, and `before_case` changes data in the CSMS under test (it ends transactions, cancels reservations, ...): use a test installation, never a CSMS with real data. Usage, settings and limits of each driver: [README](https://github.com/smartedge-tech-dev/sme-ocpp-sim/tree/main/scripts/operator_drivers).
+
 `TC_E_38_CSMS` (2.0.1): the SuspendedEV message comes only after about 1100 sim seconds (SoC 97 to 100), so the
 scenario runs its sim clock at 120x (`clock.time_scale`); with `--time-scale 1` it needs `--param reply_within=20m`.
 
