@@ -505,6 +505,26 @@ def test_201_reset_undoes_a_case_impairment(tmp_path):
         assert ops.charger_cfg(engine, "CP1")[1].impairments.hold_queue is False
 
 
+def test_201_reset_cancels_a_firmware_update_of_an_earlier_case(tmp_path):
+    """TC_L_13 -> next case against CitrineOS: L_13's update installed (BootNotification FirmwareUpdate) during the
+    next case, and a later UpdateFirmware answered AcceptedCanceled."""
+    from datetime import datetime, timedelta, timezone
+
+    from sme_ocpp_sim.runtime.maintenance import FirmwareJob
+
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        _online_station(engine)
+        maint = engine.chargers["CP1"].station.maint
+
+        async def change():
+            later = datetime.now(timezone.utc) + timedelta(hours=1)
+            maint.start_firmware(FirmwareJob("http://fw.invalid/fw.bin", later, request_id=7))
+
+        _two_cases(c, engine, "cert/2.0.1", "TC_L_13_CSMS", "TC_L_17_CSMS", change)
+        assert not maint.firmware_busy and maint.firmware_request_id is None
+
+
 def test_201_end_of_run_undoes_the_last_case_impairment(tmp_path):
     """The last case's impair step does not outlive the run (_main's finally), with a stub case runner."""
     from sme_ocpp_sim.scenario import ops

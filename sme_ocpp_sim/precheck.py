@@ -389,6 +389,16 @@ class PrecheckRun:
                                 type(e).__name__, e)
                 if rt.has_transaction(conn):
                     log.warning("pre-check %s: %s connector %s: the transaction did not end", sc.name, cid, conn)
+            # A firmware update / log upload an earlier case started would go on in this case: TC_L_13's update
+            # installed and rebooted the station during the next case, and a new UpdateFirmware answered
+            # AcceptedCanceled instead of Accepted
+            maint = getattr(rt.station, "maint", None)
+            if maint is not None:
+                canceled = [n for n, fn in (("firmware update", maint.cancel_firmware), ("log upload", maint.cancel_log))
+                            if fn()]
+                if canceled:
+                    log.info("pre-check %s: %s: cancelled the %s of an earlier case", sc.name, cid,
+                             " and ".join(canceled))
         if touched:
             await self._settle(lambda: all(self._idle(rt) for rt in rts.values()))
         restored = False
