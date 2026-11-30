@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   --operator-timeout`): called with a JSON event when an `await_csms` step starts (beside the wait) and before each
   pre-check suite case (`before_case`, e.g. to reset the CSMS state); a `{"skip": "reason"}` reply ends the step as
   `no_operator` at once; hook failures are noted in the step message, never fail it.
+- `sme-ocpp-sim scenario diagram FILE|--suite cert/<version> [--format mermaid|json|html] [--out ...]`: draws a
+  scenario, or every case of a pre-certification suite, as a sequence diagram (operator, CSMS, station and EV /
+  user lanes; CALLs, answers, operator triggers, checks and waits per step). `html` is one static page per suite
+  with the case list and inline SVG diagrams (no scripts, no CDN); `mermaid` / `json` write one file per case plus
+  an index.
 
 ### Changed
 

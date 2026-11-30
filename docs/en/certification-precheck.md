@@ -189,6 +189,41 @@ use it in your own scenarios too:
 - {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
 ```
 
+## Sequence diagrams
+
+To see how a case runs before you run it, draw it as a sequence diagram. The diagram comes from the case's
+scenario YAML only: the lanes are the operator (highlighted), the CSMS, the station and, for plugging in or
+presenting a token, the EV / user. Solid arrows are CALLs, dashed arrows answers or the operator trigger of an
+`await_csms` step, boxes are state checks, waits and local actions; step ids are in the left margin and `≤` is
+the time a step waits.
+
+The diagrams of every case are published with these docs: [OCPP 1.6 suite](../assets/precheck/cert-1.6.html) and [OCPP 2.0.1 suite](../assets/precheck/cert-2.0.1.html). Each case has its own anchor, e.g. [`cert-2.0.1.html#TC_A_09_CSMS`](../assets/precheck/cert-2.0.1.html#TC_A_09_CSMS). To draw a case yourself (for example after editing its YAML):
+
+```bash
+sme-ocpp-sim scenario diagram --suite cert/2.0.1 --format html --out cert-2.0.1.html
+sme-ocpp-sim scenario diagram scenarios/cert/2.0.1/TC_A_09_CSMS.yaml            # Mermaid to stdout
+sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/  # one file per case + index
+```
+
+The published pages are regenerated with `--out docs/assets/precheck/` for each suite; a test fails when they are out of date.
+
+Not drawn: `until` / `clock`, `save`, `send` timeouts and `from`. Parallel tracks are drawn one after another under section headers, and a `repeat` track's steps are drawn once. A step with `on_fail: continue` is marked so. When no later step checks the answer to a CALL, a dashed "answer (not checked)" is drawn.
+
+`--format html` (one static page per suite: the case list with our titles and statuses, every diagram as inline
+SVG, no scripts), `mermaid` (default) or `json` (the neutral model). With `--suite`, `mermaid` / `json` write
+one file per case plus an index into the `--out` folder. A Mermaid example (shortened):
+
+```text
+sequenceDiagram
+    actor P0 as Operator
+    participant P1 as CSMS
+    participant P2 as Station CP1
+    Note over P2: [1] check: online=true (≤1m)
+    P0--)P1: [2] trigger: From the CSMS: send SetVariables to CP1 now (...)
+    P1->>P2: [2] SetVariables {name: BasicAuthPassword} (≤10m)
+    P2-->>P1: [3] SetVariables CALLRESULT {attributeStatus: Accepted} (≤30s)
+```
+
 ## Packaging
 
 The suites ship with every build (wheel, Windows exe, Docker image) under the built-in scenario folder, in their own
