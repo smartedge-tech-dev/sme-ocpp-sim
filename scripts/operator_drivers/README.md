@@ -52,3 +52,49 @@ Settings (environment): `STEVE_URL`, `STEVE_USER` / `STEVE_PASSWORD` (default: S
 SteVe settings the suite also depends on: register the charge box and the tags of the suite parameters
 (`tag`, `expired_tag`, `blocked_tag`) first; SteVe's heartbeat interval is 14400 s, so TC_001_CSMS needs a
 smaller interval in SteVe's settings (or a larger `heartbeat_within`).
+
+## CitrineOS
+
+`citrineos.py` drives [CitrineOS](https://github.com/citrineos/citrineos-core) (tested with 2.1.0 in Docker,
+OCPP 2.0.1, security profile 0) through its REST message API, so the cert/2.0.1 pre-check runs without a person.
+
+```yaml
+# OCPPSim config
+operator_hook:
+  exec: [python, scripts/operator_drivers/citrineos.py]
+  timeout_s: 20
+```
+
+The path is relative to the directory OCPPSim was started in. The CLI equivalent is
+`--operator-exec "python scripts/operator_drivers/citrineos.py"`.
+
+- `await_csms`: the action is sent as `POST /ocpp/2.0.1/<module>/<action>?identifier=<cp>&tenantId=1` with a valid
+  default body overlaid with the step's `match` (dotted paths; `{"exists": false}` drops a field, `exists: true` /
+  `re` fill it) and the `tag` parameter. The routes cover every action the suite awaits: remote start / stop, Reset,
+  ChangeAvailability, UnlockConnector, Get/SetVariables, GetBaseReport / GetReport, TriggerMessage, the smart
+  charging calls, ReserveNow / CancelReservation, SendLocalList / GetLocalListVersion / ClearCache, UpdateFirmware /
+  PublishFirmware / UnpublishFirmware, GetLog, the certificate calls, display messages, CustomerInformation, the
+  monitoring calls, SetNetworkProfile, GetTransactionStatus and CostUpdated. A transaction id the step needs comes
+  from CitrineOS' database; without an active transaction the driver answers `{"skip": ...}` (`no_operator`).
+- `before_case`: marks leftover transactions inactive
+  (`update "Transactions" set "isActive"=false where "isActive"`), otherwise the next case's start answers
+  `ConcurrentTx`.
+- The REST API wants a bearer token: by default one is minted by the development endpoint `POST /dev/token` of the
+  local stack; set `CITRINE_TOKEN` otherwise.
+
+| Variable | Default | |
+|---|---|---|
+| `CITRINE_URL` | `http://127.0.0.1:8080` | REST API base |
+| `CITRINE_TENANT` | `1` | `tenantId` |
+| `CITRINE_TOKEN` | from `/dev/token` | bearer token |
+| `CITRINE_SQL` | `docker exec citrineos-core-ocpp-db-1 psql -U citrine -d citrine -At -c` | runs one SQL statement (appended) |
+| `CITRINE_DELAY_S` | `0.5` | wait before sending |
+| `CITRINE_STATE` | `<tmp>/ocppsim-citrineos-driver.json` | ids between events (reservation, display message, ...) |
+| `CITRINE_DRIVER_LOG` | unset | one line per request and answer |
+
+A refusal by CitrineOS (HTTP error or `success: false`) exits 1: the step message shows `hook: exec: exit 1: ...`
+and the step keeps waiting, so it fails on its window like a missing command.
+
+Known differences to the OCTT expectations that the driver cannot fix: CitrineOS answers `Unknown` (not `Invalid`)
+for a token it does not know, accepts unknown stations (BootNotification `Accepted`, not `Pending`), and has no
+tariff or token group unless one is configured.
