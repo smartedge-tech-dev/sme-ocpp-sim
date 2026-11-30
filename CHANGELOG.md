@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- OCPP 2.1 frequency response (Q08): LocalFrequency transactions follow the simulated grid frequency (`v2xBaseline` +
+  `v2xFreqWattCurve`, update threshold `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`), AFRRSignal adds the
+  `v2xSignalWattCurve` value. New charger key `grid_frequency_hz` (default 50.0, also a template field), changed at run
+  time by the scenario action `set_frequency`, `POST /api/grid/frequency`, the MCP tool `set_frequency` and a
+  "Grid frequency" field in the Smart Charging panel.
+- OCPP 2.1 `SmartChargingCtrlr.SetpointPriority` (`ExternalSystem` / `CSMS`, Q06.FR.21 / FR.22).
+- OCPP 2.1 `evseSleep` (Q10): TransactionEvents carry `evseSleep` while an Idle period with `evseSleep` is in force;
+  `evse_sleep` in the snapshot and the Web UI.
+- NotifyPriorityCharging is queued while offline and sent on reconnection in order with the transaction events.
+- Local priority charging (K22) from the Web UI (connector card), `POST /api/chargers/{id}/priority-charging` and the
+  MCP tool `set_priority_charging`.
+
+### Changed
+
+- AFRRSignal is `Rejected` `NoSignalWattCurve` when no LocalFrequency period in force has a `v2xSignalWattCurve`
+  (it was always `Accepted`); `SmartChargingCtrlr.SupportsEvseSleep` is now true.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added

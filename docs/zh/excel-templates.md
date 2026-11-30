@@ -58,7 +58,7 @@ config_keys: {MeterValueSampleInterval: "60"}
 ```
 
 允许的键：`name`、`title`、`description`、`params` 以及模板字段 `vendor`、`model`、`firmware`、`connectors`、
-`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`ramp_up_w_per_s`、`ramp_down_w_per_s`、`auth_mode`、
+`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`grid_frequency_hz`、`ramp_up_w_per_s`、`ramp_down_w_per_s`、`auth_mode`、
 `boot_retry_s`、`meter_sample_interval_s`、`require_subprotocol`、`config_keys`、`session`、`maintenance`。
 含其他键、或其值构不成有效充电桩的文件会被跳过并报告。
 

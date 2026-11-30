@@ -63,7 +63,7 @@ config_keys: {MeterValueSampleInterval: "60"}
 ```
 
 Allowed keys: `name`, `title`, `description`, `params` and the template fields `vendor`, `model`, `firmware`,
-`connectors`, `max_power_w`, `voltage_v`, `phases`, `line_to_line`, `ramp_up_w_per_s`, `ramp_down_w_per_s`,
+`connectors`, `max_power_w`, `voltage_v`, `phases`, `line_to_line`, `grid_frequency_hz`, `ramp_up_w_per_s`, `ramp_down_w_per_s`,
 `auth_mode`, `boot_retry_s`, `meter_sample_interval_s`, `require_subprotocol`, `config_keys`, `session`,
 `maintenance`. A file with another key or with values that do not make a valid charger is skipped and reported.
 

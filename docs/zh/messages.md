@@ -44,7 +44,7 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 充电站
 | DataTransfer | 默认应答 `UnknownVendorId` |
 | SetChargingProfile | ChargePointMaxProfile（仅 connector 0）/ TxDefaultProfile / TxProfile（需要进行中的交易） |
 | ClearChargingProfile | 按 `id` / `connectorId` / `chargingProfilePurpose` / `stackLevel` 过滤 |
-| GetCompositeSchedule | `chargingRateUnit` 可选；与实际功率限值使用同一个计算函数 |
+| GetCompositeSchedule | 时段包含 `operationMode`（ChargingOnly 时省略）、`dischargeLimit`、`setpoint`；Idle 时段不含数值；LocalFrequency 时段不含 `setpoint`（它跟随频率而不是日程） |
 | SendLocalList | Full / Differential。`listVersion` 必须大于 0（否则 CALLERROR `PropertyConstraintViolation`）；Differential 必须提高版本号（`VersionMismatch`）。条目数超过 `SendLocalListMaxLength`、标签重复、Full 的条目没有 `idTagInfo`、或标签数超过 `LocalAuthListMaxLength` → `Failed`（列表不变）；`LocalAuthListEnabled` 为 false 时应答 `NotSupported` |
 | GetLocalListVersion | 保存的版本号；收到第一份列表之前为 0 |
 | ClearCache | 清空授权缓存；`AuthorizationCacheEnabled` 为 false 时应答 `Rejected` |
@@ -161,7 +161,7 @@ CSMS 到充电站的新消息：
 
 | 消息 | 状态 | 行为 |
 |---|---|---|
-| AFRRSignal | 存储并应答 | 存储（保留最后一次信号），`Accepted` |
+| AFRRSignal | 智能充电 | 当没有任何生效的 LocalFrequency 时段带 `v2xSignalWattCurve` 时，`Rejected` `NoSignalWattCurve`（Q08.FR.11）；否则 `Accepted`，并从信号的时间戳起，把信号对应的 `v2xSignalWattCurve` 值叠加到 LocalFrequency 的 setpoint 上（Q08.FR.10） |
 | NotifyAllowedEnergyTransfer | 存储并应答 | 按交易存储，`Accepted`；交易未知则 `Rejected` |
 | SetDefaultTariff、GetTariffs、ClearTariffs、ChangeTransactionTariff | 支持 | 见 [交易限额、资费与可用性](#ocpp-21-m3) |
 | SetDERControl、GetDERControl、ClearDERControl | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
@@ -222,23 +222,30 @@ DER 控制（R04 / R05）：
 |---|---|
 | 用途 PriorityCharging、LocalGeneration | 接受（SmartChargingCtrlr.SupportedAdditionalPurposes）。交易启用优先充电期间，PriorityCharging 取代 TxProfile / TxDefaultProfile；LocalGeneration 的限值叠加到合成限值上 |
 | 类型 Dynamic（K28） | 只允许 1 个日程、1 个从 0 开始的时段，否则 `Rejected` `InvalidSchedule`。`dynUpdateTime` 在收到时设置；有 `duration` 时自最后一次更新起有效 `duration` 秒，之后改用更低一级的 profile |
-| operationMode | 按用途检查（K01.FR.111 - FR.116，reasonCode `InvalidOperationMode`）。ChargingOnly 在 `limit` 内充电；CentralSetpoint、ExternalSetpoint、CentralFrequency 跟随 `setpoint`（负值 = 放电），限制在 [`dischargeLimit`, `limit`]；Idle 为 0 W；ExternalLimits、LocalFrequency、LocalLoadBalancing 在限值内充电（不模拟频率与负荷测量）。ChargingStationExternalConstraints 的 setpoint（ExternalSetpoint）优先于交易侧 profile，与其模式无关（Q06.FR.21；ChargingOnly 的时段会报告为 ExternalSetpoint），只有 Idle 优先于它 |
+| operationMode | 按用途检查（K01.FR.111 - FR.116，reasonCode `InvalidOperationMode`）。ChargingOnly 在 `limit` 内充电；CentralSetpoint、ExternalSetpoint、CentralFrequency 跟随 `setpoint`（负值 = 放电），限制在 [`dischargeLimit`, `limit`]；CentralFrequency 跟随 CSMS 的 `setpoint`，因为频率由 CSMS 测量（Q07）；Idle 为 0 W；ExternalLimits、LocalLoadBalancing 在限值内充电。LocalFrequency 跟随模拟的电网频率（配置 `grid_frequency_hz`）：setpoint = `v2xBaseline` + 该频率处 `v2xFreqWattCurve` 的值（点之间线性插值，曲线之外保持首 / 末点的值；Q08.FR.06 / FR.07）。只有当频率变化达到 `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`（mHz，默认 10，可读写）及以上时，充电站才响应新频率（Q08.FR.07）。LocalFrequency 时段带 `limit` / `dischargeLimit` / `setpoint` / `setpointReactive` 时 `Rejected` `InvalidSchedule`（Q08.FR.04），没有 `v2xBaseline` 或曲线少于 2 个点时 `Rejected` `NoFreqWattCurve`（Q08.FR.03），单位不是 W 时 `Rejected` `InvalidSchedule`（Q08.FR.05）。结果与其他 setpoint 一样受其他限值（如 ChargingStationMaxProfile）限制。ChargingStationExternalConstraints 的 setpoint（ExternalSetpoint）优先于交易侧 profile，与其模式无关（Q06.FR.21；ChargingOnly 的时段会报告为 ExternalSetpoint）；`SmartChargingCtrlr.SetpointPriority` 为 `CSMS` 时则改为 TxProfile / TxDefaultProfile 的 setpoint 优先（Q06.FR.22）；只有 Idle 优先于两者 |
 | GetCompositeSchedule | 时段包含 `operationMode`（ChargingOnly 时省略）、`dischargeLimit`、`setpoint`；Idle 时段不含数值 |
 | `limitAtSoC` | EV 的 SoC 不低于 `soc` 时，限值和 setpoint 以该上限封顶（未来时段也用当前 SoC） |
 | `maxOfflineDuration` | 离线超过该秒数后 profile 失效；重连时，已过期且 `invalidAfterOfflineDuration` 为 true 的被删除，其余恢复有效。从未连接过的充电站视为在线（首次连接前不计离线时间） |
 | 运行模式变化 | 发送 TransactionEvent `Updated`，triggerReason `OperationModeChanged`，带 `transactionInfo.operationMode` |
 | 放电物理模型 | 放电时功率为负，最多放到 SoC 10 %，上限与 EV 的充电上限相同。Energy.Active.Import.Register 与 Energy.Active.Export.Register 都只增不减；交易放过电后，Export 测量值与 Import 测量值一起上报。Web UI 显示带符号的功率、放电电量和运行模式 |
-| V2XChargingCtrlr | `Enabled`（true，可读写；false = 不放电、不允许双向模式）、`SupportedEnergyTransferModes`、`SupportedOperationModes` |
+| V2XChargingCtrlr | `Enabled`（true，可读写；false = 不放电、不允许双向模式）、`SupportedEnergyTransferModes`、`SupportedOperationModes`、`LocalFrequencyUpdateThreshold`（mHz，默认 10，可读写） |
+| SmartChargingCtrlr.SetpointPriority | OptionList `ExternalSystem`（默认）或 `CSMS`（可读写）：外部 setpoint 与 CSMS setpoint 同时存在时哪个优先（Q06.FR.21 / FR.22） |
+| evseSleep（Q10） | `SmartChargingCtrlr.SupportsEvseSleep` 为 true。带 `evseSleep` true 的 Idle 时段生效期间，每条 TransactionEvent 都带 `evseSleep` true（Q10.FR.04；若 `SupportsEvseSleep` 为 false 则为 false，Q10.FR.05）；Idle 为 0 W；带 `setpointReactive` 的 Idle 时段 `Rejected` `InvalidSchedule`（Q10.FR.01 / FR.02）。Web UI 与快照按连接器显示 `evse_sleep` |
 
 | 消息 | 方向 | 行为 |
 |---|---|---|
 | UpdateDynamicSchedule | CSMS → 充电站 | Dynamic profile 回 `Accepted`（给出的值替换时段的值），其他类型回 `Rejected` `InvalidProfile`，未知 id 回 `Rejected` `NotFound` |
 | PullDynamicScheduleUpdate | 充电站 → CSMS | 在线时于 `dynUpdateTime + dynUpdateInterval` 发送，之后每个间隔发送；应用 `Accepted` 的更新。Mini CSMS 回它自己下发的 Dynamic profile 的当前值，否则 `Rejected` `InvalidProfile` |
 | UsePriorityCharging | CSMS → 充电站 | `Accepted`、`NoProfile`（EVSE 和 EVSE 0 都没有 PriorityCharging profile）或 `Rejected` `TxNotFound`；状态切换时发送 NotifyPriorityCharging |
-| NotifyPriorityCharging | 充电站 → CSMS | 每次切换优先充电（远程或本地）后发送；离线时不排队 |
+| NotifyPriorityCharging | 充电站 → CSMS | 每次切换优先充电（远程或本地）后发送。离线时与 TransactionEvent 一样进入发件箱排队，重连后与交易事件按顺序发出（K22 备注）；重试沿用 TransactionEvent 的尝试设置。本地优先充电（K22.FR.01 - FR.05）可从 Web UI（连接器卡片按钮）、REST `POST /api/chargers/{id}/priority-charging` 或 MCP `set_priority_charging` 开始 / 结束；没有 PriorityCharging profile 时被拒绝（409，K22.FR.01） |
 
-未建模：频率响应、SmartChargingCtrlr.SetpointPriority、`setpointReactive` 与 `_L2` / `_L3` 值（接受但不应用）、
-`evseSleep`、随机延迟与本地时间（`Rejected`）、ISO 15118-20 重新协商。
+未建模：
+
+- LocalLoadBalancing（在限值内充电）
+- `setpointReactive` 与 `_L2` / `_L3` 值（检查并接受，但不应用：模拟器没有无功功率或分相功率模型）
+- DER 的 FreqWatt / FreqDroop 控制（存储并上报，不改变功率：规范没有给出它们与 Q07 / Q08 模式之间的优先规则）
+- 随机延迟与本地时间（`Rejected`）
+- ISO 15118-20 重新协商
 
 ### 交易限额、资费与可用性（2.1-M3） { #ocpp-21-m3 }
 
