@@ -36,6 +36,7 @@ import asyncio
 import copy
 import json
 import logging
+import time
 from dataclasses import asdict
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
@@ -205,6 +206,7 @@ class PrecheckRun:
         self._task: Optional[asyncio.Task] = None
         self._impairments: Dict[str, Any] = {}          # charger id -> its impairments when the run reached it
         self._baselines: Dict[str, Tuple[Any, Any]] = {}  # charger id -> (station, its saved state): this run's
+        self._finished = False                          # _finish ran (it runs once per run)
 
     # ------------------------------------------------------------ control
 
@@ -278,26 +280,59 @@ class PrecheckRun:
             log.exception("pre-check %s", self.suite)
             self.error = f"{type(e).__name__}: {e}"
         finally:
-            await self._finish()
-            self.current, self.waiting, self.state = None, {}, "done"
+            try:
+                await self._finish()
+            finally:   # also when _finish is cancelled: the run is over either way
+                self.current, self.waiting, self.state = None, {}, "done"
 
     async def _finish(self) -> None:
-        """End of the run (also after an abort / a cancel / a run that raised): the last case's impair step does
-        not outlive the run, and every charger with a baseline goes back to it (:meth:`_restore`; not while a
-        transaction is still open), then the baselines are dropped: the next run takes fresh ones."""
+        """End of the run (also after an abort / a cancel / a run that raised): stop a case runner that is still
+        live, put the impairments back, undo what the last case left on the chargers (as :meth:`_reset` does), then
+        restore every charger with a baseline (:meth:`_restore`) and drop the baselines: the next run takes fresh
+        ones. The frames settle before the run reports done. A cancel while this runs is logged and re-raised
+        (the baselines are dropped all the same)."""
+        # Once per run: _main's finally calls it; a second call (e.g. a test or a future caller after _main) must
+        # not undo the chargers again, as by then the user may already be using them.
+        if self._finished:
+            return
+        self._finished = True
         from .scenario import ops
 
         try:
+            r = self.runner
+            if r is not None and not r.done:   # cancelled mid-case: never restore underneath a live runner
+                r.abort()
+                try:
+                    await asyncio.wait_for(asyncio.shield(r.wait()), 15)
+                except asyncio.TimeoutError:
+                    log.warning("pre-check %s: the case runner did not end within 15 s", self.suite)
             for cid in list(self._impairments):
                 await self._restore_impairments("(end of run)", cid)
-        except BaseException as e:  # noqa: BLE001 - e.g. cancelled again while restoring: logged only
-            log.warning("pre-check %s: end-of-run impairment restore: %s: %s", self.suite, type(e).__name__, e)
-        for cid in list(self._baselines):
-            try:
-                self._restore("(end of run)", cid, ops.runtime(self.engine, cid))
-            except Exception as e:  # noqa: BLE001 - e.g. the charger is gone after a reload: logged only
-                log.warning("pre-check %s: end-of-run restore %s: %s: %s", self.suite, cid, type(e).__name__, e)
-        self._baselines.clear()
+            rts: Dict[str, Any] = {}
+            for cid in list(self._baselines):
+                try:
+                    rt = ops.runtime(self.engine, cid)
+                    n = ops.charger_cfg(self.engine, cid)[1].connectors
+                except Exception as e:  # noqa: BLE001 - e.g. the charger is gone after a reload: logged only
+                    log.warning("pre-check %s: end of run %s: %s: %s", self.suite, cid, type(e).__name__, e)
+                    continue
+                rts[cid] = rt
+                await self._teardown("(end of run)", cid, rt, n)
+            await self._settle(lambda: all(self._idle(rt) and self._not_installing(rt) for rt in rts.values()),
+                               honour_stop=False)
+            restored = False
+            for cid, rt in rts.items():
+                restored |= self._restore("(end of run)", cid, rt)
+            if restored:
+                await self._settle(honour_stop=False)
+        except asyncio.CancelledError:
+            log.warning("pre-check %s: cancelled during the end-of-run restore: the chargers may be left partly "
+                        "restored", self.suite)
+            raise
+        except Exception as e:  # noqa: BLE001 - a restore problem never breaks the app
+            log.warning("pre-check %s: end-of-run restore: %s: %s", self.suite, type(e).__name__, e)
+        finally:
+            self._baselines.clear()
 
     async def _step_gate(self, track: str, ps: Any) -> None:
         if self.mode != "step" or self._stop["now"]:
@@ -345,7 +380,9 @@ class PrecheckRun:
 
     @staticmethod
     def _plugged(rt: Any, conn: int) -> bool:
-        """The cable of connector / EVSE ``conn`` is in (the station snapshot's row); True when that is unknown."""
+        """The cable of connector / EVSE ``conn`` is in; True when that is unknown (no snapshot, key or row), so
+        the reset still unplugs. Both snapshots list them under ``connectors`` with ``id`` / ``plugged``: 1.6 one
+        row per connector, 2.0.1 / 2.1 one row per EVSE (``id`` = evseId)."""
         try:
             rows = rt.station.snapshot().get("connectors") or []
         except Exception:  # noqa: BLE001 - unknown: unplug anyway
@@ -388,12 +425,13 @@ class PrecheckRun:
             return False
 
     async def _reset(self, sc: Any) -> None:
-        """Instead of the CLI's fresh engine: end what an earlier case (or the user) left on the case's chargers -
-        end transactions (whatever TxStopPoint says), unplug, clear faults; from the second case on also the
-        impairments and an unused ``set_ev`` -, wait until no transaction is left and their frames settle (no
-        new frame for :data:`SETTLE_S`, at most :data:`SETTLE_MAX_S`), so they do not land in the case's frame
-        window, then restore the chargers' persistent state (:meth:`_restore`) and let its frames settle too. A
-        problem is logged; the case still runs."""
+        """Instead of the CLI's fresh engine: end what an earlier case (or the user) left on the case's chargers
+        (:meth:`_teardown`; from the second case on also the impairments and an unused ``set_ev``), then wait until
+        no transaction is left, no firmware install runs and the frames settle (no new frame for :data:`SETTLE_S`,
+        at most :data:`SETTLE_MAX_S`; at once when the last frame is older), so they do not land in the case's
+        frame window - also frames of the previous case's own cleanup when this reset changed nothing -, then
+        restore the chargers' persistent state (:meth:`_restore`) and let its frames settle too. A problem is
+        logged; the case still runs."""
         from .scenario import ops
         from .scenario.model import expand
 
@@ -401,7 +439,6 @@ class PrecheckRun:
             cids = {t.charger for t in expand(sc, list(self.engine.chargers))}
         except ScenarioError:
             return   # the runner reports it
-        touched = False
         rts: Dict[str, Any] = {}
         for cid in sorted(cids):
             try:
@@ -412,53 +449,56 @@ class PrecheckRun:
             rts[cid] = rt
             if cid in self._impairments:   # from the second case on: what the user set before the run stays
                 # First the impairments (e.g. TC_E_31's hold_queue): a held queue would keep back the events below
-                touched |= await self._restore_impairments(sc.name, cid)
+                await self._restore_impairments(sc.name, cid)
                 rt.next_vehicle.clear()   # a set_ev the previous case did not use up
             else:
                 self._impairments_baseline(sc.name, cid)
-            for conn in range(1, n + 1):
-                try:
-                    # End it whatever TxStopPoint says: a plain stop only stops a transaction until its next stop
-                    # point, e.g. a cable event that never comes once the cable is out (StopTxOnEVSideDisconnect
-                    # false); then unplug and clear a fault
-                    touched |= await rt.station.force_end_tx(conn)
-                    if self._plugged(rt, conn):
-                        await ops.unplug(self.engine, cid, conn)
-                        touched = True
-                    await ops.clear_fault(self.engine, cid, conn)   # OpError when not faulted
-                    touched = True
-                except ops.OpError:
-                    pass   # nothing to undo (no fault, offline)
-                except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
-                    log.warning("pre-check %s: reset %s connector %s: %s: %s", sc.name, cid, conn,
-                                type(e).__name__, e)
-                if rt.has_transaction(conn):
-                    log.warning("pre-check %s: %s connector %s: the transaction did not end", sc.name, cid, conn)
-            # A firmware update / log upload an earlier case started would go on in this case: TC_L_13's update
-            # installed and rebooted the station during the next case, and a new UpdateFirmware answered
-            # AcceptedCanceled instead of Accepted. An update that is already installing (or rebooting) is NOT
-            # cancelled: an install cannot be undone half way, and a cancel would leave the hold / reboot state
-            # inconsistent; the settle below waits for it to finish (Maintenance.installing ends with the boot).
-            maint = getattr(rt.station, "maint", None)
-            if maint is not None:
-                canceled = []
-                if not maint.installing and maint.cancel_firmware():
-                    canceled.append("firmware update")
-                if maint.cancel_log():
-                    canceled.append("log upload")
-                if canceled:
-                    touched = True   # frames of the cancelled jobs (and the released connectors) settle below
-                    log.info("pre-check %s: %s: cancelled the %s of an earlier case", sc.name, cid,
-                             " and ".join(canceled))
-        if touched:
-            await self._settle(lambda: all(self._idle(rt) and self._not_installing(rt) for rt in rts.values()))
+            await self._teardown(sc.name, cid, rt, n)
+        # always: the quiet window costs nothing once the last frame is older than SETTLE_S
+        await self._settle(lambda: all(self._idle(rt) and self._not_installing(rt) for rt in rts.values()))
         if self._stop["now"]:
             return   # aborted: the case does not run, _finish restores the baseline
         restored = False
         for cid, rt in rts.items():
             restored |= self._restore(sc.name, cid, rt)
         if restored:
-            await self._settle(lambda: True)
+            await self._settle()
+
+    async def _teardown(self, case: str, cid: str, rt: Any, n: int) -> None:
+        """End transactions (whatever TxStopPoint says), unplug, clear faults and cancel a firmware update / log
+        upload on ``cid``'s connectors 1..``n`` (before a case and at the end of the run)."""
+        from .scenario import ops
+
+        for conn in range(1, n + 1):
+            try:
+                # End it whatever TxStopPoint says: a plain stop only stops a transaction until its next stop
+                # point, e.g. a cable event that never comes once the cable is out (StopTxOnEVSideDisconnect
+                # false); then unplug and clear a fault
+                await rt.station.force_end_tx(conn)
+                if self._plugged(rt, conn):
+                    await ops.unplug(self.engine, cid, conn)
+                await ops.clear_fault(self.engine, cid, conn)   # OpError when not faulted
+            except ops.OpError:
+                pass   # nothing to undo (no fault, offline)
+            except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
+                log.warning("pre-check %s: reset %s connector %s: %s: %s", case, cid, conn, type(e).__name__, e)
+            if rt.has_transaction(conn):
+                log.warning("pre-check %s: %s connector %s: the transaction did not end", case, cid, conn)
+        # A firmware update / log upload an earlier case started would go on in this case: TC_L_13's update
+        # installed and rebooted the station during the next case, and a new UpdateFirmware answered
+        # AcceptedCanceled instead of Accepted. An update that is already installing (or rebooting) is NOT
+        # cancelled: an install cannot be undone half way, and a cancel would leave the hold / reboot state
+        # inconsistent; the settle after the teardown waits for it to finish (Maintenance.installing ends with
+        # the boot).
+        maint = getattr(rt.station, "maint", None)
+        if maint is not None:
+            canceled = []
+            if not maint.installing and maint.cancel_firmware():
+                canceled.append("firmware update")
+            if maint.cancel_log():
+                canceled.append("log upload")
+            if canceled:
+                log.info("pre-check %s: %s: cancelled the %s of an earlier case", case, cid, " and ".join(canceled))
 
     def _impairments_baseline(self, case: str, cid: str) -> None:
         """Save ``cid``'s ``impairments`` as this run first finds them (for :meth:`_restore_impairments`)."""
@@ -495,17 +535,23 @@ class PrecheckRun:
             log.warning("pre-check %s: restore %s impairments: %s: %s", case, cid, type(e).__name__, e)
             return False
 
-    async def _settle(self, ready: Any) -> None:
-        """Wait until ``ready()`` holds and no new frame came for :data:`SETTLE_S` (at most :data:`SETTLE_MAX_S`)."""
+    async def _settle(self, ready: Any = None, *, honour_stop: bool = True) -> None:
+        """Wait until ``ready()`` holds (None: always) and no new frame came for :data:`SETTLE_S`, at most
+        :data:`SETTLE_MAX_S`. The quiet time counts from the last frame logged, so it returns at once when that is
+        already older than SETTLE_S. ``honour_stop``: give up when the run is aborted (not at the end of the run)."""
         flog = self.engine.frame_log
         loop = asyncio.get_running_loop()
-        end, last, quiet_since = loop.time() + SETTLE_MAX_S, flog.last_seq, loop.time()
-        while loop.time() < end and not self._stop["now"]:
-            await asyncio.sleep(0.1)
+        last_entry = flog.get(flog.last_seq)
+        age = SETTLE_S if last_entry is None else max(0.0, time.time() - last_entry.ts)   # frame log: wall clock
+        end, last, quiet_since = loop.time() + SETTLE_MAX_S, flog.last_seq, loop.time() - age
+        while not (honour_stop and self._stop["now"]):
             if flog.last_seq != last:
                 last, quiet_since = flog.last_seq, loop.time()
-            elif loop.time() - quiet_since >= SETTLE_S and ready():
-                break
+            elif loop.time() - quiet_since >= SETTLE_S and (ready is None or ready()):
+                return
+            if loop.time() >= end:
+                return
+            await asyncio.sleep(0.1)
 
     def _on_case(self, case: Any, entry: Dict[str, Any]) -> None:
         self.cases[case.id].update(result=entry["result"], message=entry.get("message"), wall_s=entry.get("wall_s"))

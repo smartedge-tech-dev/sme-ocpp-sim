@@ -144,6 +144,8 @@ class FrameLog:
 
     def get(self, seq: int) -> Optional[FrameEntry]:
         """The entry with sequence number ``seq``; None when it left the buffer (or does not exist yet)."""
+        # Index arithmetic: relies on the buffer holding contiguous sequence numbers (add() numbers every entry
+        # seq + 1 and the deque only drops the oldest ones; clear() empties it), as since() does.
         i = seq - self.oldest_seq
         return self._buf[i] if 0 <= i < len(self._buf) else None
 

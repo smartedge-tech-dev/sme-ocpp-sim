@@ -736,25 +736,196 @@ def test_16_availability_restore_sends_one_status_notification(app):
         time.sleep(0.05)
     seq = flog.last_seq
     assert c.portal.call(st.restore_state, state) is True
-    time.sleep(1.5)
-    sns = status(seq)
+    sns = _stable(lambda: status(seq))
     assert len(sns) == 1 and "Available" in sns[0].raw and st.conns[1].operative
 
 
-def test_idle_reset_does_not_settle(app, monkeypatch):
-    """C2: a case on an idle station (nothing plugged, no fault, no job) does not wait SETTLE_S."""
+def _stable(get, quiet=1.0, timeout=10.0):
+    """Poll ``get()`` (a list of frames) until its length did not change for ``quiet`` seconds."""
+    end = time.monotonic() + timeout
+    last, since = None, time.monotonic()
+    while True:
+        cur = get()
+        if last is None or len(cur) != len(last):
+            last, since = cur, time.monotonic()
+        elif time.monotonic() - since >= quiet:
+            return cur
+        assert time.monotonic() < end, cur
+        time.sleep(0.05)
+
+
+def test_idle_reset_settles_once_on_the_quiet_window(app, monkeypatch):
+    """Review 2: the reset always settles (frames of the previous case's own cleanup), with the station's
+    readiness; on an idle station that readiness holds."""
     c, engine = app
     _online_station(engine)
     run, sc = _run(engine, SUITE, BOOT)
     c.portal.call(run._reset, sc)   # the baseline
     calls = []
 
-    async def settle(ready):
+    async def settle(ready=None, **kw):
         calls.append(ready)
 
     monkeypatch.setattr(run, "_settle", settle)
     c.portal.call(run._reset, sc)
-    assert calls == []
+    assert len(calls) == 1 and calls[0]() is True
+
+
+def test_reset_waits_for_a_running_install(app, monkeypatch):
+    """Review 1: an install already running is not cancelled, the settle waits for it (here: until SETTLE_MAX_S)."""
+    from sme_ocpp_sim import precheck
+
+    c, engine = app
+    _online_station(engine)
+    run, sc = _run(engine, SUITE, BOOT)
+    monkeypatch.setattr(precheck, "SETTLE_MAX_S", 0.6)
+    monkeypatch.setattr(precheck.PrecheckRun, "_not_installing", staticmethod(lambda rt: False))
+    t0 = time.monotonic()
+    c.portal.call(run._reset, sc)
+    assert time.monotonic() - t0 >= 0.55
+
+
+def _settle_run(entries_age=None):
+    """A PrecheckRun on a stub engine whose frame log has one entry ``entries_age`` seconds old (None: empty)."""
+    from types import SimpleNamespace as NS
+
+    from sme_ocpp_sim.framelog import FrameLog
+    from sme_ocpp_sim.precheck import PrecheckRun
+
+    flog = FrameLog(clock=lambda: time.time() - (entries_age or 0))
+    if entries_age is not None:
+        flog.add("CP1", NS(direction="tx", message_type=2, uid="1", action="Heartbeat", raw="[]"))
+    run = PrecheckRun.__new__(PrecheckRun)
+    run.engine, run._stop = NS(frame_log=flog), {"now": False}
+    return run
+
+
+def _timed(coro):
+    t0 = time.monotonic()
+    asyncio.run(coro)
+    return time.monotonic() - t0
+
+
+@pytest.mark.parametrize("age", [None, 5.0])
+def test_settle_returns_at_once_after_an_old_or_no_frame(age, monkeypatch):
+    from sme_ocpp_sim import precheck
+
+    monkeypatch.setattr(precheck, "SETTLE_S", 0.4)
+    run = _settle_run(age)
+    assert _timed(run._settle()) < 0.2
+
+
+def test_settle_waits_the_quiet_window_after_a_fresh_frame(monkeypatch):
+    from sme_ocpp_sim import precheck
+
+    monkeypatch.setattr(precheck, "SETTLE_S", 0.4)
+    run = _settle_run(0.0)
+    assert 0.3 <= _timed(run._settle()) < 1.5
+    run = _settle_run(0.0)
+    run._stop["now"] = True   # an abort ends it at once, unless at the end of the run
+    assert _timed(run._settle()) < 0.2
+    run = _settle_run(0.0)
+    run._stop["now"] = True
+    assert _timed(run._settle(honour_stop=False)) >= 0.3
+
+
+def test_plugged_reads_the_snapshot_and_defaults_to_plugged():
+    from types import SimpleNamespace as NS
+
+    from sme_ocpp_sim.precheck import PrecheckRun
+
+    def rt(snap):
+        return NS(station=NS(snapshot=lambda: snap))
+
+    rows = {"connectors": [{"id": 1, "plugged": False}, {"id": 2, "plugged": True}]}
+    assert PrecheckRun._plugged(rt(rows), 1) is False and PrecheckRun._plugged(rt(rows), 2) is True
+    assert PrecheckRun._plugged(rt(rows), 3) is True   # no row: unknown
+    assert PrecheckRun._plugged(rt({}), 1) is True     # no key: unknown
+
+    def boom():
+        raise RuntimeError("x")
+
+    assert PrecheckRun._plugged(NS(station=NS(snapshot=boom)), 1) is True
+
+
+@pytest.mark.parametrize("version", ["1.6", "2.0.1"])
+def test_plugged_matches_the_real_snapshots(tmp_path, version):
+    """The snapshot key / row id the reset reads: 1.6 connectors, 2.0.1 EVSEs (both under ``connectors``)."""
+    from sme_ocpp_sim.precheck import PrecheckRun
+    from sme_ocpp_sim.scenario import ops
+
+    client, engine = _client(tmp_path, version)
+    with client as c:
+        _online_station(engine)
+        rt = ops.runtime(engine, "CP1")
+        assert c.portal.call(lambda: PrecheckRun._plugged(rt, 1)) is False
+        c.portal.call(ops.plug, engine, "CP1", 1)
+        assert c.portal.call(lambda: PrecheckRun._plugged(rt, 1)) is True
+
+
+def test_finish_runs_once_and_stops_a_live_runner(app):
+    """Review 4/5: _finish aborts a runner still running (a cancel mid-case) before it restores, and runs once."""
+    c, engine = app
+    st = _online_station(engine)
+    run, sc = _run(engine, SUITE, BOOT)
+    c.portal.call(run._reset, sc)
+    events = []
+
+    class Live:
+        done = False
+
+        def abort(self):
+            events.append("abort")
+            self.done = True
+            return True
+
+        async def wait(self):
+            events.append("wait")
+            return {}
+
+    run.runner = Live()
+    c.portal.call(lambda: st.store.set("ConnectionTimeOut", "9"))
+    c.portal.call(run._finish)
+    assert events == ["abort", "wait"] and st.store.value("ConnectionTimeOut") == "60"
+    c.portal.call(lambda: st.store.set("ConnectionTimeOut", "9"))
+    c.portal.call(run._finish)   # the guard: nothing again
+    assert st.store.value("ConnectionTimeOut") == "9"
+
+
+def test_finish_reraises_a_cancel_and_still_ends_the_run(app, monkeypatch):
+    c, engine = app
+    _online_station(engine)
+    run, sc = _run(engine, SUITE, BOOT)
+
+    async def suite(*a, **k):
+        await run._reset(sc)
+        return {}
+
+    async def cancelled(*a, **k):
+        raise asyncio.CancelledError
+
+    from sme_ocpp_sim import precheck
+
+    monkeypatch.setattr(precheck.cert, "run_suite", suite)
+    monkeypatch.setattr(run, "_teardown", cancelled)
+
+    async def go():
+        try:
+            await run._main()
+        except asyncio.CancelledError:
+            return "cancelled"
+        return "returned"
+
+    assert c.portal.call(go) == "cancelled"
+    assert run.state == "done" and run._baselines == {}
+
+
+def test_cli_lists_aborted_steps():
+    """Review 12: a step still running when the run is aborted ends as ``aborted`` (runner), the CLI lists it."""
+    from sme_ocpp_sim.__main__ import _failing_steps
+
+    v = {"steps": [{"status": s} for s in ("pass", "fail", "error", "aborted", "no_operator", "skipped")]}
+    assert [s["status"] for s in _failing_steps(v)] == ["fail", "error", "aborted", "no_operator"]
 
 
 def test_reset_with_an_unknown_charger_or_a_bad_scenario(app, monkeypatch):
@@ -783,6 +954,7 @@ def test_reset_stops_before_the_restore_when_aborted(app):
     st = _online_station(engine)
     run, sc = _run(engine, SUITE, BOOT)
     c.portal.call(run._reset, sc)
+    assert st.store.value("ConnectionTimeOut") == "60"   # the baseline, so a restore would show
     c.portal.call(lambda: st.store.set("ConnectionTimeOut", "5"))
     run._stop["now"] = True
     c.portal.call(run._reset, sc)

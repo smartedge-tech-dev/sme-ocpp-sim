@@ -468,7 +468,7 @@
   async function openStep(caseId, dtrack, sid, rec) {
     const steps = PC.st && PC.st.case === caseId ? PC.st.steps || [] : [];
     const s = rec && rec.status !== "planned" ? rec
-      : [...steps].reverse().find((x) => x.dtrack === dtrack && x.sid === sid);
+      : [...steps].reverse().find((x) => dtrackOf(x) === dtrack && sidOf(x) === sid);
     if (!s) { notice(t("pc.step.not_run"), "err"); return; }
     let d;
     try {

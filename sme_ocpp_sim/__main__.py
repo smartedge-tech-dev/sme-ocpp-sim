@@ -254,12 +254,20 @@ def scenario_main(argv) -> int:
     except Exception as e:  # noqa: BLE001 - engine start, run or writing the outputs
         print(f"scenario error: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    failed = [s for s in verdict["steps"] if s["status"] in ("fail", "error", "aborted", "no_operator")]
+    failed = _failing_steps(verdict)
     print(f"scenario {verdict['scenario']}: {verdict['result']} ({len(verdict['steps'])} step(s), "
           f"{verdict['wall_s']:.1f} s wall, {verdict['sim_s']:.0f} s sim)"
           + "".join(f"\n  {s['track']} {s['id']} {s['status']}: {s['message']}" for s in failed)
           + (f"\n  error: {verdict['error']}" if verdict.get("error") else ""), file=sys.stderr)
     return vd.exit_code(verdict["result"])
+
+
+#: Step statuses the CLI lists after the result line (``aborted``: a step still running when the run was aborted).
+FAILING_STEP_STATUSES = ("fail", "error", "aborted", "no_operator")
+
+
+def _failing_steps(verdict) -> list:
+    return [s for s in verdict["steps"] if s["status"] in FAILING_STEP_STATUSES]
 
 
 def _suite_main(args, params) -> int:
