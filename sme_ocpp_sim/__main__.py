@@ -114,7 +114,10 @@ def _operator_hook(cfg, args):
 
     base = cfg.operator_hook.model_dump() if cfg.operator_hook is not None else {}
     if args.operator_exec is not None:
-        base["exec"] = split_command(args.operator_exec) or None
+        try:
+            base["exec"] = split_command(args.operator_exec) or None
+        except ValueError as e:
+            raise ScenarioError(f"--operator-exec: {e}") from None
     if args.operator_url is not None:
         base["url"] = args.operator_url
     if args.operator_timeout is not None:
@@ -254,20 +257,30 @@ def scenario_main(argv) -> int:
     return vd.exit_code(verdict["result"])
 
 
-async def _before_case(hook, suite, cfg, sc) -> None:
-    """Operator hook event ``before_case`` (e.g. reset the CSMS state between cases), awaited before the case runs;
-    a problem is logged, the case still runs."""
+async def _before_case(hook, suite, cfg, sc, stop) -> None:
+    """Operator hook event ``before_case`` (e.g. reset the CSMS state between cases), awaited before the case runs
+    (given up when ``stop["now"]`` is set by Ctrl+C); a problem is logged, the case still runs."""
+    import asyncio
+
     from .scenario import hook as hk
     from .scenario.model import expand
 
-    tracks = expand(sc, [c.id for c in cfg.chargers])
-    cp = tracks[0].charger if tracks else None
-    conf = next((c for c in cfg.chargers if c.id == cp), None)
-    version = cfg.resolve_csms(conf)[1] if conf is not None else None
-    event = {"event": "before_case", "suite": suite, "case": sc.name, "cp": cp, "ocpp_version": version,
-             "params": dict(sc.params or {})}
+    task = None
     try:
-        res = await hk.call(hook, event)
+        tracks = expand(sc, [c.id for c in cfg.chargers])
+        cp = tracks[0].charger if tracks else None
+        conf = next((c for c in cfg.chargers if c.id == cp), None)
+        version = cfg.resolve_csms(conf)[1] if conf is not None else None
+        event = {"event": "before_case", "suite": suite, "case": sc.name, "cp": cp, "ocpp_version": version,
+                 "params": dict(sc.params or {})}
+        task = asyncio.ensure_future(hk.call(hook, event))
+        while not task.done() and not stop["now"]:
+            await asyncio.wait({task}, timeout=0.1)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            return
+        res = task.result()
     except Exception as e:  # noqa: BLE001 - a hook problem never stops the suite
         res = hk.HookResult(notes=[f"{type(e).__name__}: {e}"])
     for note in res.notes:
@@ -321,7 +334,13 @@ def _suite_main(args, params) -> int:
         if stop["now"]:
             return {"result": "aborted", "error": "suite aborted", "steps": []}
         if hook is not None:
-            await _before_case(hook, suite, cfg, sc)
+            restore = _on_sigint(asyncio.get_running_loop(), lambda: stop.__setitem__("now", True))
+            try:
+                await _before_case(hook, suite, cfg, sc, stop)
+            finally:
+                restore()
+            if stop["now"]:
+                return {"result": "aborted", "error": "suite aborted", "steps": []}
         engine = OcppEngine(cfg)
         runner = engine.scenario = ScenarioRunner(engine, sc, source=f"{args.suite}/{sc.name}")
         runner.operator_hook, runner.suite = hook, suite

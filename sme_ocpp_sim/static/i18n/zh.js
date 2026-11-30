@@ -298,7 +298,7 @@ Shell.addStrings("zh", {
   "scn.dl_junit": "JUnit XML",
   "scn.empty_text": "请先粘贴场景或选择内置场景。",
   "scn.started": "场景 {name} 已开始",
-  "scn.summary": "{name}：{state} · 结果 {result} · 共 {total} 步，通过 {pass} / 失败 {fail} · 实际 {wall} 秒，模拟 {sim}",
+  "scn.summary": "{name}：{state} · 结果 {result} · 共 {total} 步，通过 {pass} / 失败 {fail} / 无操作员 {noop} · 实际 {wall} 秒，模拟 {sim}",
   "scn.no_steps": "尚未运行任何场景。",
   "scn.state.idle": "尚未运行任何场景。",
   "scn.state.pending": "加载中",

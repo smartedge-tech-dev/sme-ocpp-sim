@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import shlex
+import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -36,7 +37,9 @@ class HookResult:
 
 
 def split_command(text: str) -> List[str]:
-    """``--operator-exec "CMD ARGS"`` as an argv list (shell-like quoting; on Windows backslashes stay)."""
+    """``--operator-exec "CMD ARGS"`` as an argv list (shell-like quoting; ``ValueError`` on an unbalanced quote).
+    On Windows backslashes stay and an argument may be wrapped in quotes as a whole, but a quote inside an argument
+    is not supported (use the config's ``exec`` argv list then)."""
     if os.name != "nt":
         return shlex.split(text)
     out = []
@@ -75,17 +78,52 @@ async def _exec(argv: List[str], body: bytes, timeout: float) -> Tuple[Optional[
     try:
         out, err = await asyncio.wait_for(proc.communicate(body), timeout)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+        await _reap(proc)
         return f"exec: timed out after {timeout:g} s", ""
     except asyncio.CancelledError:
-        if proc.returncode is None:
-            proc.kill()
+        await _reap(proc)
         raise
     text = out[:MAX_REPLY].decode("utf-8", "replace")
     if proc.returncode != 0:
         return f"exec: exit {proc.returncode}" + (f": {_tail(err)}" if err.strip() else ""), text
     return None, text
+
+
+async def _reap(proc) -> None:
+    """Kill ``proc`` (if it still runs) and wait for it, also while being cancelled, so no process is left behind."""
+    if proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        await asyncio.wait_for(asyncio.shield(proc.wait()), 5)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        pass
+
+
+def _in_daemon(fn, *args) -> "asyncio.Future":
+    """Run blocking ``fn`` in a daemon thread: unlike ``asyncio.to_thread`` a hanging call never holds up the event
+    loop's shutdown (``asyncio.run`` waits for its default executor); a cancelled caller just stops waiting."""
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+
+    def done(result, exc) -> None:
+        if not fut.done():
+            fut.set_exception(exc) if exc is not None else fut.set_result(result)
+
+    def run() -> None:
+        try:
+            result, exc = fn(*args), None
+        except BaseException as e:  # noqa: BLE001 - handed to the caller
+            result, exc = None, e
+        try:
+            loop.call_soon_threadsafe(done, result, exc)
+        except RuntimeError:   # the loop is gone: nobody waits any more
+            pass
+
+    threading.Thread(target=run, name="operator-hook-url", daemon=True).start()
+    return fut
 
 
 def _post_sync(url: str, body: bytes, timeout: float) -> Tuple[Optional[str], str]:
@@ -107,7 +145,7 @@ async def call(hook: Any, event: Dict[str, Any]) -> HookResult:
     if hook.exec:
         jobs.append(_exec(list(hook.exec), body, hook.timeout_s))
     if hook.url:
-        jobs.append(asyncio.to_thread(_post_sync, hook.url, body, hook.timeout_s))
+        jobs.append(_in_daemon(_post_sync, hook.url, body, hook.timeout_s))
     res = HookResult()
     for note, text in await asyncio.gather(*jobs):
         if note is not None:

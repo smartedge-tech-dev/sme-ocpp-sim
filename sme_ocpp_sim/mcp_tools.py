@@ -207,7 +207,8 @@ def build_registry(app: Any) -> McpRegistry:
     add("get_scenario_status", "State of the current / last scenario: running / done, per-track progress, step "
         "counts, operator prompts of await_csms steps.", "GET", "/api/scenarios/current", no_args)
     add("get_scenario_result", "Verdict of the last finished scenario (ocppsim-verdict/1): result pass / fail / "
-        "error / aborted and every step with status, message and evidence frame seqs.",
+        "incomplete (an await_csms step got no CSMS command: step status no_operator) / error / aborted and every "
+        "step with status, message and evidence frame seqs.",
         "GET", "/api/scenarios/result", no_args)
     add("abort_scenario", "Stop the running scenario (result aborted).", "POST", "/api/scenarios/abort", no_args,
         destructive=True)

@@ -134,7 +134,10 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
   --operator-exec "python tools/trigger.py" --operator-url http://127.0.0.1:8099/hook --operator-timeout 20
 ```
 
-フラグは設定をフィールド単位で上書きします。イベント：
+フラグは設定をフィールド単位で上書きします。`--operator-exec` はシェル風に分割されます（シェルは起動しません）。Windows では
+バックスラッシュはそのまま残り、引数全体を二重引用符で囲めますが、引数の途中の引用符には対応しません（その場合は設定の
+`exec` argv リストを使ってください）。Web UI は `operator_hook` を編集しません。YAML を編集してください（Web UI から設定を
+保存してもこのブロックは保持されます）。イベント：
 
 - `await_csms`：そのステップの開始時。`{"event": "await_csms", "suite": "cert/1.6", "case": "TC_013_CSMS", "step": "4",
   "track": "precheck", "cp": "CP001", "ocpp_version": "1.6", "action": "RemoteStartTransaction", "match": {"idTag": "TAG1"},

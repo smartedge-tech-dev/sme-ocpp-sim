@@ -137,7 +137,10 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
   --operator-exec "python tools/trigger.py" --operator-url http://127.0.0.1:8099/hook --operator-timeout 20
 ```
 
-The flags override the config field by field. Events:
+The flags override the config field by field. `--operator-exec` splits like a shell (no shell runs); on Windows
+backslashes stay and an argument may be wrapped in double quotes as a whole, but a quote inside an argument is not
+supported: use the `exec` argv list of the config then. The web UI does not edit `operator_hook`: edit the YAML
+(saving the config from the web UI keeps the block). Events:
 
 - `await_csms`, when such a step starts: `{"event": "await_csms", "suite": "cert/1.6", "case": "TC_013_CSMS",
   "step": "4", "track": "precheck", "cp": "CP001", "ocpp_version": "1.6", "action": "RemoteStartTransaction",

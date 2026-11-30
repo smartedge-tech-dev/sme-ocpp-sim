@@ -29,11 +29,20 @@ CERT = REPO / "scenarios" / "cert"
 ACTION = "RemoteStartTransaction"
 
 HOOK_SCRIPT = """
-import json, sys
+import json, os, sys, time
 ev = json.load(sys.stdin)
 with open(sys.argv[1], "a", encoding="utf-8") as f:
     f.write(json.dumps(ev) + "\\n")
+with open(sys.argv[1] + ".pid", "w", encoding="utf-8") as f:
+    f.write(str(os.getpid()))
 mode = sys.argv[2] if len(sys.argv) > 2 else "ok"
+if mode == "hang":
+    time.sleep(120)
+if mode == "slowskip":
+    t0 = time.monotonic()
+    while not os.path.exists(sys.argv[3]) and time.monotonic() - t0 < 30:
+        time.sleep(0.02)
+    print(json.dumps({"skip": "too late"}))
 if mode == "fail":
     sys.stderr.write("boom")
     sys.exit(3)
@@ -143,6 +152,7 @@ def test_no_call_at_all_is_no_operator_and_incomplete():
     assert vd.exit_code(v["result"]) == 3
     junit = ET.fromstring(vd.to_junit(v))
     assert junit.get("failures") == "0" and junit.get("skipped") == "2"
+    assert junit.find("testsuite/properties/property[@name='result']").get("value") == "incomplete"
     case = next(c for c in junit.iter("testcase") if c.get("name").endswith("await_csms"))
     assert case.find("skipped").get("message").startswith("no operator: ")
 
@@ -293,3 +303,88 @@ def test_suite_before_case_and_cli_flags(tmp_path, monkeypatch, capsys):
     ev = json.loads(events.read_text("utf-8").splitlines()[0])
     assert ev["event"] == "before_case" and ev["suite"] == "cert/1.6" and ev["case"] == "TC_064_CSMS"
     assert ev["cp"] == "CP1" and ev["ocpp_version"] == "1.6" and ev["params"]["cp"] == "CP1"
+
+
+def _alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import subprocess
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+    import os
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _pid(events: Path) -> int:
+    return int(Path(str(events) + ".pid").read_text("utf-8"))
+
+
+def test_skip_after_the_step_passed_is_ignored(tmp_path):
+    events, go = tmp_path / "events.jsonl", tmp_path / "go"
+    hook = {"exec": [sys.executable, str(_script(tmp_path)), str(events), "slowskip", str(go)], "timeout_s": 30}
+    tail = """  - expect_not:
+      dir: rx
+      action: Reset
+    within: 3s
+"""
+
+    async def drive(engine, runner):
+        await _send("X", after=lambda r: events.exists())(engine, runner)
+        await _wait_for(lambda: _await_rec(runner).status == "pass")
+        go.write_text("go", encoding="utf-8")
+    v = _run(_scenario(within="20s", tail=tail), hook=hook, drive=drive)
+    assert _step(v)["status"] == "pass" and v["result"] == "pass", v
+
+
+def test_hook_timeout_kills_the_process(tmp_path):
+    events = tmp_path / "events.jsonl"
+    hook = {"exec": [sys.executable, str(_script(tmp_path)), str(events), "hang"], "timeout_s": 1}
+    v = _run(_scenario(within="20s"), hook=hook,
+             drive=_send("X", after=lambda r: bool(r._hook_notes)))
+    s = _step(v)
+    assert s["status"] == "pass" and "hook: exec: timed out after 1 s" in s["message"], s
+    assert not _alive(_pid(events))
+
+
+def test_running_hook_is_cancelled_at_the_scenario_end(tmp_path):
+    events = tmp_path / "events.jsonl"
+    hook = {"exec": [sys.executable, str(_script(tmp_path)), str(events), "hang"], "timeout_s": 120}
+
+    async def drive(engine, runner):   # the step only ends once the hook runs, so the end cancels a live hook
+        await _wait_for(lambda: Path(str(events) + ".pid").exists())
+    t0 = time.monotonic()
+    v = _run(_scenario(within="3s"), hook=hook, drive=drive)
+    assert time.monotonic() - t0 < 60 and _step(v)["status"] == "no_operator"
+    assert not _alive(_pid(events))
+
+
+def test_failing_before_case_hook_does_not_stop_the_case(tmp_path, monkeypatch):
+    root = tmp_path / "cert"
+    (root / "1.6").mkdir(parents=True)
+    case = next(c for c in cert.cases("cert/1.6", root=CERT) if c.id == "TC_064_CSMS")
+    (root / case.file).write_bytes((CERT / case.file).read_bytes())
+    (root / "index.yaml").write_text(yaml.safe_dump({"format": "ocppsim-cert-index/1", "suites": {"1.6": {
+        "title": "one", "cases": [case.model_dump(exclude_none=True)]}}}), encoding="utf-8")
+    monkeypatch.setattr(cert, "folder", lambda: root)
+    cfg = tmp_path / "sim.yaml"
+    cfg.write_text(yaml.safe_dump({**_cfg(_free_port()), "operator_hook": {
+        "exec": [sys.executable, str(_script(tmp_path)), str(tmp_path / "e.jsonl"), "fail"]}}), encoding="utf-8")
+    out = tmp_path / "v.json"
+    assert main(["scenario", "run", "--suite", "cert/1.6", "-c", str(cfg), "--param", "cp=CP1", "--out", str(out)]) == 0
+    assert json.loads(out.read_text("utf-8"))["result"] == "pass"
+
+
+def test_split_command_quoting_and_bad_quote(tmp_path):
+    if sys.platform == "win32":
+        assert hk.split_command(r'"C:\Program Files\py.exe" C:\x\h.py "a b"') == [
+            r"C:\Program Files\py.exe", r"C:\x\h.py", "a b"]
+    else:
+        assert hk.split_command("'/opt/my py/python' /x/h.py \"a b\"") == ["/opt/my py/python", "/x/h.py", "a b"]
+    cfg = tmp_path / "sim.yaml"
+    cfg.write_text(yaml.safe_dump(_cfg(_free_port())), encoding="utf-8")
+    f = tmp_path / "s.yaml"
+    f.write_text(_scenario(), encoding="utf-8")
+    assert main(["scenario", "run", str(f), "-c", str(cfg), "--operator-exec", '"unbalanced']) == 2

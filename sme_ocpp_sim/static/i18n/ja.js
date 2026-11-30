@@ -298,7 +298,7 @@ Shell.addStrings("ja", {
   "scn.dl_junit": "JUnit XML",
   "scn.empty_text": "先にシナリオを貼り付けるか、組み込みシナリオを選んでください。",
   "scn.started": "シナリオ {name} を開始しました",
-  "scn.summary": "{name}：{state}・結果 {result}・{total} ステップ中 合格 {pass} / 不合格 {fail}・実時間 {wall} 秒、シミュレーション {sim}",
+  "scn.summary": "{name}：{state}・結果 {result}・{total} ステップ中 合格 {pass} / 不合格 {fail} / オペレーター操作なし {noop}・実時間 {wall} 秒、シミュレーション {sim}",
   "scn.no_steps": "まだシナリオは実行されていません。",
   "scn.state.idle": "まだシナリオは実行されていません。",
   "scn.state.pending": "読込中",

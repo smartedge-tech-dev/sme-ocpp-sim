@@ -452,7 +452,8 @@ class ScenarioRunner:
             self.engine.log_event("scenario", f"{self.scenario.name} [{track}]: {a.prompt}")
         skip: List[str] = []
         if self.operator_hook is not None:
-            task = asyncio.ensure_future(self._run_hook(self._hook_event(cid, ps, a, track), (track, ps.id), skip))
+            task = asyncio.ensure_future(self._run_hook(self._hook_event(cid, ps, a, track), (track, ps.id), skip,
+                                                       cid))
             self._hooks.add(task)
             task.add_done_callback(self._hooks.discard)
         what = f"CSMS {a.action}"
@@ -488,7 +489,7 @@ class ScenarioRunner:
                 "within_s": s.within_sim if sim else (s.within if s.within is not None else DEFAULT_WITHIN_S),
                 "window": "sim" if sim else "wall"}
 
-    async def _run_hook(self, event: Dict[str, Any], key: Tuple[str, str], skip: List[str]) -> None:
+    async def _run_hook(self, event: Dict[str, Any], key: Tuple[str, str], skip: List[str], cid: str) -> None:
         try:
             res = await _hook.call(self.operator_hook, event)
         except asyncio.CancelledError:
@@ -499,7 +500,10 @@ class ScenarioRunner:
             log.warning("scenario %s: %s %s: operator hook %s", self.scenario.name, key[0], key[1], note)
             self._hook_notes.setdefault(key, []).append(note)
         if res.skip is not None:
-            skip.append(res.skip)
+            skip.append(res.skip)   # ignored when the step has ended meanwhile
+            ev = self._events.pop(cid, None)
+            if ev is not None:
+                ev.set()            # wake the waiting step now, not at its next poll
 
     async def _generate(self, tr: PlannedTrack) -> None:
         rec = self.records[(tr.name, "generate")]

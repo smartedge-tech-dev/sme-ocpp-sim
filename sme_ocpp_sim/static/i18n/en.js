@@ -298,7 +298,7 @@ Shell.addStrings("en", {
   "scn.dl_junit": "JUnit XML",
   "scn.empty_text": "Paste a scenario or choose a built-in first.",
   "scn.started": "Scenario {name} started",
-  "scn.summary": "{name}: {state} · result {result} · {pass} pass / {fail} fail of {total} steps · {wall} s wall, {sim} sim",
+  "scn.summary": "{name}: {state} · result {result} · {pass} pass / {fail} fail / {noop} no operator of {total} steps · {wall} s wall, {sim} sim",
   "scn.no_steps": "No scenario has run yet.",
   "scn.state.idle": "No scenario has run yet.",
   "scn.state.pending": "loading",

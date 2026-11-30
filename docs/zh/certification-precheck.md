@@ -127,7 +127,9 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
   --operator-exec "python tools/trigger.py" --operator-url http://127.0.0.1:8099/hook --operator-timeout 20
 ```
 
-命令行参数按字段覆盖配置。事件：
+命令行参数按字段覆盖配置。`--operator-exec` 按 shell 规则拆分（不会启动 shell）；在 Windows 上反斜杠保留，整个参数可用双引号
+包住，但不支持参数中间的引号（此时请用配置中的 `exec` argv 列表）。Web UI 不编辑 `operator_hook`：请直接编辑 YAML
+（从 Web UI 保存配置时该块会保留）。事件：
 
 - `await_csms`：该步骤开始时。`{"event": "await_csms", "suite": "cert/1.6", "case": "TC_013_CSMS", "step": "4",
   "track": "precheck", "cp": "CP001", "ocpp_version": "1.6", "action": "RemoteStartTransaction", "match": {"idTag": "TAG1"},
