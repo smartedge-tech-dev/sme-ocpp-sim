@@ -227,6 +227,20 @@ authorized from the local list / cache with `LocalAuthorizeOffline`, or an unkno
 next accepted boot; when its answer is not Accepted and `StopTransactionOnInvalidId` is true (default), the
 transaction ends with reason `DeAuthorized`.
 
+### maintenance { #maintenance }
+
+Firmware update and diagnostics / log upload simulation of one charger (`chargers[].maintenance`). No file is downloaded or uploaded: each step only waits its duration (wall-clock seconds). The `fail_*` flags make every attempt of that step fail (failure injection).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `maintenance.download_s` / `install_s` / `upload_s` | `2` / `2` / `2` | Seconds the download, install and upload step each takes |
+| `maintenance.retry_interval_s` | `5` | Seconds between attempts when the CSMS request has no `retryInterval` |
+| `maintenance.fail_download` / `fail_install` / `fail_upload` | `false` | Every attempt of that step fails |
+| `maintenance.fail_signature` | `false` | A signed firmware update (2.0.1 UpdateFirmware with a signature, 1.6 SignedUpdateFirmware) reports `InvalidSignature` after the download instead of `SignatureVerified` (no signature is really checked) |
+| `maintenance.fail_install_verification` | `false` | The install of a secure update (2.0.1, 1.6 SignedUpdateFirmware) ends with `InstallVerificationFailed` after `Installing`; elsewhere `InstallationFailed` |
+| `maintenance.uncancellable` | `false` | A running firmware update cannot be cancelled: a new (Signed)UpdateFirmware is `Rejected` (1.6 UpdateFirmware: ignored) until it has ended, instead of replacing it (`AcceptedCanceled`) |
+| `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware (the station as a Local Controller): the MD5 check / the publishing fails |
+
 ### variables (OCPP 2.0.1) { #variables }
 
 A 2.0.1 charger has a Device Model instead of `config_keys`. It ships a minimal set of standard variables the
@@ -323,3 +337,21 @@ The built-in simple CSMS, see [Mini CSMS](mini-csms.md). Off by default.
 
 Changing `enabled`, `host` or `port` restarts the Mini CSMS (stations reconnect); other changes apply at once (a
 changed plan from the next connection). A port that cannot be bound is reported in the event log and the panel.
+
+## operator_hook { #operator_hook }
+
+Optional. The operator hook of the scenario runner and the [pre-check](certification-precheck.md#operator-hook): called with a JSON event when an `await_csms` step starts and before each pre-check suite case, so a script can trigger the CSMS command the step waits for. At least one of `exec` and `url` is required; both may be set. The command line flags `--operator-exec`, `--operator-url` and `--operator-timeout` of `scenario run` override these keys.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `exec` | none | A local command as an argv list (not empty, no empty element), run without a shell; the event JSON is written to its stdin |
+| `url` | none | An `http://` or `https://` URL; the event JSON is sent as an HTTP POST |
+| `timeout_s` | `30` | Time limit of each call in seconds (more than 0, at most 3600) |
+
+Example (see the commented block at the end of `configs/demo-site.yaml`):
+
+```yaml
+operator_hook:
+  exec: ["python", "scripts/operator_drivers/steve.py"]
+  timeout_s: 30
+```

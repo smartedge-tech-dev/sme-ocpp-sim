@@ -2,11 +2,11 @@
 
 <h1 align="center">SME OCPPSim</h1>
 
-<p align="center"><strong>一台电脑，模拟整个充电场站。</strong><br>支持 Smart Charging 的 OCPP 1.6J / 2.0.1 充电桩，用于 CSMS 与 EMS 测试，附带实时 Web UI。</p>
+<p align="center"><strong>一台电脑，模拟整个充电场站。</strong><br>支持 Smart Charging 的 OCPP 1.6J / 2.0.1 充电桩（另支持 OCPP 2.1 核心），用于 CSMS 与 EMS 测试，附带实时 Web UI。</p>
 
 <p align="center"><a href="https://smartedge-tech.com/zh/open-source/#ocpp-sim"><b>官网</b></a> · <a href="https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/"><b>文档</b></a> · <a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest"><b>下载</b></a></p>
 
-<p align="center"><a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/actions/workflows/ci.yml"><img src="https://github.com/smartedge-tech-dev/sme-ocpp-sim/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest"><img src="https://img.shields.io/github/v/release/smartedge-tech-dev/sme-ocpp-sim" alt="release"></a> <a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-5b5bd6" alt="license MIT"></a> <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-0a7bbb" alt="platform"> <img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="python 3.11+"> <img src="https://img.shields.io/badge/OCPP-1.6J%20%7C%202.0.1-2e8b57" alt="OCPP 1.6J | 2.0.1"></p>
+<p align="center"><a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/actions/workflows/ci.yml"><img src="https://github.com/smartedge-tech-dev/sme-ocpp-sim/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest"><img src="https://img.shields.io/github/v/release/smartedge-tech-dev/sme-ocpp-sim" alt="release"></a> <a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-5b5bd6" alt="license MIT"></a> <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Docker-0a7bbb" alt="platform"> <img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="python 3.11+"> <img src="https://img.shields.io/badge/OCPP-1.6J%20%7C%202.0.1%20%7C%202.1-2e8b57" alt="OCPP 1.6J | 2.0.1 | 2.1"></p>
 
 <p align="center"><a href="README.md">English</a> | <a href="README.ja.md">日本語</a> | <strong>简体中文</strong></p>
 
@@ -22,6 +22,7 @@
 - **认证、预约与维护（1.6 与 2.0.1）。** 本地授权列表与授权缓存、ReserveNow / CancelReservation，以及带状态通知和故障注入的固件升级、诊断 / 日志上传模拟。
 - **Security Profile 0 / 1 / 2 / 3**：`ws://`、HTTP Basic、带 Basic 认证的 `wss://`、带 TLS 客户端证书的 `wss://`；证书管理（用生成的 CSR 进行 SignCertificate、CertificateSigned、InstallCertificate 等）和 SecurityEventNotification。
 - **内置 Mini CSMS**（端口 9000）：在同一进程中运行的简易 OCPP 1.6J / 2.0.1 CSMS，无需 SteVe 即可试用，可查看充电站上报的内容，并用 JSON 编辑器发送任意 CALL。
+- **预检（pre-certification，不是认证）**：把 `cert/1.6` 与 `cert/2.0.1` 套件的 OCA 测试用例做成场景，对你的 CSMS 运行；可用命令行（`scenario run --suite`）或 Web UI 预检页面（时序图、下一步提示、单步模式）。CSMS 侧的步骤可由操作员钩子触发，结果包含 `no_operator` / `incomplete`（退出码 3）；`scenario diagram` 把用例画成时序图，`scripts/operator_drivers/` 里附有 SteVe 与 CitrineOS 的操作员驱动示例。详见[认证预检](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/certification-precheck/)。
 - **Excel 导入 / 导出与充电桩模板。** 在 Excel 中编辑充电桩列表，或从内置或自定义模板一次添加 N 台。
 - **帧日志** 记录每一个 OCPP 帧，可过滤并导出 JSON Lines；为测试脚本提供 HTTP API 和 WebSocket，为 AI 助手提供 MCP 端点。
 - **场景与流量（v0.3）。** 用 YAML 编写测试场景（模拟时钟上的并行轨道，数小时只需数秒），以 JSON 或 JUnit
@@ -86,7 +87,7 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway ghcr.i
 - [Excel 与充电桩模板](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/excel-templates/)——导入 / 导出与从模板批量添加
 - [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/http-api/)——REST 路由与 `/ws` 约定
 - [场景](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/scenarios/)——场景文件、判定、内置示例、`scenario run`
-- [认证预检](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/certification-precheck/)——对你的 CSMS 运行 `scenario run --suite cert/1.6`（OCA 测试用例 ID、自写场景；不是认证）
+- [认证预检](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/certification-precheck/)——对你的 CSMS 运行 `cert/1.6` 与 `cert/2.0.1` 两个套件（`scenario run --suite` 或 Web UI）（OCA 测试用例 ID、自写场景；不是认证）
 - [流量生成器](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/traffic/)——带 seed 的随机会话，用于常驻负载
 - [MCP、健康检查与日志](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/mcp/)——从 AI 助手操作充电桩（`/mcp`）、`/healthz`、`--log-format json`
 - [开发](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/development/)

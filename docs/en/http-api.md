@@ -11,6 +11,7 @@ Successful requests answer `{"ok": true, ...}` (GET routes return the data itsel
 
 | Method | Path | Meaning |
 |---|---|---|
+| GET | `/healthz` | Liveness check (`200` `{"status": "ok", ...}`, see [Health check](mcp.md#health-check)) |
 | GET | `/api/version` | Version |
 | GET | `/api/state` | Full state snapshot: chargers, connectors, values |
 | GET / PUT | `/api/config` | Current configuration (PUT applies a new one; only changed chargers reconnect) |
@@ -160,7 +161,7 @@ the simulator would not send on its own:
 |---|---|---|
 | GET | `/api/chargers/{id}/profiles?connector=` | Installed charging profiles |
 | GET | `/api/chargers/{id}/composite?connector=&duration=&unit=` | The GetCompositeSchedule answer computed locally (`connector` 0 = whole charge point; `evse` is accepted as an alias) |
-| POST | `/api/chargers/{id}/external-limit` | Body `{"connector": 0, "limit_w": 7000}` (`limit_w` `null` = remove). An external (energy management) limit: OCPP 2.0.1 installs a ChargingStationExternalConstraints profile and sends NotifyChargingLimit / ClearedChargingLimit; OCPP 1.6 answers 400 (not supported) |
+| POST | `/api/chargers/{id}/external-limit` | Body `{"connector": 0, "limit_w": 7000}` (`limit_w` `null` = remove). An external (energy management) limit: OCPP 2.0.1 / 2.1 install a ChargingStationExternalConstraints profile and sends NotifyChargingLimit / ClearedChargingLimit; OCPP 1.6 answers 400 (not supported) |
 | POST | `/api/chargers/{id}/der-alarm` | Body `{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage", "alarm_ended": false, "extra_info": null}`. OCPP 2.1 only: sends NotifyDERAlarm (not while offline; the answer's `online` says whether it could be sent); another version or an unknown enum value answers 400 |
 
 For an OCPP 2.0.1 charger `connector` is the EVSE id (0 = the whole station).
@@ -186,12 +187,12 @@ The frame log contains OCPP frames only, never HTTP headers or passwords.
 
 | Method | Path | Meaning |
 |---|---|---|
-| POST | `/api/scenarios/run` | Start a scenario; body: its YAML (or JSON) text. 400 invalid / unknown charger, 409 one is running |
+| POST | `/api/scenarios/run` | Start a scenario; body: its YAML (or JSON) text. 400 invalid / unknown charger, 409 one is running or a pre-check runs |
 | GET | `/api/scenarios/current` | Status of the current / last scenario (`{"state": "idle"}` when none) `?steps=true` adds `step_list`, every step with its status so far (the web UI panel uses it). |
 | POST | `/api/scenarios/abort` | Stop the running scenario (409 when none runs) |
 | GET | `/api/scenarios/builtin` | The built-in scenarios: `{"scenarios": [{"name", "title", "description"}]}` |
 | GET | `/api/scenarios/builtin/{name}` | The YAML text of a built-in scenario (404 unknown) |
-| POST | `/api/scenarios/builtin/{name}/run` | Start a built-in scenario (also: `POST /api/scenarios/run` with the body `builtin:<name>`) |
+| POST | `/api/scenarios/builtin/{name}/run` | Start a built-in scenario (also: `POST /api/scenarios/run` with the body `builtin:<name>`); 409 like `run` |
 | GET | `/api/scenarios/result?format=json\|junit` | Verdict of the finished scenario (404 none, 409 still running) |
 | POST | `/api/frames/expect` | Wait up to `within` s (max 300) for a frame after `since` matching `charger` / `dir` / `action` / `message_type` / `payload` matchers; `{"matched": bool, "frame": ...}` |
 
@@ -202,12 +203,36 @@ See [Scenarios](scenarios.md) for the file format and the verdict.
 | Method | Path | Meaning |
 |---|---|---|
 | GET | `/api/traffic` | State, `traffic:` settings, counters, active sessions, total power, recent events |
-| PUT | `/api/traffic` | Replace the `traffic:` block (reload; 400 invalid) |
-| POST | `/api/traffic/start` | Start the standing traffic now, not saved (400 no tag pool / chargers) |
+| PUT | `/api/traffic` | Replace the `traffic:` block (reload; 400 invalid; 409 for `enabled: true` while a pre-check runs) |
+| POST | `/api/traffic/start` | Start the standing traffic now, not saved (400 no tag pool / chargers; 409 while a pre-check runs or the engine is not running) |
 | POST | `/api/traffic/stop` | Stop it; its sessions are stopped and unplugged (409 not running) |
 | GET | `/api/traffic/plan?hours=&charger=&limit=&start=` | Preview the planned arrivals (deterministic for a seed and start) |
 
 See [Traffic generator](traffic.md).
+
+## Pre-check { #precheck }
+
+The [pre-certification suites](certification-precheck.md) run in the running app. One run at a time: `run` answers
+`409` while a pre-check, a scenario or the traffic generator runs. Cases are identified by their OCA test case id.
+
+| Method | Path | Meaning |
+|---|---|---|
+| GET | `/api/precheck/suites` | `{"suites": [...]}`: name, title, case counts per coverage status, profiles and parameters (name -> default) |
+| GET | `/api/precheck/cases?suite=` | The cases of a suite (id, title, profile, status `covered` / `partial` / `not_covered`, file, reason); only covered cases run |
+| GET | `/api/precheck/diagram?suite=&case=` | The case's sequence diagram: SVG (step groups carry `data-step` / `data-track`) and its model |
+| POST | `/api/precheck/run` | Body `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}` (`cases` omitted: every covered case). The answer carries `ignored_params` (parameters the suite does not know) and the run status. `409` while a pre-check, a scenario or the traffic generator runs |
+| GET | `/api/precheck/current?case=` | State of the current / last pre-check (`{"state": "idle"}` when none): per-case results, the next / running step per track (who acts, what, seconds left) and the step records of the current case (or of `case`) |
+| POST | `/api/precheck/next` | Step mode: run the step(s) paused before (`409` when none waits) |
+| POST | `/api/precheck/mode` | Body `{"mode": "auto" \| "step"}`: switch the running pre-check (`409` when none runs) |
+| POST | `/api/precheck/operator` | Body `{"action": "done" \| "skip"}`: answer the waiting `await_csms` step: `done` acknowledges (the CSMS command is still awaited), `skip` ends it as `no_operator`. `409` when no such step waits |
+| POST | `/api/precheck/abort` | Stop the running pre-check (`409` when none runs). Waits up to 15 s for it to end; otherwise the answer's state is `aborting` and it ends in the background |
+| GET | `/api/precheck/step?case=&track=&step=` | One step: expected (as planned, parameters filled in) and actual (record and evidence frames); `404` when the step is not in this run |
+| GET | `/api/precheck/result?format=json\|junit` | Suite verdict of the last finished pre-check (`ocppsim-suite-verdict/1` JSON, or JUnit XML); `404` no run yet, `409` still running or ended without a verdict |
+
+A case ends `pass`, `fail`, `incomplete`, `error` or `aborted` (not started: `not_run`). `incomplete` means an
+`await_csms` step got no CSMS CALL of its action at all (`no_operator`) and nothing failed; the suite result is
+`incomplete` when no case failed but some are. See [Pre-check](certification-precheck.md) and
+[No operator and the operator hook](certification-precheck.md#operator-hook).
 
 ## Mini CSMS { #mini-csms }
 

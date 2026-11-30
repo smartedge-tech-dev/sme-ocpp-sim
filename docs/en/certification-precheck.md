@@ -98,7 +98,7 @@ Each covered case runs on a freshly started engine (a fresh boot of the charger)
   `counts`, and per case `id`, `profile`, `status`, `result` (`pass` / `fail` / `incomplete` / `error` / `skipped`), the first
   problem as `message` and the full scenario verdict.
 - `--junit`: one test case per test case ID; partial and not covered cases are `skipped` with the reason.
-- Exit code 0 pass, 1 fail, 2 error, 3 incomplete (no operator: see below).
+- Exit code 0 pass, 1 fail, 2 error or aborted, 3 incomplete (no operator: see below).
 
 **Partial cases ship but the suite never runs them** (they appear as `skipped` in the verdict and JUnit). Enable
 the setting their `reason` in the index names (for example `maintenance.fail_download: true`) and run the file on its
@@ -215,8 +215,7 @@ StopAuthorized / Local), also one that was stopped after its cable was pulled an
 So that a case does not see what an earlier one changed on the station (e.g. TC_004_2's `ConnectionTimeOut=5`
 expiring TC_011_1's wait for the cable), each case starts from the station's state when it was first used by a
 pre-check while online and idle. That baseline is saved at the first case that finds the charger online (boot
-accepted) with no transaction; until then nothing is restored. It is kept for the app's lifetime, so later pre-check
-runs reuse it. Before every later case, once no transaction is left, it is put back; if a transaction is still open,
+accepted) with no transaction; until then nothing is restored. It is not kept for later runs: at the end of each run the stations are put back to their state at the start of the run (also after an abort), and every run takes a fresh baseline at its first case (online and idle), so changes you make between runs are kept. Before every later case, once no transaction is left, it is put back; if a transaction is still open,
 the restore is skipped for that case (logged).
 
 - **Reset between cases:** the 1.6 configuration keys; the 2.0.1 / 2.1 device-model variables (all attribute values
@@ -228,7 +227,7 @@ the restore is skipped for that case (logged).
   for a Reset; 2.1 DER controls, periodic event streams, default tariffs, allowed energy transfer and the AFRR signal.
   Reservations made after the baseline are dropped without a ReservationStatusUpdate. The baseline normally has no
   reservation, and one cancelled after it is not re-created. A changed setting's listener runs as after an accepted
-  ChangeConfiguration / SetVariables (e.g. a new heartbeat interval takes effect). Also undone: a case's `impair`
+  ChangeConfiguration / SetVariables (e.g. a new heartbeat interval takes effect). Also undone: a firmware update or log upload an earlier case left running (it is cancelled; the cancel waits while an update is installing, so the station does not reboot during the next case), a case's `impair`
   step (the charger's `impairments` go back to what they were when the run reached it, before the next case and at
   the end of the run, also after an abort; e.g. TC_E_31's `hold_queue`; an impairment edit made in the UI during a
   pre-check is overwritten too), an unused `set_ev`, `external_limit` (it is a charging
@@ -237,8 +236,7 @@ the restore is skipped for that case (logged).
   reverting them would lock the charger out. In 1.6 these are `AuthorizationKey` and `SecurityProfile`. In
   2.0.1 / 2.1 they are `SecurityCtrlr.SecurityProfile`, `SecurityCtrlr.BasicAuthPassword`,
   `OCPPCommCtrlr.NetworkConfigurationPriority` and the network profiles set by SetNetworkProfile. The client
-  certificate installed by CertificateSigned is also kept. Not reset either: firmware update / log upload jobs and
-  the security event log (history, not settings); the energy register and transaction ids, which keep counting as on
+  certificate installed by CertificateSigned is also kept. Not reset either: the security event log (history, not settings); the energy register and transaction ids, which keep counting as on
   a real charger; simulation switches set by the user (DataTransfer answers); a `disconnect` step (the next case's
   first step waits for the charger to be online; `drop` and `power_loss` reconnect by themselves); the CSMS's own
   state (reset it with the operator hook's `before_case` event).
@@ -256,10 +254,9 @@ Step mode is for walking through a case: a step's window (`within`) starts when 
 
 The same is available over REST (`/api/precheck/suites`, `/cases?suite=`, `/diagram?suite=&case=`, `POST /run`,
 `/current`, `POST /next`, `POST /mode`, `POST /operator`, `POST /abort`, `/step`, `/result?format=json|junit`) and as
-MCP tools (`list_precheck_suites`, `run_precheck`, `get_precheck_status`, `precheck_next_step`, `precheck_operator`,
-`abort_precheck`, `get_precheck_result`, ...).
+MCP tools (`list_precheck_suites`, `list_precheck_cases`, `run_precheck`, `get_precheck_status`, `precheck_next_step`, `precheck_operator`, `precheck_set_mode`, `get_precheck_step`, `abort_precheck`, `get_precheck_result`).
 
-## Sequence diagrams
+## Sequence diagrams { #sequence-diagrams }
 
 To see how a case runs before you run it, draw it as a sequence diagram. The diagram comes from the case's
 scenario YAML only: the lanes are the operator (highlighted), the CSMS, the station and, for plugging in or

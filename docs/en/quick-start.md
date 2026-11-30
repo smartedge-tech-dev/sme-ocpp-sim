@@ -63,6 +63,11 @@ attached to every release.
 | `--host 127.0.0.1` | Web UI bind address (default localhost only; `0.0.0.0` exposes it on the LAN) |
 | `--http-port 8082` | Web UI port |
 | `--no-browser` | Do not open the browser on start |
+| `--browser` | Open the browser on start (the default; the counterpart of `--no-browser`) |
+| `--log-format text\|json` | Log output: plain text (default) or one JSON object per line |
+| `--mini-csms` | Enable the built-in [Mini CSMS](mini-csms.md) (overrides the `mini_csms` block) |
+| `--csms-host HOST`, `--csms-port PORT` | Mini CSMS listen host (`0.0.0.0` in Docker) and port (default 9000) |
+| `--trace FILE` | Record every charger into a [trace](trace-replay.md) file from the start (overrides `trace.path`) |
 | `-v, --verbose` | Debug logging |
 | `--version` | Show the version |
 

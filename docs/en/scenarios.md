@@ -73,7 +73,7 @@ parameter's type (number, bool). Quote clock times (`"08:00"`): YAML reads an un
 | `start` | `connector`, `id_tag` (default: the charger's first) | `plug` + `swipe` |
 | `stop` | `connector` | Stop the transaction locally |
 | `fault` / `clear_fault` | `connector`, `error_code` | Connector fault on / off |
-| `connect` / `disconnect` | | Connection loop on / held off |
+| `connect` / `disconnect` | `security_profile` (`connect` only: `0` - `3` or `previous`) | Connection loop on / held off; `security_profile` connects with an earlier security profile of the charger for this connection run only (`previous` = the one before the last SecurityProfile upgrade) |
 | `drop` | `mode` (`abort` / `close`), `reconnect_after_s` | Drop the connection now |
 | `impair` | `impairments` (the whole block) | Replace the charger's [impairments](http-api.md#transaction-and-response-anomalies) live |
 | `send` | `action` + `payload` or `raw`, `validate`, `timeout` | Inject a CALL / raw frame |
@@ -105,7 +105,10 @@ A rejected action (unknown connector, no transaction to stop ...) is a step **er
   id): `message_type` and `payload` (a CALLERROR's payload is `errorCode` / `errorDescription` /
   `errorDetails`).
 - `expect.state`: `connector`, `status`, `has_transaction`, `power_w`, `soc_pct`, `meter_wh`, `online`,
-  `connected`, `connect_failure` (the kind of the last failed connection attempt of the charger's current run:`n  `unauthorized` = HTTP 401, `forbidden` / `bad_request` / `not_found` / `http_error`, `subprotocol`,`n  `client_cert_rejected`, `network`, `timeout`, ...; absent after a successful handshake, so `exists: false`). It tells`n  a CSMS that refused the handshake from one that could not be reached.
+  `connected`, `connect_failure` (the kind of the last failed connection attempt of the charger's current run:
+  `unauthorized` = HTTP 401, `forbidden` / `bad_request` / `not_found` / `http_error`, `subprotocol`,
+  `client_cert_rejected` / `client_cert_required`, `network`, `timeout`, `tls_verify`, ...; absent after a successful handshake, so `exists: false`). It tells
+  a CSMS that refused the handshake from one that could not be reached.
 - `expect_not`: a frame filter; the step fails as soon as a match appears in the window.
 - `await_csms`: waits for a CALL from the CSMS (an operator action on the CSMS side); `prompt` is shown in the
   status and the event log while it waits.
@@ -147,7 +150,7 @@ replaced only when their step runs, in the payload of `do: send` and in the payl
 
 ```json
 {"format": "ocppsim-verdict/1", "scenario": "plug-charge-unplug", "result": "pass", "error": null, "seed": 7,
- "started": "2026-11-28T17:12:16+09:00", "wall_s": 2.1, "sim_s": 7423.0, "tool_version": "0.3.0",
+ "started": "2026-11-28T17:12:16+09:00", "wall_s": 2.1, "sim_s": 7423.0, "tool_version": "0.4.0",
  "trace": null, "steps": [{"id": "4", "track": "session", "kind": "expect", "status": "pass",
  "t_wall": 0.02, "t_sim": 60.0, "message": "StartTransaction: seq 7, answer seq 8", "evidence": [7, 8]}]}
 ```
@@ -159,16 +162,23 @@ start), `aborted` (stopped from outside). Step `status`: `pass` / `fail` / `no_o
 ## Command line
 
 ```bash
-sme-ocpp-sim scenario run FILE [-c CONFIG] [--out verdict.json] [--junit junit.xml] [--trace frames.jsonl]
-                              [--time-scale N] [-v] [--log-format json]
-sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario run FILE [-c CONFIG] [--param NAME=VALUE] [--out verdict.json] [--junit junit.xml]
+                               [--trace trace.jsonl] [--time-scale N] [-v] [--log-format json]
+                               [--operator-exec CMD] [--operator-url URL] [--operator-timeout S]
 sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
+                               [--operator-exec CMD] [--operator-url URL] [--operator-timeout S]
+sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario validate --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG]
+sme-ocpp-sim scenario diagram FILE | --suite cert/1.6 [--format mermaid|json|html] [--out PATH]
 ```
+
+`--operator-*` set the [operator hook](certification-precheck.md#operator-hook); `diagram` draws a scenario or a
+suite as sequence diagrams, see [Sequence diagrams](certification-precheck.md#sequence-diagrams).
 
 `run` starts the engine (and the Mini CSMS if the config enables it) without the web UI, runs the scenario,
 writes the verdict (stdout without `--out`) and exits **0** pass, **1** fail, **2** error / aborted / invalid
 scenario or config. `--junit` writes one test case per assertion (and per failed action); `--trace` writes the
-frames of the scenario's chargers as JSON lines (the frame log export format).
+frames of the scenario's chargers as JSON lines (an `ocppsim-trace/1` file, see [Trace recording and analysis](trace-replay.md)).
 
 ### No operator, exit code 3, operator hook
 
@@ -220,8 +230,7 @@ lines and its start / result also go to the event log.
 
 - Generator tracks (`generate:` instead of `steps`, needs `until`): see [Traffic generator](traffic.md#scenarios); `seed` seeds them.
 - `send` injects charger → CSMS CALLs; CSMS-side steps are `await_csms` (or the Mini CSMS API).
-- The trace file is the current frame log format (written while the run goes); the versioned trace format comes
-  later.
+- `--trace` writes an `ocppsim-trace/1` file while the run goes (see [Trace recording and analysis](trace-replay.md)).
 - `repeat` (at most 1000 rounds): `at: "+dur"` counts from the start of the round; clock / date-time `at` is not
   allowed there.
 - `clock.time_scale` is restored after the run unless the speed was changed meanwhile; `clock.start_at` restarts

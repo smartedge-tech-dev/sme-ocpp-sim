@@ -45,7 +45,7 @@ id as `cid`; connector numbers start at 1.
 | `start_transaction` / `stop_transaction` | `POST /api/chargers/{id}/start` / `stop` | Plug in + id tag / local stop |
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | Send a DataTransfer to the CSMS |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | Connector fault |
-| `set_external_limit` | `POST /api/chargers/{id}/external-limit` | External charging limit (2.0.1) |
+| `set_external_limit` | `POST /api/chargers/{id}/external-limit` | External charging limit (2.0.1 / 2.1) |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | Command blocking, latency, periodic drops, remote start / meter value / slow response anomalies |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | Drop the connection now |
 | `send_frame` | `POST /api/chargers/{id}/send` | Inject a CALL or a raw frame (expert use) |
@@ -65,12 +65,24 @@ id as `cid`; connector numbers start at 1.
 | `analyze_frames` | `GET /api/frames/analyze` | Analysis of the frame log |
 | `preview_traffic_plan` | `GET /api/traffic/plan` | The planned arrivals (deterministic for a seed) |
 | `expect_frame` | `POST /api/frames/expect` | Wait for a frame matching filters and payload matchers |
+| `list_precheck_suites` | `GET /api/precheck/suites` | The [pre-certification suites](certification-precheck.md): case counts, profiles, parameters |
+| `list_precheck_cases` | `GET /api/precheck/cases` | The cases of a suite (argument `suite`) with status and reason |
+| `run_precheck` | `POST /api/precheck/run` | Run a suite (arguments `suite`, `cases`, `params`, `mode` `auto` / `step`) |
+| `get_precheck_status` | `GET /api/precheck/current` | State, per-case results and next steps of the pre-check (argument `case` for another case's steps) |
+| `precheck_next_step` | `POST /api/precheck/next` | Step mode: run the step(s) paused before |
+| `precheck_operator` | `POST /api/precheck/operator` | Answer the waiting `await_csms` step (argument `action`: `done` / `skip`) |
+| `precheck_set_mode` | `POST /api/precheck/mode` | Switch the running pre-check between `auto` and `step` |
+| `get_precheck_step` | `GET /api/precheck/step` | One step, expected and actual (arguments `case`, `track`, `step`) |
+| `abort_precheck` | `POST /api/precheck/abort` | Stop the running pre-check |
+| `get_precheck_result` | `GET /api/precheck/result` | Suite verdict of the finished pre-check |
 
-The charger action tools (`plug_in`, `start_charging`, `send_frame` …) return `last_seq`, the frame-log seq before
-the action: pass it as `since` to `expect_frame` so the frames the action caused are not missed. Error results carry no `last_seq`; the bulk tools return one for the whole batch.
+The charger action tools (`plug_in`, `start_transaction`, `send_frame` …) return `last_seq`, the frame-log seq before
+the action: pass it as `since` to `expect_frame` so the frames the action caused are not missed. Error results carry no `last_seq`.
 
-Read-only tools are marked `readOnlyHint`; `disconnect_charger`, `drop_connection`, `set_impairments`, `send_frame` and
-`mini_csms_call` are marked `destructiveHint`, so a client can ask before calling them.
+Read-only tools are marked `readOnlyHint`; these are marked `destructiveHint`, so a client can ask before calling them: `disconnect_charger`, `drop_connection`,
+`set_impairments`, `send_frame`, `mini_csms_call`, `run_scenario`, `abort_scenario`, `run_precheck`,
+`precheck_next_step`, `precheck_operator`, `precheck_set_mode`, `abort_precheck`, `set_traffic`, `start_traffic` and
+`stop_traffic`. `tools/list` is the authoritative list.
 
 ## Health check
 

@@ -58,6 +58,11 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway \
 | `--host 127.0.0.1` | Web UI 绑定地址（默认仅本机；`0.0.0.0` 对局域网开放） |
 | `--http-port 8082` | Web UI 端口 |
 | `--no-browser` | 启动时不打开浏览器 |
+| `--browser` | 启动时打开浏览器（默认；与 `--no-browser` 相反） |
+| `--log-format text\|json` | 日志输出：纯文本（默认）或每行一个 JSON 对象 |
+| `--mini-csms` | 启用内置的 [Mini CSMS](mini-csms.md)（优先于 `mini_csms` 块） |
+| `--csms-host HOST`、`--csms-port PORT` | Mini CSMS 监听主机（Docker 中用 `0.0.0.0`）与端口（默认 9000） |
+| `--trace FILE` | 从启动起把所有充电桩录制到 [trace](trace-replay.md) 文件（优先于 `trace.path`） |
 | `-v, --verbose` | 调试日志 |
 | `--version` | 显示版本 |
 

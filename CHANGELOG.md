@@ -37,31 +37,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Operator timeouts no longer count as `fail`: an `await_csms` step without any CSMS CALL of its action is
-  `no_operator` and its scenario / suite case `incomplete`.
 - `TC_E_38_CSMS` (2.0.1) runs its sim clock at 120x (`clock.time_scale`): its SuspendedEV message comes only after
   about 1100 sim seconds.
+- docs: pre-check REST/MCP tables, maintenance and operator_hook config reference, scenario CLI synopsis
 
 ### Fixed
 
-- Web UI pre-check: the reset between cases now cancels a firmware update or log upload an earlier case left running
-  (the update went on installing and rebooted the station during the next case, and a later UpdateFirmware was
-  answered AcceptedCanceled instead of Accepted).
+- Web UI pre-check: station state no longer leaks between cases. The cases share the running engine, so a setting
+  one case changed stayed for the next (TC_004_2's `ConnectionTimeOut=5` made TC_011_1 time out waiting for the
+  cable). Each case now starts from the station's state when the run first used it, online and idle
+  (a fresh baseline per run, see the audit fix below). The restore covers configuration keys / writable device-model
+  variables and monitors, charging profiles, reservations made since, local list and auth cache, availability,
+  display messages, CA certificates and 2.1 DER controls / streams / default tariffs. It is skipped while a
+  transaction is still open. Connection credentials and network settings are kept (see the pre-check docs,
+  "Web UI").
 - Web UI pre-check: the reset between cases now ends a transaction that was stopped after its cable was pulled
   (StopTxOnEVSideDisconnect false; it waited for a cable event, the reset timed out and skipped the restore, e.g.
   TC_G_11 -> TC_G_14 against CitrineOS); a case's `impair` step (e.g. TC_E_31's `hold_queue`, which held back every
   later case's TransactionEvents) and an unused `set_ev` are undone; the 2.0.1 / 2.1 restore also puts back ReadOnly
   variables a case's `set_variable` changed (TxCtrlr.TxStopPoint, StopTxOnEVSideDisconnect ...), and both versions
   restore the simulator-only certificate hash setting.
-
-- Web UI pre-check: station state no longer leaks between cases. The cases share the running engine, so a setting
-  one case changed stayed for the next (TC_004_2's `ConnectionTimeOut=5` made TC_011_1 time out waiting for the
-  cable). Each case now starts from the station's state when it was first used by a pre-check while online and idle
-  (kept for the app's lifetime, reused by later runs). The restore covers configuration keys / writable device-model
-  variables and monitors, charging profiles, reservations made since, local list and auth cache, availability,
-  display messages, CA certificates and 2.1 DER controls / streams / default tariffs. It is skipped while a
-  transaction is still open. Connection credentials and network settings are kept (see the pre-check docs,
-  "Web UI").
+- Web UI pre-check: the reset between cases now cancels a firmware update or log upload an earlier case left running
+  (the update went on installing and rebooted the station during the next case, and a later UpdateFirmware was
+  answered AcceptedCanceled instead of Accepted).
+- Pre-check: audit fixes (reset/baseline policy per run, smaller fixes). At the end of each run the stations are put back to their state at the start of the run; every run takes a fresh baseline at its first case (online and idle), so changes made between runs are kept.
 
 ## [0.4.0] - 2026-11-30
 

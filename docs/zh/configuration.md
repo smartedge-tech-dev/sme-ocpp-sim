@@ -215,6 +215,20 @@ OCPP 1.6 充电桩行为（v0.4），用 `config_keys:` 或场景操作 `set_var
 true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在下一次被接受的 boot 之后发送；若应答不是 Accepted 且
 `StopTransactionOnInvalidId` 为 true（默认），交易以原因 `DeAuthorized` 结束。
 
+### maintenance { #maintenance }
+
+单个充电桩的固件更新与诊断 / 日志上传模拟（`chargers[].maintenance`）。不会真的下载或上传文件：每个步骤只等待其耗时（实际秒数）。`fail_*` 为真时，该步骤的每次尝试都失败（故障注入）。
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `maintenance.download_s` / `install_s` / `upload_s` | `2` / `2` / `2` | 下载、安装、上传各步骤的耗时（秒） |
+| `maintenance.retry_interval_s` | `5` | CSMS 请求没有 `retryInterval` 时的重试间隔（秒） |
+| `maintenance.fail_download` / `fail_install` / `fail_upload` | `false` | 该步骤每次尝试都失败 |
+| `maintenance.fail_signature` | `false` | 签名固件更新（2.0.1 带签名的 UpdateFirmware、1.6 SignedUpdateFirmware）在下载后报告 `InvalidSignature`，而不是 `SignatureVerified`（不会真的校验签名） |
+| `maintenance.fail_install_verification` | `false` | 安全更新（2.0.1、1.6 SignedUpdateFirmware）的安装在 `Installing` 之后以 `InstallVerificationFailed` 结束；其它情况为 `InstallationFailed` |
+| `maintenance.uncancellable` | `false` | 进行中的固件更新不可取消：在其结束前，新的 (Signed)UpdateFirmware 被 `Rejected`（1.6 UpdateFirmware：忽略），而不是替换它（`AcceptedCanceled`） |
+| `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充电桩作为 Local Controller）：MD5 校验 / 发布失败 |
+
 ### variables（OCPP 2.0.1） { #variables }
 
 2.0.1 充电桩用 Device Model 代替 `config_keys`。它自带模拟器实际使用的最小标准变量集，例如
@@ -304,3 +318,21 @@ chargers:
 
 修改 `enabled`、`host` 或 `port` 会重启 Mini CSMS（站点重连）；其他修改立即生效（计划的修改从下次连接起）。端口无法绑定时会在
 事件日志和面板中提示。
+
+## operator_hook { #operator_hook }
+
+可选。场景运行器与[预检](certification-precheck.md#operator-hook)的操作员钩子：在 `await_csms` 步骤开始时、以及预检套件的每个用例之前，带着 JSON 事件调用，使脚本能触发该步骤所等待的 CSMS 命令。`exec` 与 `url` 至少给一个，也可以两个都给。`scenario run` 的命令行参数 `--operator-exec`、`--operator-url`、`--operator-timeout` 优先于这些键。
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `exec` | 无 | 本地命令，argv 列表（非空、元素不为空），不经 shell 运行；事件 JSON 写入其 stdin |
+| `url` | 无 | `http://` 或 `https://` URL；事件 JSON 以 HTTP POST 发送 |
+| `timeout_s` | `30` | 每次调用的时限（秒；大于 0，最大 3600） |
+
+示例（见 `configs/demo-site.yaml` 末尾的注释块）：
+
+```yaml
+operator_hook:
+  exec: ["python", "scripts/operator_drivers/steve.py"]
+  timeout_s: 30
+```

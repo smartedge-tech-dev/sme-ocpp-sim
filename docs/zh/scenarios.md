@@ -69,7 +69,7 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 | `start` | `connector`、`id_tag`（默认：充电桩的第一个） | `plug` + `swipe` |
 | `stop` | `connector` | 本地停止交易 |
 | `fault` / `clear_fault` | `connector`、`error_code` | 连接器故障 / 清除 |
-| `connect` / `disconnect` | | 启动连接循环 / 保持断开 |
+| `connect` / `disconnect` | `security_profile`（仅 `connect`：`0` - `3` 或 `previous`） | 启动连接循环 / 保持断开；`security_profile` 仅对本次连接运行使用充电桩更早的安全 profile 连接（`previous` 为最近一次 SecurityProfile 升级之前的那个） |
 | `drop` | `mode`（`abort` / `close`）、`reconnect_after_s` | 立即断开连接 |
 | `impair` | `impairments`（整个块） | 实时替换充电桩的 [impairments](http-api.md#transaction-and-response-anomalies) |
 | `send` | `action` + `payload` 或 `raw`、`validate`、`timeout` | 注入 CALL / 原始帧 |
@@ -99,7 +99,7 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 - `expect.frame`：`dir`（`tx` = 充电桩发送，`rx` = 接收）、`action`、`message_type`（`CALL` / `CALLRESULT` /
   `CALLERROR`）、`payload` matcher。`then:` 检查所匹配 CALL 的应答（同一消息 id）：`message_type` 和 `payload`
   （CALLERROR 的 payload 为 `errorCode` / `errorDescription` / `errorDetails`）。
-- `expect.state`：`connector`、`status`、`has_transaction`、`power_w`、`soc_pct`、`meter_wh`、`online`、`connected`、`connect_failure`（该充电桩本次运行中最后一次连接失败的种类：`unauthorized` = HTTP 401、`forbidden` / `bad_request` / `not_found` / `http_error`、`subprotocol`、`client_cert_rejected`、`network`、`timeout` 等；握手成功后不存在，即 `exists: false`）。用来区分 CSMS 拒绝了握手还是根本连不上。
+- `expect.state`：`connector`、`status`、`has_transaction`、`power_w`、`soc_pct`、`meter_wh`、`online`、`connected`、`connect_failure`（该充电桩本次运行中最后一次连接失败的种类：`unauthorized` = HTTP 401、`forbidden` / `bad_request` / `not_found` / `http_error`、`subprotocol`、`client_cert_rejected` / `client_cert_required`、`network`、`timeout`、`tls_verify` 等；握手成功后不存在，即 `exists: false`）。用来区分 CSMS 拒绝了握手还是根本连不上。
 - `expect_not`：帧条件；窗口内一出现匹配即 fail。
 - `await_csms`：等待来自 CSMS 的 CALL（CSMS 侧的操作员动作）；等待期间 `prompt` 显示在状态和事件日志中。
 - 每个 track 有一个**帧游标**：从场景开始处起步；通过的 `expect.frame` / `await_csms` 把它移到匹配的帧
@@ -135,7 +135,7 @@ payload，以及 `expect` / `expect_not` / `await_csms` 的 payload matcher）�
 
 ```json
 {"format": "ocppsim-verdict/1", "scenario": "plug-charge-unplug", "result": "pass", "error": null, "seed": 7,
- "started": "2026-11-28T17:12:16+09:00", "wall_s": 2.1, "sim_s": 7423.0, "tool_version": "0.3.0",
+ "started": "2026-11-28T17:12:16+09:00", "wall_s": 2.1, "sim_s": 7423.0, "tool_version": "0.4.0",
  "trace": null, "steps": [{"id": "4", "track": "session", "kind": "expect", "status": "pass",
  "t_wall": 0.02, "t_sim": 60.0, "message": "StartTransaction: seq 7, answer seq 8", "evidence": [7, 8]}]}
 ```
@@ -146,15 +146,21 @@ payload，以及 `expect` / `expect_not` / `await_csms` 的 payload matcher）�
 ## 命令行
 
 ```bash
-sme-ocpp-sim scenario run FILE [-c CONFIG] [--out verdict.json] [--junit junit.xml] [--trace frames.jsonl]
-                              [--time-scale N] [-v] [--log-format json]
-sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario run FILE [-c CONFIG] [--param NAME=VALUE] [--out verdict.json] [--junit junit.xml]
+                               [--trace trace.jsonl] [--time-scale N] [-v] [--log-format json]
+                               [--operator-exec CMD] [--operator-url URL] [--operator-timeout S]
 sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
+                               [--operator-exec CMD] [--operator-url URL] [--operator-timeout S]
+sme-ocpp-sim scenario validate FILE [-c CONFIG] [--param NAME=VALUE]
+sme-ocpp-sim scenario validate --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG]
+sme-ocpp-sim scenario diagram FILE | --suite cert/1.6 [--format mermaid|json|html] [--out PATH]
 ```
+
+`--operator-*` 用于设置[操作员钩子](certification-precheck.md#operator-hook)；`diagram` 把场景或套件画成时序图，见[时序图](certification-precheck.md#sequence-diagrams)。
 
 `run` 不带 Web UI 启动引擎（配置启用时也启动 Mini CSMS），运行场景并写出判定结果（无 `--out` 时输出到 stdout），
 退出码 **0** pass、**1** fail、**2** error / aborted / 场景或配置无效。`--junit` 每个断言（及每个失败的动作）一个测试用例；
-`--trace` 以 JSON Lines（帧日志导出格式）写出场景所用充电桩的帧。
+`--trace` 把场景所用充电桩的帧写成 trace 文件（`ocppsim-trace/1`，见 [trace 的录制与分析](trace-replay.md)）。
 
 ### 无操作员、退出码 3、操作员钩子
 
@@ -202,7 +208,7 @@ Web UI 中 **模拟 → 场景…** 打开场景面板：选择内置场景或�
 
 - 生成器 track（用 `generate:` 代替 `steps`，需要 `until`）：参见[流量生成器](traffic.md#scenarios)；`seed` 作为其种子。
 - `send` 注入充电桩 → CSMS 的 CALL；CSMS 侧步骤用 `await_csms`（或 Mini CSMS API）。
-- trace 文件是当前的帧日志格式（运行中边跑边写）；带版本的 trace 格式以后提供。
+- `--trace` 在运行过程中写出 `ocppsim-trace/1` 文件（见 [trace 的录制与分析](trace-replay.md)）。
 - `repeat`（最多 1000 轮）中 `at: "+dur"` 从每轮开始计；不能用时刻 / 日期时间形式的 `at`。
 - `clock.time_scale` 运行后恢复（期间速度被改过则不恢复）；`clock.start_at` 让引擎的仿真时钟重新开始，运行后保持原样。
 - 每个充电桩最多保留 200 000 帧；需要已丢弃帧的断言以 "frame buffer overflowed" 判 fail。

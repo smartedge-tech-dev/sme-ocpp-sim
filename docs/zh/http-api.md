@@ -10,6 +10,7 @@ CSMS 未在时限内应答的 DataTransfer 为 `504`，CSMS 以 CALLERROR 应答
 
 | 方法 | 路径 | 含义 |
 |---|---|---|
+| GET | `/healthz` | 存活检查（`200` `{"status": "ok", ...}`，见[健康检查](mcp.md)） |
 | GET | `/api/version` | 版本 |
 | GET | `/api/state` | 完整状态快照：充电桩、connector、数值 |
 | GET / PUT | `/api/config` | 当前配置（PUT 应用新配置；只有变化的充电桩会重连） |
@@ -139,7 +140,7 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 |---|---|---|
 | GET | `/api/chargers/{id}/profiles?connector=` | 已安装的充电 profile |
 | GET | `/api/chargers/{id}/composite?connector=&duration=&unit=` | 在本地计算的 GetCompositeSchedule 应答（`connector` 0 = 整台充电桩；也接受别名 `evse`） |
-| POST | `/api/chargers/{id}/external-limit` | 请求体 `{"connector": 0, "limit_w": 7000}`（`limit_w` 为 `null` 表示解除）。外部（能源管理）限值：OCPP 2.0.1 安装 ChargingStationExternalConstraints profile 并发送 NotifyChargingLimit / ClearedChargingLimit；OCPP 1.6 返回 400（不支持） |
+| POST | `/api/chargers/{id}/external-limit` | 请求体 `{"connector": 0, "limit_w": 7000}`（`limit_w` 为 `null` 表示解除）。外部（能源管理）限值：OCPP 2.0.1 / 2.1 安装 ChargingStationExternalConstraints profile 并发送 NotifyChargingLimit / ClearedChargingLimit；OCPP 1.6 返回 400（不支持） |
 | POST | `/api/chargers/{id}/der-alarm` | 请求体 `{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage", "alarm_ended": false, "extra_info": null}`。仅 OCPP 2.1：发送 NotifyDERAlarm（离线时不发送，应答中的 `online` 表示能否发送）；其他版本或未知枚举值返回 400 |
 
 对 OCPP 2.0.1 充电桩，`connector` 即 EVSE id（0 = 整个充电站）。
@@ -165,12 +166,12 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 
 | 方法 | 路径 | 含义 |
 |---|---|---|
-| POST | `/api/scenarios/run` | 启动场景；请求体：YAML（或 JSON）文本。无效 / 未知充电桩 400，已有场景运行 409 |
+| POST | `/api/scenarios/run` | 启动场景；请求体：YAML（或 JSON）文本。无效 / 未知充电桩 400，已有场景运行或预检运行中 409 |
 | GET | `/api/scenarios/current` | 当前 / 上一个场景的状态（没有时 `{"state": "idle"}`） 加 `?steps=true` 会附带 `step_list`（每个步骤当前的状态；Web UI 面板使用）。 |
 | POST | `/api/scenarios/abort` | 停止正在运行的场景（没有时 409） |
 | GET | `/api/scenarios/builtin` | 内置场景列表：`{"scenarios": [{"name", "title", "description"}]}` |
 | GET | `/api/scenarios/builtin/{name}` | 内置场景的 YAML 文本（未知时 404） |
-| POST | `/api/scenarios/builtin/{name}/run` | 启动内置场景（也可 `POST /api/scenarios/run`，正文 `builtin:<name>`） |
+| POST | `/api/scenarios/builtin/{name}/run` | 启动内置场景（也可 `POST /api/scenarios/run`，正文 `builtin:<name>`）；409 同 `run` |
 | GET | `/api/scenarios/result?format=json\|junit` | 已结束场景的判定结果（没有 404，仍在运行 409） |
 | POST | `/api/frames/expect` | 最多等 `within` 秒（上限 300），等 `since` 之后匹配 `charger` / `dir` / `action` / `message_type` / `payload` matcher 的帧；返回 `{"matched": bool, "frame": ...}` |
 
@@ -181,12 +182,33 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 | 方法 | 路径 | 含义 |
 |---|---|---|
 | GET | `/api/traffic` | 状态、`traffic:` 设置、计数、在充会话数、总功率、最近事件 |
-| PUT | `/api/traffic` | 替换 `traffic:` 块（重新加载；无效则 400） |
-| POST | `/api/traffic/start` | 立即启动常驻流量，不保存（无 tag 池 / 充电桩时 400） |
+| PUT | `/api/traffic` | 替换 `traffic:` 块（重新加载；无效则 400；预检运行中 `enabled: true` 为 409） |
+| POST | `/api/traffic/start` | 立即启动常驻流量，不保存（无 tag 池 / 充电桩时 400；预检运行中或引擎未运行时 409） |
 | POST | `/api/traffic/stop` | 停止；其会话会停止并拔枪（未运行时 409） |
 | GET | `/api/traffic/plan?hours=&charger=&limit=&start=` | 预览计划的到达（对 seed 和开始时刻确定） |
 
 参见[流量生成器](traffic.md)。
+
+## 预检 { #precheck }
+
+[预检套件（pre-certification）](certification-precheck.md)在运行中的应用里执行。同一时间只能跑一个：预检、场景或流量生成器任一在运行时，`run` 返回 `409`。用例以 OCA 测试用例 ID 标识。
+
+| 方法 | 路径 | 含义 |
+|---|---|---|
+| GET | `/api/precheck/suites` | `{"suites": [...]}`：名称、标题、按覆盖状态统计的用例数、profile、参数（名称 -> 默认值） |
+| GET | `/api/precheck/cases?suite=` | 套件的用例（id、标题、profile、状态 `covered` / `partial` / `not_covered`、文件、原因）；只运行 covered 的 |
+| GET | `/api/precheck/diagram?suite=&case=` | 用例的时序图：SVG（步骤分组带 `data-step` / `data-track`）及其模型 |
+| POST | `/api/precheck/run` | 请求体 `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}`（省略 `cases`：所有 covered 用例）。返回含 `ignored_params`（套件不认识的参数）和运行状态。预检、场景或流量生成器在运行时 `409` |
+| GET | `/api/precheck/current?case=` | 当前 / 上一次预检的状态（没有时 `{"state": "idle"}`）：各用例结果、每条 track 的下一步 / 正在运行的步骤（谁来做、做什么、剩余秒数）、当前用例（或 `case`）的步骤记录 |
+| POST | `/api/precheck/next` | 单步模式：执行暂停在前面的步骤（没有等待的步骤时 `409`） |
+| POST | `/api/precheck/mode` | 请求体 `{"mode": "auto" \| "step"}`：切换运行中预检的模式（没有运行时 `409`） |
+| POST | `/api/precheck/operator` | 请求体 `{"action": "done" \| "skip"}`：回应正在等待的 `await_csms` 步骤。`done` 表示已确认（仍等待 CSMS 命令），`skip` 使其以 `no_operator` 结束。没有这样的步骤在等待时 `409` |
+| POST | `/api/precheck/abort` | 停止运行中的预检（没有运行时 `409`）。最多等待 15 秒；超时则返回的 state 为 `aborting`，在后台结束 |
+| GET | `/api/precheck/step?case=&track=&step=` | 一个步骤：期望（按计划，参数已填入）和实际（记录与证据帧）；该步骤不在本次运行里时 `404` |
+| GET | `/api/precheck/result?format=json\|junit` | 最近一次结束的预检的套件判定（`ocppsim-suite-verdict/1` JSON，或 JUnit XML）；从未运行 `404`，仍在运行或结束时无判定 `409` |
+
+用例结果为 `pass` / `fail` / `incomplete` / `error` / `aborted`（未开始为 `not_run`）。`incomplete` 指 `await_csms` 步骤完全没有收到期望的 CSMS CALL（`no_operator`）且没有失败；没有用例失败但有 incomplete 时，套件结果为 `incomplete`。
+详见[预检](certification-precheck.md)和[无操作员与操作员钩子](certification-precheck.md#operator-hook)。
 
 ## Mini CSMS { #mini-csms }
 
