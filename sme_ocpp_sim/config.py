@@ -508,6 +508,8 @@ class ChargerConfig(StrictModel):
     voltage_v: float = Field(200.0, gt=0)
     phases: Literal[1, 2, 3] = 1
     line_to_line: bool = False
+    #: Nominal grid frequency in Hz (OCPP 2.1 LocalFrequency, Q08); changed at run time by set_frequency.
+    grid_frequency_hz: float = Field(50.0, ge=40, le=70)
     #: Power ramp in W per simulated second (``None`` = step change).
     ramp_up_w_per_s: Optional[float] = Field(None, gt=0)
     ramp_down_w_per_s: Optional[float] = Field(None, gt=0)

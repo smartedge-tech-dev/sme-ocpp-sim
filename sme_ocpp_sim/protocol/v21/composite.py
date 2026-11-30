@@ -19,12 +19,20 @@ Rules (OCPP 2.1 Part 2 K 3.6 "Combining charging profile purposes", K21, K27, Q 
 - ``dischargeLimit`` (<= 0) = the one closest to 0 among the leading periods, only in a mode that may discharge
   (every mode but ChargingOnly and Idle).
 - ``setpoint``: an external constraints period with operationMode ExternalSetpoint and a setpoint takes
-  precedence (ChargingStationExternalConstraints purpose text, Q06.FR.20 / FR.21; SmartChargingCtrlr.SetpointPriority
-  is not modelled) whatever the transaction period's mode: over a ChargingOnly transaction period it makes the
-  reported operationMode ExternalSetpoint and allows discharge (only Idle wins over it); else the transaction
-  period's setpoint in CentralSetpoint / ExternalSetpoint / CentralFrequency. It is capped to [dischargeLimit,
+  precedence (ChargingStationExternalConstraints purpose text, Q06.FR.20 / FR.21) whatever the transaction
+  period's mode: over a ChargingOnly transaction period it makes the reported operationMode ExternalSetpoint and
+  allows discharge (only Idle wins over it); else the transaction period's setpoint in CentralSetpoint /
+  ExternalSetpoint / CentralFrequency, or the LocalFrequency one below. With SmartChargingCtrlr.SetpointPriority
+  ``CSMS`` (:attr:`Grid.csms_setpoint_priority`) a transaction setpoint wins over the external one (Q06.FR.22).
+- LocalFrequency (Q08): setpoint = v2xBaseline + the v2xFreqWattCurve value at the grid frequency
+  (:attr:`Grid.frequency_hz`, Q08.FR.06 / FR.07), plus the v2xSignalWattCurve value of the aFRR signal once its
+  timestamp has passed (Q08.FR.10). The curves are interpolated linearly and held flat outside their points.
+  Composite schedules leave the computed setpoint out of LocalFrequency periods (it follows the frequency, not the
+  schedule; Q08.FR.01 has no setpoint in such a period), the power model applies it.
+- CentralFrequency (Q07): the CSMS measures the frequency; the station only follows ``setpoint``. It is capped to [dischargeLimit,
   limit] (V2X.06 / V2X.07) and to >= 0 in a mode that may not discharge.
 - Idle (Q10): limit, dischargeLimit and setpoint are absent from the period; the power model gets setpoint 0.
+  ``Setting.evse_sleep`` is the period's evseSleep (Q10.FR.03).
 - ``limitAtSoC`` (K01.FR.100): when the EV's current SoC is >= ``soc``, the limit and setpoint of that schedule
   are capped at ``limit``. The current SoC is used for every period of a composite schedule (no SoC forecast).
 - evseId 0: only ``limit`` = min(station-level limits, sum of the EVSE limits), as 2.0.1.
@@ -41,15 +49,17 @@ from typing import Any, Collection, List, Mapping, Optional, Sequence, Tuple
 from ..v201.composite import (DEFAULT_PHASES, DEFAULT_VOLTAGE, EXTERNAL, ActiveTransaction, _boundaries, _Context,
                               _period_at, convert)
 from ..v201.profiles import ChargingProfile, ChargingProfilePurpose, ChargingRateUnit, SchedulePeriod
-from .profiles import DISCHARGE_MODES, LOCAL_GENERATION, MODE, PRIORITY, ProfileStore21, mode_of
+from .profiles import DISCHARGE_MODES, LOCAL_GENERATION, MODE, PRIORITY, ProfileStore21, interpolate, mode_of
 
 W = ChargingRateUnit.w
 _TX = ChargingProfilePurpose.tx_profile
 _TX_DEFAULT = ChargingProfilePurpose.tx_default_profile
 _MAX = ChargingProfilePurpose.charging_station_max_profile
 _SETPOINT_MODES = frozenset({MODE.central_setpoint, MODE.external_setpoint, MODE.central_frequency})
+#: Modes whose composite periods carry no setpoint (Q10.FR.01, Q08.FR.01).
+_NO_SETPOINT = frozenset({MODE.idle, MODE.local_frequency})
 
-__all__ = ["CompositePeriod21", "CompositeSchedule21", "Setting", "composite_schedule", "setting_at"]
+__all__ = ["CompositePeriod21", "CompositeSchedule21", "Grid", "Setting", "composite_schedule", "setting_at"]
 
 
 @dataclass(frozen=True)
@@ -61,6 +71,21 @@ class Setting:
     setpoint: Optional[float] = None  # signed
     operation_mode: Optional[Any] = None  # OperationModeEnumType
     phases: Optional[int] = None  # numberPhases of the leading periods
+    evse_sleep: bool = False  # an Idle transaction period with evseSleep (Q10.FR.03)
+    #: The leading transaction period is LocalFrequency with a v2xSignalWattCurve (Q08.FR.11).
+    signal_curve: bool = False
+
+
+@dataclass(frozen=True)
+class Grid:
+    """Grid state and station options the setting depends on."""
+
+    #: The grid frequency the station acts on (LocalFrequency, Q08.FR.06 / FR.07).
+    frequency_hz: float = 50.0
+    #: The last AFRRSignalRequest as (timestamp, signal) (Q08.FR.10).
+    afrr: Optional[Tuple[datetime, int]] = None
+    #: SmartChargingCtrlr.SetpointPriority is ``CSMS`` (Q06.FR.22).
+    csms_setpoint_priority: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,6 +111,7 @@ class CompositeSchedule21:
 class _Ctx(_Context):
     priority: Collection[int] = ()  # EVSEs whose transaction uses priority charging
     soc: Mapping[int, float] = field(default_factory=dict)
+    grid: Grid = field(default_factory=Grid)
 
     def candidates(self, evse_id: int, purpose: Any) -> List[ChargingProfile]:
         if purpose not in (PRIORITY, LOCAL_GENERATION) or evse_id == 0:
@@ -104,6 +130,7 @@ class _Values:
     setpoint: Optional[float]
     mode: Any
     phases: int
+    period: Optional[SchedulePeriod] = None
 
 
 def _lead(ctx: _Ctx, profiles: Sequence[ChargingProfile], t: datetime, rel: datetime,
@@ -131,7 +158,17 @@ def _values(ctx: _Ctx, profile: ChargingProfile, p: SchedulePeriod, evse_id: int
     def w(v: Optional[float]) -> Optional[float]:
         return None if v is None else convert(v, unit, W, phases, ctx.voltage)
 
-    return _Values(w(limit), w(getattr(p, "discharge_limit", None)), w(setpoint), mode_of(p), phases)
+    return _Values(w(limit), w(getattr(p, "discharge_limit", None)), w(setpoint), mode_of(p), phases, p)
+
+
+def _local_frequency(grid: Grid, p: Any, t: datetime) -> Optional[float]:
+    """The LocalFrequency setpoint of period ``p`` at ``t`` in W (Q08.FR.06 / FR.07 / FR.10)."""
+    if p is None or getattr(p, "v2x_baseline", None) is None or len(p.freq_watt) < 2:
+        return None
+    sp = p.v2x_baseline + interpolate(p.freq_watt, grid.frequency_hz)
+    if grid.afrr is not None and p.signal_watt and t >= grid.afrr[0]:
+        sp += interpolate(p.signal_watt, grid.afrr[1])
+    return sp
 
 
 def _min(values: Sequence[Optional[float]]) -> Optional[float]:
@@ -161,7 +198,8 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
         mode = MODE.external_setpoint  # Q06.FR.21 / Part 2 K 3.1: the external setpoint applies whatever the Tx mode
     phases = min(x.phases for x in leads)
     if mode is MODE.idle:
-        return Setting(operation_mode=mode, phases=phases, setpoint=0.0)
+        return Setting(operation_mode=mode, phases=phases, setpoint=0.0,
+                       evse_sleep=bool(tx and getattr(tx.period, "evse_sleep", False)))
     limit = _min([x.limit for x in leads])
     if lg is not None and limit is not None and lg.limit is not None:
         limit += lg.limit  # K 3.6 / K27: local generation adds on top
@@ -170,7 +208,13 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
     if discharging:
         given = [x.discharge_limit for x in leads if x.discharge_limit is not None]
         dlimit = max(given) if given else None
-    setpoint = ext_sp if ext_sp is not None else (tx.setpoint if tx and mode in _SETPOINT_MODES else None)
+    tx_sp = None
+    if tx is not None and tx.mode in _SETPOINT_MODES:
+        tx_sp = tx.setpoint
+    elif tx is not None and tx.mode is MODE.local_frequency:
+        tx_sp = _local_frequency(ctx.grid, tx.period, t)
+    # Q06.FR.21 / FR.22 (a ChargingOnly transaction period has no setpoint, so its mode change above stands)
+    setpoint = tx_sp if ext_sp is None or (ctx.grid.csms_setpoint_priority and tx_sp is not None) else ext_sp
     if setpoint is not None:
         if limit is not None:
             setpoint = min(setpoint, limit)  # V2X.06
@@ -178,7 +222,8 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
             setpoint = max(setpoint, dlimit)  # V2X.07
         if not discharging:
             setpoint = max(setpoint, 0.0)
-    return Setting(limit, dlimit, setpoint, mode, phases)
+    signal = bool(tx and tx.mode is MODE.local_frequency and getattr(tx.period, "signal_watt", ()))
+    return Setting(limit, dlimit, setpoint, mode, phases, signal_curve=signal)
 
 
 def _setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
@@ -197,24 +242,25 @@ def _setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
 
 def _ctx(store: ProfileStore21, start: datetime, transactions: Optional[Mapping[int, ActiveTransaction]],
          number_phases: int, voltage: float, priority: Collection[int],
-         soc: Optional[Mapping[int, float]]) -> _Ctx:
-    return _Ctx(store, transactions or {}, number_phases, voltage, start, priority=priority, soc=soc or {})
+         soc: Optional[Mapping[int, float]], grid: Optional[Grid] = None) -> _Ctx:
+    return _Ctx(store, transactions or {}, number_phases, voltage, start, priority=priority, soc=soc or {},
+                grid=grid or Grid())
 
 
 def setting_at(store: ProfileStore21, evse_id: int, now: datetime, *,
                transactions: Optional[Mapping[int, ActiveTransaction]] = None, number_phases: int = DEFAULT_PHASES,
                voltage: float = DEFAULT_VOLTAGE, priority: Collection[int] = (),
-               soc: Optional[Mapping[int, float]] = None) -> Setting:
+               soc: Optional[Mapping[int, float]] = None, grid: Optional[Grid] = None) -> Setting:
     """The setting in force at ``now`` (the first period of a composite schedule starting now)."""
-    return _setting(_ctx(store, now, transactions, number_phases, voltage, priority, soc), evse_id, now)
+    return _setting(_ctx(store, now, transactions, number_phases, voltage, priority, soc, grid), evse_id, now)
 
 
 def composite_schedule(store: ProfileStore21, evse_id: int, start: datetime, duration: int,
                        unit: Optional[ChargingRateUnit] = None, *,
                        transactions: Optional[Mapping[int, ActiveTransaction]] = None,
                        number_phases: int = DEFAULT_PHASES, voltage: float = DEFAULT_VOLTAGE,
-                       priority: Collection[int] = (), soc: Optional[Mapping[int, float]] = None
-                       ) -> CompositeSchedule21:
+                       priority: Collection[int] = (), soc: Optional[Mapping[int, float]] = None,
+                       grid: Optional[Grid] = None) -> CompositeSchedule21:
     """Composite schedule over [start, start + duration) seconds; ``ValueError`` as the 2.0.1 one."""
     if start.tzinfo is None:
         raise ValueError("start must be timezone-aware")
@@ -223,7 +269,7 @@ def composite_schedule(store: ProfileStore21, evse_id: int, start: datetime, dur
     if not 0 <= evse_id <= store.evse_count:
         raise ValueError(f"unknown EVSE {evse_id}")
     out_unit = unit or W
-    ctx = _ctx(store, start, transactions, number_phases, voltage, priority, soc)
+    ctx = _ctx(store, start, transactions, number_phases, voltage, priority, soc, grid)
     end = start + timedelta(seconds=duration)
     rel_origins = [start, *(tx.start for tx in ctx.transactions.values())]
     offsets = {0}
@@ -240,7 +286,7 @@ def composite_schedule(store: ProfileStore21, evse_id: int, start: datetime, dur
             return None if v is None else round(convert(v, W, out_unit, n, voltage), 6)
 
         period = CompositePeriod21(offset, out(s.limit), n if out_unit is ChargingRateUnit.a else None,
-                                   out(s.discharge_limit), out(s.setpoint) if s.operation_mode is not MODE.idle
+                                   out(s.discharge_limit), out(s.setpoint) if s.operation_mode not in _NO_SETPOINT
                                    else None, s.operation_mode)
         if periods and _same(periods[-1], period):
             continue

@@ -18,7 +18,8 @@ Rules (OCPP 2.1 Part 2 K01 / K28 / Q, simplest compliant subset)
   (K01.FR.115), bidirectional modes only when V2X is enabled (K01.FR.116: the simulator treats every transaction as
   BPT-capable while V2XChargingCtrlr.Enabled is true) -> else Rejected ``InvalidOperationMode`` (K01.FR.114).
 - ``InvalidSchedule``: a ChargingOnly period without ``limit`` (Q "limits and setpoints per operation mode"), an
-  Idle period with any limit / dischargeLimit / setpoint (Q10.FR.02), ``evseSleep`` outside Idle (K01.FR.126), a
+  Idle period with any limit / dischargeLimit / setpoint / setpointReactive (Q10.FR.02), a LocalFrequency period
+  with any of them (Q08.FR.04) or not in W (Q08.FR.05), ``evseSleep`` outside Idle (K01.FR.126), a
   positive ``dischargeLimit``, a setpoint outside [dischargeLimit, limit] (V2X.05), ``useLocalTime`` or
   ``randomizedDelay`` > 0 (K01.FR.123 / FR.124: not supported).
 - ``PhaseConflict``: limit / dischargeLimit / setpoint _L2 / _L3 fields outside a TxProfile (K01.FR.143 / FR.144,
@@ -36,10 +37,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any, Collection, Optional, Tuple
+from typing import Any, Collection, Optional, Sequence, Tuple
 
 from ..v201.adapter import charging_schedule as charging_schedule201
 from ..v201.profiles import (REASON_INVALID, REASON_UNSUPPORTED_PURPOSE, ChargingProfile, ChargingProfilePurpose,
+                             ChargingRateUnit,
                              ChargingSchedule, InstalledProfile, ProfileStore, SchedulePeriod)
 from . import models as m
 
@@ -56,6 +58,7 @@ DYNAMIC = m.ChargingProfileKindEnumTypeExt21.dynamic
 REASON_INVALID_SCHEDULE = "InvalidSchedule"
 REASON_INVALID_OPERATION_MODE = "InvalidOperationMode"
 REASON_PHASE_CONFLICT = "PhaseConflict"
+REASON_NO_FREQ_WATT_CURVE = "NoFreqWattCurve"
 
 #: Modes that need a bidirectional (BPT) transaction (K01.FR.116).
 BIDIRECTIONAL_MODES = frozenset({MODE.central_setpoint, MODE.central_frequency, MODE.local_frequency,
@@ -79,6 +82,12 @@ class SchedulePeriod21(SchedulePeriod):
     setpoint: Optional[float] = None  # positive charges, negative discharges
     operation_mode: Optional[Any] = None  # OperationModeEnumType; None = ChargingOnly (K01.FR.110 note)
     evse_sleep: bool = False
+    #: setpointReactive is present (only checked: reactive power is not simulated).
+    reactive: bool = False
+    #: LocalFrequency (Q08): v2xBaseline (W) and the v2xFreqWattCurve / v2xSignalWattCurve points (x, W).
+    v2x_baseline: Optional[float] = None
+    freq_watt: Tuple[Tuple[float, float], ...] = ()
+    signal_watt: Tuple[Tuple[float, float], ...] = ()
     #: A limit / dischargeLimit / setpoint / setpointReactive _L2 / _L3 field is present (K01.FR.143, V2X.09 / V2X.10).
     phase_fields: bool = False
     #: limit_L2 or limit_L3 is present (K01.FR.145).
@@ -113,7 +122,10 @@ def _period(p: m.ChargingSchedulePeriodType) -> SchedulePeriod21:
     return SchedulePeriod21(start_period=p.start_period, limit=p.limit, number_phases=p.number_phases,
                             phase_to_use=p.phase_to_use, discharge_limit=p.discharge_limit, setpoint=p.setpoint,
                             operation_mode=p.operation_mode, evse_sleep=bool(p.evse_sleep), phase_fields=phase_fields,
-                            limit_phases=limit_phases)
+                            limit_phases=limit_phases, reactive=p.setpoint_reactive is not None,
+                            v2x_baseline=p.v2x_baseline,
+                            freq_watt=tuple((x.frequency, x.power) for x in p.v2x_freq_watt_curve or ()),
+                            signal_watt=tuple((float(x.signal), x.power) for x in p.v2x_signal_watt_curve or ()))
 
 
 def _schedule(s: m.ChargingScheduleType, start: Optional[datetime]) -> ChargingSchedule21:
@@ -143,7 +155,20 @@ def charging_profile21(wire: m.ChargingProfileType, now: datetime) -> Tuple[Char
     return profile, wire
 
 
-def _period_reason(purpose: Any, p: SchedulePeriod21, modes: Collection[str], bidirectional: bool) -> Optional[str]:
+def interpolate(points: Sequence[Tuple[float, float]], x: float) -> float:
+    """Piecewise-linear value of a (x, y) curve at ``x`` (Q08: values between the points are interpolated); held at
+    the first / last point outside the curve (AMBIGUOUS: the spec does not say what applies outside it)."""
+    pts = sorted(points)
+    if x <= pts[0][0]:
+        return pts[0][1]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if x <= x1:
+            return y0 if x1 == x0 else y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return pts[-1][1]
+
+
+def _period_reason(purpose: Any, p: SchedulePeriod21, modes: Collection[str], bidirectional: bool,
+                   unit: Any = None) -> Optional[str]:
     if p.phase_fields and purpose is not ChargingProfilePurpose.tx_profile:
         return REASON_PHASE_CONFLICT  # K01.FR.143 / FR.144, V2X.09 / V2X.10
     if p.limit_phases and p.limit is None:
@@ -155,8 +180,15 @@ def _period_reason(purpose: Any, p: SchedulePeriod21, modes: Collection[str], bi
     if mode in BIDIRECTIONAL_MODES and not bidirectional:
         return REASON_INVALID_OPERATION_MODE  # K01.FR.116
     values = (p.limit, p.discharge_limit, p.setpoint)
-    if mode is MODE.idle and any(v is not None for v in values):
-        return REASON_INVALID_SCHEDULE  # Q10.FR.02
+    if mode is MODE.idle and (any(v is not None for v in values) or p.reactive):
+        return REASON_INVALID_SCHEDULE  # Q10.FR.01 / FR.02
+    if mode is MODE.local_frequency:
+        if any(v is not None for v in values) or p.reactive:
+            return REASON_INVALID_SCHEDULE  # Q08.FR.01 / FR.04
+        if p.v2x_baseline is None or len(p.freq_watt) < 2:
+            return REASON_NO_FREQ_WATT_CURVE  # Q08.FR.02 / FR.03
+        if unit is not None and unit is not ChargingRateUnit.w:
+            return REASON_INVALID_SCHEDULE  # Q08.FR.05 (AMBIGUOUS: no reasonCode given; InvalidSchedule)
     if mode is MODE.charging_only and p.limit is None:
         return REASON_INVALID_SCHEDULE  # ChargingOnly: limit required
     if p.evse_sleep and mode is not MODE.idle:
@@ -187,7 +219,8 @@ def reject_reason_21(profile: ChargingProfile21, *, modes: Collection[str], purp
         if getattr(sched, "use_local_time", False) or getattr(sched, "randomized_delay", 0) > 0:
             return REASON_INVALID_SCHEDULE  # K01.FR.123 / FR.124
         for p in sched.periods:
-            reason = _period_reason(profile.purpose, p, modes, bidirectional) if isinstance(p, SchedulePeriod21) \
+            reason = _period_reason(profile.purpose, p, modes, bidirectional, sched.unit) \
+                if isinstance(p, SchedulePeriod21) \
                 else None
             if reason is not None:
                 return reason

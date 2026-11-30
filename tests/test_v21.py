@@ -321,7 +321,8 @@ def test_store_and_ack_answers_are_schema_valid():
         v.validate(action, res, "response")
         return res
 
-    assert call("AFRRSignal", {"timestamp": "2026-01-01T00:00:00Z", "signal": 1}) == {"status": "Accepted"}
+    res = call("AFRRSignal", {"timestamp": "2026-01-01T00:00:00Z", "signal": 1})  # Q08.FR.11: no signal curve
+    assert res["statusInfo"]["reasonCode"] == "NoSignalWattCurve"
     assert call("NotifyAllowedEnergyTransfer", {"transactionId": "nope", "allowedEnergyTransfer": ["AC_BPT"]}
                 )["status"] == "Rejected"
     assert call("GetTariffs", {"evseId": 0}) == {"status": "NoTariff"}
