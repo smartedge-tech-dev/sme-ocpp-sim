@@ -505,7 +505,7 @@ def await_csms(ev: Dict[str, Any]) -> int:
 
 
 def main() -> int:
-    ev = json.loads(sys.stdin.read() or "{}")
+    ev = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")   # a BOM (PowerShell pipes) is fine
     try:
         if ev.get("event") == "before_case":
             return before_case(ev)
