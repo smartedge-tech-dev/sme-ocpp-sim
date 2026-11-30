@@ -7,6 +7,11 @@ static SVG (no JavaScript) and :func:`suite_html` puts a whole pre-certification
 
 Everything drawn comes from the scenario YAML (step kinds, actions, the payload fields the steps check) and the
 cert index (case ids, OCPPSim's own titles, statuses); no specification text is added.
+
+What is not drawn: ``until`` / ``clock``, ``save`` captures, ``send.timeout`` and ``from`` (where a frame search
+starts). Parallel tracks are drawn one after another, each under a section header; a ``repeat`` track's steps are
+drawn once (the header says how many rounds). A step with ``on_fail: continue`` is marked "on fail: continue".
+Where no later step checks the answer to a CALL, a dashed "answer (not checked)" is drawn.
 """
 
 from __future__ import annotations
@@ -14,14 +19,14 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .model import Scenario, ScenarioError, Step, _subst, load_file, load_text
 
-#: Actions done by a person / the EV at the station (drawn from the EV / user lane).
-PHYSICAL = ("plug", "unplug", "swipe", "start", "stop", "set_ev")
 #: At most this many payload fields per label.
 MAX_FIELDS = 3
 _VALUE_CHARS = 28
@@ -85,6 +90,8 @@ def _charger_label(sc: Scenario, ti: int) -> str:
     if tr.for_each is not None:
         ch = tr.for_each.chargers
         return "each charger" if ch == "*" else "each of " + ", ".join(ch)
+    # The loaded tracks hold the charger with the parse-time placeholders put in (model.load_data); the raw text
+    # with the scenario's params replaced is the real id (``${cp}`` -> CP1), as model.expand does it.
     raw = sc._raw_tracks[ti].get("charger") if sc._raw_tracks else tr.charger
     try:
         return str(_subst(raw, dict(sc.params), f"tracks.{ti}.charger"))
@@ -102,17 +109,27 @@ class _Builder:
                            "note": note, "within": within, "track": track})
 
 
-def _answers(nxt: Optional[Step], action: Optional[str], sender_is_station: bool) -> bool:
-    """Whether the next step checks the answer to the CALL just sent (then no implicit answer is drawn)."""
-    if nxt is None or nxt.expect is None or nxt.expect.frame is None:
-        return False
-    f = nxt.expect.frame
+def _answered(rest: List[Step], action: Optional[str], sender_is_station: bool) -> bool:
+    """Whether a later step of the track checks the answer to the CALL just drawn (then no implicit answer is
+    drawn): one naming ``action``, or the very next step when it names no action."""
     answer_dir = "rx" if sender_is_station else "tx"
-    return (f.message_type in ("CALLRESULT", "CALLERROR") and (f.action in (None, action))
-            and f.dir in (None, answer_dir))
+    for i, s in enumerate(rest):
+        f = s.expect.frame if s.expect is not None else None
+        if f is None or f.message_type not in ("CALLRESULT", "CALLERROR") or f.dir not in (None, answer_dir):
+            continue
+        if f.action == action or (f.action is None and i == 0):
+            return True
+    return False
 
 
-def _do(b: _Builder, sid: str, st: Step, nxt: Optional[Step], station: str, track: str, within: Optional[str]):
+def _implicit_answer(b: "_Builder", sid: str, rest: List[Step], action: Optional[str], station: str,
+                     sender_is_station: bool, track: str) -> None:
+    if action and not _answered(rest, action, sender_is_station):
+        frm, to = (CSMS, station) if sender_is_station else (station, CSMS)
+        b.add(sid, "reply", frm, to, f"{action} answer", track=track, note="not checked")
+
+
+def _do(b: _Builder, sid: str, st: Step, rest: List[Step], station: str, track: str, within: Optional[str]):
     d = st.do
     conn = f" (connector {st.connector})" if st.connector not in (1, None) else ""
     add = b.add
@@ -121,7 +138,7 @@ def _do(b: _Builder, sid: str, st: Step, nxt: Optional[Step], station: str, trac
     elif d == "unplug":
         add(sid, "physical", EV, station, f"unplug{conn}", track=track)
     elif d == "swipe":
-        add(sid, "physical", EV, station, f"present {st.id_tag}{conn}", track=track)
+        add(sid, "physical", EV, station, f"present {st.id_tag or 'token'}{conn}", track=track)
     elif d == "start":
         add(sid, "physical", EV, station, f"local start{' ' + st.id_tag if st.id_tag else ''}{conn}", track=track)
     elif d == "stop":
@@ -129,7 +146,7 @@ def _do(b: _Builder, sid: str, st: Step, nxt: Optional[Step], station: str, trac
     elif d == "set_ev":
         bits = [x for x in (st.ev_model, st.initial_soc is not None and f"SoC {st.initial_soc:g}%",
                             st.target_soc is not None and f"target {st.target_soc:g}%") if x]
-        add(sid, "physical", EV, station, "EV: " + ", ".join(bits), track=track)
+        add(sid, "physical", EV, station, "EV: " + ", ".join(bits) if bits else "set EV", track=track)
     elif d == "connect":
         prof = f" (security profile {st.security_profile})" if st.security_profile is not None else ""
         add(sid, "link", station, CSMS, f"WebSocket connect{prof}", track=track)
@@ -146,8 +163,7 @@ def _do(b: _Builder, sid: str, st: Step, nxt: Optional[Step], station: str, trac
         head = st.action or "raw frame"
         add(sid, "call", station, CSMS, _label(head, st.payload if isinstance(st.payload, dict) else None),
             track=track, within=within)
-        if st.action and not _answers(nxt, st.action, True):
-            add(sid, "reply", CSMS, station, f"{st.action} answer", track=track, note="not checked")
+        _implicit_answer(b, sid, rest, st.action, station, True, track)
     elif d == "set_variable":
         comp = f"{st.component}." if st.component else ""
         add(sid, "note", station, station, f"set {comp}{st.variable} = {_short(st.value)}", track=track)
@@ -175,14 +191,13 @@ def _do(b: _Builder, sid: str, st: Step, nxt: Optional[Step], station: str, trac
         add(sid, "note", station, station, str(d), track=track)
 
 
-def _assert(b: _Builder, sid: str, st: Step, nxt: Optional[Step], station: str, track: str,
+def _assert(b: _Builder, sid: str, st: Step, rest: List[Step], station: str, track: str,
             within: Optional[str]) -> None:
     if st.await_csms is not None:
         a = st.await_csms
         b.add(sid, "trigger", OPERATOR, CSMS, f"trigger: {a.prompt or a.action}", track=track)
         b.add(sid, "call", CSMS, station, _label(a.action, a.payload), track=track, within=within)
-        if not _answers(nxt, a.action, False):
-            b.add(sid, "reply", station, CSMS, f"{a.action} answer", track=track, note="not checked")
+        _implicit_answer(b, sid, rest, a.action, station, False, track)
         return
     if st.expect_not is not None:
         f = st.expect_not
@@ -210,6 +225,8 @@ def _assert(b: _Builder, sid: str, st: Step, nxt: Optional[Step], station: str, 
     if e.then is not None:
         t = e.then
         b.add(sid, "reply", to, frm, _label(t.message_type or "answer", t.payload), track=track)
+    elif not is_answer:
+        _implicit_answer(b, sid, rest, f.action, station, f.dir == "tx", track)
 
 
 def to_model(sc: Scenario) -> Dict[str, Any]:
@@ -224,7 +241,8 @@ def to_model(sc: Scenario) -> Dict[str, Any]:
             stations.append(station)
         track = tr.name or f"track{ti + 1}"
         if sections:
-            bits = [f"track {track}", f"station {ch}"] + ([f"repeat ×{tr.repeat}"] if tr.repeat > 1 else [])
+            bits = [f"track {track}", f"station {ch}"] + ([f"repeat ×{tr.repeat} (steps drawn once)"]
+                                                          if tr.repeat > 1 else [])
             if len(sc.tracks) > 1:
                 bits.append("runs in parallel with the other tracks")
             b.add("", "section", "", "", " · ".join(bits), track=track)
@@ -233,7 +251,7 @@ def to_model(sc: Scenario) -> Dict[str, Any]:
             continue
         for si, st in enumerate(tr.steps):
             sid = st.id or str(si + 1)
-            nxt = tr.steps[si + 1] if si + 1 < len(tr.steps) else None
+            rest = tr.steps[si + 1:]
             if st.after is not None:
                 b.add(sid, "wait", station, station, f"after {_dur(st.after)}", track=track)
             elif st.at is not None:
@@ -241,7 +259,11 @@ def to_model(sc: Scenario) -> Dict[str, Any]:
             within = _dur(st.within if st.within is not None else st.within_sim)
             if st.within_sim is not None and within:
                 within += " sim"
-            (_do if st.do is not None else _assert)(b, sid, st, nxt, station, track, within)
+            first = len(b.items)
+            (_do if st.do is not None else _assert)(b, sid, st, rest, station, track, within)
+            if st.on_fail == "continue" and len(b.items) > first:
+                it = b.items[first]
+                it["note"] = "; ".join(x for x in (it["note"], "on fail: continue") if x)
     used = {i["from"] for i in b.items} | {i["to"] for i in b.items}
     parts: List[Dict[str, str]] = []
     if OPERATOR in used:
@@ -255,8 +277,12 @@ def to_model(sc: Scenario) -> Dict[str, Any]:
 
 # ------------------------------------------------------------------ mermaid
 
+#: Characters Mermaid would read as syntax inside a message / note text, as its ``#<code>;`` entities.
+_MM_ESC = str.maketrans({"#": "#35;", ";": "#59;", "%": "#37;", "<": "#60;", ">": "#62;", "\n": " ", "\r": " "})
+
+
 def _mm_text(s: str) -> str:
-    return str(s).replace("#", "#35;").replace(";", "#59;").replace("\n", " ")
+    return _C0.sub("", str(s).translate(_MM_ESC))
 
 
 def to_mermaid(sc: Scenario) -> str:
@@ -291,20 +317,34 @@ _CHAR_W = 6.6        # average glyph width at 12px
 _LINE_H = 15
 
 
+def _cols(s: str) -> int:
+    """Display width in average glyphs (East Asian wide / full-width characters count 2)."""
+    return sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in s)
+
+
+def _cut(word: str, cap: int) -> Tuple[str, str]:
+    n = w = 0
+    while n < len(word) and w + _cols(word[n]) <= cap:
+        w += _cols(word[n])
+        n += 1
+    n = max(n, 1)
+    return word[:n], word[n:]
+
+
 def _wrap(text: str, width_px: float) -> List[str]:
     cap = max(12, int(width_px / _CHAR_W))
     lines: List[str] = []
     cur = ""
     for word in str(text).split(" "):
-        while len(word) > cap:
+        while _cols(word) > cap:
             if cur:
                 lines.append(cur)
                 cur = ""
-            lines.append(word[:cap])
-            word = word[cap:]
+            head, word = _cut(word, cap)
+            lines.append(head)
         if not cur:
             cur = word
-        elif len(cur) + 1 + len(word) <= cap:
+        elif _cols(cur) + 1 + _cols(word) <= cap:
             cur += " " + word
         else:
             lines.append(cur)
@@ -314,8 +354,11 @@ def _wrap(text: str, width_px: float) -> List[str]:
     return lines
 
 
-def _esc(s: str) -> str:
-    return html.escape(str(s), quote=True)
+_C0 = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _esc(s: Any) -> str:
+    return html.escape(_C0.sub("", str(s)), quote=True)
 
 
 def to_svg(sc: Scenario, uid: str = "d") -> str:
@@ -344,16 +387,15 @@ def to_svg(sc: Scenario, uid: str = "d") -> str:
         x1, x2 = x[it["from"]], x[it["to"]]
         arrow = kind in ("call", "reply", "trigger", "link", "physical")
         if arrow:
-            lines = _wrap(it["label"], max(abs(x2 - x1) - 16, 150))
+            rows = [(t, "sq-lbl") for t in _wrap(it["label"], max(abs(x2 - x1) - 16, 150))]
             if tail:
-                lines.append("\u0000" + tail)  # marker: muted line
+                rows.append((tail, "sq-muted"))
             top = y
-            line_y = top + len(lines) * _LINE_H + 4
+            line_y = top + len(rows) * _LINE_H + 4
             mid = (x1 + x2) / 2
-            for i, t in enumerate(lines):
-                cls = "sq-muted" if t.startswith("\u0000") else "sq-lbl"
+            for i, (t, cls) in enumerate(rows):
                 body.append(f'<text class="{cls}" x="{mid}" y="{top + 11 + i * _LINE_H}" '
-                            f'text-anchor="middle">{_esc(t.lstrip(chr(0)))}</text>')
+                            f'text-anchor="middle">{_esc(t)}</text>')
             dash = ' stroke-dasharray="6 4"' if kind in ("reply", "trigger") else ""
             cls = "sq-msg sq-op" if kind == "trigger" else "sq-msg"
             end = x2 - 2 if x2 > x1 else x2 + 2
@@ -442,9 +484,9 @@ def scenario_html(sc: Scenario) -> str:
                  f"<section><div class=\"scroll\">{to_svg(sc)}</div></section>")
 
 
-def _suite_cases(suite: str):
+def _suite_cases(suite: str, root: Optional[Path] = None):
     from . import cert
-    root = cert.folder()
+    root = root or cert.folder()
     idx = cert.load_index(root)
     v = cert.suite_name(suite)
     if v not in idx.suites:
@@ -455,19 +497,21 @@ def _suite_cases(suite: str):
     return v, idx.suites[v].title, out
 
 
-def suite_html(suite: str) -> str:
-    """One self-contained page for suite ``cert/<version>``: the case list and every case's diagram."""
-    v, title, cases = _suite_cases(suite)
+def suite_html(suite: str, root: Optional[Path] = None) -> str:
+    """One self-contained page for suite ``cert/<version>``: the case list and every case's diagram (each case's
+    section has its id as anchor, e.g. ``#TC_A_09_CSMS``). ``root``: the cert folder (default: the built-in one)."""
+    v, title, cases = _suite_cases(suite, root)
     rows, secs = [], []
     for case, sc in cases:
         anchor = _esc(case.id)
-        st = f'<span class="st st-{case.status}">{case.status.replace("_", " ")}</span>'
+        status = _esc(case.status)
+        st = f'<span class="st st-{status}">{_esc(case.status.replace("_", " "))}</span>'
         rows.append(f'<tr><td><a href="#{anchor}">{anchor}</a></td><td>{_esc(case.title)}</td>'
                     f'<td>{_esc(case.profile)}</td><td>{st}</td></tr>')
         reason = f'<p class="reason">{_esc(case.reason)}</p>' if case.reason else ""
-        diagram = (f'<div class="scroll">{to_svg(sc, uid=case.id)}</div>' if sc is not None
+        diagram = (f'<div class="scroll">{to_svg(sc, uid=anchor)}</div>' if sc is not None
                    else '<p class="reason">No scenario.</p>')
-        secs.append(f'<section id="{anchor}"><h2>{anchor} — {_esc(case.title)} {st}</h2>{reason}{diagram}'
+        secs.append(f'<section id="{anchor}"><h2>{anchor} \u2014 {_esc(case.title)} {st}</h2>{reason}{diagram}'
                     f'</section>')
     table = ("<table><thead><tr><th>Case</th><th>Title</th><th>Profile</th><th>Status</th></tr></thead><tbody>"
              + "".join(rows) + "</tbody></table>")
@@ -496,6 +540,26 @@ def _render(sc: Scenario, fmt: str) -> str:
 _EXT = {"mermaid": ".mmd", "json": ".json", "html": ".html"}
 
 
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _stdout(text: str) -> None:
+    """UTF-8 to stdout whatever the console code page (labels hold \u2264, \u2192 ...)."""
+    buf = getattr(sys.stdout, "buffer", None)
+    if buf is None:
+        sys.stdout.write(text)
+        return
+    sys.stdout.flush()
+    buf.write(text.encode("utf-8"))
+    buf.flush()
+
+
+def _md_cell(s: Any) -> str:
+    return str(s).replace("|", "\\|").replace("\n", " ")
+
+
 def main(argv) -> int:
     """``scenario diagram FILE|--suite S [--format mermaid|json|html] [--out DIR_or_FILE]``."""
     ap = argparse.ArgumentParser(prog="sme-ocpp-sim scenario diagram",
@@ -504,9 +568,9 @@ def main(argv) -> int:
     ap.add_argument("file", nargs="?", help="scenario YAML, or builtin:<name>")
     ap.add_argument("--suite", help="instead of FILE: a pre-certification suite, e.g. cert/2.0.1")
     ap.add_argument("--format", choices=tuple(_EXT), default="mermaid")
-    ap.add_argument("--out", help="output file (FILE; --suite --format html) or folder (--suite, mermaid / json: "
-                    "one file per case plus an index). Default: stdout for FILE, cert-<version>.html or "
-                    "diagrams-<version>/ for --suite")
+    ap.add_argument("--out", help="output file (FILE; --suite --format html: a path ending in / or \\ or an "
+                    "existing folder gets cert-<version>.html) or folder (--suite, mermaid / json: one file per case "
+                    "plus an index). Default: stdout for FILE, cert-<version>.html or diagrams-<version>/ for --suite")
     args = ap.parse_args(argv)
     if (args.file is None) == (args.suite is None):
         print("scenario error: give FILE or --suite", file=sys.stderr)
@@ -515,41 +579,39 @@ def main(argv) -> int:
         if args.file is not None:
             text = _render(_load(args.file), args.format)
             if args.out:
-                Path(args.out).write_text(text, encoding="utf-8", newline="\n")
+                _write(Path(args.out), text)
                 print(f"wrote {args.out}", file=sys.stderr)
             else:
-                sys.stdout.write(text)
+                _stdout(text)
             return 0
         v, title, cases = _suite_cases(args.suite)
         if args.format == "html":
             out = Path(args.out or f"cert-{v}.html")
-            if out.is_dir() or not out.suffix:
+            if args.out and (args.out.endswith(("/", "\\")) or out.is_dir()):
                 out = out / f"cert-{v}.html"
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(suite_html(args.suite), encoding="utf-8", newline="\n")
+            _write(out, suite_html(args.suite))
             print(f"wrote {out} ({len(cases)} case(s))", file=sys.stderr)
             return 0
         folder = Path(args.out or f"diagrams-{v}")
-        folder.mkdir(parents=True, exist_ok=True)
         ext = _EXT[args.format]
         index = []
         for case, sc in cases:
             entry = {"id": case.id, "title": case.title, "profile": case.profile, "status": case.status,
                      "file": None}
             if sc is not None:
-                text = _render(sc, args.format)
-                (folder / f"{case.id}{ext}").write_text(text, encoding="utf-8", newline="\n")
+                _write(folder / f"{case.id}{ext}", _render(sc, args.format))
                 entry["file"] = f"{case.id}{ext}"
             index.append(entry)
         if args.format == "json":
             body = json.dumps({"suite": f"cert/{v}", "title": title, "cases": index}, ensure_ascii=False, indent=2)
-            (folder / "index.json").write_text(body + "\n", encoding="utf-8", newline="\n")
+            _write(folder / "index.json", body + "\n")
         else:
             lines = [f"# cert/{v} sequence diagrams", "", "| Case | Title | Status | Diagram |", "|---|---|---|---|"]
-            lines += [f"| {e['id']} | {e['title']} | {e['status']} | {e['file'] or '-'} |" for e in index]
-            (folder / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+            lines += [f"| {_md_cell(e['id'])} | {_md_cell(e['title'])} | {e['status']} | "
+                      + (f"[{e['file']}]({e['file']})" if e["file"] else "-") + " |" for e in index]
+            _write(folder / "index.md", "\n".join(lines) + "\n")
         print(f"wrote {folder} ({len(index)} case(s))", file=sys.stderr)
         return 0
-    except (ScenarioError, OSError) as e:
+    except (ScenarioError, OSError, UnicodeError) as e:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2

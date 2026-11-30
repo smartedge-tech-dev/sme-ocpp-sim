@@ -92,7 +92,41 @@ def test_mermaid_syntax():
             assert msg or note, ln
             refs = [msg.group(1), msg.group(3)] if msg else [g for g in note.groups() if g]
             assert set(refs) <= ids, ln
-            assert ";" not in ln.replace("#59;", "").replace("#35;", "")
+            assert not re.search(r"[;<>%]", re.sub(r"#\d+;", "", ln.split(": ", 1)[1]))
+
+
+def test_mermaid_escapes():
+    assert diagram._mm_text("a#b;c<d>%%e\r\nf") == "a#35;b#59;c#60;d#62;#37;#37;e  f"
+
+
+LOOKAHEAD = """
+format: ocppsim-scenario/1
+name: lookahead
+tracks:
+- charger: CP1
+  steps:
+  - await_csms: {action: Reset}
+  - {expect: {state: {online: true}}}
+  - expect: {frame: {dir: tx, action: Reset, message_type: CALLRESULT}}
+  - expect: {frame: {dir: tx, action: Heartbeat}}
+    on_fail: continue
+  - {do: set_ev, ev_model: X}
+"""
+
+
+def test_implicit_answers_look_ahead():
+    m = diagram.to_model(load_text(LOOKAHEAD))
+    replies = [i for i in m["items"] if i["kind"] == "reply"]
+    # Reset is answered by step 3 (two steps later): no implicit answer; the Heartbeat CALL gets one
+    assert [(r["step_id"], r["note"]) for r in replies] == [("3", None), ("4", "not checked")]
+    hb = next(i for i in m["items"] if i["step_id"] == "4" and i["kind"] == "call")
+    assert hb["note"] == "on fail: continue"
+    assert next(i for i in m["items"] if i["step_id"] == "5")["label"] == "EV: X"
+
+
+def test_cli_stdout_is_utf8(capfdbinary):
+    assert scenario_main(["diagram", str(CERT / "1.6" / "TC_001_CSMS.yaml")]) == 0
+    assert "≤".encode("utf-8") in capfdbinary.readouterr().out
 
 
 @pytest.mark.parametrize("path", ALL_FILES, ids=lambda p: f"{p.parent.name}/{p.stem}")
@@ -136,4 +170,5 @@ def test_published_suite_pages_up_to_date(version):
     ``sme-ocpp-sim scenario diagram --suite cert/<v> --format html --out docs/assets/precheck/``."""
     page = Path(__file__).resolve().parent.parent / "docs" / "assets" / "precheck" / f"cert-{version}.html"
     committed = page.read_text(encoding="utf-8").replace("\r\n", "\n")
-    assert committed == diagram.suite_html(f"cert/{version}"), f"{page.name} is stale: regenerate it"
+    fresh = diagram.suite_html(f"cert/{version}", root=CERT)  # this repo's scenarios, not an installed copy
+    assert committed == fresh, f"{page.name} is stale: regenerate it"
