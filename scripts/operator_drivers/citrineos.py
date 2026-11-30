@@ -51,6 +51,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -411,8 +412,32 @@ def apply_match(body: Dict[str, Any], match: Dict[str, Any], state: Dict[str, An
     return want_tx
 
 
-def fixups(action: str, body: Dict[str, Any], cp: str, want_tx: List[str], state: Dict[str, Any]) -> Optional[str]:
-    """Action specific completion of ``body``; returns a skip reason when it cannot be completed."""
+def fixups(action: str, body: Dict[str, Any], cp: str, want_tx: List[str], state: Dict[str, Any],
+           prompt: str = "") -> Optional[str]:
+    """Action specific completion of ``body``; returns a skip reason when it cannot be completed. ``prompt`` (the
+    step's operator prompt) carries what ``match`` cannot say, e.g. "same id" or "an id other than"."""
+    prompt = prompt.lower()
+    if action == "ReserveNow" and "one minute" in prompt:
+        body["expiryDateTime"] = now(60)
+    if action == "UpdateFirmware" and "signed" in prompt and "unsigned" not in prompt:
+        body["firmware"].setdefault("signature", FILL["signature"])
+        body["firmware"].setdefault("signingCertificate", TEST_CERT)
+    if action == "GetChargingProfiles":
+        crit = body.setdefault("chargingProfile", {})
+        if "chargingProfileId" in crit:   # CitrineOS: the other criteria are "not needed" with an id
+            body["chargingProfile"] = {"chargingProfileId": crit["chargingProfileId"]}
+        elif "without criteria" in prompt:
+            # CitrineOS refuses an empty criterion: every limit source selects every profile
+            body["chargingProfile"] = {"chargingLimitSource": ["EMS", "Other", "SO", "CSO"]}
+    if action == "GetDisplayMessages" and "other than" in prompt:
+        body["id"] = [int(state.get("display") or 1) + 1000]
+    if action == "SetChargingProfile" and "same id" in prompt and state.get("last_profile"):
+        body["chargingProfile"]["id"] = state["last_profile"]
+    if action == "SetChargingProfile":
+        state["last_profile"] = body["chargingProfile"]["id"]
+    if action == "SetDisplayMessage" and "does not know" in prompt and isinstance(body.get("message"), dict):
+        body["message"]["transactionId"] = str(uuid.uuid4())
+        want_tx[:] = [w for w in want_tx if w != "message.transactionId"]
     if action == "SetVariables":
         for item in body.get("setVariableData", []):
             name = item.get("variable", {}).get("name")
@@ -481,7 +506,7 @@ def await_csms(ev: Dict[str, Any]) -> int:
     state = load_state()
     body = defaults(action, ev, state)
     want_tx = apply_match(body, ev.get("match") or {}, state)
-    reason = fixups(action, body, cp, want_tx, state)
+    reason = fixups(action, body, cp, want_tx, state, str(ev.get("prompt") or ""))
     if reason is not None:
         save_state(state)
         log(f"{ev.get('case')} {ev.get('step')} {action}: skip ({reason})")
