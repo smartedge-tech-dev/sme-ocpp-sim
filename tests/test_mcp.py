@@ -17,6 +17,9 @@ from sme_ocpp_sim.web import create_app
 DEAD_URL = "ws://127.0.0.1:9/ocpp"  # nothing listens: chargers stay offline
 ACCEPT = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"}
 TOOLS = {
+    "list_precheck_suites", "list_precheck_cases", "run_precheck", "get_precheck_status", "precheck_next_step",
+    "precheck_operator", "abort_precheck", "get_precheck_result",
+    "precheck_set_mode", "get_precheck_step",
     "get_version", "start_replay", "get_replay", "get_state", "export_config", "set_simulation", "get_charger", "get_charger_settings",
     "get_charging_profiles", "get_composite_schedule", "get_frames", "get_impairments", "connect_charger",
     "disconnect_charger", "plug_in", "unplug", "authorize", "start_transaction", "stop_transaction", "set_fault",
@@ -136,6 +139,10 @@ MINIMAL = {
     "start_traffic": {}, "stop_traffic": {}, "preview_traffic_plan": {},
     "analyze_frames": {}, "get_trace": {}, "start_trace": {"file": "x"}, "start_replay": {"file": "x.jsonl", "csms_url": "ws://127.0.0.1:1/ocpp"},
     "get_replay": {"id": "x"}, "stop_trace": {},
+    "list_precheck_suites": {}, "list_precheck_cases": {"suite": "cert/1.6"}, "run_precheck": {"suite": "cert/9"},
+    "get_precheck_status": {}, "precheck_next_step": {}, "precheck_operator": {"action": "skip"},
+    "abort_precheck": {}, "get_precheck_result": {}, "precheck_set_mode": {"mode": "auto"},
+    "get_precheck_step": {"case": "TC_001_CSMS", "track": "precheck", "step": "1"},
 }
 PYDANTIC_MISMATCH = ("Field required", "Extra inputs are not permitted", "Input should be", "unexpected argument")
 

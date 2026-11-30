@@ -35,6 +35,10 @@ chargers:
 """
 
 PRODUCT_ROUTES = {
+    ("get", "/api/precheck/" + a) for a in ("suites", "cases", "diagram", "current", "step", "result")
+} | {
+    ("post", "/api/precheck/" + a) for a in ("run", "next", "mode", "operator", "abort")
+} | {
     ("post", "/api/chargers/{cid}/" + a) for a in
     ("connect", "disconnect", "plug", "unplug", "swipe", "start", "stop", "fault", "clear-fault", "datatransfer")
 } | {("get", "/api/chargers/{cid}/profiles"), ("get", "/api/chargers/{cid}/composite"), ("get", "/api/frames"),

@@ -219,6 +219,42 @@ def build_registry(app: Any) -> McpRegistry:
         "when since is older than the log (oldest_seq).", "POST",
         "/api/frames/expect", _obj(_model_props(ExpectFrameBody), cid=False), destructive=False)
 
+    # ---- pre-check (cert suites in the running app)
+    suite_arg = {"type": "string", "minLength": 1, "description": "Suite name, e.g. cert/1.6 (list_precheck_suites)"}
+    add("list_precheck_suites", "The pre-certification suites (cert/1.6, cert/2.0.1): title, case counts per "
+        "coverage status, profiles and parameters with their defaults.", "GET", "/api/precheck/suites", no_args)
+    add("list_precheck_cases", "The cases of a pre-certification suite: OCA test case id, OCPPSim's title, profile, "
+        "status (covered cases run; partial / not_covered do not) and reason.", "GET", "/api/precheck/cases",
+        _obj({"suite": suite_arg}, ["suite"], cid=False))
+    add("run_precheck", "Run a pre-certification suite in the running app against the configured chargers / CSMS "
+        "(cases: ids, default every covered case; params: e.g. {cp: CP1}; mode auto or step). One run at a time, "
+        "not beside a scenario. Poll get_precheck_status; a pre-check, not a certification.", "POST",
+        "/api/precheck/run",
+        _obj({"suite": suite_arg, "cases": {"type": "array", "items": {"type": "string"}},
+              "params": {"type": "object"}, "mode": {"type": "string", "enum": ["auto", "step"]}}, ["suite"],
+             cid=False), destructive=True)
+    add("get_precheck_status", "State of the current / last pre-check: per-case results (pass / fail / incomplete "
+        "/ error / not_run / running), the next step per track (who acts: station / csms / operator / ev, what, "
+        "seconds left) and the step records of the current case.", "GET", "/api/precheck/current",
+        _obj({"case": {"type": "string", "description": "Step records of this case instead of the current one"}},
+             cid=False))
+    add("precheck_next_step", "Step mode: run the step(s) the pre-check paused before.", "POST", "/api/precheck/next",
+        no_args, destructive=True)
+    add("precheck_operator", "Answer the waiting await_csms step of the pre-check: done (acknowledged, the CSMS "
+        "command is still awaited) or skip (the step ends as no_operator, the case becomes incomplete).", "POST",
+        "/api/precheck/operator", _obj({"action": {"type": "string", "enum": ["done", "skip"]}}, ["action"],
+                                       cid=False), destructive=True)
+    add("precheck_set_mode", "Switch the running pre-check between auto and step mode.", "POST",
+        "/api/precheck/mode", _obj({"mode": {"type": "string", "enum": ["auto", "step"]}}, ["mode"], cid=False),
+        destructive=True)
+    add("get_precheck_step", "One step of a pre-check case: expected (the step as planned, parameters filled in) and "
+        "actual (status, message, evidence frames).", "GET", "/api/precheck/step",
+        _obj({"case": {"type": "string"}, "track": {"type": "string"}, "step": {"type": "string"}},
+             ["case", "track", "step"], cid=False))
+    add("abort_precheck", "Stop the running pre-check.", "POST", "/api/precheck/abort", no_args, destructive=True)
+    add("get_precheck_result", "Suite verdict of the last finished pre-check (ocppsim-suite-verdict/1: result, "
+        "counts incl. incomplete, every case with result and message).", "GET", "/api/precheck/result", no_args)
+
     # ---- traffic generator (v0.3 M4)
     add("get_traffic", "Standing traffic generator: state, the traffic: settings, counters (arrivals, skipped, "
         "started, rejected, completed, aborted, failed, preempted, cancelled), active sessions, total power of its chargers and recent "

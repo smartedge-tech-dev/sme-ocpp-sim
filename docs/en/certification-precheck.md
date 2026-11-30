@@ -189,6 +189,30 @@ use it in your own scenarios too:
 - {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
 ```
 
+## Web UI
+
+**Simulation → Pre-check (cert suites)** opens the pre-check page. It runs the suite inside the running app against
+the configured chargers and CSMS, with the same semantics as `scenario run --suite` (parameters, the operator hook's
+`before_case` event, the suite verdict with its counts incl. `incomplete`). The app's engine keeps running, so instead
+of a freshly started engine each case first ends what an earlier case left on its chargers (stops transactions,
+unplugs, clears faults) and waits until their frames settle. One pre-check or scenario runs at a time.
+
+| Area | What it does |
+|---|---|
+| Top bar | Suite (`cert/1.6`, `cert/2.0.1`), mode (**Auto** runs straight through, **Step** pauses before every step; switchable while it runs), **Run selected** / **Run all** (every covered case), **Abort**, downloads of the suite verdict JSON and JUnit XML. |
+| Parameters | The suite parameters with their defaults (`cp`, `tag`, `reply_within`, `operator_within`; the rest under *More parameters*). Only the values you change are sent; `cp` starts with a configured charger of the suite's OCPP version. |
+| Next banner | Per track of the running case: who acts (Station (OCPPSim) / CSMS / Operator / EV), what (the diagram label or the operator prompt) and the time left of the step window. Step mode: **Next step**. An operator step: **Done in CSMS** (only acknowledges, the CSMS command is still awaited) and **Skip step** (ends the step as `no_operator` now: the case becomes `incomplete`). |
+| Case list | Every case with a checkbox (only `covered` cases run), filters by functional block / profile, coverage status and text, and live results: pass, fail, incomplete (no operator), error, not run, running. Clicking a case shows it; *Follow the running case* switches back. |
+| Diagram | The case's sequence diagram (the same SVG as the published pages). Steps are marked done / failed / no operator / running / next; click a step for its details. |
+| Steps and details | The step records of the case. A click opens *expected* (the step as planned, parameters filled in) beside *actual* (status, message and the evidence frames from the frame log). |
+
+Step mode is for walking through a case: a step's window (`within`) starts when you press **Next step** and frames that arrived during the pause still count, but absolute sim-time `at:` steps and the CSMS's own timers keep running while it is paused. A pre-check is refused (409) while the traffic generator runs, and the traffic generator cannot start while a pre-check runs.
+
+The same is available over REST (`/api/precheck/suites`, `/cases?suite=`, `/diagram?suite=&case=`, `POST /run`,
+`/current`, `POST /next`, `POST /mode`, `POST /operator`, `POST /abort`, `/step`, `/result?format=json|junit`) and as
+MCP tools (`list_precheck_suites`, `run_precheck`, `get_precheck_status`, `precheck_next_step`, `precheck_operator`,
+`abort_precheck`, `get_precheck_result`, ...).
+
 ## Sequence diagrams
 
 To see how a case runs before you run it, draw it as a sequence diagram. The diagram comes from the case's

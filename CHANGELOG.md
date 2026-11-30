@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Web UI pre-check page (Simulation → Pre-check): runs the cert suites inside the running app against the
+  configured chargers / CSMS, Auto or Step mode (pause before each step), a "Next" banner (who acts, what, time left;
+  Done in CSMS / Skip step for operator steps: a skip makes the case `incomplete`), case list with filters and live
+  results, the live sequence diagram and step details (expected vs. evidence frames), verdict JSON / JUnit downloads.
+  REST `/api/precheck/*` and MCP tools `*_precheck*`; the diagram SVG step groups carry `data-step` / `data-track`
+  and a tooltip, operator triggers are drawn short ("Operator: <action>"). A pre-check and the traffic generator
+  refuse each other (409); an app shutdown aborts a running pre-check.
 - Scenario step status `no_operator` and result `incomplete`: an `await_csms` step that gets no CSMS CALL of its
   action at all in its window is `no_operator` (a CALL with a non-matching payload stays `fail`); a scenario with
   such a step and no failure is `incomplete` (`scenario run` exit code 3). Pre-check suites count `incomplete`

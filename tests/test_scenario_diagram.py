@@ -172,3 +172,20 @@ def test_published_suite_pages_up_to_date(version):
     committed = page.read_text(encoding="utf-8").replace("\r\n", "\n")
     fresh = diagram.suite_html(f"cert/{version}", root=CERT)  # this repo's scenarios, not an installed copy
     assert committed == fresh, f"{page.name} is stale: regenerate it"
+
+
+def test_svg_escapes_scenario_text():
+    sc = load_text("""
+format: ocppsim-scenario/1
+name: x<script>alert(1)</script>
+description: '<img src=x onerror=alert(1)>'
+tracks:
+- charger: CP1
+  steps:
+  - {do: send, action: DataTransfer, payload: {vendorId: "<script>alert(1)</script>", data: '" onload="x'}}
+  - await_csms: {action: Reset, prompt: '<b onclick=alert(1)>now</b>'}
+""")
+    svg = diagram.to_svg(sc)
+    assert "<script" not in svg and "<b " not in svg and "<img" not in svg
+    root = ET.fromstring(svg)   # well-formed: nothing broke out of an attribute or a text node
+    assert not [a for el in root.iter() for a in el.attrib if a.lower().startswith("on")]

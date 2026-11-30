@@ -196,6 +196,7 @@ def _assert(b: _Builder, sid: str, st: Step, rest: List[Step], station: str, tra
     if st.await_csms is not None:
         a = st.await_csms
         b.add(sid, "trigger", OPERATOR, CSMS, f"trigger: {a.prompt or a.action}", track=track)
+        b.items[-1]["short"] = f"Operator: {a.action}"   # the SVG label; the full prompt is its tooltip
         b.add(sid, "call", CSMS, station, _label(a.action, a.payload), track=track, within=within)
         _implicit_answer(b, sid, rest, a.action, station, False, track)
         return
@@ -363,7 +364,9 @@ def _esc(s: Any) -> str:
 
 def to_svg(sc: Scenario, uid: str = "d") -> str:
     """A static SVG of ``sc``'s diagram; ``uid`` keeps marker ids unique when several SVGs share a page.
-    Colours come from CSS classes (``sq-*``), so the embedding page sets the theme."""
+    Colours come from CSS classes (``sq-*``), so the embedding page sets the theme. The elements of each
+    step are a ``<g class="sq-step" data-step="<step id>" data-track="<track>">`` (a ``wait`` before a step shares
+    its id)."""
     m = to_model(sc)
     parts = m["participants"]
     x = {p["id"]: _LEFT + 90 + i * _LANE for i, p in enumerate(parts)}
@@ -385,9 +388,10 @@ def to_svg(sc: Scenario, uid: str = "d") -> str:
             y += h + 12
             continue
         x1, x2 = x[it["from"]], x[it["to"]]
+        first = len(body)
         arrow = kind in ("call", "reply", "trigger", "link", "physical")
         if arrow:
-            rows = [(t, "sq-lbl") for t in _wrap(it["label"], max(abs(x2 - x1) - 16, 150))]
+            rows = [(t, "sq-lbl") for t in _wrap(it.get("short") or it["label"], max(abs(x2 - x1) - 16, 150))]
             if tail:
                 rows.append((tail, "sq-muted"))
             top = y
@@ -417,7 +421,10 @@ def to_svg(sc: Scenario, uid: str = "d") -> str:
             sid_y = y + 15
             y += h + 10
         if sid:
-            body.append(f'<text class="sq-sid" x="8" y="{sid_y}">{_esc(sid)}</text>')
+            # data-step / data-track: the web pre-check page marks the steps of a running case by these
+            body.insert(first, f'<g class="sq-step" data-step="{_esc(sid)}" data-track="{_esc(it["track"])}">'
+                               f'<title>{_esc(it["label"])}</title>')
+            body.append(f'<text class="sq-sid" x="8" y="{sid_y}">{_esc(sid)}</text></g>')
     height = y + 10
     head: List[str] = []
     for p in parts:

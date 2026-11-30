@@ -423,6 +423,73 @@
   </form>
 </dialog>
 
+<dialog id="dlgPrecheck" class="dialog xwide sh-dialog">
+  <form method="dialog" class="dlgform pc-form">
+    <div class="pc-top">
+      <h3 data-i18n="pc.title">Pre-check</h3>
+      <label class="inline"><span data-i18n="pc.suite">Suite</span> <select id="pcSuite"></select></label>
+      <label class="inline"><span data-i18n="pc.mode">Mode</span> <select id="pcMode">
+        <option value="auto" data-i18n="pc.mode.auto">Auto</option>
+        <option value="step" data-i18n="pc.mode.step">Step</option></select></label>
+      <button class="btn small primary" id="pcRunSel" type="button" data-i18n="pc.run_selected">Run selected</button>
+      <button class="btn small" id="pcRunAll" type="button" data-i18n="pc.run_all">Run all</button>
+      <button class="btn small danger" id="pcAbort" type="button" data-i18n="pc.abort">Abort</button>
+      <a class="btn small" id="pcJson" href="/api/precheck/result?format=json" download="suite-verdict.json" data-i18n="pc.dl_json">Verdict JSON</a>
+      <a class="btn small" id="pcJunit" href="/api/precheck/result?format=junit" download="suite-junit.xml" data-i18n="pc.dl_junit">JUnit XML</a>
+      <span id="pcStatus" class="muted"></span>
+    </div>
+    <p id="pcNotice" class="pc-notice" role="status" hidden></p>
+    <p id="pcHint" class="pc-hint" data-i18n="pc.hint.step" data-i18n-title="pc.hint.step_more" hidden>Step mode is for walking through a case.</p>
+    <div class="pc-params">
+      <div id="pcParamMain" class="pc-pgrid"></div>
+      <details><summary data-i18n="pc.more_params">More parameters</summary><div id="pcParamMore" class="pc-pgrid"></div></details>
+      <datalist id="pcChargers"></datalist>
+    </div>
+    <div id="pcBanner" class="pc-banner idle"></div>
+    <p id="pcError" class="err"></p>
+    <div class="pc-grid">
+      <aside class="pc-left">
+        <div class="pc-filters">
+          <select id="pcProfile" data-i18n-aria-label="pc.filter.profile"></select>
+          <select id="pcCov" data-i18n-aria-label="pc.filter.coverage">
+            <option value="" data-i18n="pc.filter.all_status">All statuses</option>
+            <option value="covered" data-i18n="pc.cov.covered">covered</option>
+            <option value="partial" data-i18n="pc.cov.partial">partial</option>
+            <option value="not_covered" data-i18n="pc.cov.not_covered">not covered</option>
+          </select>
+          <input id="pcSearch" type="search" data-i18n-placeholder="pc.filter.search">
+        </div>
+        <div class="pc-allrow">
+          <label class="chk"><input type="checkbox" id="pcAll"> <span data-i18n="pc.check_shown">All shown (covered)</span></label>
+          <span id="pcCount" class="muted"></span>
+        </div>
+        <div id="pcCases" class="pc-cases"></div>
+      </aside>
+      <section class="pc-centre">
+        <div class="pc-dhead">
+          <b id="pcCaseTitle"></b>
+          <label class="chk"><input type="checkbox" id="pcFollow" checked> <span data-i18n="pc.follow">Follow the running case</span></label>
+        </div>
+        <p id="pcCaseReason" class="muted"></p>
+        <div id="pcDiagram" class="pc-diagram"></div>
+        <div id="pcSteps" class="tablewrap pc-steps"></div>
+      </section>
+    </div>
+    <div class="dlgbtns">
+      <span class="muted pc-foot" data-i18n="pc.foot">A pre-check of the CSMS, not a certification.</span>
+      <button class="btn primary" value="cancel" data-i18n="common.dlg.close">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgPcStep" class="dialog wide sh-dialog">
+  <form method="dialog" class="dlgform">
+    <h3 id="pcStepTitle"></h3>
+    <div id="pcStepBody"></div>
+    <div class="dlgbtns"><button class="btn primary" value="cancel" data-i18n="common.dlg.close">Close</button></div>
+  </form>
+</dialog>
+
 <!-- Vendor preset (Shell.vendors.smartEdge + vendor.* strings) and common.* strings, then product strings. -->
 <script src="/sme-sim-common/vendor/vendor.js?v=__SME_SIM_COMMON_VERSION__"></script>
 <script src="/sme-sim-common/i18n/common.js?v=__SME_SIM_COMMON_VERSION__"></script>
@@ -432,5 +499,6 @@
 <script src="/static/app.js"></script>
 <script src="/static/csms.js"></script>
 <script src="/static/panels.js"></script>
+<script src="/static/precheck.js"></script>
 </body>
 </html>

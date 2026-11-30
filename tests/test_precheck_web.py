@@ -1,0 +1,203 @@
+"""Web pre-check (precheck.py, /api/precheck/*): a tiny suite selection runs in the app against the built-in Mini
+CSMS in auto and step mode, an operator skip makes a case incomplete, one run at a time (409), step details and
+the diagram's data-step groups."""
+
+from __future__ import annotations
+
+import socket
+import time
+import xml.etree.ElementTree as ET
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from sme_ocpp_sim.config import SimConfig
+from sme_ocpp_sim.engine import OcppEngine
+from sme_ocpp_sim.web import create_app
+
+SUITE = "cert/1.6"
+BOOT, REMOTE_STOP = "TC_001_CSMS", "TC_012_CSMS"
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def app(tmp_path):
+    port = _free_port()
+    cfg = {"simulation": {"time_scale": 3600},
+           "csms_defaults": {"url": f"ws://127.0.0.1:{port}/ocpp", "ocpp_version": "1.6",
+                             "reconnect": {"min_s": 0.05, "max_s": 0.2, "jitter": 0}},
+           "chargers": [{"id": "CP1", "auth_mode": "csms_only"}],
+           "mini_csms": {"enabled": True, "port": port, "versions": ["1.6"], "boot": {"interval": 2}}}
+    text = yaml.safe_dump(cfg)
+    path = tmp_path / "sim.yaml"
+    path.write_text(text, encoding="utf-8")
+    engine = OcppEngine(SimConfig.model_validate(cfg), config_text=text, config_path=path)
+    engine.push_interval = 0.05
+    engine.stop_grace_s = 0.2
+    with TestClient(create_app(engine, path)) as client:
+        yield client, engine
+
+
+def _until(c, pred, timeout=60.0):
+    """Poll /api/precheck/current until ``pred(status)`` holds (condition-based wait)."""
+    end = time.monotonic() + timeout
+    while True:
+        st = c.get("/api/precheck/current").json()
+        if pred(st):
+            return st
+        assert time.monotonic() < end, st
+        time.sleep(0.05)
+
+
+def _case(st, cid):
+    return next(x for x in st["cases"] if x["id"] == cid)
+
+
+def test_listing_and_diagram(app):
+    c, _ = app
+    suites = c.get("/api/precheck/suites").json()["suites"]
+    assert [s["name"] for s in suites] == ["cert/1.6", "cert/2.0.1"]
+    assert suites[0]["params"]["cp"] == "CP1" and "operator_within" in suites[0]["params"]
+    cases = c.get("/api/precheck/cases", params={"suite": SUITE}).json()
+    assert {"covered", "partial"} <= {x["status"] for x in cases["cases"]} and "core" in cases["profiles"]
+    assert c.get("/api/precheck/cases", params={"suite": "cert/9"}).status_code == 404
+    d = c.get("/api/precheck/diagram", params={"suite": SUITE, "case": REMOTE_STOP}).json()
+    root = ET.fromstring(d["svg"])
+    groups = [g for g in root.iter("{http://www.w3.org/2000/svg}g") if g.get("data-step")]
+    assert {g.get("data-step") for g in groups} >= {"1", "4"} and all(g.get("data-track") == "precheck"
+                                                                       for g in groups)
+    assert c.get("/api/precheck/diagram", params={"suite": SUITE, "case": "TC_X_CSMS"}).status_code == 404
+    assert c.get("/api/precheck/current").json() == {"state": "idle"}
+    assert c.get("/api/precheck/result").status_code == 404
+
+
+def test_auto_run_with_operator_skip(app):
+    c, _ = app
+    r = c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT, REMOTE_STOP], "params": {"cp": "CP1"}})
+    assert r.status_code == 200, r.text
+    # one run at a time, and no single scenario beside it
+    assert c.post("/api/precheck/run", json={"suite": SUITE}).status_code == 409
+    assert c.post("/api/scenarios/builtin/smoke/run").status_code == 409
+    assert c.get("/api/precheck/result").status_code == 409
+    st = _until(c, lambda s: any(n["operator"] for n in s.get("next", [])))
+    assert st["current"] == REMOTE_STOP and _case(st, BOOT)["result"] == "pass"
+    n = next(x for x in st["next"] if x["operator"])
+    assert n["actor"] == "operator" and "RemoteStopTransaction" in n["prompt"] and n["window_kind"] == "wall"
+    assert 0 < n["remaining_s"] <= 600
+    assert c.post("/api/precheck/operator", json={"action": "done"}).status_code == 200
+    assert next(x for x in c.get("/api/precheck/current").json()["next"] if x["operator"])["acked"]
+    assert c.post("/api/precheck/operator", json={"action": "skip"}).status_code == 200
+    st = _until(c, lambda s: s["state"] == "done")
+    assert _case(st, REMOTE_STOP)["result"] == "incomplete" and st["result"] == "incomplete"
+    assert c.post("/api/precheck/operator", json={"action": "skip"}).status_code == 409
+    assert c.post("/api/precheck/abort").status_code == 409
+    v = c.get("/api/precheck/result").json()
+    assert v["format"] == "ocppsim-suite-verdict/1" and v["counts"] == {"pass": 1, "incomplete": 1}
+    assert [x["id"] for x in v["cases"]] == [BOOT, REMOTE_STOP]
+    junit = ET.fromstring(c.get("/api/precheck/result", params={"format": "junit"}).text)
+    assert junit.find("testsuite").get("skipped") == "1"
+    # steps of a finished case and the details of one with evidence frames
+    steps = c.get("/api/precheck/current", params={"case": BOOT}).json()["steps"]
+    boot = next(s for s in steps if s["evidence"] and s["kind"] == "expect")
+    assert boot["dtrack"] == "precheck" and boot["status"] == "pass"
+    d = c.get("/api/precheck/step", params={"case": BOOT, "track": boot["track"], "step": boot["id"]}).json()
+    assert d["expected"]["expect"]["frame"]["action"] == "BootNotification"
+    assert d["frames"] and d["frames"][0]["action"] == "BootNotification"
+    skipped = next(s for s in c.get("/api/precheck/current", params={"case": REMOTE_STOP}).json()["steps"]
+                   if s["status"] == "no_operator")
+    assert "Skip step" in skipped["message"]
+    assert c.get("/api/precheck/step", params={"case": BOOT, "track": "x", "step": "1"}).status_code == 404
+    # the skipped case left its transaction running: the next run ends it before its case (no fresh engine here)
+    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": [REMOTE_STOP]}).status_code == 200
+    st = _until(c, lambda s: any(n["operator"] for n in s.get("next", [])))
+    assert c.post("/api/precheck/abort").json()["cases"][0]["result"] == "aborted"
+    steps = c.get("/api/precheck/current").json()["steps"]
+    assert [s["status"] for s in steps[:3]] == ["pass", "pass", "pass"], steps
+
+
+def test_step_mode_and_abort(app):
+    c, _ = app
+    assert c.post("/api/precheck/next").status_code == 404   # no run yet
+    r = c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT], "mode": "step"})
+    assert r.status_code == 200, r.text
+    st = _until(c, lambda s: s["waiting"])
+    first = st["next"][0]
+    assert first["phase"] == "paused" and first["step"] == "1" and first["actor"] == "station"
+    assert first["remaining_s"] is None and first["window_s"] == 60
+    assert all(s["status"] == "pending" for s in st["steps"])
+    seen = set()
+    while True:   # press Next step whenever a step waits for it, until the case is done
+        st = _until(c, lambda s: s["waiting"] or s["state"] == "done")
+        if st["state"] == "done":
+            break
+        seen.add(st["waiting"][0]["step"])
+        assert c.post("/api/precheck/next").status_code in (200, 409)
+    assert seen == {str(i) for i in range(1, 8)} and st["result"] == "pass"
+    assert c.post("/api/precheck/next").status_code == 409
+    # abort while paused in step mode; then a single scenario may run again
+    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT], "mode": "step"}).status_code == 200
+    _until(c, lambda s: s["waiting"])
+    assert c.post("/api/precheck/mode", json={"mode": "bad"}).status_code == 400
+    r = c.post("/api/precheck/abort")
+    assert r.status_code == 200 and r.json()["state"] == "done" and r.json()["result"] == "error"
+    assert _case(r.json(), BOOT)["result"] == "aborted"
+
+
+def test_mode_switch_and_bad_input(app):
+    c, _ = app
+    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": ["TC_NOPE_CSMS"]}).status_code == 404
+    assert c.post("/api/precheck/run", json={"suite": SUITE, "mode": "fast"}).status_code == 400
+    partial = [x["id"] for x in c.get("/api/precheck/cases", params={"suite": SUITE}).json()["cases"]
+               if x["status"] == "partial"][:1]
+    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": partial}).status_code == 400
+    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT], "mode": "step"}).status_code == 200
+    _until(c, lambda s: s["waiting"])
+    assert c.post("/api/precheck/mode", json={"mode": "auto"}).json()["mode"] == "auto"
+    st = _until(c, lambda s: s["state"] == "done")
+    assert st["result"] == "pass" and st["mode"] == "auto"
+
+
+def test_conflicts_with_scenario_and_traffic(app, monkeypatch):
+    c, engine = app
+    name = c.get("/api/scenarios/builtin").json()["scenarios"][0]["name"]
+    assert c.post(f"/api/scenarios/builtin/{name}/run").status_code == 200
+    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT]}).status_code == 409
+    c.post("/api/scenarios/abort")
+    # traffic generator <-> pre-check: refused both ways
+    real = engine.traffic.status
+    monkeypatch.setattr(engine.traffic, "status", lambda: {**real(), "state": "running"})
+    r = c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT]})
+    assert r.status_code == 409 and "traffic" in r.text
+    monkeypatch.setattr(engine.traffic, "status", real)
+    r = c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT], "mode": "step",
+                                          "params": {"nope": 1, "tag": "TAG1"}})
+    assert r.status_code == 200 and r.json()["ignored_params"] == ["nope"]
+    assert c.post("/api/traffic/start").status_code == 409
+    assert c.post("/api/precheck/abort").status_code == 200
+
+
+def test_step_gate_released_on_abort_and_skip_without_waiter():
+    import asyncio
+    from types import SimpleNamespace
+
+    from sme_ocpp_sim.precheck import PrecheckRun
+    from sme_ocpp_sim.scenario.runner import ScenarioRunner
+
+    async def go():
+        run = PrecheckRun(SimpleNamespace(), SUITE, ids=[BOOT], mode="step")
+        task = asyncio.ensure_future(run._step_gate("t", SimpleNamespace(id="1")))
+        while not run.waiting:
+            await asyncio.sleep(0)
+        assert run.waiting == {"t": "1"} and run.abort()
+        await asyncio.wait_for(task, 1)
+        assert not run.waiting and run.status()["state"] == "aborting"
+
+    asyncio.run(go())
+    # no await_csms step waits: nothing to skip
+    assert ScenarioRunner.operator_skip(SimpleNamespace(_skips={}, _events={}), "x") is False

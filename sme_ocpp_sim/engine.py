@@ -439,6 +439,10 @@ class OcppEngine(BaseEngine):
     async def stop(self) -> None:
         await self.stop_replays()
         await self.traffic.stop(cleanup=False)
+        pc = getattr(self, "precheck", None)   # the web pre-check (precheck.py): no next case on a stopping engine
+        if pc is not None and pc.abort():
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(pc.wait(), 15)
         runner = self.scenario
         if runner is not None and runner.abort():  # a running scenario ends as aborted, with its cleanup
             with contextlib.suppress(Exception):
