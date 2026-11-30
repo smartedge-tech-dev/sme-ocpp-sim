@@ -401,6 +401,9 @@ def fixups(action: str, body: Dict[str, Any], cp: str, want_tx: List[str], state
         state["list_version"] = int(body.get("versionNumber") or 0)
         if body.get("updateType") == "Full" and "localAuthorizationList" not in body:
             body["localAuthorizationList"] = []
+    if action == "ClearChargingProfile" and not body:
+        # CitrineOS refuses an empty request (OCPP allows it): ask for the TxDefaultProfiles
+        body["chargingProfileCriteria"] = {"chargingProfilePurpose": "TxDefaultProfile"}
     if action == "ClearVariableMonitoring" and not body.get("id"):
         body["id"] = [1]
     if action in ("RequestStopTransaction", "CostUpdated"):
@@ -424,6 +427,9 @@ def fixups(action: str, body: Dict[str, Any], cp: str, want_tx: List[str], state
 
 def before_case(ev: Dict[str, Any]) -> int:
     sql('update "Transactions" set "isActive"=false where "isActive"')
+    # the station starts each case from its baseline (no profiles); CitrineOS still holds the ones of earlier cases
+    # and refuses a new profile with the same purpose and stack level ("No two charging profiles ...")
+    sql('update "ChargingProfiles" set "isActive"=false where "isActive"')
     token = load_state().get("token")
     save_state({"token": token} if token else {})
     log(f"before_case {ev.get('case')}: transactions reset")
