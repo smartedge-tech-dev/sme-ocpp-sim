@@ -1,0 +1,130 @@
+"""Sequence diagrams of scenarios (scenario/diagram.py) and the ``scenario diagram`` CLI."""
+
+import json
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from sme_ocpp_sim.__main__ import scenario_main
+from sme_ocpp_sim.scenario import cert, diagram
+from sme_ocpp_sim.scenario.model import load_file, load_text
+
+CERT = Path(__file__).resolve().parent.parent / "scenarios" / "cert"
+ALL_FILES = sorted((CERT / "1.6").glob("*.yaml")) + sorted((CERT / "2.0.1").glob("*.yaml"))
+
+MULTI = """
+format: ocppsim-scenario/1
+name: two-stations
+params: {a: CP1}
+tracks:
+- name: first
+  charger: ${a}
+  steps:
+  - {do: plug}
+  - {do: swipe, id_tag: TAG1, after: 5s}
+  - expect: {frame: {dir: tx, action: StartTransaction}, then: {payload: {idTagInfo.status: Accepted}}}
+- name: second
+  charger: CP2
+  repeat: 2
+  steps:
+  - {do: send, action: Heartbeat}
+  - {expect_not: {dir: tx, action: StatusNotification}, within: 5s}
+"""
+
+
+def _kinds(m):
+    return [(i["kind"], i["from"], i["to"]) for i in m["items"]]
+
+
+def test_model_boot_case_16():
+    m = diagram.to_model(load_file(CERT / "1.6" / "TC_001_CSMS.yaml"))
+    assert [p["id"] for p in m["participants"]] == ["csms", "station:CP1"]
+    st = "station:CP1"
+    assert _kinds(m)[:5] == [("check", st, st), ("note", st, "csms"), ("link", st, "csms"),
+                             ("call", st, "csms"), ("reply", "csms", st)]
+    boot = m["items"][3]
+    assert boot["label"] == "BootNotification" and boot["step_id"] == "4" and boot["within"] == "30s"
+    assert m["items"][4]["label"] == "answer {status: Accepted}"
+
+
+def test_model_await_csms_case():
+    m = diagram.to_model(load_file(CERT / "2.0.1" / "TC_A_09_CSMS.yaml"))
+    assert m["participants"][0] == {"id": "operator", "label": "Operator", "kind": "operator"}
+    trig, call, answer = m["items"][1:4]
+    assert trig["kind"] == "trigger" and (trig["from"], trig["to"]) == ("operator", "csms")
+    assert trig["label"].startswith("trigger: From the CSMS: send SetVariables to CP1")
+    assert call["kind"] == "call" and call["to"] == "station:CP1"
+    assert call["label"] == "SetVariables {name: BasicAuthPassword}"
+    # the next step checks the station's answer, so no implicit "answer (not checked)" is drawn
+    assert answer["kind"] == "reply" and answer["step_id"] == "3" and "attributeStatus: Accepted" in answer["label"]
+
+
+def test_model_multi_track():
+    m = diagram.to_model(load_text(MULTI))
+    assert [p["id"] for p in m["participants"]] == ["csms", "station:CP1", "station:CP2", "ev"]
+    sections = [i for i in m["items"] if i["kind"] == "section"]
+    assert len(sections) == 2 and "repeat ×2" in sections[1]["label"]
+    assert {i["track"] for i in m["items"]} == {"first", "second"}
+    kinds = [i["kind"] for i in m["items"] if i["track"] == "second"]
+    assert kinds == ["section", "call", "reply", "negative"]
+    assert any(i["kind"] == "wait" and i["label"] == "after 5s" for i in m["items"])
+    assert any(i["kind"] == "physical" and i["label"] == "present TAG1" for i in m["items"])
+
+
+def test_mermaid_syntax():
+    for sc in (load_file(CERT / "2.0.1" / "TC_A_09_CSMS.yaml"), load_text(MULTI)):
+        text = diagram.to_mermaid(sc)
+        lines = text.splitlines()
+        assert lines[0] == "sequenceDiagram"
+        ids = set()
+        for ln in lines[1:]:
+            ln = ln.strip()
+            if ln.startswith("%%"):
+                continue
+            decl = re.fullmatch(r"(participant|actor) (P\d+) as .+", ln)
+            if decl:
+                ids.add(decl.group(2))
+                continue
+            msg = re.fullmatch(r"(P\d+)(->>|-->>|--\))(P\d+): .+", ln)
+            note = re.fullmatch(r"Note over (P\d+)(?:,(P\d+))?: .+", ln)
+            assert msg or note, ln
+            refs = [msg.group(1), msg.group(3)] if msg else [g for g in note.groups() if g]
+            assert set(refs) <= ids, ln
+            assert ";" not in ln.replace("#59;", "").replace("#35;", "")
+
+
+@pytest.mark.parametrize("path", ALL_FILES, ids=lambda p: f"{p.parent.name}/{p.stem}")
+def test_every_cert_scenario_draws(path):
+    sc = load_file(path)
+    m = diagram.to_model(sc)
+    assert m["items"], path
+    ET.fromstring(diagram.to_svg(sc))  # well-formed XML
+    assert diagram.to_mermaid(sc).startswith("sequenceDiagram\n")
+
+
+@pytest.mark.parametrize("suite", ["cert/1.6", "cert/2.0.1"])
+def test_suite_html(suite):
+    page = diagram.suite_html(suite)
+    cases = cert.cases(suite)
+    assert page.startswith("<!doctype html>") and "<script" not in page and "http://" not in page.replace(
+        "http://www.w3.org/2000/svg", "")
+    for c in cases:
+        assert f'id="{c.id}"' in page
+    assert page.count("<svg ") == sum(1 for c in cases if c.file)
+
+
+def test_cli(tmp_path, capsys):
+    assert scenario_main(["diagram", str(CERT / "1.6" / "TC_001_CSMS.yaml")]) == 0
+    assert capsys.readouterr().out.startswith("sequenceDiagram")
+    out = tmp_path / "d"
+    assert scenario_main(["diagram", "--suite", "cert/1.6", "--format", "json", "--out", str(out)]) == 0
+    idx = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    assert idx["suite"] == "cert/1.6" and len(idx["cases"]) == len(cert.cases("1.6"))
+    assert (out / "TC_001_CSMS.json").is_file()
+    assert scenario_main(["diagram", "--suite", "cert/1.6", "--out", str(tmp_path / "m")]) == 0
+    assert (tmp_path / "m" / "index.md").is_file() and (tmp_path / "m" / "TC_001_CSMS.mmd").is_file()
+    assert scenario_main(["diagram", "--suite", "cert/2.0.1", "--format", "html", "--out", str(tmp_path)]) == 0
+    assert (tmp_path / "cert-2.0.1.html").is_file()
+    assert scenario_main(["diagram"]) == 2

@@ -180,6 +180,34 @@ argv に入ることはなく、イベントは stdin にだけ渡ります。�
 - {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
 ```
 
+## シーケンス図
+
+ケースを実行する前に流れを確認するには、シーケンス図として描きます。図はケースのシナリオ YAML だけから作られます。
+レーンはオペレーター（強調表示）、CSMS、ステーション、そしてプラグ挿入やトークン提示がある場合は EV / ユーザーです。
+実線の矢印は CALL、破線の矢印は応答または `await_csms` ステップのオペレーター操作、箱は状態チェック・待機・ローカル操作です。
+左端はステップ ID、`≤` はそのステップの待ち時間です。
+
+```bash
+sme-ocpp-sim scenario diagram --suite cert/2.0.1 --format html --out cert-2.0.1.html
+sme-ocpp-sim scenario diagram scenarios/cert/2.0.1/TC_A_09_CSMS.yaml            # Mermaid to stdout
+sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/  # one file per case + index
+```
+
+`--format html`（スイートごとに 1 枚の静的ページ。ケース一覧（OCPPSim のタイトルとステータス）と各ケースの図をインライン SVG で、
+スクリプトなし）、`mermaid`（既定）、`json`（中立モデル）。`--suite` で `mermaid` / `json` の場合は `--out` フォルダーに
+ケースごとのファイルとインデックスを書きます。Mermaid の例（抜粋）:
+
+```text
+sequenceDiagram
+    actor P0 as Operator
+    participant P1 as CSMS
+    participant P2 as Station CP1
+    Note over P2: [1] check: online=true (≤1m)
+    P0--)P1: [2] trigger: From the CSMS: send SetVariables to CP1 now (...)
+    P1->>P2: [2] SetVariables {name: BasicAuthPassword} (≤10m)
+    P2-->>P1: [3] SetVariables CALLRESULT {attributeStatus: Accepted} (≤30s)
+```
+
 ## 同梱
 
 スイートはすべてのビルド（wheel、Windows exe、Docker イメージ）の組み込みシナリオフォルダー内の `cert/`

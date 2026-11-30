@@ -8,6 +8,7 @@
                             [--operator-exec "CMD ARGS"] [--operator-url URL] [--operator-timeout S]
   sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
   sme-ocpp-sim scenario validate FILE|--suite S [-c CONFIG] [--param NAME=VALUE]
+  sme-ocpp-sim scenario diagram FILE|--suite S [--format mermaid|json|html] [--out DIR_or_FILE]
   sme-ocpp-sim analyze TRACE [--json] [--charger ID] [--ocpp-version V]
   sme-ocpp-sim replay TRACE --csms URL [--charger ID] [--as ID] [--timing original|scale:N|asap]
                       [--password PW] [--out report.json] [--trace new.jsonl] [--fail-on-diff] [--json] ...
@@ -131,8 +132,12 @@ def _operator_hook(cfg, args):
 
 
 def scenario_main(argv) -> int:
-    """``scenario run`` / ``scenario validate`` (exit codes: :mod:`.scenario.verdict`)."""
+    """``scenario run`` / ``scenario validate`` (exit codes: :mod:`.scenario.verdict`); ``scenario diagram``."""
     from .scenario import builtin
+
+    if list(argv)[:1] == ["diagram"]:
+        from .scenario import diagram
+        return diagram.main(list(argv)[1:])
 
     ap = argparse.ArgumentParser(prog=f"{APP_NAME} scenario", description="Run or check a scenario file "
                                  "(format ocppsim-scenario/1) against a simulator config, without the web UI")

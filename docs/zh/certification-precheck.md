@@ -170,6 +170,32 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
 - {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
 ```
 
+## 时序图
+
+想在运行前看清一个用例怎么走，可以把它画成时序图。图只来自该用例的场景 YAML：泳道为操作员（高亮）、CSMS、充电桩，
+有插枪或刷卡时还有 EV / 用户。实线箭头是 CALL，虚线箭头是应答或 `await_csms` 步骤的操作员触发，方框是状态检查、等待和本地操作；
+左侧是步骤 ID，`≤` 是该步骤的等待时间。
+
+```bash
+sme-ocpp-sim scenario diagram --suite cert/2.0.1 --format html --out cert-2.0.1.html
+sme-ocpp-sim scenario diagram scenarios/cert/2.0.1/TC_A_09_CSMS.yaml            # Mermaid to stdout
+sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/  # one file per case + index
+```
+
+`--format html`（每个套件一个静态页面：用例列表（OCPPSim 的标题和状态）以及每个用例的内联 SVG 图，无脚本）、`mermaid`（默认）
+或 `json`（中立模型）。带 `--suite` 时，`mermaid` / `json` 会在 `--out` 文件夹中为每个用例写一个文件并附一个索引。Mermaid 示例（节选）:
+
+```text
+sequenceDiagram
+    actor P0 as Operator
+    participant P1 as CSMS
+    participant P2 as Station CP1
+    Note over P2: [1] check: online=true (≤1m)
+    P0--)P1: [2] trigger: From the CSMS: send SetVariables to CP1 now (...)
+    P1->>P2: [2] SetVariables {name: BasicAuthPassword} (≤10m)
+    P2-->>P1: [3] SetVariables CALLRESULT {attributeStatus: Accepted} (≤30s)
+```
+
 ## 打包
 
 套件随每个构建（wheel、Windows exe、Docker 镜像）发布，位于内置场景文件夹的 `cert/` 子目录，以便将来拆分为独立的包。
