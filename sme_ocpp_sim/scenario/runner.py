@@ -43,7 +43,7 @@ import logging
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from .. import __version__
 from ..framelog import FrameEntry
@@ -142,6 +142,11 @@ class ScenarioRunner:
         self.suite: Optional[str] = None
         self._hooks: set = set()
         self._hook_notes: Dict[Tuple[str, str], List[str]] = {}
+        #: Awaited before each step of a track with (track name, planned step): the web pre-check's step mode
+        #: pauses there until the user presses "Next step". None: no pause.
+        self.step_gate: Optional[Callable[[str, PlannedStep], Awaitable[None]]] = None
+        #: The skip lists of the ``await_csms`` steps waiting now: track -> (skip list, charger).
+        self._skips: Dict[str, Tuple[List[str], str]] = {}
         self.trace_path: Optional[str] = None
         #: The scenario's own trace (format v1, only its chargers: :mod:`..trace.recorder`) while it runs.
         self._trace: Optional[Any] = None
@@ -175,6 +180,25 @@ class ScenarioRunner:
         self._aborted = True
         self._task.cancel()
         return True
+
+    def operator_skip(self, reason: str, track: Optional[str] = None) -> bool:
+        """End the waiting ``await_csms`` step(s) (of ``track``, default all) as ``no_operator`` now, as an operator
+        hook answer ``{"skip": reason}`` does; False when no such step is waiting."""
+        hit = False
+        for name, (skip, cid) in list(self._skips.items()):
+            if track is not None and name != track:
+                continue
+            skip.append(reason)
+            ev = self._events.pop(cid, None)
+            if ev is not None:
+                ev.set()
+            hit = True
+        return hit
+
+    @property
+    def awaiting(self) -> List[str]:
+        """The tracks whose ``await_csms`` step waits for the CSMS command now."""
+        return list(self._skips)
 
     async def wait(self) -> Dict[str, Any]:
         if self._task is not None:
@@ -451,6 +475,7 @@ class ScenarioRunner:
             self.prompts[track] = a.prompt
             self.engine.log_event("scenario", f"{self.scenario.name} [{track}]: {a.prompt}")
         skip: List[str] = []
+        self._skips[track] = (skip, cid)
         if self.operator_hook is not None:
             task = asyncio.ensure_future(self._run_hook(self._hook_event(cid, ps, a, track), (track, ps.id), skip,
                                                        cid))
@@ -463,6 +488,7 @@ class ScenarioRunner:
                                                          payload=a.payload), hit=hit, give_up=lambda: bool(skip))
         finally:
             self.prompts.pop(track, None)
+            self._skips.pop(track, None)
         if ok:
             return True
         if skip:
@@ -517,6 +543,8 @@ class ScenarioRunner:
         for ps in tr.steps:
             rec = self.records[(tr.name, ps.id)]
             s = ps.step
+            if self.step_gate is not None:
+                await self.step_gate(tr.name, ps)
             if ps.round != round_no:
                 round_no, round_start = ps.round, self._sim()
             if ps.at is not None:

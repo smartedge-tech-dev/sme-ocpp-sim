@@ -43,7 +43,7 @@ def test_state_and_version():
 
 def test_used_keys_defined():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    js = "".join((STATIC / f).read_text(encoding="utf-8") for f in ("app.js", "csms.js", "panels.js"))
+    js = "".join((STATIC / f).read_text(encoding="utf-8") for f in ("app.js", "csms.js", "panels.js", "precheck.js"))
     used = set(re.findall(r'data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"', html))
     used |= set(re.findall(r'\bt\(\s*"([^"]+)"', js)) | set(re.findall(r'\["(about\.[^"]+)"', js))
     assert used
@@ -56,8 +56,8 @@ def test_used_keys_defined():
 def test_literal_and_enumerated_keys_defined():
     # Keys passed as plain string literals to helpers (btn("op.plug"), kv("detail.power"), menu labels) and the
     # enumerated keys built with tk(prefix, value) for OCPP 1.6 connector statuses and the connection badge.
-    js = "".join((STATIC / f).read_text(encoding="utf-8") for f in ("app.js", "csms.js", "panels.js"))
-    prefixes = ("add", "bulk", "chargers", "conn", "csms", "detail", "dt", "frames", "keys", "menu", "op", "profiles",
+    js = "".join((STATIC / f).read_text(encoding="utf-8") for f in ("app.js", "csms.js", "panels.js", "precheck.js"))
+    prefixes = ("pc", "add", "bulk", "chargers", "conn", "csms", "detail", "dt", "frames", "keys", "menu", "op", "profiles",
                 "sc", "scn", "settings", "status", "trf")
     used = set(re.findall(r'"((?:%s)\.[A-Za-z0-9_.]+)"' % "|".join(prefixes), js))
     used -= set(re.findall(r'\btk\(\s*"([^"]+)"', js))  # tk() prefixes, completed below
@@ -75,6 +75,14 @@ def test_literal_and_enumerated_keys_defined():
     used |= {f"scn.result.{s}" for s in ("pass", "fail", "error", "aborted")}
     used |= {f"scn.status.{s}" for s in ("pending", "running", "pass", "fail", "error", "skipped", "aborted")}
     used |= {f"trf.state.{s}" for s in ("running", "stopped")}
+    # precheck.js: case results, step statuses, actors, coverage, run state / mode (template literals)
+    used |= {f"pc.result.{s}" for s in ("pass", "fail", "incomplete", "error", "aborted", "not_run", "running",
+                                        "skipped")}
+    used |= {f"pc.step.{s}" for s in ("pending", "running", "pass", "fail", "no_operator", "error", "skipped",
+                                      "aborted")}
+    used |= {f"pc.actor.{s}" for s in ("station", "csms", "operator", "ev")}
+    used |= {f"pc.cov.{s}" for s in ("covered", "partial", "not_covered")}
+    used |= {f"pc.state.{s}" for s in ("running", "done")} | {f"pc.mode.{s}" for s in ("auto", "step")}
     used |= {f"trf.stat.{s}" for s in ("arrivals", "started", "completed", "rejected", "skipped", "aborted", "failed",
                                        "preempted", "cancelled")}
     product = _en_keys(STATIC / "i18n" / "en.js")

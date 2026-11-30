@@ -263,33 +263,9 @@ def scenario_main(argv) -> int:
 
 
 async def _before_case(hook, suite, cfg, sc, stop) -> None:
-    """Operator hook event ``before_case`` (e.g. reset the CSMS state between cases), awaited before the case runs
-    (given up when ``stop["now"]`` is set by Ctrl+C); a problem is logged, the case still runs."""
-    import asyncio
+    from .scenario import cert
 
-    from .scenario import hook as hk
-    from .scenario.model import expand
-
-    task = None
-    try:
-        tracks = expand(sc, [c.id for c in cfg.chargers])
-        cp = tracks[0].charger if tracks else None
-        conf = next((c for c in cfg.chargers if c.id == cp), None)
-        version = cfg.resolve_csms(conf)[1] if conf is not None else None
-        event = {"event": "before_case", "suite": suite, "case": sc.name, "cp": cp, "ocpp_version": version,
-                 "params": dict(sc.params or {})}
-        task = asyncio.ensure_future(hk.call(hook, event))
-        while not task.done() and not stop["now"]:
-            await asyncio.wait({task}, timeout=0.1)
-        if not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            return
-        res = task.result()
-    except Exception as e:  # noqa: BLE001 - a hook problem never stops the suite
-        res = hk.HookResult(notes=[f"{type(e).__name__}: {e}"])
-    for note in res.notes:
-        log.warning("%s: operator hook before_case %s", sc.name, note)
+    await cert.before_case(hook, suite, cfg, sc, stop)
 
 
 def _suite_main(args, params) -> int:

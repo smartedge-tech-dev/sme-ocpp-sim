@@ -16,6 +16,8 @@ so it can later ship as a separate pack. Passing a suite is a pre-check of the C
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -28,6 +30,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .. import __version__
 from . import builtin
 from .model import Scenario, ScenarioError, load_file
+
+log = logging.getLogger("sme_ocpp_sim.scenario")
 
 PREFIX = "cert/"
 INDEX_FORMAT = "ocppsim-cert-index/1"
@@ -88,8 +92,10 @@ def suite_name(name: str) -> str:
     return name[len(PREFIX):] if name.startswith(PREFIX) else name
 
 
-def cases(name: str, profiles: Optional[List[str]] = None, root: Optional[Path] = None) -> List[CertCase]:
-    """Every case of suite ``name`` (all statuses), filtered to ``profiles`` when given."""
+def cases(name: str, profiles: Optional[List[str]] = None, root: Optional[Path] = None,
+          ids: Optional[List[str]] = None) -> List[CertCase]:
+    """Every case of suite ``name`` (all statuses), filtered to ``profiles`` and to the case ``ids`` when given
+    (an unknown id is an error)."""
     idx = load_index(root)
     v = suite_name(name)
     if v not in idx.suites:
@@ -101,6 +107,11 @@ def cases(name: str, profiles: Optional[List[str]] = None, root: Optional[Path] 
         if bad:
             raise ScenarioError(f"suite {name}: unknown profile(s) {bad} (profiles: {sorted(known)})")
         out = [c for c in out if c.profile in profiles]
+    if ids:
+        bad = sorted(set(ids) - {c.id for c in out})
+        if bad:
+            raise ScenarioError(f"suite {name}: unknown case id(s) {bad}")
+        out = [c for c in out if c.id in ids]
     return list(out)
 
 
@@ -157,7 +168,7 @@ def _first_problem(verdict: Dict[str, Any]) -> Optional[str]:
 
 async def run_suite(name: str, run_case: Callable[[Scenario], Awaitable[Dict[str, Any]]], *,
                     profiles: Optional[List[str]] = None, params: Optional[Dict[str, Any]] = None,
-                    root: Optional[Path] = None,
+                    root: Optional[Path] = None, ids: Optional[List[str]] = None,
                     on_case: Optional[Callable[[CertCase, Dict[str, Any]], None]] = None) -> Dict[str, Any]:
     """Run the ``covered`` cases of suite ``name`` one after another (``run_case`` runs one scenario and returns its
     verdict) and return the suite verdict: ``result`` pass only when every run case passed; error / aborted >
@@ -165,7 +176,7 @@ async def run_suite(name: str, run_case: Callable[[Scenario], Awaitable[Dict[str
     started = datetime.now().astimezone()
     t0 = time.monotonic()
     out: List[Dict[str, Any]] = []
-    for case in cases(name, profiles, root):
+    for case in cases(name, profiles, root, ids):
         entry: Dict[str, Any] = {"id": case.id, "title": case.title, "profile": case.profile,
                                  "status": case.status, "file": case.file}
         if case.status != "covered":
@@ -202,6 +213,34 @@ async def run_suite(name: str, run_case: Callable[[Scenario], Awaitable[Dict[str
             "result": result, "started": started.isoformat(), "wall_s": round(time.monotonic() - t0, 3),
             "tool_version": __version__, "note": "pre-certification check, not a certification",
             "counts": counts, "cases": out}
+
+
+async def before_case(hook: Any, suite: str, cfg: Any, sc: Scenario, stop: Dict[str, bool]) -> None:
+    """Operator hook event ``before_case`` (e.g. reset the CSMS state between cases), awaited before the case runs
+    (given up when ``stop["now"]`` is set, e.g. by Ctrl+C or an abort); a problem is logged, the case still runs."""
+    from . import hook as hk
+    from .model import expand
+
+    task = None
+    try:
+        tracks = expand(sc, [c.id for c in cfg.chargers])
+        cp = tracks[0].charger if tracks else None
+        conf = next((c for c in cfg.chargers if c.id == cp), None)
+        version = cfg.resolve_csms(conf)[1] if conf is not None else None
+        event = {"event": "before_case", "suite": suite, "case": sc.name, "cp": cp, "ocpp_version": version,
+                 "params": dict(sc.params or {})}
+        task = asyncio.ensure_future(hk.call(hook, event))
+        while not task.done() and not stop["now"]:
+            await asyncio.wait({task}, timeout=0.1)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            return
+        res = task.result()
+    except Exception as e:  # noqa: BLE001 - a hook problem never stops the suite
+        res = hk.HookResult(notes=[f"{type(e).__name__}: {e}"])
+    for note in res.notes:
+        log.warning("%s: operator hook before_case %s", sc.name, note)
 
 
 def suite_junit(verdict: Dict[str, Any]) -> str:

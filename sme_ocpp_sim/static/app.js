@@ -1199,6 +1199,7 @@ Shell.init({
       { id: "sim.csms", label: "menu.mini_csms", onClick: () => window.openCsmsPanel() },
       { id: "sim.scenario", label: "menu.scenario", onClick: () => window.openScenarioPanel() },
       { id: "sim.traffic", label: "menu.traffic", onClick: () => window.openTrafficPanel() },
+      { id: "sim.precheck", label: "menu.precheck", onClick: () => window.openPrecheckPanel() },
     ] },
     { id: "view", label: "common.menu.view", items: [Shell.themeItem(), Shell.langItem()] },
     Shell.helpMenu(),

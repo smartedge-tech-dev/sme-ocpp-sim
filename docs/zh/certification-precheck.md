@@ -170,6 +170,27 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
 - {do: impair, impairments: {answer: {UnlockConnector: {status: UnlockFailed}}}}
 ```
 
+## Web UI
+
+**仿真 → 预检（认证套件）** 打开预检页面。套件在运行中的应用内、针对已配置的充电桩和 CSMS 执行，语义与
+`scenario run --suite` 相同（参数、操作员钩子的 `before_case` 事件、含 `incomplete` 计数的套件判定）。应用的引擎持续运行，
+因此不会为每个用例重新启动引擎，而是在每个用例之前结束先前用例在其充电桩上留下的状态（停止交易、拔枪、清除故障），
+并等待帧稳定。同一时间只能运行一个预检或场景。
+
+| 区域 | 作用 |
+|---|---|
+| 顶部栏 | 套件（`cert/1.6`、`cert/2.0.1`）、模式（**自动** 一直运行，**单步** 在每个步骤前暂停；运行中可切换）、**运行所选** / **全部运行**（所有 covered 用例）、**中止**，以及套件判定 JSON 和 JUnit XML 下载。 |
+| 参数 | 套件参数及默认值（`cp`、`tag`、`reply_within`、`operator_within`；其余在“更多参数”中）。只发送修改过的值；`cp` 默认取与套件 OCPP 版本相同的已配置充电桩。 |
+| “下一步”横幅 | 运行中用例的每个轨道：谁来操作（充电桩（OCPPSim）/ CSMS / 操作员 / EV）、做什么（图中的标签或给操作员的提示）以及步骤等待窗口的剩余时间。单步模式下有 **下一步**。操作员步骤有 **已在 CSMS 操作**（仅确认，仍等待 CSMS 命令）和 **跳过此步**（立即以 `no_operator` 结束该步，用例变为 `incomplete`）。 |
+| 用例列表 | 带复选框的全部用例（只运行 `covered`），可按功能块 / 配置文件、覆盖状态和文本筛选，实时显示结果：通过、失败、未完成（无操作员）、错误、未运行、运行中。点击用例即显示；勾选“跟随正在运行的用例”可切回。 |
+| 时序图 | 用例的时序图（与发布页面相同的 SVG）。步骤按 完成 / 失败 / 无操作员 / 运行中 / 下一步 标记，点击步骤查看详情。 |
+| 步骤与详情 | 用例的步骤记录。点击后并排显示 *期望*（填入参数后的计划步骤）和 *实际*（状态、消息以及帧日志中的证据帧）。 |
+
+相同功能也可通过 REST（`/api/precheck/suites`、`/cases?suite=`、`/diagram?suite=&case=`、`POST /run`、`/current`、
+`POST /next`、`POST /mode`、`POST /operator`、`POST /abort`、`/step`、`/result?format=json|junit`）和 MCP 工具
+（`list_precheck_suites`、`run_precheck`、`get_precheck_status`、`precheck_next_step`、`precheck_operator`、
+`abort_precheck`、`get_precheck_result` 等）使用。
+
 ## 时序图
 
 想在运行前看清一个用例怎么走，可以把它画成时序图。图只来自该用例的场景 YAML：泳道为操作员（高亮）、CSMS、充电桩，

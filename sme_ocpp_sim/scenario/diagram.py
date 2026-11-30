@@ -363,7 +363,9 @@ def _esc(s: Any) -> str:
 
 def to_svg(sc: Scenario, uid: str = "d") -> str:
     """A static SVG of ``sc``'s diagram; ``uid`` keeps marker ids unique when several SVGs share a page.
-    Colours come from CSS classes (``sq-*``), so the embedding page sets the theme."""
+    Colours come from CSS classes (``sq-*``), so the embedding page sets the theme. The elements of each
+    step are a ``<g class="sq-step" data-step="<step id>" data-track="<track>">`` (a ``wait`` before a step shares
+    its id)."""
     m = to_model(sc)
     parts = m["participants"]
     x = {p["id"]: _LEFT + 90 + i * _LANE for i, p in enumerate(parts)}
@@ -385,6 +387,7 @@ def to_svg(sc: Scenario, uid: str = "d") -> str:
             y += h + 12
             continue
         x1, x2 = x[it["from"]], x[it["to"]]
+        first = len(body)
         arrow = kind in ("call", "reply", "trigger", "link", "physical")
         if arrow:
             rows = [(t, "sq-lbl") for t in _wrap(it["label"], max(abs(x2 - x1) - 16, 150))]
@@ -417,7 +420,9 @@ def to_svg(sc: Scenario, uid: str = "d") -> str:
             sid_y = y + 15
             y += h + 10
         if sid:
-            body.append(f'<text class="sq-sid" x="8" y="{sid_y}">{_esc(sid)}</text>')
+            # data-step / data-track: the web pre-check page marks the steps of a running case by these
+            body.insert(first, f'<g class="sq-step" data-step="{_esc(sid)}" data-track="{_esc(it["track"])}">')
+            body.append(f'<text class="sq-sid" x="8" y="{sid_y}">{_esc(sid)}</text></g>')
     height = y + 10
     head: List[str] = []
     for p in parts:
