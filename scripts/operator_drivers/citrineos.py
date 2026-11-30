@@ -21,8 +21,8 @@ The hook gets one event JSON object on stdin:
   REST API cannot send answers ``{"skip": "<why>"}``, which ends the step as ``no_operator``.
 * ``before_case``: resets the CSMS state of the event's station (``cp``, which must match ``[A-Za-z0-9._:-]+``)
   between cases: marks its active transactions inactive (``"Transactions"`` of that station) and its active charging
-  profiles inactive (``"ChargingProfiles"`` of that station; skipped, and logged, when the table has no
-  ``"stationId"`` column), and clears the driver's own state file. Other stations' rows are not touched, but a
+  profiles inactive (``"ChargingProfiles"`` rows whose ``"ocppConnectionName"`` is the station), and clears the
+  driver's own state file. Other stations' rows are not touched, but a
   station's rows in CitrineOS are shared with whoever else uses that CitrineOS.
 
 Environment (all optional):
@@ -536,16 +536,10 @@ def before_case(ev: Dict[str, Any]) -> int:
     sql(f'update "Transactions" set "isActive"=false where "isActive" and "stationId" in {mine}')
     # the station starts each case from its baseline (no profiles); CitrineOS still holds the ones of earlier cases
     # and refuses a new profile with the same purpose and stack level ("No two charging profiles ...")
-    has_station = sql("select 1 from information_schema.columns where table_name = 'ChargingProfiles' "
-                      "and column_name = 'stationId'")
-    if has_station:
-        sql(f"""update "ChargingProfiles" set "isActive"=false where "isActive" and "stationId"::text in
-                (select s.id::text from "ChargingStations" s where s."ocppConnectionName" = '{cp}'
-                 union select '{cp}')""")
-    else:
-        log("before_case: ChargingProfiles has no stationId column, profiles not reset")
+    # CitrineOS 2.1.0 keys ChargingProfiles by the OCPP identity ("ocppConnectionName"), not by the station id
+    sql(f'update "ChargingProfiles" set "isActive"=false where "isActive" and "ocppConnectionName" = \'{cp}\'')
     save_state({})
-    log(f"before_case {ev.get('case')}: transactions" + (" and profiles" if has_station else "") + f" of {cp} reset")
+    log(f"before_case {ev.get('case')}: transactions and profiles of {cp} reset")
     print(json.dumps({"ok": True}))
     return 0
 
