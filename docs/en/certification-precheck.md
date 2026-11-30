@@ -250,6 +250,12 @@ the restore is skipped for that case (logged).
 | Diagram | The case's sequence diagram (the same SVG as the published pages). Steps are marked done / failed / no operator / running / next; click a step for its details. |
 | Steps and details | The step records of the case. A click opens *expected* (the step as planned, parameters filled in) beside *actual* (status, message and the evidence frames from the frame log). |
 
+![Pre-check page: a running case with its sequence diagram and the Next banner waiting for the operator](../assets/screenshots/en/precheck-run.png)
+
+![Step mode: paused before the next step](../assets/screenshots/en/precheck-step.png)
+
+![Step details: expected beside actual with the evidence frame](../assets/screenshots/en/precheck-step-detail.png)
+
 Step mode is for walking through a case: a step's window (`within`) starts when you press **Next step** and frames that arrived during the pause still count, but absolute sim-time `at:` steps and the CSMS's own timers keep running while it is paused. A pre-check is refused (409) while the traffic generator runs, and the traffic generator cannot start while a pre-check runs.
 
 The same is available over REST (`/api/precheck/suites`, `/cases?suite=`, `/diagram?suite=&case=`, `POST /run`,

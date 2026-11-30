@@ -74,7 +74,7 @@ custom development is available, see [Commercial support & custom development](#
   </tr>
   <tr>
     <td width="50%"><a href="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/en/add-charger.png"><img src="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/en/add-charger.png" alt="Add charger: several chargers at once from a charger template"></a><br><sub>Add charger: several chargers at once from a charger template</sub></td>
-    <td width="50%"><sub>Mixed 1.6 / 2.0.1 sites: see <code>configs/mixed-site.yaml</code></sub></td>
+    <td width="50%"><a href="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/en/precheck-run.png"><img src="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/en/precheck-run.png" alt="Pre-check page: sequence diagram of the running case and the Next banner (operator step)"></a><br><sub>Pre-check page: sequence diagram of the running case and the Next banner (operator step)</sub></td>
   </tr>
 </table>
 
