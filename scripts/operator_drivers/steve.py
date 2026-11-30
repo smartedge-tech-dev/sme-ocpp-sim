@@ -393,7 +393,12 @@ def drive(ev: Dict[str, Any], st: Steve) -> str:
             fields.append(("certificate", _pem("InstallCertificate")))
         return st.submit(action, cp, fields)
     if action == "DeleteCertificate":
-        ids = [v for v in st.form(action).options.get("installedCertificateId", []) if v]
+        ids: List[str] = []
+        for _ in range(10):   # SteVe lists what the last GetInstalledCertificateIds answer reported
+            ids = [v for v in st.form(action).options.get("installedCertificateId", []) if v]
+            if ids:
+                break
+            time.sleep(1)
         if not ids:
             raise Skip("SteVe lists no installed certificate of this charger to delete")
         return st.submit(action, cp, [("installedCertificateId", ids[-1])])
