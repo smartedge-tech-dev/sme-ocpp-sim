@@ -83,8 +83,16 @@ class SchedulePeriod21(SchedulePeriod):
     setpoint: Optional[float] = None  # positive charges, negative discharges
     operation_mode: Optional[Any] = None  # OperationModeEnumType; None = ChargingOnly (K01.FR.110 note)
     evse_sleep: bool = False
-    #: setpointReactive is present (only checked: reactive power is not simulated).
+    #: setpointReactive is present.
     reactive: bool = False
+    #: setpointReactive (positive = inductive), in the schedule unit.
+    setpoint_reactive: Optional[float] = None
+    #: The _L2 / _L3 values (phase L2, phase L3), in the schedule unit; with one of them ``limit`` /
+    #: ``dischargeLimit`` / ``setpoint`` / ``setpointReactive`` is the value of phase L1.
+    limit_l23: Tuple[Optional[float], Optional[float]] = (None, None)
+    discharge_limit_l23: Tuple[Optional[float], Optional[float]] = (None, None)
+    setpoint_l23: Tuple[Optional[float], Optional[float]] = (None, None)
+    setpoint_reactive_l23: Tuple[Optional[float], Optional[float]] = (None, None)
     #: LocalFrequency (Q08): v2xBaseline (W) and the v2xFreqWattCurve / v2xSignalWattCurve points (x, W).
     v2x_baseline: Optional[float] = None
     freq_watt: Tuple[Tuple[float, float], ...] = ()
@@ -124,6 +132,10 @@ def _period(p: m.ChargingSchedulePeriodType) -> SchedulePeriod21:
                             phase_to_use=p.phase_to_use, discharge_limit=p.discharge_limit, setpoint=p.setpoint,
                             operation_mode=p.operation_mode, evse_sleep=bool(p.evse_sleep), phase_fields=phase_fields,
                             limit_phases=limit_phases, reactive=p.setpoint_reactive is not None,
+                            setpoint_reactive=p.setpoint_reactive, limit_l23=(p.limit_l2, p.limit_l3),
+                            discharge_limit_l23=(p.discharge_limit_l2, p.discharge_limit_l3),
+                            setpoint_l23=(p.setpoint_l2, p.setpoint_l3),
+                            setpoint_reactive_l23=(p.setpoint_reactive_l2, p.setpoint_reactive_l3),
                             v2x_baseline=p.v2x_baseline,
                             freq_watt=tuple((x.frequency, x.power) for x in p.v2x_freq_watt_curve or ()),
                             signal_watt=tuple((float(x.signal), x.power) for x in p.v2x_signal_watt_curve or ()))

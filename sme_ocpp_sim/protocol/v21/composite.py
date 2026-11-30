@@ -34,7 +34,7 @@ Rules (OCPP 2.1 Part 2 K 3.6 "Combining charging profile purposes", K21, K27, Q 
   Composite schedules leave the computed setpoint out of LocalFrequency periods (it follows the frequency, not the
   schedule; Q08.FR.01 has no setpoint in such a period), the power model applies it. K08 lists no v2xBaseline,
   curve or evseSleep field for the composite periods (K08.FR.04 merges limit / dischargeLimit / setpoint only), so
-  they are not reported either. K08.FR.09 (composite limit_L2 / limit_L3) is not implemented.
+  they are not reported either.
 - CentralFrequency (Q07): the CSMS measures the frequency; the station only follows ``setpoint``. It is capped to [dischargeLimit,
   limit] (V2X.06 / V2X.07) and to >= 0 in a mode that may not discharge.
 - Idle (Q10): limit, dischargeLimit and setpoint are absent from the period; the power model gets setpoint 0.
@@ -42,13 +42,26 @@ Rules (OCPP 2.1 Part 2 K 3.6 "Combining charging profile purposes", K21, K27, Q 
 - ``limitAtSoC`` (K01.FR.100): when the EV's current SoC is >= ``soc``, the limit and setpoint of that schedule
   are capped at ``limit``. The current SoC is used for every period of a composite schedule (no SoC forecast).
 - evseId 0: only ``limit`` = min(station-level limits, sum of the EVSE limits), as 2.0.1.
-- ``numberPhases`` = the lowest of the leading periods (K01.FR.140).
+- ``numberPhases`` = the lowest of the leading periods (K01.FR.140). The EVSE uses phases L1 .. Ln, or with
+  ``numberPhases`` 1 and a ``phaseToUse`` of the transaction period that phase (K01.FR.46).
+- Per phase (V2X.06, K01.FR.145): with an _L2 / _L3 value in the leading transaction period, ``limit`` /
+  ``dischargeLimit`` / ``setpoint`` / ``setpointReactive`` of that period are the phase L1 value and an absent _L2 /
+  _L3 value is taken as the L1 value. The other leading limits (totals) are spread evenly over the used phases. Per
+  phase: limit = the lowest, dischargeLimit = the one closest to 0, setpoint capped to both. The simulated EV draws a
+  balanced load, so the total limit is (used phases) x (the lowest per-phase limit of a used phase) and the total
+  setpoint the sum of the used phases' setpoints, capped by that limit; a phase the EVSE does not use (a 1-phase
+  EVSE, ``phaseToUse``) contributes nothing. The composite reports the per-phase values (limit = phase L1,
+  ``limit_L2`` / ``limit_L3``, K08.FR.09, and the same for dischargeLimit / setpoint / setpointReactive).
+- ``setpointReactive`` (positive = inductive; K08.FR.04): the one of the source the setpoint comes from - the
+  transaction period in CentralSetpoint / ExternalSetpoint, or an external ExternalSetpoint period (Q06.FR.06,
+  Q06.FR.20 - FR.22 decide between them as for the setpoint). It is not capped by limit / dischargeLimit (V2X.04);
+  the station caps it at its hardware maximum. Not used in the other modes (Part 2 V2X operation mode table).
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Collection, List, Mapping, Optional, Sequence, Tuple
 
@@ -64,8 +77,11 @@ _MAX = ChargingProfilePurpose.charging_station_max_profile
 _SETPOINT_MODES = frozenset({MODE.central_setpoint, MODE.external_setpoint, MODE.central_frequency})
 #: Modes whose composite periods carry no setpoint (Q10.FR.01, Q08.FR.01).
 _NO_SETPOINT = frozenset({MODE.idle, MODE.local_frequency})
+#: Modes of a transaction period whose setpointReactive is used (Part 2 V2X operation mode table, Q06.FR.06).
+_REACTIVE_MODES = frozenset({MODE.central_setpoint, MODE.external_setpoint})
 
-__all__ = ["CompositePeriod21", "CompositeSchedule21", "Grid", "Setting", "composite_schedule", "setting_at"]
+__all__ = ["CompositePeriod21", "CompositeSchedule21", "Grid", "Setting", "composite_schedule", "setting_at",
+           "used_phases"]
 
 
 @dataclass(frozen=True)
@@ -80,6 +96,15 @@ class Setting:
     evse_sleep: bool = False  # an Idle transaction period with evseSleep (Q10.FR.03)
     #: ``id()`` of the LocalFrequency period with a v2xSignalWattCurve whose setpoint applies (Q08.FR.10 / FR.11).
     signal_curve: Optional[int] = None
+    #: Reactive power setpoint in var (W-equivalent), positive = inductive.
+    reactive: Optional[float] = None
+    #: Phases (1 = L1 .. 3 = L3) the EVSE uses.
+    used_phases: Tuple[int, ...] = (1, 2, 3)
+    #: Per-phase values (L1, L2, L3) in W when the transaction period has _L2 / _L3 values, else ``None``.
+    phase_limit: Optional[Tuple[Optional[float], ...]] = None
+    phase_discharge_limit: Optional[Tuple[Optional[float], ...]] = None
+    phase_setpoint: Optional[Tuple[Optional[float], ...]] = None
+    phase_reactive: Optional[Tuple[Optional[float], ...]] = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +129,12 @@ class CompositePeriod21:
     discharge_limit: Optional[float] = None
     setpoint: Optional[float] = None
     operation_mode: Optional[Any] = None
+    setpoint_reactive: Optional[float] = None
+    #: The _L2 / _L3 values (K08.FR.09); with them limit / dischargeLimit / setpoint / setpointReactive are L1.
+    limit_l23: Tuple[Optional[float], Optional[float]] = (None, None)
+    discharge_limit_l23: Tuple[Optional[float], Optional[float]] = (None, None)
+    setpoint_l23: Tuple[Optional[float], Optional[float]] = (None, None)
+    setpoint_reactive_l23: Tuple[Optional[float], Optional[float]] = (None, None)
 
 
 @dataclass(frozen=True)
@@ -139,6 +170,10 @@ class _Values:
     mode: Any
     phases: int
     period: Optional[SchedulePeriod] = None
+    reactive: Optional[float] = None
+    #: Per-phase (L1, L2, L3) values in W of a period with _L2 / _L3 values: limit, dischargeLimit, setpoint,
+    #: setpointReactive (each a 3-tuple or ``None``).
+    per_phase: Optional[Tuple[Optional[Tuple[float, ...]], ...]] = None
 
 
 def _lead(ctx: _Ctx, profiles: Sequence[ChargingProfile], t: datetime, rel: datetime,
@@ -163,10 +198,22 @@ def _values(ctx: _Ctx, profile: ChargingProfile, p: SchedulePeriod, evse_id: int
         setpoint = None if setpoint is None else min(setpoint, cap[1])
     unit = profile.schedule.unit
 
-    def w(v: Optional[float]) -> Optional[float]:
-        return None if v is None else convert(v, unit, W, phases, ctx.voltage)
+    def w(v: Optional[float], n: int = phases) -> Optional[float]:
+        return None if v is None else convert(v, unit, W, n, ctx.voltage)
 
-    return _Values(w(limit), w(getattr(p, "discharge_limit", None)), w(setpoint), mode_of(p), phases, p)
+    reactive = getattr(p, "setpoint_reactive", None)
+    if getattr(p, "phase_fields", False):  # V2X.06 / K01.FR.145: the plain values are phase L1
+
+        def per_phase(l1: Optional[float], l23: Tuple[Optional[float], Optional[float]]) -> Any:
+            if l1 is None:
+                return None
+            return tuple(w(v if v is not None else l1, 1) for v in (l1, *l23))
+
+        pp = (per_phase(limit, p.limit_l23), per_phase(p.discharge_limit, p.discharge_limit_l23),
+              per_phase(setpoint, p.setpoint_l23), per_phase(reactive, p.setpoint_reactive_l23))
+        return _Values(None, None, None, mode_of(p), phases, p, None, pp)
+    return _Values(w(limit), w(getattr(p, "discharge_limit", None)), w(setpoint), mode_of(p), phases, p,
+                   w(reactive))
 
 
 def _local_frequency(grid: Grid, p: Any, t: datetime) -> Optional[float]:
@@ -185,6 +232,13 @@ def _min(values: Sequence[Optional[float]]) -> Optional[float]:
     return min(given) if given else None
 
 
+def used_phases(phases: int, phase_to_use: Optional[int]) -> Tuple[int, ...]:
+    """The phases an EVSE uses: L1 .. L``phases``, or ``phaseToUse`` with one phase (K01.FR.46)."""
+    if phases == 1 and phase_to_use in (1, 2, 3):
+        return (int(phase_to_use),)  # type: ignore[arg-type]
+    return tuple(range(1, max(1, phases) + 1))
+
+
 def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
     rel = ctx.relative_origin(evse_id)
     tx = None
@@ -200,15 +254,19 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
     lg = _lead(ctx, ctx.candidates(evse_id, LOCAL_GENERATION), t, rel, evse_id)
     if not leads:
         return Setting()
-    ext_sp = next((x.setpoint for x in externals if x.mode is MODE.external_setpoint and x.setpoint is not None),
-                  None)
+    ext = next((x for x in externals if x.mode is MODE.external_setpoint
+                and (x.setpoint is not None or x.reactive is not None)), None)
+    ext_sp = ext.setpoint if ext is not None else None
     mode = tx.mode if tx else (MODE.external_setpoint if ext_sp is not None else None)
     if ext_sp is not None and mode is MODE.charging_only:
         mode = MODE.external_setpoint  # Q06.FR.21 / Part 2 K 3.1: the external setpoint applies whatever the Tx mode
     phases = min(x.phases for x in leads)
+    used = used_phases(phases, getattr(tx.period, "phase_to_use", None) if tx else None)
     if mode is MODE.idle:
-        return Setting(operation_mode=mode, phases=phases, setpoint=0.0,
+        return Setting(operation_mode=mode, phases=phases, setpoint=0.0, used_phases=used,
                        evse_sleep=bool(tx and getattr(tx.period, "evse_sleep", False)))
+    pp = tx.per_phase if tx is not None else None
+    n = len(used)
     limit = _min([x.limit for x in leads])
     if lg is not None and limit is not None and lg.limit is not None:
         limit += lg.limit  # K 3.6 / K27: local generation adds on top
@@ -217,28 +275,90 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
     if discharging:
         given = [x.discharge_limit for x in leads if x.discharge_limit is not None]
         dlimit = max(given) if given else None
-    tx_sp = None
+    ph_limit = ph_dlimit = None
+    if pp is not None:  # per phase: the other leads' totals spread evenly over the used phases
+        other = _min([x.limit for x in leads if x is not tx])
+        gen = lg.limit if lg is not None else None
+        ph_limit = _per_phase_limit(pp[0], other, n, gen)
+        ph_dlimit = _per_phase_dlimit(pp[1], dlimit, n) if discharging else None
+        if ph_limit is not None:
+            limit = _total(ph_limit, used, min)
+        if ph_dlimit is not None:
+            dlimit = _total(ph_dlimit, used, max)
+    tx_sp = tx_q = None
+    tx_pp_sp = tx_pp_q = None
     if tx is not None and tx.mode in _SETPOINT_MODES:
         tx_sp = tx.setpoint
+        tx_pp_sp = pp[2] if pp is not None else None
+        if tx_pp_sp is not None:
+            tx_sp = sum(tx_pp_sp[k - 1] for k in used)
     elif tx is not None and tx.mode is MODE.local_frequency:
         tx_sp = _local_frequency(ctx.grid, tx.period, t)
-    # Q06.FR.21 / FR.22
+    if tx is not None and tx.mode in _REACTIVE_MODES:
+        tx_q = tx.reactive
+        tx_pp_q = pp[3] if pp is not None else None
+        if tx_pp_q is not None:
+            tx_q = sum(tx_pp_q[k - 1] for k in used)
+    # Q06.FR.21 / FR.22 (setpoint and setpointReactive alike)
     from_tx = ext_sp is None or (ctx.grid.csms_setpoint_priority and tx_sp is not None)
     setpoint = tx_sp if from_tx else ext_sp
+    ext_q = ext.reactive if ext is not None else None
+    q_from_tx = ext_q is None or (ctx.grid.csms_setpoint_priority and tx_q is not None)
+    reactive = tx_q if q_from_tx else ext_q
+    ph_q = tx_pp_q if q_from_tx else None
     if not from_tx:
         mode = MODE.external_setpoint  # the external setpoint applies: report its mode (as over ChargingOnly)
         discharging = True
+    ph_sp = None
+    if from_tx and tx_pp_sp is not None:  # per phase, capped to the per-phase limits (V2X.06)
+        ph_sp = tuple(_clamp(v, ph_dlimit[i] if ph_dlimit else None, ph_limit[i] if ph_limit else None,
+                             discharging) for i, v in enumerate(tx_pp_sp))
+        setpoint = sum(ph_sp[k - 1] for k in used)
     if setpoint is not None:
-        if limit is not None:
-            setpoint = min(setpoint, limit)  # V2X.06
-        if dlimit is not None:
-            setpoint = max(setpoint, dlimit)  # V2X.07
-        if not discharging:
-            setpoint = max(setpoint, 0.0)
+        setpoint = _clamp(setpoint, dlimit, limit, discharging)
     signal = None
     if from_tx and tx is not None and tx.mode is MODE.local_frequency and getattr(tx.period, "signal_watt", ()):
         signal = id(tx.period)
-    return Setting(limit, dlimit, setpoint, mode, phases, signal_curve=signal)
+    return Setting(limit, dlimit, setpoint, mode, phases, signal_curve=signal, reactive=reactive, used_phases=used,
+                   phase_limit=ph_limit, phase_discharge_limit=ph_dlimit, phase_setpoint=ph_sp, phase_reactive=ph_q)
+
+
+def _clamp(v: float, low: Optional[float], high: Optional[float], discharging: bool) -> float:
+    if high is not None:
+        v = min(v, high)  # V2X.06
+    if low is not None:
+        v = max(v, low)  # V2X.07
+    return v if discharging else max(v, 0.0)
+
+
+def _per_phase_limit(own: Optional[Tuple[float, ...]], other: Optional[float], n: int,
+                     generation: Optional[float]) -> Optional[Tuple[Optional[float], ...]]:
+    """Per-phase limit: the lowest of the transaction period's own value and the other limits' total / n; a
+    LocalGeneration limit adds on top, spread evenly (K27)."""
+    if own is None and other is None:
+        return None
+    share = None if other is None else other / n
+    out = tuple(_min([v, share]) for v in (own or (None, None, None)))
+    if generation is not None:
+        out = tuple(None if v is None else v + generation / n for v in out)
+    return out
+
+
+def _per_phase_dlimit(own: Optional[Tuple[float, ...]], total: Optional[float],
+                      n: int) -> Optional[Tuple[Optional[float], ...]]:
+    """Per-phase dischargeLimit: the one closest to 0 of the own value and the other leads' total / n."""
+    if own is None:
+        return None
+    share = None if total is None else total / n
+    return tuple(v if share is None else max(v, share) for v in own)
+
+
+def _total(per_phase: Tuple[Optional[float], ...], used: Tuple[int, ...], pick: Any) -> Optional[float]:
+    """Balanced load: (used phases) x the tightest per-phase value of a used phase."""
+    values = [per_phase[k - 1] for k in used]
+    if any(v is None for v in values):
+        return None
+    return len(used) * pick(values)
 
 
 def _setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
@@ -300,9 +420,21 @@ def composite_schedule(store: ProfileStore21, evse_id: int, start: datetime, dur
         def out(v: Optional[float]) -> Optional[float]:
             return None if v is None else round(convert(v, W, out_unit, n, voltage), 6)
 
-        period = CompositePeriod21(offset, out(s.limit), n if out_unit is ChargingRateUnit.a else None,
-                                   out(s.discharge_limit), out(s.setpoint) if s.operation_mode not in _NO_SETPOINT
-                                   else None, s.operation_mode)
+        def out1(v: Optional[float]) -> Optional[float]:
+            return None if v is None else round(convert(v, W, out_unit, 1, voltage), 6)
+
+        def split(total: Optional[float], per_phase: Optional[Tuple[Optional[float], ...]]) -> Tuple[Any, Any]:
+            if per_phase is None:
+                return out(total), (None, None)
+            return out1(per_phase[0]), (out1(per_phase[1]), out1(per_phase[2]))
+
+        sets = s.operation_mode not in _NO_SETPOINT
+        limit, limit23 = split(s.limit, s.phase_limit)
+        dlimit, dlimit23 = split(s.discharge_limit, s.phase_discharge_limit)
+        sp, sp23 = split(s.setpoint, s.phase_setpoint) if sets else (None, (None, None))
+        q, q23 = split(s.reactive, s.phase_reactive) if sets else (None, (None, None))
+        period = CompositePeriod21(offset, limit, n if out_unit is ChargingRateUnit.a else None, dlimit, sp,
+                                   s.operation_mode, q, limit23, dlimit23, sp23, q23)
         if periods and _same(periods[-1], period):
             continue
         periods.append(period)
@@ -310,5 +442,4 @@ def composite_schedule(store: ProfileStore21, evse_id: int, start: datetime, dur
 
 
 def _same(a: CompositePeriod21, b: CompositePeriod21) -> bool:
-    return (a.limit, a.number_phases, a.discharge_limit, a.setpoint, a.operation_mode) == \
-        (b.limit, b.number_phases, b.discharge_limit, b.setpoint, b.operation_mode)
+    return replace(a, start_period=0) == replace(b, start_period=0)
