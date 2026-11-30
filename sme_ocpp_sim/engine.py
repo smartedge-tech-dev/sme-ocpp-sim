@@ -186,8 +186,8 @@ class OcppEngine(BaseEngine):
         self.trace_start_path: Optional[str] = None
         #: The scenario runner of the current / last scenario (``scenario.runner``; one at a time).
         self.scenario: Optional[Any] = None
-        #: Web pre-check: charger id -> (station, its saved state) (``precheck.PrecheckRun._restore``).
-        self.precheck_baselines: Dict[str, Any] = {}
+        #: The web pre-check run (``precheck.PrecheckRun``; set by the web app, one at a time), aborted by stop().
+        self.precheck: Optional[Any] = None
         #: The standing traffic (:class:`.scenario.traffic.StandingTraffic`, config ``traffic:``).
         from .scenario.traffic import StandingTraffic  # lazy: scenario imports the engine
         self.traffic = StandingTraffic(self)
@@ -441,7 +441,7 @@ class OcppEngine(BaseEngine):
     async def stop(self) -> None:
         await self.stop_replays()
         await self.traffic.stop(cleanup=False)
-        pc = getattr(self, "precheck", None)   # the web pre-check (precheck.py): no next case on a stopping engine
+        pc = self.precheck   # the web pre-check (precheck.py): no next case on a stopping engine
         if pc is not None and pc.abort():
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(pc.wait(), 15)

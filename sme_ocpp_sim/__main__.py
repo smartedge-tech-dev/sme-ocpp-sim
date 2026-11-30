@@ -254,18 +254,12 @@ def scenario_main(argv) -> int:
     except Exception as e:  # noqa: BLE001 - engine start, run or writing the outputs
         print(f"scenario error: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    failed = [s for s in verdict["steps"] if s["status"] in ("fail", "error", "no_operator")]
+    failed = [s for s in verdict["steps"] if s["status"] in ("fail", "error", "aborted", "no_operator")]
     print(f"scenario {verdict['scenario']}: {verdict['result']} ({len(verdict['steps'])} step(s), "
           f"{verdict['wall_s']:.1f} s wall, {verdict['sim_s']:.0f} s sim)"
           + "".join(f"\n  {s['track']} {s['id']} {s['status']}: {s['message']}" for s in failed)
           + (f"\n  error: {verdict['error']}" if verdict.get("error") else ""), file=sys.stderr)
     return vd.exit_code(verdict["result"])
-
-
-async def _before_case(hook, suite, cfg, sc, stop) -> None:
-    from .scenario import cert
-
-    await cert.before_case(hook, suite, cfg, sc, stop)
 
 
 def _suite_main(args, params) -> int:
@@ -317,7 +311,7 @@ def _suite_main(args, params) -> int:
         if hook is not None:
             restore = _on_sigint(asyncio.get_running_loop(), lambda: stop.__setitem__("now", True))
             try:
-                await _before_case(hook, suite, cfg, sc, stop)
+                await cert.before_case(hook, suite, cfg, sc, stop)
             finally:
                 restore()
             if stop["now"]:

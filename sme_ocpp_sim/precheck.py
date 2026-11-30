@@ -4,7 +4,15 @@ A :class:`PrecheckRun` runs the selected ``covered`` cases of a pre-certificatio
 one after another on the running engine, with the same semantics as ``scenario run --suite``: suite parameters,
 the operator hook's ``before_case`` event before each case, the suite verdict with its counts (incl.
 ``incomplete``) and the suite JUnit. Unlike the CLI the cases do not get a freshly started engine: before each case
-what an earlier case (or the user) left on its chargers is undone (:meth:`PrecheckRun._reset`).
+what an earlier case (or the user) left on its chargers is undone (:meth:`PrecheckRun._reset`): transactions are
+ended, cables unplugged, faults cleared, a firmware update or log upload an earlier case started is cancelled (one
+that is already installing is waited for), the impairments go back to what the run found, and the chargers'
+persistent state goes back to the run's baseline (:meth:`PrecheckRun._restore`).
+
+- **Baseline**: per run. Each charger's baseline is taken at the first case that finds it online and idle; the end
+  of the run (also after an abort or a cancel) restores every charger that has one and drops it
+  (:meth:`PrecheckRun._finish`). The next run takes a fresh baseline, so a change the user makes between runs is
+  kept, and nothing a run's cases changed outlives the run.
 
 - **Mode** ``auto`` runs straight through; ``step`` pauses before each step (:attr:`.ScenarioRunner.step_gate`)
   until :meth:`PrecheckRun.next` (the page's "Next step"). The step's window (``within``) starts when it is
@@ -25,6 +33,7 @@ the web routes answer 409.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 from dataclasses import asdict
@@ -78,8 +87,9 @@ def _suite_info(v: str) -> Dict[str, Any]:
 
 
 def suite_info(name: str) -> Dict[str, Any]:
-    """Cases, profiles and parameters (name -> the default most cases use) of suite ``name``."""
-    return _suite_info(_suite_key(name))
+    """Cases, profiles and parameters (name -> the default most cases use) of suite ``name`` (a copy: the
+    cached original is shared)."""
+    return copy.deepcopy(_suite_info(_suite_key(name)))
 
 
 def suites() -> List[Dict[str, Any]]:
@@ -121,7 +131,9 @@ def _desc(items: List[Dict[str, Any]], dtrack: str, sid: str) -> str:
 
 def case_diagram(suite: str, case_id: str) -> Dict[str, Any]:
     """The case's sequence diagram (the SVG's step groups carry ``data-step`` / ``data-track``), its model and the
-    planned steps (track, id, friendly label, description) for the step list before it runs."""
+    planned steps for the step list before it runs: ``track`` / ``id`` are the diagram's track and step id (a run's
+    step records carry them as ``dtrack`` / ``sid`` beside the runner's ``track`` / ``id``), friendly label and
+    description."""
     case = case_of(suite, case_id)
     if case.file is None:
         raise NotFound(f"{case_id}: no scenario ({case.status})")
@@ -132,7 +144,7 @@ def case_diagram(suite: str, case_id: str) -> Dict[str, Any]:
         dtrack = _diagram_track(sc, ti)
         for si, st in enumerate(tr.steps):
             sid = st.id or str(si + 1)
-            planned.append({"track": dtrack, "dtrack": dtrack, "id": sid, "sid": sid, "status": "planned",
+            planned.append({"track": dtrack, "id": sid, "status": "planned",
                             "kind": st.kind, "label": step_label(st.model_dump(exclude_none=True, by_alias=True)),
                             "desc": _desc(m["items"], dtrack, sid), "message": ""})
     return {"suite": cert.PREFIX + cert.suite_name(suite), "case": case.model_dump(), "description": sc.description,
@@ -192,6 +204,7 @@ class PrecheckRun:
         self._dia: Dict[str, Dict[str, Any]] = {}       # case -> {tracks: {runner track: diagram track}, items}
         self._task: Optional[asyncio.Task] = None
         self._impairments: Dict[str, Any] = {}          # charger id -> its impairments when the run reached it
+        self._baselines: Dict[str, Tuple[Any, Any]] = {}  # charger id -> (station, its saved state): this run's
 
     # ------------------------------------------------------------ control
 
@@ -240,17 +253,20 @@ class PrecheckRun:
         return True
 
     def operator(self, action: str) -> bool:
-        """``done`` / ``skip`` for the ``await_csms`` step(s) waiting now; False when none waits."""
+        """``done`` / ``skip`` for the ``await_csms`` step(s) waiting now; False when none waits (no running
+        ``await_csms`` record to acknowledge)."""
         r = self.runner
         if r is None or r.done or not r.awaiting:
             return False
         if action == "skip":
             return r.operator_skip(SKIP_REASON)
+        acked = False
         for track in r.awaiting:
             rec = next((x for x in r.records.values() if x.track == track and x.status == "running"), None)
             if rec is not None:
                 self.acks.add((self.current, track, rec.id))
-        return True
+                acked = True
+        return acked
 
     # ------------------------------------------------------------ run
 
@@ -262,12 +278,26 @@ class PrecheckRun:
             log.exception("pre-check %s", self.suite)
             self.error = f"{type(e).__name__}: {e}"
         finally:
-            try:   # the last case's impair step does not outlive the run (also after an abort / a cancel)
-                for cid in list(self._impairments):
-                    await self._restore_impairments("(end of run)", cid)
-            except BaseException as e:  # noqa: BLE001 - e.g. cancelled again while restoring: logged only
-                log.warning("pre-check %s: end-of-run impairment restore: %s: %s", self.suite, type(e).__name__, e)
+            await self._finish()
             self.current, self.waiting, self.state = None, {}, "done"
+
+    async def _finish(self) -> None:
+        """End of the run (also after an abort / a cancel / a run that raised): the last case's impair step does
+        not outlive the run, and every charger with a baseline goes back to it (:meth:`_restore`; not while a
+        transaction is still open), then the baselines are dropped: the next run takes fresh ones."""
+        from .scenario import ops
+
+        try:
+            for cid in list(self._impairments):
+                await self._restore_impairments("(end of run)", cid)
+        except BaseException as e:  # noqa: BLE001 - e.g. cancelled again while restoring: logged only
+            log.warning("pre-check %s: end-of-run impairment restore: %s: %s", self.suite, type(e).__name__, e)
+        for cid in list(self._baselines):
+            try:
+                self._restore("(end of run)", cid, ops.runtime(self.engine, cid))
+            except Exception as e:  # noqa: BLE001 - e.g. the charger is gone after a reload: logged only
+                log.warning("pre-check %s: end-of-run restore %s: %s: %s", self.suite, cid, type(e).__name__, e)
+        self._baselines.clear()
 
     async def _step_gate(self, track: str, ps: Any) -> None:
         if self.mode != "step" or self._stop["now"]:
@@ -314,6 +344,16 @@ class PrecheckRun:
         return not any(rt.has_transaction(c) for c in range(1, rt.connector_count + 1))
 
     @staticmethod
+    def _plugged(rt: Any, conn: int) -> bool:
+        """The cable of connector / EVSE ``conn`` is in (the station snapshot's row); True when that is unknown."""
+        try:
+            rows = rt.station.snapshot().get("connectors") or []
+        except Exception:  # noqa: BLE001 - unknown: unplug anyway
+            return True
+        row = next((x for x in rows if x.get("id") == conn), None)
+        return True if row is None else bool(row.get("plugged"))
+
+    @staticmethod
     def _not_installing(rt: Any) -> bool:
         """No firmware install (or its reboot) is running: the reset does not cancel one, it waits for it."""
         return not getattr(getattr(rt.station, "maint", None), "installing", False)
@@ -321,17 +361,15 @@ class PrecheckRun:
     def _restore(self, case: str, cid: str, rt: Any) -> bool:
         """Save or restore the persistent state of ``cid``'s station (configuration keys / variables and monitors,
         charging profiles, local list and cache, reservations, availability, display messages, CA certificates:
-        :meth:`.VersionStation.save_state`), so each case starts as the station was when a pre-check first used it
+        :meth:`.VersionStation.save_state`), so each case starts as the station was when this run first used it
         while online and idle.
 
-        The baseline lives on the engine (``engine.precheck_baselines``: charger id -> (station, state)), so a
-        later run reuses it; a rebuilt station (another object) gets a new one. It is taken only while the charger
-        is online (boot accepted) with no transaction, else at the first later case where that holds; until then
-        nothing is restored. With a transaction still open nothing is restored either. True when the restore
-        queued frames."""
-        baselines = getattr(self.engine, "precheck_baselines", None)
-        if baselines is None:
-            baselines = self.engine.precheck_baselines = {}
+        The baseline belongs to this run (``self._baselines``: charger id -> (station, state)); :meth:`_finish`
+        restores and drops it at the end of the run. A rebuilt station (another object) gets a new one. It is
+        taken only while the charger is online (boot accepted) with no transaction, else at the first later case
+        where that holds; until then nothing is restored. With a transaction still open nothing is restored either.
+        True when the restore queued frames."""
+        baselines = self._baselines
         station, saved = rt.station, baselines.get(cid)
         try:
             if saved is None or saved[0] is not station:
@@ -384,9 +422,11 @@ class PrecheckRun:
                     # point, e.g. a cable event that never comes once the cable is out (StopTxOnEVSideDisconnect
                     # false); then unplug and clear a fault
                     touched |= await rt.station.force_end_tx(conn)
-                    await ops.unplug(self.engine, cid, conn)
+                    if self._plugged(rt, conn):
+                        await ops.unplug(self.engine, cid, conn)
+                        touched = True
+                    await ops.clear_fault(self.engine, cid, conn)   # OpError when not faulted
                     touched = True
-                    await ops.clear_fault(self.engine, cid, conn)
                 except ops.OpError:
                     pass   # nothing to undo (no fault, offline)
                 except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
@@ -412,6 +452,8 @@ class PrecheckRun:
                              " and ".join(canceled))
         if touched:
             await self._settle(lambda: all(self._idle(rt) and self._not_installing(rt) for rt in rts.values()))
+        if self._stop["now"]:
+            return   # aborted: the case does not run, _finish restores the baseline
         restored = False
         for cid, rt in rts.items():
             restored |= self._restore(sc.name, cid, rt)
@@ -468,8 +510,9 @@ class PrecheckRun:
     def _on_case(self, case: Any, entry: Dict[str, Any]) -> None:
         self.cases[case.id].update(result=entry["result"], message=entry.get("message"), wall_s=entry.get("wall_s"))
         steps = (entry.get("verdict") or {}).get("steps")
-        if steps is not None:
-            self._steps[case.id] = steps
+        if steps is not None:   # the operator's acknowledgements go into the finished case's records
+            self._steps[case.id] = [{**s, "acked": (case.id, s["track"], s["id"]) in self.acks} for s in steps]
+        self.acks = {a for a in self.acks if a[0] != case.id}
 
     # ------------------------------------------------------------ reports
 
@@ -480,7 +523,8 @@ class PrecheckRun:
         for s in steps:
             dtrack, sid = tracks.get(s["track"], s["track"]), s["id"].split("#")[0]
             spec = specs.get((s["track"], s["id"]))
-            out.append({**s, "dtrack": dtrack, "sid": sid, "acked": (case, s["track"], s["id"]) in self.acks,
+            acked = bool(s.get("acked")) or (case, s["track"], s["id"]) in self.acks
+            out.append({**s, "dtrack": dtrack, "sid": sid, "acked": acked,
                         "label": step_label(spec) if spec else {"kind": "", "subject": s["kind"]},
                         "desc": _desc(items, dtrack, sid)})
         return out
@@ -555,8 +599,9 @@ class PrecheckRun:
         rec = next((s for s in self.steps(case) if s["track"] == track and s["id"] == step), None)
         if spec is None and rec is None:
             return None
+        flog = self.engine.frame_log
         frames = []
         for seq in (rec or {}).get("evidence") or []:
-            hit = [e for e in self.engine.frame_log.since(max(0, seq - 1)) if e.seq == seq][:1]
-            frames.append(hit[0].to_dict() if hit else {"seq": seq, "missing": True})
+            e = flog.get(seq)
+            frames.append(e.to_dict() if e is not None else {"seq": seq, "missing": True})
         return {"case": case, "track": track, "step": step, "expected": spec, "record": rec, "frames": frames}
