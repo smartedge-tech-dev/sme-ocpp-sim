@@ -261,3 +261,10 @@ select option:disabled { color: var(--muted); }
 .pc-diagram .sq-heads { pointer-events: none; }
 .pc-diagram .sq-hl { fill: var(--accent-weak); stroke: var(--accent); stroke-width: 1.5; opacity: .85; }
 .pc-diagram .st-running .sq-msg, .pc-diagram .st-next .sq-msg { stroke-width: 3.5; }
+
+/* round 3: the diagram fits the box width, padding at both ends, readable current label */
+.pc-diagram { padding: 10px 0; box-sizing: border-box; }
+.pc-diagram svg.sq { width: 100%; height: auto; }
+.pc-diagram .st-running .sq-lbl, .pc-diagram .st-next .sq-lbl { paint-order: stroke; stroke: var(--accent-weak);
+  stroke-width: 4px; stroke-linejoin: round; }
+.pc-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: help; }

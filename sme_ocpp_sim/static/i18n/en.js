@@ -447,5 +447,6 @@ Shell.addStrings("en", {
   "pc.banner.aborting": "aborting…",
   "pc.state.aborting": "aborting",
   "pc.steps.none": "No steps.",
-  "pc.hint.step": "Step mode is for walking through a case: a step's window starts when you press Next step (frames that arrived meanwhile still count), but absolute sim-time at: steps and the CSMS's own timers keep running while it is paused.",
+  "pc.hint.step": "Step mode walks through a case; sim-time at: steps and CSMS timers keep running while paused (hover for more).",
+  "pc.hint.step_more": "Step mode is for walking through a case: a step's window starts when you press Next step (frames that arrived meanwhile still count), but absolute sim-time at: steps and the CSMS's own timers keep running while it is paused.",
 });

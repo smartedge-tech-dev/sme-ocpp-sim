@@ -113,7 +113,10 @@ def step_label(step: Dict[str, Any]) -> Dict[str, str]:
 def _desc(items: List[Dict[str, Any]], dtrack: str, sid: str) -> str:
     its = [i for i in items if i["step_id"] == sid and i["track"] == dtrack]
     it = next((i for i in its if i["kind"] != "wait"), its[0] if its else None)
-    return it["label"] if it else ""
+    if it is None:
+        return ""
+    # an operator trigger: its prompt as the banner shows it, without the diagram's "trigger: " prefix
+    return it["label"].removeprefix("trigger: ") if it["kind"] == "trigger" else it["label"]
 
 
 def case_diagram(suite: str, case_id: str) -> Dict[str, Any]:

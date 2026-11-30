@@ -32,6 +32,8 @@
   // The run state only counts for the suite on screen (another suite's run is not shown as this one's).
   const runOf = () => (PC.st && PC.st.state !== "idle" && PC.st.suite === PC.suite ? PC.st : null);
   const running = () => !!PC.st && (PC.st.state === "running" || PC.st.state === "aborting");
+  const PAD_PX = 10;   // the diagram box's top / bottom padding (style.css .pc-diagram)
+  const svgScale = (svg) => (svg ? svg.getBoundingClientRect().width / svg.viewBox.baseVal.width || 1 : 1);
   const stepName = (s) => (s.label && s.label.kind ? `${t(`pc.kind.${s.label.kind}`)}: ${s.label.subject}`
     : (s.label && s.label.subject) || s.kind);
 
@@ -186,7 +188,7 @@
     bg.setAttribute("class", "sq-heads-bg");
     bg.setAttribute("x", "0");
     bg.setAttribute("y", "0");
-    bg.setAttribute("width", svg.getAttribute("width"));
+    bg.setAttribute("width", String(svg.viewBox.baseVal.width));
     bg.setAttribute("height", String(Number(r.getAttribute("y")) + Number(r.getAttribute("height")) + 6));
     g.append(bg, ...heads);
     svg.append(g);
@@ -220,7 +222,11 @@
           box.innerHTML = d.svg;   // server-rendered from the scenario YAML, values escaped by diagram.py
           box.scrollTop = 0;
           const svg = box.querySelector("svg");
-          if (svg) stickyHeads(svg);
+          if (svg) {
+            svg.removeAttribute("width");    // fit the box width; the viewBox keeps the proportions
+            svg.removeAttribute("height");
+            stickyHeads(svg);
+          }
           for (const g of box.querySelectorAll(".sq-step")) {
             g.addEventListener("click", () => openStep(id, g.dataset.track, g.dataset.step));
           }
@@ -264,14 +270,21 @@
     // The step that runs / waits now: a filled background, centred in view once when it changes.
     const live = box.querySelector(".sq-step.st-next, .sq-step.st-running");
     if (!live) { PC.scrolledTo = null; return; }
-    const b = live.getBBox();
+    // the box covers every element of the step (its labels included), measured after the bold style applied
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const el of live.querySelectorAll("text, line, rect")) {
+      const e = el.getBBox();
+      x0 = Math.min(x0, e.x); y0 = Math.min(y0, e.y); x1 = Math.max(x1, e.x + e.width); y1 = Math.max(y1, e.y + e.height);
+    }
+    const b = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
     const hl = document.createElementNS(SVG_NS, "rect");
     hl.setAttribute("class", "sq-hl");
-    for (const [a, v] of [["x", b.x - 8], ["y", b.y - 5], ["width", b.width + 16], ["height", b.height + 10],
+    for (const [a, v] of [["x", b.x - 10], ["y", b.y - 6], ["width", b.width + 20], ["height", b.height + 12],
       ["rx", 4]]) hl.setAttribute(a, String(v));
     live.insertBefore(hl, live.firstChild);
     const key = `${PC.diagramKey}/${live.dataset.track}/${live.dataset.step}`;
-    if (key !== PC.scrolledTo) box.scrollTop = Math.max(0, b.y + b.height / 2 - box.clientHeight / 2);
+    const k = svgScale(live.ownerSVGElement);
+    if (key !== PC.scrolledTo) box.scrollTop = Math.max(0, PAD_PX + (b.y + b.height / 2) * k - box.clientHeight / 2);
     PC.scrolledTo = key;
   }
 
@@ -491,7 +504,9 @@
   $("dlgPcStep").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
   $("pcDiagram").addEventListener("scroll", (e) => {
     const g = e.currentTarget.querySelector(".sq-heads");
-    if (g) g.setAttribute("transform", `translate(0 ${e.currentTarget.scrollTop})`);
+    if (!g) return;
+    const shift = Math.max(0, e.currentTarget.scrollTop - PAD_PX) / svgScale(g.ownerSVGElement);
+    g.setAttribute("transform", `translate(0 ${shift})`);
   });
   $("pcSuite").addEventListener("change", (e) => selectSuite(e.target.value));
   $("pcMode").addEventListener("change", changeMode);
