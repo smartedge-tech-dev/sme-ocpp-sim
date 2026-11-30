@@ -187,11 +187,15 @@ argv に入ることはなく、イベントは stdin にだけ渡ります。�
 実線の矢印は CALL、破線の矢印は応答または `await_csms` ステップのオペレーター操作、箱は状態チェック・待機・ローカル操作です。
 左端はステップ ID、`≤` はそのステップの待ち時間です。
 
+全ケースの図はこのドキュメントと一緒に公開しています: [OCPP 1.6 スイート](../assets/precheck/cert-1.6.html)、[OCPP 2.0.1 スイート](../assets/precheck/cert-2.0.1.html)。各ケースには固有のアンカーがあります（例: [`cert-2.0.1.html#TC_A_09_CSMS`](../assets/precheck/cert-2.0.1.html#TC_A_09_CSMS)）。自分で描く場合（YAML を編集した後など）:
+
 ```bash
 sme-ocpp-sim scenario diagram --suite cert/2.0.1 --format html --out cert-2.0.1.html
 sme-ocpp-sim scenario diagram scenarios/cert/2.0.1/TC_A_09_CSMS.yaml            # Mermaid to stdout
 sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/  # one file per case + index
 ```
+
+公開ページは各スイートについて `--out docs/assets/precheck/` で再生成します。古くなるとテストが失敗します。
 
 `--format html`（スイートごとに 1 枚の静的ページ。ケース一覧（OCPPSim のタイトルとステータス）と各ケースの図をインライン SVG で、
 スクリプトなし）、`mermaid`（既定）、`json`（中立モデル）。`--suite` で `mermaid` / `json` の場合は `--out` フォルダーに

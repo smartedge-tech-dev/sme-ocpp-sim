@@ -176,11 +176,15 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
 有插枪或刷卡时还有 EV / 用户。实线箭头是 CALL，虚线箭头是应答或 `await_csms` 步骤的操作员触发，方框是状态检查、等待和本地操作；
 左侧是步骤 ID，`≤` 是该步骤的等待时间。
 
+所有用例的图随本文档一起发布：[OCPP 1.6 套件](../assets/precheck/cert-1.6.html)、[OCPP 2.0.1 套件](../assets/precheck/cert-2.0.1.html)。每个用例都有自己的锚点（例如 [`cert-2.0.1.html#TC_A_09_CSMS`](../assets/precheck/cert-2.0.1.html#TC_A_09_CSMS)）。自己绘制（例如修改 YAML 之后）：
+
 ```bash
 sme-ocpp-sim scenario diagram --suite cert/2.0.1 --format html --out cert-2.0.1.html
 sme-ocpp-sim scenario diagram scenarios/cert/2.0.1/TC_A_09_CSMS.yaml            # Mermaid to stdout
 sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/  # one file per case + index
 ```
+
+已发布的页面通过对每个套件执行 `--out docs/assets/precheck/` 重新生成；页面过期时测试会失败。
 
 `--format html`（每个套件一个静态页面：用例列表（OCPPSim 的标题和状态）以及每个用例的内联 SVG 图，无脚本）、`mermaid`（默认）
 或 `json`（中立模型）。带 `--suite` 时，`mermaid` / `json` 会在 `--out` 文件夹中为每个用例写一个文件并附一个索引。Mermaid 示例（节选）:

@@ -128,3 +128,12 @@ def test_cli(tmp_path, capsys):
     assert scenario_main(["diagram", "--suite", "cert/2.0.1", "--format", "html", "--out", str(tmp_path)]) == 0
     assert (tmp_path / "cert-2.0.1.html").is_file()
     assert scenario_main(["diagram"]) == 2
+
+
+@pytest.mark.parametrize("version", ["1.6", "2.0.1"])
+def test_published_suite_pages_up_to_date(version):
+    """docs/assets/precheck/cert-<v>.html must match the generator; regenerate with
+    ``sme-ocpp-sim scenario diagram --suite cert/<v> --format html --out docs/assets/precheck/``."""
+    page = Path(__file__).resolve().parent.parent / "docs" / "assets" / "precheck" / f"cert-{version}.html"
+    committed = page.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert committed == diagram.suite_html(f"cert/{version}"), f"{page.name} is stale: regenerate it"

@@ -515,7 +515,7 @@ def main(argv) -> int:
         if args.file is not None:
             text = _render(_load(args.file), args.format)
             if args.out:
-                Path(args.out).write_text(text, encoding="utf-8")
+                Path(args.out).write_text(text, encoding="utf-8", newline="\n")
                 print(f"wrote {args.out}", file=sys.stderr)
             else:
                 sys.stdout.write(text)
@@ -526,7 +526,7 @@ def main(argv) -> int:
             if out.is_dir() or not out.suffix:
                 out = out / f"cert-{v}.html"
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(suite_html(args.suite), encoding="utf-8")
+            out.write_text(suite_html(args.suite), encoding="utf-8", newline="\n")
             print(f"wrote {out} ({len(cases)} case(s))", file=sys.stderr)
             return 0
         folder = Path(args.out or f"diagrams-{v}")
@@ -537,16 +537,17 @@ def main(argv) -> int:
             entry = {"id": case.id, "title": case.title, "profile": case.profile, "status": case.status,
                      "file": None}
             if sc is not None:
-                (folder / f"{case.id}{ext}").write_text(_render(sc, args.format), encoding="utf-8")
+                text = _render(sc, args.format)
+                (folder / f"{case.id}{ext}").write_text(text, encoding="utf-8", newline="\n")
                 entry["file"] = f"{case.id}{ext}"
             index.append(entry)
         if args.format == "json":
-            (folder / "index.json").write_text(json.dumps({"suite": f"cert/{v}", "title": title, "cases": index},
-                                                          ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            body = json.dumps({"suite": f"cert/{v}", "title": title, "cases": index}, ensure_ascii=False, indent=2)
+            (folder / "index.json").write_text(body + "\n", encoding="utf-8", newline="\n")
         else:
             lines = [f"# cert/{v} sequence diagrams", "", "| Case | Title | Status | Diagram |", "|---|---|---|---|"]
             lines += [f"| {e['id']} | {e['title']} | {e['status']} | {e['file'] or '-'} |" for e in index]
-            (folder / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            (folder / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         print(f"wrote {folder} ({len(index)} case(s))", file=sys.stderr)
         return 0
     except (ScenarioError, OSError) as e:
