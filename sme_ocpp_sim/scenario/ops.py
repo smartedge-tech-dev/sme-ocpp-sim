@@ -27,6 +27,8 @@ action          function                                 route
 ``cache_token`` :func:`cache_token`                      (scenario only)
 ``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
 ``power_loss``  :func:`power_loss`                       (scenario only)
+``set_frequency`` :func:`set_frequency`                  ``/grid/frequency``
+``priority_charging`` :func:`priority_charging`          ``/chargers/{id}/priority-charging``
 ==============  =======================================  ==========================================
 
 ``wait`` and ``log`` belong to the scenario runner (:mod:`.runner`), they do not touch a charger. Request validation (field types, ranges) stays with
@@ -419,6 +421,46 @@ async def external_limit(engine: OcppEngine, cid: str, connector: int = 1,
     except ValueError as e:
         raise OpError("invalid", f"external_limit: {e}") from None
     return {"ok": True, "connector": connector, "limit_w": limit_w}
+
+
+@_seq
+def set_frequency(engine: OcppEngine, hz: Optional[float] = None, charger: Optional[str] = None) -> Dict[str, Any]:
+    """Set the simulated grid frequency in Hz (``None`` = back to each charger's ``grid_frequency_hz``) of one
+    charger, or of every OCPP 2.1 charger when ``charger`` is not given (the others have no frequency response).
+    A LocalFrequency transaction follows it (OCPP 2.1 Q08). No message is sent."""
+    rts = [runtime(engine, charger)] if charger is not None else list(engine.chargers.values())
+    done: Dict[str, float] = {}
+    for rt in rts:
+        setter = getattr(rt.station, "set_frequency", None)
+        if setter is None:
+            if charger is not None:
+                raise OpError("invalid", f"set_frequency: not supported for OCPP {rt.adapter.version} (2.1 only)")
+            continue
+        try:
+            done[rt.cfg.id] = setter(hz)
+        except ValueError as e:
+            raise OpError("invalid", f"set_frequency: {e}") from None
+    return {"ok": True, "hz": hz, "chargers": done}
+
+
+@_seq
+def priority_charging(engine: OcppEngine, cid: str, connector: int = 1, on: bool = True) -> Dict[str, Any]:
+    """Start (``on``) or end priority charging of the transaction on ``connector`` as the driver would at the
+    station (OCPP 2.1 K22): the station switches to its PriorityCharging profile and sends NotifyPriorityCharging
+    (queued while offline). ``conflict`` without a transaction or (to start) without a PriorityCharging profile
+    (K22.FR.01)."""
+    rt = runtime(engine, cid)
+    connector_ok(rt, connector)
+    st = rt.station
+    if not hasattr(st, "set_priority_charging"):
+        raise OpError("invalid", f"priority_charging: not supported for OCPP {rt.adapter.version} (2.1 only)")
+    try:
+        changed = st.set_priority_charging(connector, on)
+    except ValueError as e:
+        raise OpError("conflict", f"priority_charging: {e}") from None
+    if on and not changed and connector not in st.priority:
+        raise OpError("conflict", "priority_charging: no PriorityCharging profile for this EVSE (K22.FR.01)")
+    return {"ok": True, "connector": connector, "priority_charging": on, "changed": changed}
 
 
 @_seq

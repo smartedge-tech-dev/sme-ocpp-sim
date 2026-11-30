@@ -35,7 +35,7 @@ DEFAULT_WITHIN_S = 30.0
 
 ACTIONS = ("plug", "unplug", "swipe", "start", "stop", "fault", "clear_fault", "connect", "disconnect", "drop",
            "impair", "send", "set_ev", "set_variable", "set_monitor", "cache_token", "external_limit", "power_loss",
-           "wait", "log")
+           "set_frequency", "wait", "log")
 #: Parameters each action takes (``connector`` defaults to 1; 0 = the station only for ``external_limit``).
 ACTION_PARAMS: Dict[str, frozenset] = {
     "plug": frozenset({"connector"}), "unplug": frozenset({"connector"}), "stop": frozenset({"connector"}),
@@ -49,9 +49,10 @@ ACTION_PARAMS: Dict[str, frozenset] = {
                               "transaction"}),
     "cache_token": frozenset({"id_tag", "status"}),
     "external_limit": frozenset({"connector", "limit_w"}), "power_loss": frozenset({"reconnect_after_s"}),
+    "set_frequency": frozenset({"hz", "charger"}),
 }
 _REQUIRED = {"set_variable": ("variable", "value"), "set_monitor": ("component", "variable", "type", "value"),
-             "swipe": ("id_tag",), "cache_token": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
+             "swipe": ("id_tag",), "cache_token": ("id_tag",), "set_frequency": ("hz",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
 ASSERTIONS = ("expect", "expect_not", "await_csms")
 _TIMING = frozenset({"id", "at", "after", "on_fail"})
 _ALIASES = {"validate_": "validate", "from_": "from"}
@@ -253,6 +254,9 @@ class Step(_Strict):
     value: Union[str, int, float, bool, None] = None
     instance: Optional[str] = Field(None, min_length=1)
     limit_w: Optional[float] = Field(None, ge=0)  # external_limit: None = release
+    #: set_frequency: the grid frequency in Hz; ``charger`` = only that charger (default: every 2.1 charger).
+    hz: Optional[float] = Field(None, ge=40, le=70)
+    charger: Optional[str] = Field(None, min_length=1)
     # set_monitor (with component / variable / instance / value above)
     type: Optional[Literal["UpperThreshold", "LowerThreshold", "Delta", "Periodic", "PeriodicClockAligned"]] = None
     severity: Optional[int] = Field(None, ge=0, le=9)

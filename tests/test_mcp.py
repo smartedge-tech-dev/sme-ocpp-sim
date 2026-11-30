@@ -17,6 +17,7 @@ from sme_ocpp_sim.web import create_app
 DEAD_URL = "ws://127.0.0.1:9/ocpp"  # nothing listens: chargers stay offline
 ACCEPT = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"}
 TOOLS = {
+    "set_frequency", "set_priority_charging",
     "list_precheck_suites", "list_precheck_cases", "run_precheck", "get_precheck_status", "precheck_next_step",
     "precheck_operator", "abort_precheck", "get_precheck_result",
     "precheck_set_mode", "get_precheck_step",
@@ -122,6 +123,7 @@ def test_foreign_host_accepted_on_a_lan_host():
 # Minimal valid arguments of every tool: the call must get past the input schema and the route's body / query
 # validation; a domain error of the route (offline charger, Mini CSMS off, 1.6 ...) is fine.
 MINIMAL = {
+    "set_frequency": {"hz": 50}, "set_priority_charging": {"cid": "CP001"},
     "get_version": {}, "get_state": {}, "export_config": {}, "set_simulation": {"time_scale": 1},
     "get_charger": {"cid": "CP001"}, "get_charger_settings": {"cid": "CP001"},
     "get_charging_profiles": {"cid": "CP001"}, "get_composite_schedule": {"cid": "CP001", "duration": 60},
