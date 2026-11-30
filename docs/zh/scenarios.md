@@ -79,7 +79,7 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 | `cache_token` | `id_tag`, `status` | OCPP 2.0.1 / 2.1：把 `id_tag` 以 `status`（默认 Accepted）放入充电桩的授权缓存（相当于测试人员预先配置测试桩，不发送消息；仅当 AuthCacheCtrlr.Enabled 为 true 时才查缓存） |
 | `power_loss` | `reconnect_after_s` | OCPP 1.6：切断充电桩电源：连接断开，充电桩在 `reconnect_after_s`（默认 `impairments.down_s`）后重启；进行中的交易以原因 `PowerLoss` 结束，其 StopTransaction 在新的 BootNotification 与 StatusNotification（插枪时为 Finishing）之后发送 |
 | `external_limit` | `connector`（0 = 整桩）、`limit_w` | OCPP 2.0.1 / 2.1：设置（`limit_w`，W）或解除（不给 `limit_w`）外部（EMS）充电限值，相当于充电桩的外部控制系统；充电桩发送 NotifyChargingLimit / ClearedChargingLimit。需要 `SmartChargingCtrlr.ExternalControlSignalsEnabled` 为 true（可用 `set_variable` 设置） |
-| `set_frequency` | `hz`（必填，40 - 70）、`charger` | OCPP 2.1：设置模拟的电网频率。指定 `charger`（充电桩 id）则只作用于该桩（必须是 OCPP 2.1）；省略则作用于本次运行中所有 OCPP 2.1 充电桩（频率是电网属性，因此不默认取该轨道的充电桩）。不发送任何消息；LocalFrequency 交易会调整其功率。示例：`- do: set_frequency` 加 `hz: 49.8` |
+| `set_frequency` | `hz`（必填，40 - 70，`null` 表示恢复为配置值）、`charger` | OCPP 2.1：设置模拟的电网频率。指定 `charger`（充电桩 id）则只作用于该桩（必须是 OCPP 2.1）；省略则作用于本次运行中所有 OCPP 2.1 充电桩（频率是电网属性，因此不默认取该轨道的充电桩）。不发送任何消息；LocalFrequency 交易会调整其功率。没有受影响的 OCPP 2.1 充电桩时该步骤失败。示例：`- do: set_frequency` 加 `hz: 49.8` |
 | `wait` | `duration` | 等待（仿真时间） |
 | `log` | `message` | 写入事件日志 |
 

@@ -121,6 +121,14 @@ def test_local_frequency_afrr_and_evse_sleep_round_trip():
                 res = await _call(csms, v, "AFRRSignal", {"timestamp": "2020-01-01T00:00:00Z", "signal": 1})
                 assert res["status"] == "Accepted"
                 await _until(lambda: _conn(rt)["power_w"] == 0.0)  # + 1000 W (Q08.FR.10)
+                st = rt.station
+                due = (st.host.clock() + timedelta(seconds=1.5)).isoformat()
+                res = await _call(csms, v, "AFRRSignal", {"timestamp": due, "signal": -1})
+                assert res["status"] == "Accepted" and st.afrr_pending is not None
+                await asyncio.sleep(0.5)
+                assert _conn(rt)["power_w"] == 0.0 and st.afrr_signal.signal == 1  # kept until the pending is due
+                await _until(lambda: _conn(rt)["power_w"] == -2000.0, timeout=5)  # the timer applies it
+                await _until(lambda: st.afrr_signal.signal == -1 and st.afrr_pending is None)
                 comp = await _call(csms, v, "GetCompositeSchedule", {"evseId": 1, "duration": 60,
                                                                     "chargingRateUnit": "W"})
                 assert comp["schedule"]["chargingSchedulePeriod"][0]["operationMode"] == "LocalFrequency"
@@ -131,6 +139,7 @@ def test_local_frequency_afrr_and_evse_sleep_round_trip():
                 await _until(lambda: _conn(rt)["power_w"] == 0.0 and _conn(rt)["evse_sleep"])
                 await _until(lambda: any("evseSleep" in f and "Idle" in f
                                          for f in _frames(csms, "TransactionEvent")))  # Q10.FR.04
+                assert st.afrr_signal is None  # the signal-curve period no longer applies: cleared
             await _with_charger(url, "2.1", body, **METERED)
         await _with_csms(_cfg(), with_csms)
     asyncio.run(main())
@@ -169,7 +178,8 @@ def test_web_frequency_and_priority_routes_and_scenario_step(tmp_path):
     from sme_ocpp_sim.web import create_app
 
     cfg = SimConfig.model_validate({"csms_defaults": {"url": "ws://127.0.0.1:9/ocpp"}, "chargers": [
-        {"id": "A", "ocpp_version": "2.1", "grid_frequency_hz": 60}, {"id": "B", "ocpp_version": "2.0.1"}]})
+        {"id": "A", "ocpp_version": "2.1", "grid_frequency_hz": 60}, {"id": "B", "ocpp_version": "2.0.1"},
+        {"id": "C", "ocpp_version": "1.6"}]})
     engine = OcppEngine(cfg)
     app = create_app(engine, tmp_path / "sim.yaml")
     with TestClient(app) as client:
@@ -180,13 +190,119 @@ def test_web_frequency_and_priority_routes_and_scenario_step(tmp_path):
         assert client.post("/api/grid/frequency", json={"hz": 50, "charger": "B"}).status_code == 400
         assert client.post("/api/grid/frequency", json={"hz": 80}).status_code == 400
         assert client.post("/api/grid/frequency", json={"hz": 50, "charger": "nope"}).status_code == 404
+        assert client.post("/api/grid/frequency", json={"hz": 50, "charger": "C"}).status_code == 400
+        assert client.post("/api/chargers/A/priority-charging", json={"connector": 9}).status_code == 400
+        assert client.post("/api/chargers/A/priority-charging", json={"on": "x"}).status_code == 400
         r = client.post("/api/chargers/A/priority-charging", json={"connector": 1})
         assert r.status_code == 409 and "no transaction" in r.text
         assert client.post("/api/chargers/B/priority-charging", json={}).status_code == 400
         names = {t["name"] for t in build_registry(app).list_tools()}
         assert {"set_frequency", "set_priority_charging"} <= names
     assert Step.model_validate({"do": "set_frequency", "hz": 49.9, "charger": "A"}).hz == 49.9
+    assert Step.model_validate({"do": "set_frequency", "hz": None}).hz is None  # back to the config value
+    only_old = SimConfig.model_validate({"csms_defaults": {"url": "ws://127.0.0.1:9/ocpp"}, "chargers": [
+        {"id": "B", "ocpp_version": "2.0.1"}, {"id": "C", "ocpp_version": "1.6"}]})
+    with TestClient(create_app(OcppEngine(only_old), tmp_path / "old.yaml")) as client:
+        r = client.post("/api/grid/frequency", json={"hz": 50})
+        assert r.status_code == 409 and "no OCPP 2.1 charger" in r.text
     with pytest.raises(ValueError):
         Step.model_validate({"do": "set_frequency"})
     with pytest.raises(ValueError):
         Step.model_validate({"do": "plug", "hz": 50})
+
+
+def test_interpolate_duplicate_x_and_single_point():
+    assert interpolate([(50.0, 7.0)], 49.0) == 7.0 and interpolate([(50.0, 7.0)], 51.0) == 7.0
+    assert interpolate([(50.0, 1.0), (50.0, 2.0)], 50.0) == 1.0  # (such curves are rejected, see below)
+
+
+@pytest.mark.parametrize("change", [
+    {"v2xFreqWattCurve": [{"frequency": 50.0, "power": 0}, {"frequency": 50.0, "power": 100}]},
+    {"v2xFreqWattCurve": [{"frequency": 49.0, "power": float("nan")}, {"frequency": 50.0, "power": 0}]},
+    {"v2xSignalWattCurve": [{"signal": 1, "power": 0}, {"signal": 1, "power": 5}]},
+    {"v2xBaseline": float("inf")},
+])
+def test_curves_with_repeated_x_or_non_finite_values_are_invalid(change):
+    profile, _ = charging_profile21(_wire([{**LOCAL, **change}], tx="TX"), NOW)
+    assert reject_reason_21(profile, modes=ALL_MODES, purposes=(), bidirectional=True) == "InvalidSchedule"
+
+
+def test_signal_curve_needs_a_point():
+    from sme_ocpp_sim.protocol.v21 import models as m
+    with pytest.raises(ValueError):
+        m.ChargingSchedulePeriodType.model_validate({**LOCAL, "v2xSignalWattCurve": []})
+
+
+def test_external_setpoint_over_local_frequency_reports_external_setpoint():
+    store = _store((1, _wire([{**LOCAL, "v2xSignalWattCurve": SIGNALS}], tx="TX")))
+    ext, wire = charging_profile21(_wire([{"startPeriod": 0, "operationMode": "ExternalSetpoint",
+                                           "setpoint": -1500}], purpose="ChargingStationExternalConstraints",
+                                         kind="Absolute", pid=9), NOW)
+    store.install(1, ext, external=True, wire=wire)
+    s = setting_at(store, 1, NOW, transactions=TXS)
+    assert (s.setpoint, s.operation_mode, s.signal_curve) == (-1500.0, MODE.external_setpoint, None)
+    s = setting_at(store, 1, NOW, transactions=TXS, grid=Grid(50.1, csms_setpoint_priority=True))
+    assert s.setpoint == pytest.approx(4000.0) and s.operation_mode is MODE.local_frequency and s.signal_curve
+    period, = composite_schedule(store, 1, NOW, 60, transactions=TXS).periods
+    assert (period.setpoint, period.operation_mode) == (-1500.0, MODE.external_setpoint)
+
+
+def test_pending_afrr_signal_replaces_the_current_one_at_its_timestamp():
+    store = _store((1, _wire([{**LOCAL, "v2xSignalWattCurve": SIGNALS}], tx="TX")))
+    later = NOW + timedelta(seconds=30)
+    grid = Grid(50.0, afrr=(NOW, 1), afrr_pending=(later, -1))
+    assert setting_at(store, 1, NOW, transactions=TXS, grid=grid).setpoint == 3000.0
+    assert setting_at(store, 1, later, transactions=TXS, grid=grid).setpoint == 1000.0
+
+
+def test_frequency_hysteresis_and_exact_reset():
+    rt, st = _station21()
+    st.set_frequency(50.006)
+    assert st.snapshot()["applied_frequency_hz"] == 50.0  # 6 mHz < 10 mHz (Q08.FR.07)
+    st.set_frequency(50.012)
+    assert st.snapshot()["applied_frequency_hz"] == 50.012  # 12 mHz from the applied 50.0
+    st.set_frequency(50.015)
+    assert st.snapshot()["applied_frequency_hz"] == 50.012
+    st.set_frequency(None)
+    assert st.snapshot()["applied_frequency_hz"] == 50.0  # reset exactly, though only 12 mHz away
+
+
+def test_afrr_is_cleared_once_no_signal_curve_period_applies():
+    from sme_ocpp_sim.protocol.v21 import models as m
+    rt, st = _station21()
+    st.afrr_signal = m.AFRRSignalRequest(timestamp=NOW, signal=1)
+    st._afrr_keys = frozenset({1})  # accepted while a LocalFrequency transaction was running
+    st._afrr_tick()  # no transaction any more (also called by _end_tx)
+    assert st.afrr_signal is None and st.afrr_pending is None
+
+
+def test_notify_priority_charging_is_not_a_queued_transaction_event():
+    import asyncio as aio
+
+    from test_v21 import c21
+    rt, st = _station21()
+    st._notify_priority("TX1", True)
+    res = c21.dump(aio.run(st.handle(c21.parse("GetTransactionStatus", {})[0])))
+    assert res == {"messagesInQueue": False}
+    res = c21.dump(aio.run(st.handle(c21.parse("GetTransactionStatus", {"transactionId": "TX1"})[0])))
+    assert res["messagesInQueue"] is False
+    assert st.snapshot()["tx_queue"] == 0
+    for i in range(12):
+        st._notify_priority(f"TX{i}", True)
+    assert sum(1 for x in st._outq if x.what == "NotifyPriorityCharging") == 10  # capped, oldest dropped
+
+
+def test_notify_priority_charging_is_retried_in_place():
+    import asyncio as aio
+    rt, st = _station21()
+    st._notify_priority("TX1", True)
+    st._notify_priority("TX1", False)
+    first, second = st._outq
+
+    async def failing():
+        raise TimeoutError("no answer")
+
+    first.send = failing
+    delivery, _ = aio.run(st._deliver(first))
+    assert delivery == "retry" and first.failures == 1
+    assert list(st._outq) == [first, second]  # stays at the head: the order is kept

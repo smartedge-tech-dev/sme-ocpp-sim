@@ -182,7 +182,7 @@ chargers:
 | `voltage_v` | `200.0` | 供电标称电压 |
 | `phases` | `1` | 供电相数（1、2 或 3） |
 | `line_to_line` | `false` | `true` 表示三相供电的 `voltage_v` 为线电压（例如日本三相 200 V 三角形接法）；相电压 = `voltage_v / √3` |
-| `grid_frequency_hz` | `50.0` | 电网标称频率（Hz，40 - 70；60 Hz 电网设为 `60`）。OCPP 2.1 的 LocalFrequency 交易跟随它；运行中可用场景动作 `set_frequency`、`POST /api/grid/frequency` 或 MCP 工具 `set_frequency` 修改（不带 `hz` 即恢复为此值）。OCPP 1.6 / 2.0.1 不使用 |
+| `grid_frequency_hz` | `50.0` | 电网标称频率（Hz，40 - 70；60 Hz 电网设为 `60`）。OCPP 2.1 的 LocalFrequency 交易跟随它；运行中可用场景动作 `set_frequency`、`POST /api/grid/frequency` 或 MCP 工具 `set_frequency` 修改（不带 `hz` 或为 `null` 即恢复为此值，并立即生效，不经更新阈值）。OCPP 1.6 / 2.0.1 不使用 |
 | `ramp_up_w_per_s` | 无 | 每模拟秒的功率上升量（W）；无 = 阶跃变化 |
 | `ramp_down_w_per_s` | 无 | 功率下降量；无 = 阶跃变化（限值降低在一个 tick 内生效） |
 | `session.ev_model` | `compact-40kwh` | 插在 connector 上的 EV（预设或 `ev_models` 的 ID），或 `pool`：每笔交易从[车辆池](#vehicle-pool)中抽一台 |

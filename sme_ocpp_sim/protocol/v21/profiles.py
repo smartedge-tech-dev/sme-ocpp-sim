@@ -35,6 +35,7 @@ Rules (OCPP 2.1 Part 2 K01 / K28 / Q, simplest compliant subset)
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Collection, Optional, Sequence, Tuple
@@ -167,6 +168,11 @@ def interpolate(points: Sequence[Tuple[float, float]], x: float) -> float:
     return pts[-1][1]
 
 
+def _curve_ok(points: Sequence[Tuple[float, float]]) -> bool:
+    xs = [x for x, _ in points]
+    return len(set(xs)) == len(xs) and all(math.isfinite(v) for pt in points for v in pt)
+
+
 def _period_reason(purpose: Any, p: SchedulePeriod21, modes: Collection[str], bidirectional: bool,
                    unit: Any = None) -> Optional[str]:
     if p.phase_fields and purpose is not ChargingProfilePurpose.tx_profile:
@@ -187,6 +193,8 @@ def _period_reason(purpose: Any, p: SchedulePeriod21, modes: Collection[str], bi
             return REASON_INVALID_SCHEDULE  # Q08.FR.01 / FR.04
         if p.v2x_baseline is None or len(p.freq_watt) < 2:
             return REASON_NO_FREQ_WATT_CURVE  # Q08.FR.02 / FR.03
+        if not _curve_ok(p.freq_watt) or not _curve_ok(p.signal_watt) or not math.isfinite(p.v2x_baseline):
+            return REASON_INVALID_SCHEDULE  # a curve with a repeated x or a non-finite value: no function of x
         if unit is not None and unit is not ChargingRateUnit.w:
             return REASON_INVALID_SCHEDULE  # Q08.FR.05 (AMBIGUOUS: no reasonCode given; InvalidSchedule)
     if mode is MODE.charging_only and p.limit is None:

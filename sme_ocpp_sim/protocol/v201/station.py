@@ -596,6 +596,11 @@ class _Out:
     failures: int = 0
     not_before: Optional[float] = None  # monotonic time before which it is not sent (meter.post_tx_delay_s)
 
+    @property
+    def tx_event(self) -> bool:
+        """A queued TransactionEvent (2.1 also keeps NotifyPriorityCharging transactional, E14 does not count it)."""
+        return self.transactional and self.what.startswith("TransactionEvent")
+
 
 class Station201(VersionStation):
     fault_codes = FAULT_CODES
@@ -874,7 +879,7 @@ class Station201(VersionStation):
                     "transaction": tx, "reservation": _reservation_view(r) if r is not None else None}
 
         return {
-            "tx_queue": sum(1 for x in self._outq if x.transactional),
+            "tx_queue": sum(1 for x in self._outq if x.tx_event),
             "local_list_version": self.local_list.version,
             "last_cost": self.last_cost,
             "display_messages": self._message_views(),
@@ -1715,7 +1720,7 @@ class Station201(VersionStation):
     def _get_transaction_status(self, req: m.GetTransactionStatusRequest) -> m.GetTransactionStatusResponse:
         """E14: ``messagesInQueue`` = a queued TransactionEvent (of that transaction when an id is given);
         ``ongoingIndicator`` only with an id: a running transaction has it (an unknown id: false / false)."""
-        queued = [x for x in self._outq if x.transactional]
+        queued = [x for x in self._outq if x.tx_event]  # TransactionEvents only
         if req.transaction_id is None:
             return self.models.GetTransactionStatusResponse(messages_in_queue=bool(queued))
         tid = req.transaction_id

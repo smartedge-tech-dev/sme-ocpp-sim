@@ -52,7 +52,7 @@ ACTION_PARAMS: Dict[str, frozenset] = {
     "set_frequency": frozenset({"hz", "charger"}),
 }
 _REQUIRED = {"set_variable": ("variable", "value"), "set_monitor": ("component", "variable", "type", "value"),
-             "swipe": ("id_tag",), "cache_token": ("id_tag",), "set_frequency": ("hz",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
+             "swipe": ("id_tag",), "cache_token": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
 ASSERTIONS = ("expect", "expect_not", "await_csms")
 _TIMING = frozenset({"id", "at", "after", "on_fail"})
 _ALIASES = {"validate_": "validate", "from_": "from"}
@@ -254,7 +254,8 @@ class Step(_Strict):
     value: Union[str, int, float, bool, None] = None
     instance: Optional[str] = Field(None, min_length=1)
     limit_w: Optional[float] = Field(None, ge=0)  # external_limit: None = release
-    #: set_frequency: the grid frequency in Hz; ``charger`` = only that charger (default: every 2.1 charger).
+    #: set_frequency: the grid frequency in Hz (null = back to the config value); ``charger`` = only that charger
+    #: (default: every 2.1 charger).
     hz: Optional[float] = Field(None, ge=40, le=70)
     charger: Optional[str] = Field(None, min_length=1)
     # set_monitor (with component / variable / instance / value above)
@@ -310,6 +311,8 @@ class Step(_Strict):
                 raise ValueError("do: send takes raw or action / payload, not both")
             if self.connector == 0 and self.do != "external_limit":
                 raise ValueError(f"do: {self.do}: connector must be >= 1 (0 = the station only for external_limit)")
+            if self.do == "set_frequency" and "hz" not in given:
+                raise ValueError("do: set_frequency needs hz (null = back to the config value)")
             if self.do == "set_ev" and not given & {"ev_model", "initial_soc", "target_soc"}:
                 raise ValueError("do: set_ev needs ev_model, initial_soc or target_soc")
         else:

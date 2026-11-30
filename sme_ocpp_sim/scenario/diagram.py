@@ -176,7 +176,8 @@ def _do(b: _Builder, sid: str, st: Step, rest: List[Step], station: str, track: 
         lim = "released" if st.limit_w is None else f"{st.limit_w:g} W"
         add(sid, "note", station, station, f"external limit {lim}{conn}", track=track)
     elif d == "set_frequency":
-        add(sid, "note", station, station, f"grid frequency {st.hz:g} Hz{'' if st.charger else ' (all)'}",
+        hz = "default" if st.hz is None else f"{st.hz:g} Hz"
+        add(sid, "note", station, station, f"grid frequency {hz}{'' if st.charger else ' (all)'}",
             track=track)
     elif d == "impair":
         keys = ", ".join(f"{k} {', '.join(v)}" if k == "answer" and isinstance(v, dict) else k

@@ -170,7 +170,7 @@ CSMS からステーションへの新しいメッセージ:
 
 | メッセージ | 状態 | 動作 |
 |---|---|---|
-| AFRRSignal | スマート充電 | 有効な LocalFrequency の期間のいずれにも `v2xSignalWattCurve` がなければ `Rejected` `NoSignalWattCurve`（Q08.FR.11）。あれば `Accepted` とし、信号のタイムスタンプ以降、信号に対応する `v2xSignalWattCurve` の値を LocalFrequency の setpoint に加算します（Q08.FR.10） |
+| AFRRSignal | スマート充電 | `v2xSignalWattCurve` を持つ LocalFrequency の期間が適用されていなければ `Rejected` `NoSignalWattCurve`（勝っている外部 setpoint は「適用されていない」と数えます。Q08.FR.11）。そうでなければ `Accepted`。タイムスタンプを過ぎた信号が現在の信号で、その `v2xSignalWattCurve` の値を LocalFrequency の setpoint に加算します（Q08.FR.10）。タイムスタンプが先の信号は保留となり、それまでは現在の信号が有効で、タイムスタンプの時点で現在の信号に置き換わります（タイマーが直ちに電力を再評価します）。より新しい保留信号は古い保留信号を置き換えます。適用される LocalFrequency の信号カーブ期間の集合が変わると、現在・保留の両方が消去されます：期間の終了、プロファイルの置換・更新（UpdateDynamicSchedule を含む）、外部 setpoint への切り替わり、トランザクションの終了 |
 | NotifyAllowedEnergyTransfer | 保存して応答 | トランザクションごとに保存、`Accepted`。トランザクションが不明なら `Rejected` |
 | SetDefaultTariff、GetTariffs、ClearTariffs、ChangeTransactionTariff | 対応 | [取引上限・料金・可用性](#ocpp-21-m3) を参照 |
 | SetDERControl、GetDERControl、ClearDERControl | 対応 | [DER 制御と周期イベントストリーム](#ocpp-21-der) を参照 |
@@ -238,27 +238,28 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 |---|---|
 | 目的 PriorityCharging、LocalGeneration | 受け付けます（SmartChargingCtrlr.SupportedAdditionalPurposes）。PriorityCharging はトランザクションで優先充電が有効な間 TxProfile / TxDefaultProfile に代わって適用され、LocalGeneration の制限値は合成後の制限値に加算されます |
 | 種別 Dynamic（K28） | スケジュール 1 つ・開始 0 の期間 1 つのみ。それ以外は `Rejected` `InvalidSchedule`。`dynUpdateTime` は受信時に設定され、`duration` があれば最後の更新から `duration` 秒だけ有効で、その後は下位のプロファイルが適用されます |
-| operationMode | 目的ごとに検査します（K01.FR.111〜FR.116、reasonCode `InvalidOperationMode`）。ChargingOnly は `limit` 内で充電、CentralSetpoint・ExternalSetpoint・CentralFrequency は `setpoint`（負 = 放電）に従い [`dischargeLimit`, `limit`] に制限、CentralFrequency は CSMS が周波数を計測するため CSMS の `setpoint` に従います（Q07）。Idle は 0 W、ExternalLimits・LocalLoadBalancing は制限内で充電します。LocalFrequency はシミュレートした系統周波数（設定 `grid_frequency_hz`）に従います: setpoint = `v2xBaseline` + 周波数における `v2xFreqWattCurve` の値（点の間は線形補間、カーブの外側は最初／最後の点で一定。Q08.FR.06 / FR.07）。ステーションは周波数が `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`（mHz、既定 10、読み書き可）以上変化したときに初めて新しい周波数に対応します（Q08.FR.07）。LocalFrequency の期間に `limit` / `dischargeLimit` / `setpoint` / `setpointReactive` があると `Rejected` `InvalidSchedule`（Q08.FR.04）、`v2xBaseline` がない、またはカーブの点が 2 未満だと `Rejected` `NoFreqWattCurve`（Q08.FR.03）、単位が W でないと `Rejected` `InvalidSchedule`（Q08.FR.05）です。結果は他の制限（ChargingStationMaxProfile など）で、通常の setpoint と同様に制限されます。ChargingStationExternalConstraints の setpoint（ExternalSetpoint）は、トランザクション側のモードに関わらず優先されます（Q06.FR.21。ChargingOnly の期間では operationMode が ExternalSetpoint として報告されます）。`SmartChargingCtrlr.SetpointPriority` が `CSMS` のときは TxProfile / TxDefaultProfile の setpoint が優先されます（Q06.FR.22）。Idle だけはどちらにも優先します |
-| GetCompositeSchedule | 期間に `operationMode`（ChargingOnly は省略）、`dischargeLimit`、`setpoint` を含めます。Idle の期間は値を持ちません |
+| operationMode | 目的ごとに検査します（K01.FR.111〜FR.116、reasonCode `InvalidOperationMode`）。ChargingOnly は `limit` 内で充電、CentralSetpoint・ExternalSetpoint・CentralFrequency は `setpoint`（負 = 放電）に従い [`dischargeLimit`, `limit`] に制限、CentralFrequency は CSMS が周波数を計測するため CSMS の `setpoint` に従います（Q07）。Idle は 0 W、ExternalLimits・LocalLoadBalancing は制限内で充電します。LocalFrequency はシミュレートした系統周波数（設定 `grid_frequency_hz`）に従います: setpoint = `v2xBaseline` + 周波数における `v2xFreqWattCurve` の値（点の間は線形補間、カーブの外側は最初／最後の点で一定。Q08.FR.06 / FR.07）。ステーションは周波数が `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`（mHz、既定 10、読み書き可）以上変化したときに初めて新しい周波数に対応します（Q08.FR.07）。LocalFrequency の期間に `limit` / `dischargeLimit` / `setpoint` / `setpointReactive` があると `Rejected` `InvalidSchedule`（Q08.FR.04）、`v2xBaseline` がない、またはカーブの点が 2 未満だと `Rejected` `NoFreqWattCurve`（Q08.FR.03）、単位が W でないと `Rejected` `InvalidSchedule`（Q08.FR.05）です。`v2xFreqWattCurve` / `v2xSignalWattCurve` に x 値（周波数／信号）の重複や有限でない値がある場合、または `v2xBaseline` が有限でない場合は `Rejected` `InvalidSchedule` です（シミュレーターの判断：そのようなカーブは関数にならないため）。結果は他の制限（ChargingStationMaxProfile など）で、通常の setpoint と同様に制限されます。ChargingStationExternalConstraints の setpoint（ExternalSetpoint）は、トランザクション側のモードに関わらず優先されます（Q06.FR.21。報告される operationMode は ExternalSetpoint になり、ChargingOnly だけでなく CentralSetpoint / CentralFrequency / LocalFrequency の期間に対しても同じです）。`SmartChargingCtrlr.SetpointPriority` が `CSMS` のときは TxProfile / TxDefaultProfile の setpoint が優先されます（Q06.FR.22）。Idle だけはどちらにも優先します |
+| GetCompositeSchedule | 期間に `operationMode`（ChargingOnly は省略）、`dischargeLimit`、`setpoint` を含めます。Idle の期間は値を持たず、LocalFrequency の期間は `setpoint` を持ちません（周波数に従うため）。`v2xBaseline`・カーブ・`evseSleep` は合成期間に含まれません（K08.FR.04 は `limit` / `dischargeLimit` / `setpoint` だけを合成） |
 | `limitAtSoC` | EV の SoC が `soc` 以上の間、制限値と setpoint を上限で抑えます（将来の期間にも現在の SoC を使用） |
 | `maxOfflineDuration` | オフラインがその秒数を超えるとプロファイルは無効になります。再接続時、期限切れで `invalidAfterOfflineDuration` のものは削除し、それ以外は再び有効になります。一度も接続していないステーションはオンラインとみなします（初回接続前はオフライン時間が進みません） |
 | 動作モードの変化 | triggerReason `OperationModeChanged` と `transactionInfo.operationMode` を持つ TransactionEvent `Updated` |
 | 放電の物理モデル | 放電中の電力は負の値で、SoC 10 % まで、EV の充電上限と同じ値を上限に放電します。Energy.Active.Import.Register と Energy.Active.Export.Register はどちらも増加のみ。放電したトランザクションでは Export の測定値を Import の測定値と並べて報告します。Web UI は符号付きの電力、放電量、動作モードを表示します |
 | V2XChargingCtrlr | `Enabled`（true、読み書き可。false = 放電と双方向モードを無効化）、`SupportedEnergyTransferModes`、`SupportedOperationModes`、`LocalFrequencyUpdateThreshold`（mHz、既定 10、読み書き可） |
 | SmartChargingCtrlr.SetpointPriority | OptionList `ExternalSystem`（既定）または `CSMS`（読み書き可）: 外部の setpoint と CSMS の setpoint の両方がある場合にどちらを優先するか（Q06.FR.21 / FR.22） |
-| evseSleep（Q10） | `SmartChargingCtrlr.SupportsEvseSleep` は true です。`evseSleep` が true の Idle の期間が有効な間、すべての TransactionEvent が `evseSleep` true を持ちます（Q10.FR.04。`SupportsEvseSleep` が false なら false、Q10.FR.05）。Idle は 0 W で、`setpointReactive` を持つ Idle の期間は `Rejected` `InvalidSchedule` です（Q10.FR.01 / FR.02）。Web UI とスナップショットはコネクターごとに `evse_sleep` を表示します |
+| evseSleep（Q10） | `SmartChargingCtrlr.SupportsEvseSleep` は true（読み取り専用）です。`evseSleep` が true の Idle の期間が有効な間、すべての TransactionEvent が `evseSleep` true を持ちます（Q10.FR.03 / FR.04）。EVSE がスリープに入る・復帰するときに TransactionEvent は追加で送りません（Q10 は要求しておらず、Idle に入る時点で OperationModeChanged を送信済み）。Idle は 0 W で、`setpointReactive` を持つ Idle の期間は `Rejected` `InvalidSchedule` です（Q10.FR.01 / FR.02）。Web UI とスナップショットはコネクターごとに `evse_sleep` を表示します |
 
 | メッセージ | 方向 | 動作 |
 |---|---|---|
 | UpdateDynamicSchedule | CSMS → ステーション | Dynamic プロファイルなら `Accepted`（指定値で期間の値を置き換え）、他の種別は `Rejected` `InvalidProfile`、不明な ID は `Rejected` `NotFound` |
 | PullDynamicScheduleUpdate | ステーション → CSMS | オンライン中、`dynUpdateTime + dynUpdateInterval` に送信し、以後その間隔ごとに送信。`Accepted` の更新を適用します。Mini CSMS は自身が送った Dynamic プロファイルの現在値を返し、それ以外は `Rejected` `InvalidProfile` |
 | UsePriorityCharging | CSMS → ステーション | `Accepted`、`NoProfile`（EVSE にも EVSE 0 にも PriorityCharging プロファイルがない）、`Rejected` `TxNotFound`。切り替わると NotifyPriorityCharging を送信 |
-| NotifyPriorityCharging | ステーション → CSMS | 優先充電の切り替え（リモート／ローカル）ごとに送信。オフライン中は TransactionEvent と同様にアウトボックスにキューイングし、再接続時にトランザクションイベントとの順序を保って送信します（K22 の備考）。再試行は TransactionEvent の試行設定に従います。ローカルの優先充電（K22.FR.01〜FR.05）は Web UI（コネクターカードのボタン）、REST `POST /api/chargers/{id}/priority-charging`、MCP `set_priority_charging` で開始／終了でき、PriorityCharging プロファイルがなければ拒否されます（409、K22.FR.01） |
+| NotifyPriorityCharging | ステーション → CSMS | 優先充電の切り替え（リモート／ローカル）ごとに送信。オフライン中は TransactionEvent と同様にアウトボックスにキューイングし、再接続時にトランザクションイベントとの順序を保って送信します（K22 の備考）。再試行は TransactionEvent の試行設定に従います。TransactionEvent ではないため、GetTransactionStatus の `messagesInQueue` と `tx_queue` の件数には数えません。待機は最大 10 件で、超えると最も古いものを破棄します。ローカルの優先充電（K22.FR.01〜FR.05）は Web UI（コネクターカードのボタン）、REST `POST /api/chargers/{id}/priority-charging`、MCP `set_priority_charging` で開始／終了でき、PriorityCharging プロファイルがなければ拒否されます（409、K22.FR.01） |
 
 モデル化していないもの:
 
 - LocalLoadBalancing（制限内で充電します）
 - `setpointReactive` と `_L2` / `_L3` の値（検査して受け付けますが適用しません。無効電力や相ごとの電力のモデルがないため）
+- 合成スケジュールの `limit_L2` / `limit_L3`（K08.FR.09）
 - DER の FreqWatt / FreqDroop 制御（保存して報告しますが、電力は変えません。仕様にこれらと Q07 / Q08 のモードの優先規則がないため）
 - ランダム遅延とローカル時刻（`Rejected`）
 - ISO 15118-20 の再ネゴシエーション

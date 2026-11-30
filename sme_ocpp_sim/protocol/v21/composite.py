@@ -24,11 +24,17 @@ Rules (OCPP 2.1 Part 2 K 3.6 "Combining charging profile purposes", K21, K27, Q 
   allows discharge (only Idle wins over it); else the transaction period's setpoint in CentralSetpoint /
   ExternalSetpoint / CentralFrequency, or the LocalFrequency one below. With SmartChargingCtrlr.SetpointPriority
   ``CSMS`` (:attr:`Grid.csms_setpoint_priority`) a transaction setpoint wins over the external one (Q06.FR.22).
+  Whenever the external setpoint wins, the reported operationMode is ExternalSetpoint (also over a CentralSetpoint /
+  CentralFrequency / LocalFrequency transaction period).
 - LocalFrequency (Q08): setpoint = v2xBaseline + the v2xFreqWattCurve value at the grid frequency
   (:attr:`Grid.frequency_hz`, Q08.FR.06 / FR.07), plus the v2xSignalWattCurve value of the aFRR signal once its
-  timestamp has passed (Q08.FR.10). The curves are interpolated linearly and held flat outside their points.
+  timestamp has passed (Q08.FR.10; a pending signal replaces the current one at its timestamp). The curves are
+  interpolated linearly and held flat outside their points. ``Setting.signal_curve`` is the identity of the
+  LocalFrequency period whose signal curve applies (``None`` when none applies, e.g. an external setpoint wins).
   Composite schedules leave the computed setpoint out of LocalFrequency periods (it follows the frequency, not the
-  schedule; Q08.FR.01 has no setpoint in such a period), the power model applies it.
+  schedule; Q08.FR.01 has no setpoint in such a period), the power model applies it. K08 lists no v2xBaseline,
+  curve or evseSleep field for the composite periods (K08.FR.04 merges limit / dischargeLimit / setpoint only), so
+  they are not reported either. K08.FR.09 (composite limit_L2 / limit_L3) is not implemented.
 - CentralFrequency (Q07): the CSMS measures the frequency; the station only follows ``setpoint``. It is capped to [dischargeLimit,
   limit] (V2X.06 / V2X.07) and to >= 0 in a mode that may not discharge.
 - Idle (Q10): limit, dischargeLimit and setpoint are absent from the period; the power model gets setpoint 0.
@@ -72,8 +78,8 @@ class Setting:
     operation_mode: Optional[Any] = None  # OperationModeEnumType
     phases: Optional[int] = None  # numberPhases of the leading periods
     evse_sleep: bool = False  # an Idle transaction period with evseSleep (Q10.FR.03)
-    #: The leading transaction period is LocalFrequency with a v2xSignalWattCurve (Q08.FR.11).
-    signal_curve: bool = False
+    #: ``id()`` of the LocalFrequency period with a v2xSignalWattCurve whose setpoint applies (Q08.FR.10 / FR.11).
+    signal_curve: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -82,8 +88,10 @@ class Grid:
 
     #: The grid frequency the station acts on (LocalFrequency, Q08.FR.06 / FR.07).
     frequency_hz: float = 50.0
-    #: The last AFRRSignalRequest as (timestamp, signal) (Q08.FR.10).
+    #: The current AFRRSignalRequest as (timestamp, signal) (Q08.FR.10) and a pending one with a later timestamp
+    #: that replaces it at that timestamp.
     afrr: Optional[Tuple[datetime, int]] = None
+    afrr_pending: Optional[Tuple[datetime, int]] = None
     #: SmartChargingCtrlr.SetpointPriority is ``CSMS`` (Q06.FR.22).
     csms_setpoint_priority: bool = False
 
@@ -166,8 +174,9 @@ def _local_frequency(grid: Grid, p: Any, t: datetime) -> Optional[float]:
     if p is None or getattr(p, "v2x_baseline", None) is None or len(p.freq_watt) < 2:
         return None
     sp = p.v2x_baseline + interpolate(p.freq_watt, grid.frequency_hz)
-    if grid.afrr is not None and p.signal_watt and t >= grid.afrr[0]:
-        sp += interpolate(p.signal_watt, grid.afrr[1])
+    afrr = grid.afrr_pending if grid.afrr_pending is not None and t >= grid.afrr_pending[0] else grid.afrr
+    if afrr is not None and p.signal_watt and t >= afrr[0]:
+        sp += interpolate(p.signal_watt, afrr[1])
     return sp
 
 
@@ -213,8 +222,12 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
         tx_sp = tx.setpoint
     elif tx is not None and tx.mode is MODE.local_frequency:
         tx_sp = _local_frequency(ctx.grid, tx.period, t)
-    # Q06.FR.21 / FR.22 (a ChargingOnly transaction period has no setpoint, so its mode change above stands)
-    setpoint = tx_sp if ext_sp is None or (ctx.grid.csms_setpoint_priority and tx_sp is not None) else ext_sp
+    # Q06.FR.21 / FR.22
+    from_tx = ext_sp is None or (ctx.grid.csms_setpoint_priority and tx_sp is not None)
+    setpoint = tx_sp if from_tx else ext_sp
+    if not from_tx:
+        mode = MODE.external_setpoint  # the external setpoint applies: report its mode (as over ChargingOnly)
+        discharging = True
     if setpoint is not None:
         if limit is not None:
             setpoint = min(setpoint, limit)  # V2X.06
@@ -222,7 +235,9 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
             setpoint = max(setpoint, dlimit)  # V2X.07
         if not discharging:
             setpoint = max(setpoint, 0.0)
-    signal = bool(tx and tx.mode is MODE.local_frequency and getattr(tx.period, "signal_watt", ()))
+    signal = None
+    if from_tx and tx is not None and tx.mode is MODE.local_frequency and getattr(tx.period, "signal_watt", ()):
+        signal = id(tx.period)
     return Setting(limit, dlimit, setpoint, mode, phases, signal_curve=signal)
 
 
