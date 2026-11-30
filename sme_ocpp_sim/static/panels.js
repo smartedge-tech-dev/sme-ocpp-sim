@@ -13,7 +13,8 @@
   const POLL_MS = 1000;
   const PLAN_LIMIT = 200;
   const RECENT_ROWS = 20;
-  const STEP_CLASS = { pass: "b-ok", running: "b-warn", fail: "b-bad", error: "b-bad", aborted: "b-bad" };
+  const STEP_CLASS = { pass: "b-ok", running: "b-warn", no_operator: "b-warn", fail: "b-bad", error: "b-bad",
+    aborted: "b-bad" };
   const COUNTERS = ["arrivals", "started", "completed", "rejected", "skipped", "aborted", "failed", "preempted",
     "cancelled"];
 
@@ -123,7 +124,7 @@
       const counts = st.steps || {};
       line = t("scn.summary", { name: st.name, state: t(`scn.state.${st.state}`),
         result: st.result ? t(`scn.result.${st.result}`) : "-", wall: (st.wall_s || 0).toFixed(1), sim: dur(st.sim_s),
-        pass: counts.pass || 0, fail: (counts.fail || 0) + (counts.error || 0), total: (st.step_list || []).length });
+        pass: counts.pass || 0, fail: (counts.fail || 0) + (counts.error || 0), noop: counts.no_operator || 0, total: (st.step_list || []).length });
     }
     $("scnStatus").textContent = line;
     $("scnStatus").className = st.result && st.result !== "pass" ? "err" : "muted";

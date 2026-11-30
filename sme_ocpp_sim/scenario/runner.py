@@ -16,8 +16,12 @@ clock and judges its assertions on the charger frame stream.
   charger are kept, an assertion that would need a dropped one fails ("frame buffer overflowed").
 - **Failure**: a failed assertion or a rejected action with ``on_fail: stop`` (default) stops the whole scenario;
   ``continue`` goes on with the next step. Steps that did not run are ``skipped``.
+- **No operator**: an ``await_csms`` step whose window ends without any CSMS CALL of the awaited action (payload
+  not looked at) is ``no_operator``, not ``fail`` (nobody triggered the command); a CALL of that action with a
+  payload that does not match stays ``fail``. ``no_operator`` acts like a failure for ``on_fail`` (``stop``: later
+  steps are ``skipped``). An operator hook (:mod:`.hook`) is called when such a step starts.
 - **Result**: ``aborted`` (stopped from outside, also by an engine stop) > ``error`` (an action failed / setup
-  failed) > ``fail`` > ``pass``. ``until`` ends the run: a step still running then fails, later ones are skipped.
+  failed) > ``fail`` > ``incomplete`` (some step ``no_operator``) > ``pass``. ``until`` ends the run: a step still running then fails, later ones are skipped.
 - **Clock**: ``clock.time_scale`` is restored afterwards unless someone changed the speed meanwhile;
   ``clock.start_at`` restarts the engine's sim clock, which stays where the run left it.
 
@@ -43,6 +47,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .. import __version__
 from ..framelog import FrameEntry
+from . import hook as _hook
 from . import ops
 from . import traffic as _traffic
 from . import refs
@@ -73,7 +78,7 @@ class StepRecord:
     id: str
     track: str
     kind: str
-    status: str = "pending"          # pending | running | pass | fail | error | skipped | aborted
+    status: str = "pending"          # pending | running | pass | fail | no_operator | error | skipped | aborted
     t_wall: Optional[float] = None   # wall seconds since the scenario start, when the step started
     t_sim: Optional[float] = None    # sim seconds since the scenario start
     message: str = ""
@@ -131,6 +136,12 @@ class ScenarioRunner:
         self.result: Optional[str] = None
         self.error: Optional[str] = None
         self.prompts: Dict[str, str] = {}
+        #: Operator hook of the ``await_csms`` steps (an ``OperatorHookConfig``; default: the config's) and the
+        #: pre-certification suite this run belongs to (both only go into the hook event).
+        self.operator_hook: Any = getattr(self.config, "operator_hook", None)
+        self.suite: Optional[str] = None
+        self._hooks: set = set()
+        self._hook_notes: Dict[Tuple[str, str], List[str]] = {}
         self.trace_path: Optional[str] = None
         #: The scenario's own trace (format v1, only its chargers: :mod:`..trace.recorder`) while it runs.
         self._trace: Optional[Any] = None
@@ -358,7 +369,8 @@ class ScenarioRunner:
         rec.message = _short(out)
 
     async def _expect_frame(self, cid: str, since: int, ps: PlannedStep, rec: StepRecord, *,
-                            spec: FrameSpec, then=None, what: str, hit: Optional[list] = None) -> bool:
+                            spec: FrameSpec, then=None, what: str, hit: Optional[list] = None,
+                            give_up=None) -> bool:
         deadline = self._deadline(ps.step)
         why = ""
         while True:
@@ -385,6 +397,8 @@ class ScenarioRunner:
                         hit[:] = [e, r]
                     return True
                 why, rec.evidence = f"answer seq {r.seq}: {miss}", [e.seq, r.seq]
+            if give_up is not None and give_up():
+                return False
             if not await self._until(deadline, cid):
                 rec.message = f"{what}: no match within {self._window(ps.step)}" + (f" ({why})" if why else "")
                 return False
@@ -430,16 +444,66 @@ class ScenarioRunner:
 
     async def _await_csms(self, cid: str, since: int, ps: PlannedStep, rec: StepRecord, track: str,
                           hit: Optional[list] = None) -> bool:
+        """Wait for the CSMS CALL; False with ``rec.status`` ``no_operator`` when no CALL of the action arrived at
+        all (or the operator hook answered ``skip``)."""
         a = self._resolved(cid, track, ps.step.await_csms)
         if a.prompt:
             self.prompts[track] = a.prompt
             self.engine.log_event("scenario", f"{self.scenario.name} [{track}]: {a.prompt}")
+        skip: List[str] = []
+        if self.operator_hook is not None:
+            task = asyncio.ensure_future(self._run_hook(self._hook_event(cid, ps, a, track), (track, ps.id), skip,
+                                                       cid))
+            self._hooks.add(task)
+            task.add_done_callback(self._hooks.discard)
+        what = f"CSMS {a.action}"
         try:
-            return await self._expect_frame(cid, since, ps, rec, what=f"CSMS {a.action}",
-                                            spec=FrameSpec(dir="rx", message_type="CALL", action=a.action,
-                                                           payload=a.payload), hit=hit)
+            ok = await self._expect_frame(cid, since, ps, rec, what=what,
+                                          spec=FrameSpec(dir="rx", message_type="CALL", action=a.action,
+                                                         payload=a.payload), hit=hit, give_up=lambda: bool(skip))
         finally:
             self.prompts.pop(track, None)
+        if ok:
+            return True
+        if skip:
+            rec.status = "no_operator"
+            rec.message = f"{what}: not triggered, the operator hook skipped it: {skip[0]}"
+        elif not self._find(cid, since, FrameSpec(dir="rx", message_type="CALL", action=a.action)):
+            rec.status = "no_operator"
+            rec.message = f"{what}: no {a.action} CALL arrived within {self._window(ps.step)} (no operator?)"
+        return False
+
+    def _hook_event(self, cid: str, ps: PlannedStep, a: Any, track: str) -> Dict[str, Any]:
+        s = ps.step
+        version = None
+        conf = next((c for c in self.engine.config.chargers if c.id == cid), None)
+        if conf is not None:
+            try:
+                version = self.engine.config.resolve_csms(conf)[1]
+            except Exception:  # noqa: BLE001 - only informative
+                version = conf.ocpp_version
+        sim = s.within_sim is not None
+        return {"event": "await_csms", "suite": self.suite, "case": self.scenario.name, "step": ps.id,
+                "track": track, "cp": cid, "ocpp_version": version, "action": a.action, "match": a.payload,
+                "prompt": a.prompt, "params": dict(self.scenario.params or {}),
+                "within_s": s.within_sim if sim else (s.within if s.within is not None else DEFAULT_WITHIN_S),
+                "window": "sim" if sim else "wall"}
+
+    async def _run_hook(self, event: Dict[str, Any], key: Tuple[str, str], skip: List[str], cid: str) -> None:
+        try:
+            res = await _hook.call(self.operator_hook, event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - a hook problem never fails the step
+            res = _hook.HookResult(notes=[f"{type(e).__name__}: {e}"])
+        for note in res.notes:
+            log.warning("scenario %s: %s %s: operator hook %s", self.scenario.name, key[0], key[1], note)
+            self._hook_notes.setdefault(key, []).append(note)
+        if res.skip is not None:
+            skip.append(res.skip)   # ignored when the step has ended meanwhile
+            ev = self._events.pop(cid, None)
+            if ev is not None:
+                ev.set()            # wake the waiting step now, not at its next poll
 
     async def _generate(self, tr: PlannedTrack) -> None:
         rec = self.records[(tr.name, "generate")]
@@ -491,7 +555,7 @@ class ScenarioRunner:
                         rec.message = f"{rec.message}; saved {_short(got, 120)}"
                 if ok and s.do is None and s.expect_not is None and rec.evidence:
                     cursor = max(cursor, *rec.evidence)
-                rec.status = "pass" if ok else "fail"
+                rec.status = "pass" if ok else ("no_operator" if rec.status == "no_operator" else "fail")
             except ops.OpError as e:
                 rec.status, rec.message = "error", f"{e.kind}: {e}"
             except _Overflow:
@@ -561,10 +625,11 @@ class ScenarioRunner:
             log.exception("scenario %s failed", sc.name)
             self.error = f"{type(e).__name__}: {e}"
         finally:
-            for t in tasks + watch:
+            hooks = list(self._hooks)
+            for t in tasks + watch + hooks:
                 t.cancel()
             try:
-                await asyncio.gather(*tasks, *watch, return_exceptions=True)
+                await asyncio.gather(*tasks, *watch, *hooks, return_exceptions=True)
             except asyncio.CancelledError:   # cancelled again while cleaning up: finish the cleanup first
                 cancelled = True
             for g in self.generators.values():
@@ -621,6 +686,10 @@ class ScenarioRunner:
                     r.message = "scenario until reached before the step started"
         if self._end_reason == "until" and not_run:
             log.info("scenario %s: until reached, %d step(s) not run", self.scenario.name, not_run)
+        for key, notes in self._hook_notes.items():
+            r = self.records.get(key)
+            if r is not None:
+                r.message = (f"{r.message}; " if r.message else "") + "; ".join(f"hook: {n}" for n in notes)
         statuses = {r.status for r in self.records.values()}
         if self._aborted:
             self.result = "aborted"
@@ -628,6 +697,8 @@ class ScenarioRunner:
             self.result = "error"
         elif "fail" in statuses:
             self.result = "fail"
+        elif "no_operator" in statuses:
+            self.result = "incomplete"
         else:
             self.result = "pass"
         self.state = "done"

@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Scenario step status `no_operator` and result `incomplete`: an `await_csms` step that gets no CSMS CALL of its
+  action at all in its window is `no_operator` (a CALL with a non-matching payload stays `fail`); a scenario with
+  such a step and no failure is `incomplete` (`scenario run` exit code 3). Pre-check suites count `incomplete`
+  cases on their own (JUnit `skipped`, "no operator: ..."), the suite result is `incomplete` when nothing failed.
+  Web UI labels in en / ja / zh.
+- Operator hook (`operator_hook: {exec, url, timeout_s}`, `scenario run --operator-exec / --operator-url /
+  --operator-timeout`): called with a JSON event when an `await_csms` step starts (beside the wait) and before each
+  pre-check suite case (`before_case`, e.g. to reset the CSMS state); a `{"skip": "reason"}` reply ends the step as
+  `no_operator` at once; hook failures are noted in the step message, never fail it.
+
+### Changed
+
+- Operator timeouts no longer count as `fail`: an `await_csms` step without any CSMS CALL of its action is
+  `no_operator` and its scenario / suite case `incomplete`.
+- `TC_E_38_CSMS` (2.0.1) runs its sim clock at 120x (`clock.time_scale`): its SuspendedEV message comes only after
+  about 1100 sim seconds.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

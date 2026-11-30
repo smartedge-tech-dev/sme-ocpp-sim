@@ -5,6 +5,7 @@
                [--trace FILE]
   sme-ocpp-sim scenario run FILE [-c CONFIG] [--out verdict.json] [--junit junit.xml] [--trace frames.jsonl]
                             [--time-scale N] [-v] [--log-format {text,json}]
+                            [--operator-exec "CMD ARGS"] [--operator-url URL] [--operator-timeout S]
   sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c CONFIG] [--out ...] [--junit ...]
   sme-ocpp-sim scenario validate FILE|--suite S [-c CONFIG] [--param NAME=VALUE]
   sme-ocpp-sim analyze TRACE [--json] [--charger ID] [--ocpp-version V]
@@ -17,7 +18,10 @@ The common options and the web server start come from ``sme_sim_common.cli``. ``
 from the web UI then writes them, like any other running value).
 
 ``scenario run`` is headless (no web server): it starts the engine with the config, runs the scenario, writes the
-verdict JSON (``--out``, default stdout) and exits 0 pass / 1 fail / 2 error, aborted or a load error (v0.3 M3).
+verdict JSON (``--out``, default stdout) and exits 0 pass / 1 fail / 2 error, aborted or a load error (v0.3 M3) /
+3 incomplete (no step failed, but an ``await_csms`` step got no CSMS command: no operator). ``--operator-exec`` /
+``--operator-url`` / ``--operator-timeout`` override ``operator_hook.exec`` / ``url`` / ``timeout_s`` of the config
+(:mod:`.scenario.hook`).
 
 ``analyze`` reads a trace (``ocppsim-trace/1``, or a header-less ``frames.jsonl`` = v0) and prints the summary of
 :mod:`.trace.analyze` (``--json``: the ``ocppsim-analysis/1`` report); exit 0, 2 when the file cannot be read.
@@ -102,6 +106,30 @@ def _on_sigint(loop, abort):
     return lambda: signal.signal(signal.SIGINT, old)
 
 
+def _operator_hook(cfg, args):
+    """The operator hook of this run: ``cfg.operator_hook`` with the ``--operator-*`` flags applied per field."""
+    from .config import OperatorHookConfig
+    from .scenario.hook import split_command
+    from .scenario.model import ScenarioError
+
+    base = cfg.operator_hook.model_dump() if cfg.operator_hook is not None else {}
+    if args.operator_exec is not None:
+        try:
+            base["exec"] = split_command(args.operator_exec) or None
+        except ValueError as e:
+            raise ScenarioError(f"--operator-exec: {e}") from None
+    if args.operator_url is not None:
+        base["url"] = args.operator_url
+    if args.operator_timeout is not None:
+        base["timeout_s"] = args.operator_timeout
+    if not base:
+        return None
+    try:
+        return OperatorHookConfig.model_validate(base)
+    except Exception as e:  # noqa: BLE001 - pydantic ValidationError
+        raise ScenarioError(f"operator hook: {e}") from None
+
+
 def scenario_main(argv) -> int:
     """``scenario run`` / ``scenario validate`` (exit codes: :mod:`.scenario.verdict`)."""
     from .scenario import builtin
@@ -130,6 +158,13 @@ def scenario_main(argv) -> int:
                            help="sim speed for this run (overrides the config and the scenario's clock.time_scale)")
             p.add_argument("-v", "--verbose", action="store_true")
             p.add_argument("--log-format", dest="log_format", choices=("text", "json"), default="text")
+            p.add_argument("--operator-exec", dest="operator_exec", metavar="CMD",
+                           help="operator hook: a command run when an await_csms step starts (and before each suite "
+                           "case), the event JSON on stdin; shell-like quoting, no shell (overrides operator_hook.exec)")
+            p.add_argument("--operator-url", dest="operator_url", metavar="URL",
+                           help="operator hook: POST the event JSON to this URL (overrides operator_hook.url)")
+            p.add_argument("--operator-timeout", dest="operator_timeout", type=float, metavar="S",
+                           help="operator hook timeout in seconds (overrides operator_hook.timeout_s, default 30)")
     args = ap.parse_args(argv)
     if args.cmd == "run":
         setup_logging(verbose=args.verbose, log_format=args.log_format)
@@ -169,6 +204,7 @@ def scenario_main(argv) -> int:
             sc = sc.model_copy(update={"clock": sc.clock.model_copy(update={"time_scale": args.time_scale})})
         cert.apply_params(sc, params)
         expand(sc, [c.id for c in cfg.chargers])
+        hook = _operator_hook(cfg, args) if args.cmd == "run" else None
     except (ScenarioError, OSError) as e:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
@@ -188,6 +224,7 @@ def scenario_main(argv) -> int:
         engine = OcppEngine(cfg)
         runner = engine.scenario = ScenarioRunner(engine, sc, source=args.file)
         runner.trace_path = args.trace
+        runner.operator_hook = hook
         restore = _on_sigint(asyncio.get_running_loop(), runner.abort)
         try:
             await engine.start()
@@ -212,12 +249,42 @@ def scenario_main(argv) -> int:
     except Exception as e:  # noqa: BLE001 - engine start, run or writing the outputs
         print(f"scenario error: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    failed = [s for s in verdict["steps"] if s["status"] in ("fail", "error")]
+    failed = [s for s in verdict["steps"] if s["status"] in ("fail", "error", "no_operator")]
     print(f"scenario {verdict['scenario']}: {verdict['result']} ({len(verdict['steps'])} step(s), "
           f"{verdict['wall_s']:.1f} s wall, {verdict['sim_s']:.0f} s sim)"
           + "".join(f"\n  {s['track']} {s['id']} {s['status']}: {s['message']}" for s in failed)
           + (f"\n  error: {verdict['error']}" if verdict.get("error") else ""), file=sys.stderr)
     return vd.exit_code(verdict["result"])
+
+
+async def _before_case(hook, suite, cfg, sc, stop) -> None:
+    """Operator hook event ``before_case`` (e.g. reset the CSMS state between cases), awaited before the case runs
+    (given up when ``stop["now"]`` is set by Ctrl+C); a problem is logged, the case still runs."""
+    import asyncio
+
+    from .scenario import hook as hk
+    from .scenario.model import expand
+
+    task = None
+    try:
+        tracks = expand(sc, [c.id for c in cfg.chargers])
+        cp = tracks[0].charger if tracks else None
+        conf = next((c for c in cfg.chargers if c.id == cp), None)
+        version = cfg.resolve_csms(conf)[1] if conf is not None else None
+        event = {"event": "before_case", "suite": suite, "case": sc.name, "cp": cp, "ocpp_version": version,
+                 "params": dict(sc.params or {})}
+        task = asyncio.ensure_future(hk.call(hook, event))
+        while not task.done() and not stop["now"]:
+            await asyncio.wait({task}, timeout=0.1)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            return
+        res = task.result()
+    except Exception as e:  # noqa: BLE001 - a hook problem never stops the suite
+        res = hk.HookResult(notes=[f"{type(e).__name__}: {e}"])
+    for note in res.notes:
+        log.warning("%s: operator hook before_case %s", sc.name, note)
 
 
 def _suite_main(args, params) -> int:
@@ -239,6 +306,7 @@ def _suite_main(args, params) -> int:
                 sc = cert.scenario_of(case)
                 cert.apply_params(sc, params, strict=False)
                 expand(sc, ids)
+        hook = _operator_hook(cfg, args) if args.cmd == "run" else None
     except (ScenarioError, OSError) as e:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
@@ -258,14 +326,24 @@ def _suite_main(args, params) -> int:
     from .scenario.runner import ScenarioRunner
 
     stop = {"now": False}
+    suite = cert.PREFIX + cert.suite_name(args.suite)
 
     async def run_case(sc) -> dict:
         if args.time_scale is not None:
             sc = sc.model_copy(update={"clock": sc.clock.model_copy(update={"time_scale": args.time_scale})})
         if stop["now"]:
             return {"result": "aborted", "error": "suite aborted", "steps": []}
+        if hook is not None:
+            restore = _on_sigint(asyncio.get_running_loop(), lambda: stop.__setitem__("now", True))
+            try:
+                await _before_case(hook, suite, cfg, sc, stop)
+            finally:
+                restore()
+            if stop["now"]:
+                return {"result": "aborted", "error": "suite aborted", "steps": []}
         engine = OcppEngine(cfg)
         runner = engine.scenario = ScenarioRunner(engine, sc, source=f"{args.suite}/{sc.name}")
+        runner.operator_hook, runner.suite = hook, suite
 
         def abort() -> None:
             stop["now"] = True
@@ -303,7 +381,7 @@ def _suite_main(args, params) -> int:
     except Exception as e:  # noqa: BLE001 - engine start, run or writing the outputs
         print(f"scenario error: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    c = verdict["counts"]
+    c = {"incomplete": 0, **verdict["counts"]}   # the no-operator count is always shown
     print(f"suite {verdict['suite']}: {verdict['result']} (" + ", ".join(f"{v} {k}" for k, v in sorted(c.items()))
           + f", {verdict['wall_s']:.1f} s wall) - a pre-certification check, not a certification", file=sys.stderr)
     return vd.exit_code(verdict["result"])

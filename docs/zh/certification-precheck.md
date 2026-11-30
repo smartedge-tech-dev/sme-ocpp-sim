@@ -93,10 +93,10 @@ sme-ocpp-sim scenario validate --suite cert/1.6 -c precheck.yaml --param cp=CP00
 covered 用例逐个运行，每个都在新启动的引擎上（充电桩重新启动）。输出：
 
 - `--out`：套件判定（`format: ocppsim-suite-verdict/1`）：`result`（所有运行的用例都通过才是 `pass`）、`counts`，
-  以及每个用例的 `id`、`profile`、`status`、`result`（`pass` / `fail` / `error` / `skipped`）、第一个问题
+  以及每个用例的 `id`、`profile`、`status`、`result`（`pass` / `fail` / `incomplete` / `error` / `skipped`）、第一个问题
   （`message`）和完整的场景判定。
 - `--junit`：每个测试用例 ID 一个 test case；partial 与 not covered 为附原因的 `skipped`。
-- 退出码 0 通过、1 失败、2 错误。
+- 退出码 0 通过、1 失败、2 错误、3 incomplete（无操作员：见下文）。
 
 **partial 用例随包发布，但套件不会运行它们**（判定与 JUnit 中为 `skipped`）。请先启用索引 `reason` 里写的设置
 （例如 `maintenance.fail_download: true`），再单独运行该文件。无法运行的用例（如引擎启动失败）记为 `error`，
@@ -104,6 +104,50 @@ covered 用例逐个运行，每个都在新启动的引擎上（充电桩重新
 用例）。`--param` 的值保持为文本（`tag=0123` 仍是 `"0123"`），只有默认值为数字或布尔的参数才会转换。
 
 单个用例或 partial 用例：直接运行其文件，例如 `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`。
+
+### 无操作员与操作员钩子 { #operator-hook }
+
+等待 CSMS 请求的步骤若在等待时间内**完全没有收到该 action 的 CALL**，结果为 `no_operator`（没人触发），而不是
+`fail`；收到了该 action 的 CALL 但 payload 不匹配时仍为 `fail`。有 `no_operator` 步骤且没有失败步骤的用例为
+`incomplete`：套件判定单独计数（`counts.incomplete`），JUnit 中为 `<skipped message="no operator: ...">`，汇总行也显示
+该数量；没有 fail / error 但有 incomplete 时套件结果为 `incomplete`（退出码 **3**）。优先级 error > fail > incomplete > pass。
+`no_operator` 与失败一样会停止该用例（后续步骤为 `skipped`）。
+
+无人值守运行套件时可配置**操作员钩子**：每个事件收到一个 JSON 对象、通过 CSMS 的 API 触发请求的本地命令和／或 URL。
+
+```yaml
+operator_hook:
+  exec: [python, tools/trigger.py]   # argv 列表；事件 JSON 走 stdin；工作目录不变
+  url: http://127.0.0.1:8099/hook    # HTTP POST，Content-Type application/json
+  timeout_s: 30                      # 每次调用（默认 30）
+```
+
+```bash
+sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
+  --operator-exec "python tools/trigger.py" --operator-url http://127.0.0.1:8099/hook --operator-timeout 20
+```
+
+命令行参数按字段覆盖配置。`--operator-exec` 按 shell 规则拆分（不会启动 shell）；在 Windows 上反斜杠保留，整个参数可用双引号
+包住，但不支持参数中间的引号（此时请用配置中的 `exec` argv 列表）。Web UI 不编辑 `operator_hook`：请直接编辑 YAML
+（从 Web UI 保存配置时该块会保留）。事件：
+
+- `await_csms`：该步骤开始时。`{"event": "await_csms", "suite": "cert/1.6", "case": "TC_013_CSMS", "step": "4",
+  "track": "precheck", "cp": "CP001", "ocpp_version": "1.6", "action": "RemoteStartTransaction", "match": {"idTag": "TAG1"},
+  "prompt": "...", "params": {...}, "within_s": 600, "window": "wall"}`（`match` 为场景中期望的 payload，引用已解析；套件外
+  `suite` 为 null）。钩子与等待并行运行：等待时间从步骤开始算，而不是从钩子返回算。
+- `before_case`：套件每个用例之前（等待其结束，上限 `timeout_s`）。`{"event": "before_case", "suite": ..., "case": ...,
+  "cp": ..., "ocpp_version": ..., "params": {...}}`。用于在用例之间重置 CSMS 状态（例如结束超时用例遗留的交易，
+  否则下一个用例会得到 ConcurrentTx）。
+
+钩子非零退出、超时、无法启动或 HTTP 错误只记录在步骤消息（`hook: ...`）和日志中，本身不会使步骤失败。
+无法自动触发的 action，钩子可以在 stdout（或响应体）返回 `{"skip": "原因"}`：该步骤立即以带此原因的
+`no_operator` 结束，不再等满时间。
+
+**安全**：`exec` 不经 shell 运行你自己配置的本地命令。CSMS 发来的内容不会被拼进 argv，事件只经 stdin 传递。
+配置中有 `operator_hook` 时，从 Web UI / REST API 启动的场景也会调用钩子。
+
+`TC_E_38_CSMS`（2.0.1）：SuspendedEV 在约 1100 模拟秒后（SoC 97 → 100）才出现，因此该场景以 120 倍运行模拟时钟
+（`clock.time_scale`）；用 `--time-scale 1` 时需要 `--param reply_within=20m`。
 
 ### 参数
 

@@ -153,7 +153,7 @@ replaced only when their step runs, in the payload of `do: send` and in the payl
 ```
 
 `result`: `pass`, `fail` (an assertion failed), `error` (an action was rejected, or the scenario could not
-start), `aborted` (stopped from outside). Step `status`: `pass` / `fail` / `error` / `skipped` / `aborted`.
+start), `aborted` (stopped from outside). Step `status`: `pass` / `fail` / `no_operator` / `error` / `skipped` / `aborted`; `result` `incomplete`: see below.
 `evidence` are frame sequence numbers (the frame log / `--trace` file).
 
 ## Command line
@@ -169,6 +169,16 @@ sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c 
 writes the verdict (stdout without `--out`) and exits **0** pass, **1** fail, **2** error / aborted / invalid
 scenario or config. `--junit` writes one test case per assertion (and per failed action); `--trace` writes the
 frames of the scenario's chargers as JSON lines (the frame log export format).
+
+### No operator, exit code 3, operator hook
+
+An `await_csms` step whose window ends without any CSMS CALL of its action (the payload is not looked at)
+is `no_operator`, not `fail`; a CALL of that action with a payload that does not match stays `fail`. A scenario
+with a `no_operator` step and no failed / error step has the result `incomplete` (precedence: aborted > error >
+fail > incomplete > pass) and `scenario run` exits **3**. JUnit reports such a step as skipped (`no operator: ...`).
+`no_operator` follows `on_fail` like a failure. An operator hook (config `operator_hook:`, flags `--operator-exec`
+/ `--operator-url` / `--operator-timeout`) is called when an `await_csms` step starts and can trigger the command
+in the CSMS, or answer `{"skip": "reason"}`: see [Certification pre-check](certification-precheck.md#operator-hook).
 
 ## Built-in scenarios { #builtin }
 

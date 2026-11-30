@@ -147,7 +147,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 ```
 
 `result`：`pass`、`fail`（判定が失敗）、`error`（アクションが拒否された、またはシナリオを開始できない）、
-`aborted`（外部から停止）。ステップの `status`：`pass` / `fail` / `error` / `skipped` / `aborted`。
+`aborted`（外部から停止）。ステップの `status`：`pass` / `fail` / `no_operator` / `error` / `skipped` / `aborted`（結果 `incomplete`：下記）。
 `evidence` はフレームの通し番号です（フレームログ / `--trace` ファイル）。
 
 ## コマンドライン
@@ -163,6 +163,16 @@ sme-ocpp-sim scenario run --suite cert/1.6 [--profile core] [--param cp=ID] [-c 
 （`--out` がなければ標準出力）、**0** pass、**1** fail、**2** error / aborted / シナリオまたは設定が不正、で終了します。
 `--junit` は判定ごと（と失敗したアクションごと）に 1 テストケース、`--trace` はシナリオの充電器のフレームを
 JSON Lines（フレームログのエクスポート形式）で書き出します。
+
+### オペレーター不在・終了コード 3・オペレーターフック
+
+`await_csms` ステップの待機時間内にその action の CSMS からの CALL が 1 件もなければ（payload は見ない）、`fail` ではなく
+`no_operator` です。その action の CALL が来て payload が一致しなければ `fail` のままです。`no_operator` のステップがあり
+fail / error のステップがないシナリオの結果は `incomplete`（優先順位 aborted > error > fail > incomplete > pass）で、
+`scenario run` は終了コード **3** で終わります。JUnit ではそのステップは skipped（`no operator: ...`）。`no_operator` は
+失敗と同じく `on_fail` に従います。オペレーターフック（設定 `operator_hook:`、フラグ `--operator-exec` / `--operator-url` /
+`--operator-timeout`）は `await_csms` ステップの開始時に呼ばれ、CSMS でコマンドを起こすか `{"skip": "理由"}` を返せます：
+[認証プレチェック](certification-precheck.md#operator-hook) を参照。
 
 ## 組み込みシナリオ { #builtin }
 

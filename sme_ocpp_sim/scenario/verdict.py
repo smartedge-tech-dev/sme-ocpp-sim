@@ -1,9 +1,10 @@
 """Verdict output (v0.3 plan §3.5, Q5): the ``ocppsim-verdict/1`` JSON is always written; JUnit XML on request.
-Exit codes of the headless run: 0 pass, 1 fail, 2 error / aborted (and a scenario or config that cannot load).
+Exit codes of the headless run: 0 pass, 1 fail, 2 error / aborted (and a scenario or config that cannot load),
+3 incomplete (no step failed, but an ``await_csms`` step got no CSMS command: ``no_operator``).
 
 JUnit: ``testsuites`` with one ``testsuite`` (the scenario), one ``testcase`` per assertion step (``expect`` /
 ``expect_not`` / ``await_csms``) and per action step that did not pass (an action error is a JUnit error);
-``classname`` = track. A setup error or an abort adds a ``scenario`` case with an ``error``. Characters XML 1.0
+``classname`` = track; a ``no_operator`` step is ``skipped`` ("no operator: ..."). A setup error or an abort adds a ``scenario`` case with an ``error``. Characters XML 1.0
 cannot carry are removed.
 """
 
@@ -15,7 +16,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, Union
 
-EXIT_CODES = {"pass": 0, "fail": 1}
+EXIT_CODES = {"pass": 0, "fail": 1, "incomplete": 3}
 _XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
@@ -36,7 +37,7 @@ def to_junit(verdict: Dict[str, Any]) -> str:
     count = lambda st: sum(1 for s in cases if s["status"] in st)  # noqa: E731
     extra = verdict.get("error") or ("aborted" if verdict.get("result") == "aborted" else None)
     totals = {"tests": str(len(cases) + bool(extra)), "failures": str(count(("fail",))),
-              "errors": str(count(("error",)) + bool(extra)), "skipped": str(count(("skipped", "aborted"))),
+              "errors": str(count(("error",)) + bool(extra)), "skipped": str(count(("skipped", "aborted", "no_operator"))),
               "time": f"{verdict.get('wall_s') or 0:.3f}"}
     root = ET.Element("testsuites", name=_x(verdict.get("scenario")), **totals)
     suite = ET.SubElement(root, "testsuite", name=_x(verdict.get("scenario")), **totals)
@@ -53,7 +54,10 @@ def to_junit(verdict: Dict[str, Any]) -> str:
         msg = s.get("message") or ""
         if s.get("evidence"):
             msg += f" [frames {', '.join(map(str, s['evidence']))}]"
-        tag = {"fail": "failure", "error": "error", "skipped": "skipped", "aborted": "skipped"}.get(s["status"])
+        if s["status"] == "no_operator":
+            msg = f"no operator: {msg}"
+        tag = {"fail": "failure", "error": "error", "skipped": "skipped", "aborted": "skipped",
+               "no_operator": "skipped"}.get(s["status"])
         if tag is not None:
             ET.SubElement(case, tag, message=_x(msg))
         elif msg:

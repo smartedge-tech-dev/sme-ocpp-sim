@@ -97,10 +97,10 @@ sme-ocpp-sim scenario validate --suite cert/1.6 -c precheck.yaml --param cp=CP00
 covered のケースを 1 件ずつ、毎回新しく起動したエンジン（充電器の新規起動）で実行します。出力：
 
 - `--out`：スイート判定（`format: ocppsim-suite-verdict/1`）。`result`（実行した全ケースが合格のときのみ `pass`）、
-  `counts`、ケースごとの `id`・`profile`・`status`・`result`（`pass` / `fail` / `error` / `skipped`）・最初の問題
+  `counts`、ケースごとの `id`・`profile`・`status`・`result`（`pass` / `fail` / `incomplete` / `error` / `skipped`）・最初の問題
   （`message`）・シナリオ判定全体。
 - `--junit`：テストケース ID ごとに 1 テストケース。partial / not covered は理由付きの `skipped`。
-- 終了コード 0 合格、1 不合格、2 エラー。
+- 終了コード 0 合格、1 不合格、2 エラー、3 incomplete（オペレーター不在：下記）。
 
 **partial のケースは同梱されますが、スイートでは実行されません**（判定と JUnit では `skipped`）。索引の `reason`
 にある設定（例 `maintenance.fail_download: true`）を有効にしてから、そのファイルを単独で実行してください。実行
@@ -109,6 +109,54 @@ covered のケースを 1 件ずつ、毎回新しく起動したエンジン（
 の値は文字列のまま（`tag=0123` は `"0123"`）で、既定値が数値・真偽値のパラメーターだけ変換されます。
 
 1 ケースだけ、または partial のケースはファイルを指定します（例 `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`）。
+
+### オペレーター不在とオペレーターフック { #operator-hook }
+
+CSMS からの要求を待つステップで、待機時間内に**その action の CALL が 1 件も来なかった**場合は `fail` ではなく
+`no_operator`（誰も操作しなかった）になります。その action の CALL が来て payload が一致しない場合は従来どおり
+`fail` です。`no_operator` のステップがあり失敗ステップがないケースは `incomplete` です。スイート判定では別に数え
+（`counts.incomplete`）、JUnit では `<skipped message="no operator: ...">`、サマリー行にも件数が出ます。fail / error が
+なく incomplete があればスイート結果は `incomplete`（終了コード **3**）。優先順位は error > fail > incomplete > pass。
+`no_operator` は失敗と同様にケースを止めます（以降のステップは `skipped`）。
+
+人手なしでスイートを回すには**オペレーターフック**を設定します。イベントごとに JSON オブジェクトを 1 つ受け取り、
+CSMS の API で要求を起こすローカルコマンドと／または URL です。
+
+```yaml
+operator_hook:
+  exec: [python, tools/trigger.py]   # argv リスト。イベント JSON は stdin、作業ディレクトリはそのまま
+  url: http://127.0.0.1:8099/hook    # HTTP POST、Content-Type application/json
+  timeout_s: 30                      # 呼び出しごと（既定 30）
+```
+
+```bash
+sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
+  --operator-exec "python tools/trigger.py" --operator-url http://127.0.0.1:8099/hook --operator-timeout 20
+```
+
+フラグは設定をフィールド単位で上書きします。`--operator-exec` はシェル風に分割されます（シェルは起動しません）。Windows では
+バックスラッシュはそのまま残り、引数全体を二重引用符で囲めますが、引数の途中の引用符には対応しません（その場合は設定の
+`exec` argv リストを使ってください）。Web UI は `operator_hook` を編集しません。YAML を編集してください（Web UI から設定を
+保存してもこのブロックは保持されます）。イベント：
+
+- `await_csms`：そのステップの開始時。`{"event": "await_csms", "suite": "cert/1.6", "case": "TC_013_CSMS", "step": "4",
+  "track": "precheck", "cp": "CP001", "ocpp_version": "1.6", "action": "RemoteStartTransaction", "match": {"idTag": "TAG1"},
+  "prompt": "...", "params": {...}, "within_s": 600, "window": "wall"}`（`match` はシナリオに書かれた期待 payload を参照解決
+  したもの、スイート外では `suite` は null）。フックは待機と並行して動き、待機時間はフックの終了ではなくステップ開始から数えます。
+- `before_case`：スイートの各ケースの前（終了を待つ、上限 `timeout_s`）。`{"event": "before_case", "suite": ..., "case": ...,
+  "cp": ..., "ocpp_version": ..., "params": {...}}`。ケース間で CSMS の状態をリセットするのに使います（タイムアウトした
+  ケースが残したトランザクションを終わらせる等。残っていると次のケースが ConcurrentTx になります）。
+
+0 以外の終了コード・タイムアウト・起動失敗・HTTP エラーはステップのメッセージ（`hook: ...`）とログに記録されるだけで、
+それ自体でステップを失敗にはしません。自動では起こせない action の場合、フックは stdout（またはレスポンス本文）で
+`{"skip": "理由"}` を返せます。そのステップは待たずにその理由付きの `no_operator` で終わります。
+
+**セキュリティ**：`exec` はユーザーが設定したローカルコマンドをシェルなしで実行します。CSMS から受け取った内容が
+argv に入ることはなく、イベントは stdin にだけ渡ります。設定に `operator_hook` があれば、Web UI / REST API から
+開始したシナリオでもフックが動きます。
+
+`TC_E_38_CSMS`（2.0.1）：SuspendedEV はシミュレーション時間で約 1100 秒後（SoC 97 → 100）に出るため、シナリオは
+シミュレーション時計を 120 倍で動かします（`clock.time_scale`）。`--time-scale 1` では `--param reply_within=20m` が必要です。
 
 ### パラメーター
 
