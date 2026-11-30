@@ -151,6 +151,7 @@ CSMS 側がタイムアウトします。フレームログでは受信した CA
 | GET | `/api/chargers/{id}/profiles?connector=` | インストール済みの充電プロファイル |
 | GET | `/api/chargers/{id}/composite?connector=&duration=&unit=` | GetCompositeSchedule の応答をローカルで計算した結果（`connector` 0 = 充電器全体。別名 `evse` も可） |
 | POST | `/api/chargers/{id}/external-limit` | ボディ `{"connector": 0, "limit_w": 7000}`（`limit_w` が `null` で解除）。外部（エネルギーマネジメント）制限値: OCPP 2.0.1 は ChargingStationExternalConstraints プロファイルを設定し NotifyChargingLimit / ClearedChargingLimit を送信。OCPP 1.6 は 400（未対応） |
+| POST | `/api/chargers/{id}/der-alarm` | ボディ `{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage", "alarm_ended": false, "extra_info": null}`。OCPP 2.1 のみ: NotifyDERAlarm を送信（オフライン中は送信せず、応答の `online` で送信できたかが分かります）。他のバージョンや不明な列挙値は 400 |
 
 OCPP 2.0.1 の充電器では `connector` は EVSE id です（0 = ステーション全体）。
 

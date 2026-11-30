@@ -424,6 +424,8 @@ class ChargerRuntime:
                             reply_delay=self._reply_delay, canned=self._canned)
         self._rpc = rpc
         self.adapter.bind(rpc.call)
+        if hasattr(self.adapter, "bind_send"):  # OCPP 2.1 SEND (NotifyPeriodicEventStream)
+            self.adapter.bind_send(rpc.send)
         self.connected = True
         self._session_no += 1
         self._lifecycle("connected", {"session": self._session_no, "path": url_path(self.transport.url)})
@@ -477,6 +479,8 @@ class ChargerRuntime:
         # later one, whatever happens below.
         power_lost, self._power_lost = self._power_lost, False
         self.adapter.bind(None)
+        if hasattr(self.adapter, "bind_send"):
+            self.adapter.bind_send(None)
         self._rpc = None
         for w in waits:
             w.cancel()

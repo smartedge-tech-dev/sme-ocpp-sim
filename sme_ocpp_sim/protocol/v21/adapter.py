@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from typing import Any, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Optional, Sequence, Tuple
 
 from ...rpc.errors import OCPP21_ERRORS
 from .. import base as d
+from ..v201.codec import dump
 from ..v201.adapter import REMOTE_ACTIONS, Adapter201, id_token, id_token_info
 from . import codec as codec21
 from . import models as m
@@ -50,6 +51,34 @@ class Adapter21(Adapter201):
     async def send_report_der_control(self, report: m.ReportDERControlRequest) -> Any:
         """CS -> CSMS ReportDERControl (R04); returns the parsed response."""
         return await self._send("ReportDERControl", report)
+
+    async def send_notify_der_start_stop(self, req: m.NotifyDERStartStopRequest) -> Any:
+        """CS -> CSMS NotifyDERStartStop (R04.FR.20 - FR.22)."""
+        return await self._send("NotifyDERStartStop", req)
+
+    async def send_notify_der_alarm(self, req: m.NotifyDERAlarmRequest) -> Any:
+        """CS -> CSMS NotifyDERAlarm (R05)."""
+        return await self._send("NotifyDERAlarm", req)
+
+    async def send_open_periodic_event_stream(self, req: m.OpenPeriodicEventStreamRequest
+                                              ) -> m.OpenPeriodicEventStreamResponse:
+        """CS -> CSMS OpenPeriodicEventStream (N11.FR.02); returns the parsed response."""
+        return await self._send("OpenPeriodicEventStream", req)
+
+    async def send_close_periodic_event_stream(self, stream_id: int) -> Any:
+        """CS -> CSMS ClosePeriodicEventStream (N13.FR.01)."""
+        return await self._send("ClosePeriodicEventStream", self.models.ClosePeriodicEventStreamRequest(id=stream_id))
+
+    def bind_send(self, send: Optional[Callable[[str, dict], Awaitable[None]]]) -> None:
+        """Attach the OCPP-J SEND function of the current connection (``None`` while offline)."""
+        self._send_one_way = send
+
+    async def send_notify_periodic_event_stream(self, req: m.NotifyPeriodicEventStream) -> None:
+        """CS -> CSMS NotifyPeriodicEventStream as a SEND (N15.FR.01): not answered."""
+        send = getattr(self, "_send_one_way", None)
+        if send is None:
+            raise ConnectionError("not connected")
+        await send("NotifyPeriodicEventStream", dump(req))
 
     async def send_pull_dynamic_schedule_update(self, profile_id: int) -> m.PullDynamicScheduleUpdateResponse:
         """CS -> CSMS PullDynamicScheduleUpdate (K28 scenario #2); returns the parsed response."""

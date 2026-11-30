@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 2.1 DER control (v0.4, 2.1-M4, R04 / R05): SetDERControl applies the priority / supersede rules
+  (`supersededIds`) and rejects invalid controls; scheduled controls start and end on the station clock with
+  NotifyDERStartStop (evaluated only while online, caught up on reconnect with the scheduled times; a replaced
+  started control is reported stopped); ReportDERControl is sent in parts (`tbc`) with the real `isSuperseded`;
+  `POST /api/chargers/{id}/der-alarm` sends NotifyDERAlarm. The controls do not change the simulated power.
+- OCPP 2.1 periodic event streams (v0.4, 2.1-M4, N11 - N15): SetVariableMonitoring `periodicEventStream` opens a
+  stream (OpenPeriodicEventStream), the monitor's events are sent as NotifyPeriodicEventStream SENDs per
+  `interval` / `values`, clearing the monitor flushes and closes it (ClosePeriodicEventStream); streams last one
+  session, `cleared` events stay NotifyEvent;
+  GetPeriodicEventStream and AdjustPeriodicEventStream are answered (no longer `NotImplemented`).
+  `MonitoringCtrlr.MaxPeriodicEventStreams` (default 4).
 - Scenario run-time references (v0.4): `save: {NAME: payload.<path> | reply.<path>}` on a frame assertion keeps a
   value of the matched frame for a later `${saved.NAME}`; `${now}` / `${now+30s}` is the charger's wire clock as
   ISO-8601 UTC. Both are replaced when the step runs (`do: send` payloads, `expect` / `expect_not` / `await_csms`

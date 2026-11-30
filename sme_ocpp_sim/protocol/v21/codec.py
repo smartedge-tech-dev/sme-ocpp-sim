@@ -14,11 +14,16 @@ NEW_ACTIONS = (
     "SetDERControl", "GetDERControl", "ClearDERControl",
     # CSMS -> CS, smart charging / V2X (2.1-M2)
     "UpdateDynamicSchedule", "UsePriorityCharging",
-    # CS -> CSMS: the answer to GetDERControl, dynamic-schedule pulls and priority-charging notices
-    "ReportDERControl", "PullDynamicScheduleUpdate", "NotifyPriorityCharging",
+    # CSMS -> CS, periodic event streams (2.1-M4)
+    "GetPeriodicEventStream", "AdjustPeriodicEventStream",
+    # CS -> CSMS: the answer to GetDERControl, dynamic-schedule pulls, priority-charging notices, DER notices and
+    # periodic event streams (NotifyPeriodicEventStream is a SEND without a Request / Response model pair)
+    "ReportDERControl", "PullDynamicScheduleUpdate", "NotifyPriorityCharging", "NotifyDERStartStop",
+    "NotifyDERAlarm", "OpenPeriodicEventStream", "ClosePeriodicEventStream",
 )
 #: CS -> CSMS actions among :data:`NEW_ACTIONS` (not answered by the station).
-CS_ACTIONS = ("ReportDERControl", "PullDynamicScheduleUpdate", "NotifyPriorityCharging")
+CS_ACTIONS = ("ReportDERControl", "PullDynamicScheduleUpdate", "NotifyPriorityCharging", "NotifyDERStartStop",
+              "NotifyDERAlarm", "OpenPeriodicEventStream", "ClosePeriodicEventStream")
 ACTIONS = tuple(m201.ACTIONS) + NEW_ACTIONS
 
 REQUESTS = {a: getattr(m, f"{a}Request") for a in ACTIONS}

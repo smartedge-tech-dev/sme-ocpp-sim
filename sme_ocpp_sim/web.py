@@ -35,6 +35,8 @@ plug ... clear-fault, drop, impairments PUT, send - call :mod:`.scenario.ops`, s
 * ``POST /api/chargers/{id}/external-limit`` - body ``{"connector": 0, "limit_w": 7000}`` (``limit_w`` ``null`` =
   remove): an external (energy management) limit. 2.0.1 installs a ChargingStationExternalConstraints profile
   and sends NotifyChargingLimit / ClearedChargingLimit; a version without external limits (1.6) answers 400;
+* ``POST /api/chargers/{id}/der-alarm`` - body ``{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage",
+  "alarm_ended": false}``: an OCPP 2.1 NotifyDERAlarm (R05; not sent while offline); another version answers 400;
 * ``GET /api/frames?since=&until=&charger=&action=&dir=&limit=`` / ``GET /api/frames.jsonl?<same>`` - the frame
   log (the JSON Lines export is streamed; without ``limit`` it holds every matching entry in the buffer; ``until``
   = only entries with ``seq <= until``, so ``since=n-1&until=n`` is the exact entry ``n``); ``?format=v1`` adds a
@@ -186,6 +188,14 @@ class FaultBody(ConnectorBody):
 class ExternalLimitBody(BaseModel):
     connector: int = Field(0, ge=0)  # 0 = the whole charger
     limit_w: Optional[float] = Field(None, ge=0)  # None = remove the limit
+
+
+class DerAlarmBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    control_type: str  # DERControlEnumType
+    grid_event_fault: Optional[str] = None  # GridEventFaultEnumType
+    alarm_ended: bool = False
+    extra_info: Optional[str] = None
 
 
 class DropBody(BaseModel):
@@ -586,6 +596,18 @@ def _router(engine: OcppEngine) -> APIRouter:
         except ValueError as e:
             raise bad(400, e) from None
         return {"ok": True}
+
+    @r.post("/chargers/{cid}/der-alarm", summary="Send a DER alarm (NotifyDERAlarm, OCPP 2.1)")
+    async def der_alarm(cid: str, body: DerAlarmBody):
+        rt = runtime(cid)
+        notify = getattr(rt.station, "notify_der_alarm", None)
+        if notify is None:
+            raise bad(400, f"DER alarms are not supported by OCPP {rt.adapter.version}")
+        try:
+            notify(body.control_type, body.grid_event_fault, alarm_ended=body.alarm_ended, extra_info=body.extra_info)
+        except ValueError as e:
+            raise bad(400, e) from None
+        return {"ok": True, "online": rt.online}
 
     async def apply(data: dict) -> None:
         """Validate ``data`` (a whole config dump) and reload the engine with it; any rejection is a 400."""

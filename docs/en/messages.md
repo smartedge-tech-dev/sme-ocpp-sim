@@ -173,21 +173,64 @@ New CSMS to station messages:
 | AFRRSignal | Store-and-ack | Stored (the last signal is kept), `Accepted` |
 | NotifyAllowedEnergyTransfer | Store-and-ack | Stored per transaction, `Accepted`; `Rejected` if the transaction is unknown |
 | SetDefaultTariff, GetTariffs, ClearTariffs, ChangeTransactionTariff | Supported | See [Transaction limits, tariffs and availability](#ocpp-21-m3) |
-| SetDERControl | Store-and-ack | Stored by `controlId`, `Accepted` |
-| GetDERControl | Store-and-ack | `NotFound`, or `Accepted` followed by one ReportDERControl |
-| ClearDERControl | Store-and-ack | `Accepted` / `NotFound` |
+| SetDERControl, GetDERControl, ClearDERControl | Supported | See [DER control and periodic event streams](#ocpp-21-der) |
 | UpdateDynamicSchedule, UsePriorityCharging | Supported | See [Smart charging and V2X](#ocpp-21-smart-charging) |
-| GetPeriodicEventStream, AdjustPeriodicEventStream | Not supported | CALLERROR `NotImplemented` (planned for v0.4) |
+| GetPeriodicEventStream, AdjustPeriodicEventStream | Supported | See [DER control and periodic event streams](#ocpp-21-der) |
 | RequestBatterySwap, NotifyWebPaymentStarted | Not supported | CALLERROR `NotImplemented` |
 
-Store-and-ack means the request is kept in memory and answered schema-valid; nothing acts on it (no DER
-behaviour).
+Store-and-ack means the request is kept in memory and answered schema-valid; nothing acts on it.
 
 The 12 new station to CSMS messages (BatterySwap, ClosePeriodicEventStream, GetCertificateChainStatus, NotifyDERAlarm,
 NotifyDERStartStop, NotifyPeriodicEventStream (SEND), NotifyPriorityCharging, NotifySettlement,
 OpenPeriodicEventStream, PullDynamicScheduleUpdate, ReportDERControl, VatNumberValidation) are not sent by the station
-on its own, except ReportDERControl (the answer to GetDERControl), PullDynamicScheduleUpdate and
-NotifyPriorityCharging (see below). The Mini CSMS answers them minimally.
+on its own, except ReportDERControl, NotifyDERStartStop, NotifyDERAlarm, the periodic event stream messages,
+PullDynamicScheduleUpdate and NotifyPriorityCharging (see below). The Mini CSMS answers them minimally
+(OpenPeriodicEventStream `Accepted`; NotifyPeriodicEventStream is a SEND and never answered).
+
+### DER control and periodic event streams (2.1-M4) { #ocpp-21-der }
+
+DER control (R04 / R05):
+
+- SetDERControl: `Rejected` when a setting other than the one of the `controlType` is present or it is missing
+  (`InvalidValue`, R04.FR.17), for a default control with `startTime` / `duration` (`InvalidSchedule`, FR.13) and
+  for a scheduled EnterService / Gradients control (FR.15). Every controlType is supported. The same `controlId`
+  replaces the stored control: a started scheduled one is reported stopped (NotifyDERStartStop `started` false) and
+  the best control it had superseded competes again. A lower `priority` value has preference: when any other
+  control of its type and kind (default / scheduled) has a lower value the new control is stored superseded and
+  nothing else changes; otherwise a new control with a lower or equal value supersedes the other controls — an active scheduled one only when the
+  new one starts (FR.07) — and `supersededIds` names it; a new control with a higher value is itself stored
+  superseded (`supersededIds` = its own id, FR.08). The specification covers a tie and the default / not yet active
+  cases only partly; the newer control wins a tie.
+- Scheduled controls (`isDefault` false) start at `startTime` (or when set) and end after `duration` on the
+  station clock (checked every second); start and end are reported by NotifyDERStartStop (with `supersededIds` of
+  the controls the start supersedes, `timestamp` = the scheduled start / end), the ended control is deleted
+  (FR.10). Starts and ends are only evaluated while online (boot accepted): one that passed offline is caught up on
+  reconnect with its scheduled time.
+- GetDERControl: `NotFound` when nothing matches, else `Accepted` and ReportDERControl in parts of up to 24 controls
+  (`tbc` on all but the last) with the real `isSuperseded`. ClearDERControl: `Accepted` / `NotFound`.
+- NotifyDERAlarm (R05): `POST /api/chargers/{id}/der-alarm` (or the scenario op `send`) stands in for a grid
+  anomaly.
+- The controls are stored and reported only: they do not change the simulated power (there is no grid voltage or
+  frequency model).
+
+Periodic event streams (N11 - N15):
+
+- A SetVariableMonitoring item with `periodicEventStream` (`interval` and/or `values` > 0) opens a stream for the
+  monitor, up to `MonitoringCtrlr.MaxPeriodicEventStreams` (4): the station sends OpenPeriodicEventStream after the
+  answer; with `Rejected` (or offline) the monitor keeps reporting by NotifyEvent.
+- While the stream is open the monitor's events are buffered and sent as NotifyPeriodicEventStream (SEND) when
+  `values` values are buffered (at most that many per message) or `interval` seconds after the last message (only
+  when there is a value); `basetime` = the first value's time, `t` = seconds from it, `pending` = values still
+  buffered (at most 1000 per stream). A `cleared` event is sent as NotifyEvent (a stream value cannot carry it).
+- Streams last one session: when the connection ends they are dropped with their buffered values (no
+  ClosePeriodicEventStream) and the monitors report by NotifyEvent again; a new SetVariableMonitoring with
+  `periodicEventStream` opens a new stream.
+- ClearVariableMonitoring of the monitor, SetVariableMonitoring of it without `periodicEventStream` and
+  SetMonitoringBase removing it send the buffered values (`values` per message), then ClosePeriodicEventStream; a
+  stream that was closed before its OpenPeriodicEventStream was answered `Accepted` is closed right after the
+  answer. SetVariableMonitoring of it with `periodicEventStream` adjusts the stream.
+- GetPeriodicEventStream lists the open streams. AdjustPeriodicEventStream: `Rejected` for an unknown stream
+  (`NotFound`) or params without a positive `interval` / `values` (`InvalidValue`), else `Accepted`.
 
 ### Smart charging and V2X (2.1-M2) { #ocpp-21-smart-charging }
 

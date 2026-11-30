@@ -164,19 +164,55 @@ CSMS 到充电站的新消息：
 | AFRRSignal | 存储并应答 | 存储（保留最后一次信号），`Accepted` |
 | NotifyAllowedEnergyTransfer | 存储并应答 | 按交易存储，`Accepted`；交易未知则 `Rejected` |
 | SetDefaultTariff、GetTariffs、ClearTariffs、ChangeTransactionTariff | 支持 | 见 [交易限额、资费与可用性](#ocpp-21-m3) |
-| SetDERControl | 存储并应答 | 按 `controlId` 存储，`Accepted` |
-| GetDERControl | 存储并应答 | `NotFound`，或 `Accepted` 后跟一条 ReportDERControl |
-| ClearDERControl | 存储并应答 | `Accepted` / `NotFound` |
+| SetDERControl、GetDERControl、ClearDERControl | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
 | UpdateDynamicSchedule、UsePriorityCharging | 支持 | 见 [智能充电与 V2X](#ocpp-21-smart-charging) |
-| GetPeriodicEventStream、AdjustPeriodicEventStream | 不支持 | CALLERROR `NotImplemented`（计划在 v0.4 支持） |
+| GetPeriodicEventStream、AdjustPeriodicEventStream | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
 | RequestBatterySwap、NotifyWebPaymentStarted | 不支持 | CALLERROR `NotImplemented` |
 
-“存储并应答”指请求保存在内存中并返回符合 schema 的应答，不会据此执行任何动作（没有 DER 行为）。
+“存储并应答”指请求保存在内存中并返回符合 schema 的应答，不会据此执行任何动作。
 
 12 条新的充电站到 CSMS 消息（BatterySwap、ClosePeriodicEventStream、GetCertificateChainStatus、NotifyDERAlarm、
 NotifyDERStartStop、NotifyPeriodicEventStream（SEND）、NotifyPriorityCharging、NotifySettlement、
 OpenPeriodicEventStream、PullDynamicScheduleUpdate、ReportDERControl、VatNumberValidation）充电站不会主动发送
-（例外：ReportDERControl 作为 GetDERControl 的应答，以及 PullDynamicScheduleUpdate 和 NotifyPriorityCharging，见下文）。Mini CSMS 对它们做最简应答。
+（例外：ReportDERControl、NotifyDERStartStop、NotifyDERAlarm、周期事件流消息，以及 PullDynamicScheduleUpdate 和
+NotifyPriorityCharging，见下文）。Mini CSMS 对它们做最简应答（OpenPeriodicEventStream 回 `Accepted`；
+NotifyPeriodicEventStream 是 SEND，不应答）。
+
+### DER 控制与周期事件流（2.1-M4） { #ocpp-21-der }
+
+DER 控制（R04 / R05）：
+
+- SetDERControl：带有与 `controlType` 不对应的设置、或缺少对应设置（`InvalidValue`，R04.FR.17），带
+  `startTime` / `duration` 的默认控制（`InvalidSchedule`，FR.13），以及计划型 EnterService / Gradients 控制
+  （FR.15）均为 `Rejected`。支持所有 controlType。相同 `controlId` 替换已存储的控制（已开始的计划控制以
+  NotifyDERStartStop `started` false 通知停止，被它失效的最优控制重新参与竞争）。`priority` 值越小越优先：同类型、
+  同种类的其他控制中只要有值更小的，新控制即以 superseded 状态存储、其他不变；否则值更小或相等的新控制使同类型、同种类（默认 / 计划）的其他控制失效（superseded；正在执行的计划控制在新控制开始时
+  才失效，FR.07），并在 `supersededIds` 中给出；值更大的新控制本身以 superseded 状态存储（`supersededIds` = 自身
+  id，FR.08）。规范对平局及默认 / 未开始的情形只部分规定，平局时新控制优先。
+- 计划控制（`isDefault` false）在 `startTime`（无则为设置时）开始，`duration` 后按充电站时钟结束（每秒检查）；
+  开始与结束通过 NotifyDERStartStop 通知（开始时失效的控制放在 `supersededIds`，`timestamp` = 计划的开始 / 结束
+  时间），结束的控制被删除（FR.10）。开始与结束只在在线（boot 已接受）时评估，离线期间经过的在重连后按计划时间补发。
+- GetDERControl：无匹配为 `NotFound`，否则 `Accepted` 并发送每条最多 24 个控制的 ReportDERControl（除最后一条外
+  带 `tbc`），`isSuperseded` 为实际状态。ClearDERControl：`Accepted` / `NotFound`。
+- NotifyDERAlarm（R05）：`POST /api/chargers/{id}/der-alarm`（或场景操作 `send`）代替电网异常。
+- 控制只存储与上报，不改变模拟功率（没有电网电压 / 频率模型）。
+
+周期事件流（N11 - N15）：
+
+- 带 `periodicEventStream`（`interval` 和/或 `values` > 0）的 SetVariableMonitoring 项为该监视器打开事件流，最多
+  `MonitoringCtrlr.MaxPeriodicEventStreams`（4）个：充电站在应答后发送 OpenPeriodicEventStream；若 `Rejected`
+  （或离线），监视器继续用 NotifyEvent 上报。
+- 事件流打开期间，监视器的事件被缓冲，在缓冲达到 `values` 个（每条消息最多这么多）或距上次发送 `interval` 秒后
+  （仅当有值时）以 NotifyPeriodicEventStream（SEND）发送；`basetime` = 第一个值的时间，`t` = 距其秒数，
+  `pending` = 仍在缓冲中的值数（每个流最多 1000 个）。`cleared` 事件用 NotifyEvent 发送（流的值无法携带它）。
+- 事件流只在一个会话内有效：连接断开时连同缓冲一起丢弃（不发 ClosePeriodicEventStream），监视器回到 NotifyEvent；
+  新的带 `periodicEventStream` 的 SetVariableMonitoring 会打开新的事件流。
+- 对该监视器的 ClearVariableMonitoring、不带 `periodicEventStream` 的 SetVariableMonitoring、以及删除它的
+  SetMonitoringBase，会先发送缓冲的值（每条消息 `values` 个），再发送 ClosePeriodicEventStream；在
+  OpenPeriodicEventStream 应答前已关闭的事件流，在 `Accepted` 应答后立即关闭。带 `periodicEventStream` 的
+  SetVariableMonitoring 调整该事件流。
+- GetPeriodicEventStream 列出打开的事件流。AdjustPeriodicEventStream：未知事件流（`NotFound`）或 params 中没有正的
+  `interval` / `values`（`InvalidValue`）为 `Rejected`，否则 `Accepted`。
 
 ### 智能充电与 V2X（2.1-M2） { #ocpp-21-smart-charging }
 
