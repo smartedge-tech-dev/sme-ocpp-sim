@@ -465,6 +465,8 @@ def fixups(action: str, body: Dict[str, Any], cp: str, want_tx: List[str], state
     prompt = prompt.lower()
     if action == "ReserveNow" and "one minute" in prompt:
         body["expiryDateTime"] = now(60)
+    if action == "UpdateFirmware" and "retrievedatetime a little in the future" in prompt:
+        body["firmware"]["retrieveDateTime"] = now(60)   # the station reports DownloadScheduled first
     if action == "UpdateFirmware" and "signed" in prompt and "unsigned" not in prompt:
         body["firmware"].setdefault("signature", FILL["signature"])
         body["firmware"].setdefault("signingCertificate", TEST_CERT)
