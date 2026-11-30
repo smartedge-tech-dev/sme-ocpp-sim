@@ -196,6 +196,7 @@ def _assert(b: _Builder, sid: str, st: Step, rest: List[Step], station: str, tra
     if st.await_csms is not None:
         a = st.await_csms
         b.add(sid, "trigger", OPERATOR, CSMS, f"trigger: {a.prompt or a.action}", track=track)
+        b.items[-1]["short"] = f"Operator: {a.action}"   # the SVG label; the full prompt is its tooltip
         b.add(sid, "call", CSMS, station, _label(a.action, a.payload), track=track, within=within)
         _implicit_answer(b, sid, rest, a.action, station, False, track)
         return
@@ -390,7 +391,7 @@ def to_svg(sc: Scenario, uid: str = "d") -> str:
         first = len(body)
         arrow = kind in ("call", "reply", "trigger", "link", "physical")
         if arrow:
-            rows = [(t, "sq-lbl") for t in _wrap(it["label"], max(abs(x2 - x1) - 16, 150))]
+            rows = [(t, "sq-lbl") for t in _wrap(it.get("short") or it["label"], max(abs(x2 - x1) - 16, 150))]
             if tail:
                 rows.append((tail, "sq-muted"))
             top = y
@@ -421,7 +422,8 @@ def to_svg(sc: Scenario, uid: str = "d") -> str:
             y += h + 10
         if sid:
             # data-step / data-track: the web pre-check page marks the steps of a running case by these
-            body.insert(first, f'<g class="sq-step" data-step="{_esc(sid)}" data-track="{_esc(it["track"])}">')
+            body.insert(first, f'<g class="sq-step" data-step="{_esc(sid)}" data-track="{_esc(it["track"])}">'
+                               f'<title>{_esc(it["label"])}</title>')
             body.append(f'<text class="sq-sid" x="8" y="{sid_y}">{_esc(sid)}</text></g>')
     height = y + 10
     head: List[str] = []

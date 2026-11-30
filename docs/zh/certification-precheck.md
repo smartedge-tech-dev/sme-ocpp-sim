@@ -186,6 +186,8 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
 | 时序图 | 用例的时序图（与发布页面相同的 SVG）。步骤按 完成 / 失败 / 无操作员 / 运行中 / 下一步 标记，点击步骤查看详情。 |
 | 步骤与详情 | 用例的步骤记录。点击后并排显示 *期望*（填入参数后的计划步骤）和 *实际*（状态、消息以及帧日志中的证据帧）。 |
 
+单步模式用于逐步走查用例：步骤的等待窗口（`within`）从按下 **下一步** 时开始，暂停期间到达的帧仍会计入，但仿真时间绝对指定的 `at:` 步骤和 CSMS 自身的定时器在暂停期间继续运行。流量生成器运行时无法开始预检（409），预检运行时也无法启动流量生成器。
+
 相同功能也可通过 REST（`/api/precheck/suites`、`/cases?suite=`、`/diagram?suite=&case=`、`POST /run`、`/current`、
 `POST /next`、`POST /mode`、`POST /operator`、`POST /abort`、`/step`、`/result?format=json|junit`）和 MCP 工具
 （`list_precheck_suites`、`run_precheck`、`get_precheck_status`、`precheck_next_step`、`precheck_operator`、

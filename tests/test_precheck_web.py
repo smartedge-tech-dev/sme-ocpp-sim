@@ -161,3 +161,43 @@ def test_mode_switch_and_bad_input(app):
     assert c.post("/api/precheck/mode", json={"mode": "auto"}).json()["mode"] == "auto"
     st = _until(c, lambda s: s["state"] == "done")
     assert st["result"] == "pass" and st["mode"] == "auto"
+
+
+def test_conflicts_with_scenario_and_traffic(app, monkeypatch):
+    c, engine = app
+    name = c.get("/api/scenarios/builtin").json()["scenarios"][0]["name"]
+    assert c.post(f"/api/scenarios/builtin/{name}/run").status_code == 200
+    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT]}).status_code == 409
+    c.post("/api/scenarios/abort")
+    # traffic generator <-> pre-check: refused both ways
+    real = engine.traffic.status
+    monkeypatch.setattr(engine.traffic, "status", lambda: {**real(), "state": "running"})
+    r = c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT]})
+    assert r.status_code == 409 and "traffic" in r.text
+    monkeypatch.setattr(engine.traffic, "status", real)
+    r = c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT], "mode": "step",
+                                          "params": {"nope": 1, "tag": "TAG1"}})
+    assert r.status_code == 200 and r.json()["ignored_params"] == ["nope"]
+    assert c.post("/api/traffic/start").status_code == 409
+    assert c.post("/api/precheck/abort").status_code == 200
+
+
+def test_step_gate_released_on_abort_and_skip_without_waiter():
+    import asyncio
+    from types import SimpleNamespace
+
+    from sme_ocpp_sim.precheck import PrecheckRun
+    from sme_ocpp_sim.scenario.runner import ScenarioRunner
+
+    async def go():
+        run = PrecheckRun(SimpleNamespace(), SUITE, ids=[BOOT], mode="step")
+        task = asyncio.ensure_future(run._step_gate("t", SimpleNamespace(id="1")))
+        while not run.waiting:
+            await asyncio.sleep(0)
+        assert run.waiting == {"t": "1"} and run.abort()
+        await asyncio.wait_for(task, 1)
+        assert not run.waiting and run.status()["state"] == "aborting"
+
+    asyncio.run(go())
+    # no await_csms step waits: nothing to skip
+    assert ScenarioRunner.operator_skip(SimpleNamespace(_skips={}, _events={}), "x") is False

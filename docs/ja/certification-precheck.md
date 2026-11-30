@@ -197,6 +197,8 @@ argv に入ることはなく、イベントは stdin にだけ渡ります。�
 | シーケンス図 | ケースのシーケンス図（公開ページと同じ SVG）。ステップは完了 / 失敗 / オペレータなし / 実行中 / 次 で色分けされ、クリックで詳細を表示します。 |
 | ステップと詳細 | ケースのステップ記録。クリックすると *期待値*（パラメータを埋めた計画上のステップ）と *実際*（状態、メッセージ、フレームログの証拠フレーム）を並べて表示します。 |
 
+ステップモードはケースを順に確認するためのものです。ステップの待ち時間（`within`）は **次のステップ** を押した時点から始まり、停止中に届いたフレームも数えられますが、シム時刻の絶対指定 `at:` のステップと CSMS 側のタイマーは停止中も進みます。トラフィックジェネレータの実行中は事前チェックを開始できず（409）、事前チェックの実行中はトラフィックジェネレータを開始できません。
+
 同じ機能は REST（`/api/precheck/suites`、`/cases?suite=`、`/diagram?suite=&case=`、`POST /run`、`/current`、
 `POST /next`、`POST /mode`、`POST /operator`、`POST /abort`、`/step`、`/result?format=json|junit`）と MCP ツール
 （`list_precheck_suites`、`run_precheck`、`get_precheck_status`、`precheck_next_step`、`precheck_operator`、

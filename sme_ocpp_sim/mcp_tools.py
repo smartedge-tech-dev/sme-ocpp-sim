@@ -244,6 +244,13 @@ def build_registry(app: Any) -> McpRegistry:
         "command is still awaited) or skip (the step ends as no_operator, the case becomes incomplete).", "POST",
         "/api/precheck/operator", _obj({"action": {"type": "string", "enum": ["done", "skip"]}}, ["action"],
                                        cid=False), destructive=True)
+    add("precheck_set_mode", "Switch the running pre-check between auto and step mode.", "POST",
+        "/api/precheck/mode", _obj({"mode": {"type": "string", "enum": ["auto", "step"]}}, ["mode"], cid=False),
+        destructive=True)
+    add("get_precheck_step", "One step of a pre-check case: expected (the step as planned, parameters filled in) and "
+        "actual (status, message, evidence frames).", "GET", "/api/precheck/step",
+        _obj({"case": {"type": "string"}, "track": {"type": "string"}, "step": {"type": "string"}},
+             ["case", "track", "step"], cid=False))
     add("abort_precheck", "Stop the running pre-check.", "POST", "/api/precheck/abort", no_args, destructive=True)
     add("get_precheck_result", "Suite verdict of the last finished pre-check (ocppsim-suite-verdict/1: result, "
         "counts incl. incomplete, every case with result and message).", "GET", "/api/precheck/result", no_args)

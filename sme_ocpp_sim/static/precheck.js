@@ -3,29 +3,47 @@
 // h, t, $, enc, pretty, S). Polls only while the dialog is open.
 //
 // GET /api/precheck/suites, /cases?suite=, /diagram?suite=&case= (server-rendered SVG, step groups with data-step /
-// data-track), /current?case= (run state, banner items "next", step records of a case), /step?case=&track=&step=,
-// /result?format=json|junit; POST /run {suite, cases, params, mode}, /next, /mode {mode}, /operator {action},
-// /abort.
+// data-track, plus the planned steps), /current?case= (run state, banner items "next", step records of a case),
+// /step?case=&track=&step=, /result?format=json|junit; POST /run {suite, cases, params, mode}, /next, /mode {mode},
+// /operator {action}, /abort.
 //
 // Global entry point: openPrecheckPanel().
 
 (() => {
   const POLL_MS = 1000;
+  const NOTICE_MS = 6000;
+  const SVG_NS = "http://www.w3.org/2000/svg";
   const MAIN_PARAMS = ["cp", "tag", "reply_within", "operator_within"];
   const RESULT_CLASS = { pass: "b-ok", fail: "b-bad", error: "b-bad", aborted: "b-bad", incomplete: "b-warn",
     running: "b-run", skipped: "b-muted", not_run: "b-muted" };
   const STEP_CLASS = { pass: "b-ok", running: "b-run", no_operator: "b-warn", fail: "b-bad", error: "b-bad",
-    aborted: "b-bad", skipped: "b-muted", pending: "b-muted" };
+    aborted: "b-bad", skipped: "b-muted", pending: "b-muted", planned: "b-muted" };
   const PC = { suites: [], suite: null, info: null, checked: new Set(), view: null, follow: true, st: null,
-    diagram: null, diagramKey: null, fetched: 0, timer: null, tick: null, busy: false };
+    diagramKey: null, planned: [], fetched: 0, timer: null, tick: null, busy: false, again: false,
+    casesSig: null, scrolledTo: null, rowShown: null, noticeTimer: null };
 
   const versionOf = (suite) => String(suite || "").replace(/^cert\//, "");
   const mmss = (s) => {
     const v = Math.max(0, Math.round(s));
     return `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`;
   };
-  const resultBadge = (r) => h("span", { class: `badge ${RESULT_CLASS[r] || ""}` }, t(`pc.result.${r || "not_run"}`));
-  const running = () => !!PC.st && PC.st.state === "running";
+  const resultBadge = (r, why) => h("span", { class: `badge ${RESULT_CLASS[r] || ""}`, title: why || null },
+    t(`pc.result.${r || "not_run"}`));
+  // The run state only counts for the suite on screen (another suite's run is not shown as this one's).
+  const runOf = () => (PC.st && PC.st.state !== "idle" && PC.st.suite === PC.suite ? PC.st : null);
+  const running = () => !!PC.st && (PC.st.state === "running" || PC.st.state === "aborting");
+  const stepName = (s) => (s.label && s.label.kind ? `${t(`pc.kind.${s.label.kind}`)}: ${s.label.subject}`
+    : (s.label && s.label.subject) || s.kind);
+
+  // Messages inside the dialog (a page toast would sit under the modal).
+  function notice(text, kind) {
+    const el = $("pcNotice");
+    el.textContent = text;
+    el.className = `pc-notice ${kind || ""}`;
+    el.hidden = !text;
+    clearTimeout(PC.noticeTimer);
+    if (text && kind !== "warn") PC.noticeTimer = setTimeout(() => { el.hidden = true; }, NOTICE_MS);
+  }
 
   // ------------------------------------------------------------------ suites, params, cases
 
@@ -44,10 +62,24 @@
     try { PC.info = await api("GET", `/api/precheck/cases?suite=${enc(name)}`); } catch (e) { fail(e); return; }
     $("pcProfile").replaceChildren(h("option", { value: "" }, t("pc.filter.all_profiles")),
       ...PC.info.profiles.map((p) => h("option", { value: p }, p)));
+    $("pcCov").value = "";
+    $("pcSearch").value = "";
     renderParams();
-    renderCases();
-    const first = PC.info.cases.find((c) => c.status === "covered");
-    if (!PC.view || !PC.info.cases.some((c) => c.id === PC.view)) await showCase(first && first.id, false);
+    PC.casesSig = null;
+    await filterChanged();
+    renderControls();
+    renderBanner();
+  }
+
+  // A suite or filter change: when the case on screen is no longer listed, show the first listed one.
+  async function filterChanged() {
+    const rows = shownCases();
+    renderCases(true);
+    if (!rows.some((c) => c.id === PC.view)) {
+      const first = rows.find((c) => c.status === "covered") || rows[0];
+      if (first) await showCase(first.id, false);
+      else clearCase();
+    }
   }
 
   // The charger the cases run on: keep the suite default when it is configured, else the first charger of the
@@ -88,8 +120,8 @@
   }
 
   function caseResult(id) {
-    const c = PC.st && PC.st.suite === PC.suite && (PC.st.cases || []).find((x) => x.id === id);
-    return c || null;
+    const run = runOf();
+    return (run && (run.cases || []).find((x) => x.id === id)) || null;
   }
 
   function shownCases() {
@@ -99,8 +131,14 @@
       && (!q || c.id.toLowerCase().includes(q) || c.title.toLowerCase().includes(q)));
   }
 
-  function renderCases() {
+  // Re-rendered only when something it shows changed (keeps the list's scroll and focus between polls).
+  function renderCases(force) {
     const rows = shownCases();
+    const run = runOf();
+    const sig = JSON.stringify([PC.suite, rows.map((c) => c.id), [...PC.checked], PC.view, running(),
+      run && run.current, run && run.cases]);
+    if (!force && sig === PC.casesSig) return;
+    PC.casesSig = sig;
     const covered = rows.filter((c) => c.status === "covered");
     $("pcAll").checked = covered.length > 0 && covered.every((c) => PC.checked.has(c.id));
     $("pcCount").textContent = t("pc.count", { shown: rows.length, checked: PC.checked.size });
@@ -110,22 +148,58 @@
         checked: PC.checked.has(c.id), "aria-label": c.id,
         onchange: (e) => { if (e.target.checked) PC.checked.add(c.id); else PC.checked.delete(c.id); renderCases(); },
         onclick: (e) => e.stopPropagation() });
-      const cls = ["pc-case", c.id === PC.view ? "sel" : "", PC.st && c.id === PC.st.current ? "cur" : "",
+      const cls = ["pc-case", c.id === PC.view ? "sel" : "", run && c.id === run.current ? "cur" : "",
         c.status !== "covered" ? "nc" : ""].filter(Boolean).join(" ");
-      return h("div", { class: cls, title: c.reason || c.title, onclick: () => showCase(c.id, true) },
+      return h("div", { class: cls, "data-case": c.id, title: c.reason || c.title, onclick: () => showCase(c.id, true) },
         chk,
         h("div", { class: "pc-case-t" }, h("b", null, c.id), h("span", null, c.title)),
-        res ? resultBadge(res.result)
+        res ? resultBadge(res.result, res.message)
           : h("span", { class: `badge b-muted pc-cov-${c.status}` }, t(`pc.cov.${c.status}`)));
     }));
+    // keep the case on screen (the running one while following) visible, with a margin
+    const row = $("pcCases").querySelector(".pc-case.sel");
+    if (row && PC.rowShown !== PC.view) row.scrollIntoView({ block: "nearest" });
+    PC.rowShown = PC.view;
   }
 
   // ------------------------------------------------------------------ diagram and steps
 
+  function clearCase() {
+    PC.view = null;
+    PC.diagramKey = null;
+    PC.planned = [];
+    $("pcCaseTitle").textContent = "";
+    $("pcCaseReason").textContent = "";
+    $("pcDiagram").replaceChildren();
+    renderSteps([]);
+  }
+
+  // Lane headers stay at the top while the diagram scrolls: they move into one group drawn last, shifted by the
+  // scroll offset (see the scroll listener below).
+  function stickyHeads(svg) {
+    const heads = [...svg.querySelectorAll(".sq-head, .sq-head-t")];
+    if (!heads.length) return;
+    const r = svg.querySelector("rect.sq-head");
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("class", "sq-heads");
+    const bg = document.createElementNS(SVG_NS, "rect");
+    bg.setAttribute("class", "sq-heads-bg");
+    bg.setAttribute("x", "0");
+    bg.setAttribute("y", "0");
+    bg.setAttribute("width", svg.getAttribute("width"));
+    bg.setAttribute("height", String(Number(r.getAttribute("y")) + Number(r.getAttribute("height")) + 6));
+    g.append(bg, ...heads);
+    svg.append(g);
+  }
+
   async function showCase(id, byUser) {
     if (!id) return;
+    const changed = PC.view !== id;
     PC.view = id;
-    if (byUser) PC.follow = PC.st ? id === PC.st.current : false;
+    if (byUser) {
+      const run = runOf();
+      PC.follow = !!run && run.state === "running" && id === run.current;
+    }
     $("pcFollow").checked = PC.follow;
     const c = PC.info && PC.info.cases.find((x) => x.id === id);
     $("pcCaseTitle").textContent = c ? `${c.id} - ${c.title}` : id;
@@ -133,22 +207,45 @@
     const key = `${PC.suite}/${id}`;
     if (PC.diagramKey !== key) {
       PC.diagramKey = key;
+      PC.planned = [];
+      PC.scrolledTo = null;
+      const box = $("pcDiagram");
+      if (changed) { box.scrollTop = 0; box.scrollLeft = 0; }
       if (!c || !c.file) {
-        $("pcDiagram").replaceChildren(h("p", { class: "empty" }, t("pc.no_diagram")));
+        box.replaceChildren(h("p", { class: "empty" }, t("pc.no_diagram")));
       } else {
         try {
           const d = await api("GET", `/api/precheck/diagram?suite=${enc(PC.suite)}&case=${enc(id)}`);
           if (PC.diagramKey !== key) return;
-          const box = $("pcDiagram");
           box.innerHTML = d.svg;   // server-rendered from the scenario YAML, values escaped by diagram.py
+          box.scrollTop = 0;
+          const svg = box.querySelector("svg");
+          if (svg) stickyHeads(svg);
           for (const g of box.querySelectorAll(".sq-step")) {
             g.addEventListener("click", () => openStep(id, g.dataset.track, g.dataset.step));
           }
-        } catch (e) { $("pcDiagram").replaceChildren(h("p", { class: "err" }, e.message)); }
+          PC.planned = d.steps || [];
+          if (d.description) $("pcCaseReason").textContent = [c.reason, d.description].filter(Boolean).join(" · ");
+        } catch (e) { box.replaceChildren(h("p", { class: "err" }, e.message)); }
       }
     }
     renderCases();
     if (byUser) await refresh();
+    else renderViewSteps();
+  }
+
+  // The steps of the case on screen: its records in the run on screen, else the planned steps.
+  function viewSteps() {
+    const run = runOf();
+    const recs = run && run.case === PC.view ? (run.steps || []) : [];
+    return recs.length ? recs : PC.planned;
+  }
+
+  function renderViewSteps() {
+    const run = runOf();
+    const steps = viewSteps();
+    renderSteps(steps);
+    markDiagram(steps, run && run.case === PC.view ? run.next : []);
   }
 
   // The records of a diagram step: same diagram track, the step id without a repeat round (#n); the last wins.
@@ -157,44 +254,51 @@
     const by = new Map();
     for (const s of steps) by.set(`${s.dtrack}\u0000${s.sid}`, s);
     const nextKeys = new Set((next || []).map((n) => `${n.dtrack}\u0000${n.sid}`));
+    for (const old of box.querySelectorAll(".sq-hl")) old.remove();
     for (const g of box.querySelectorAll(".sq-step")) {
       const k = `${g.dataset.track}\u0000${g.dataset.step}`;
       const s = by.get(k);
-      g.setAttribute("class", ["sq-step", s ? `st-${s.status}` : "", nextKeys.has(k) ? "st-next" : ""]
-        .filter(Boolean).join(" "));
+      g.setAttribute("class", ["sq-step", s && s.status !== "planned" ? `st-${s.status}` : "",
+        nextKeys.has(k) ? "st-next" : ""].filter(Boolean).join(" "));
     }
-    // Bring the step that runs / waits now into view once, when it changes (the user may scroll meanwhile).
+    // The step that runs / waits now: a filled background, centred in view once when it changes.
     const live = box.querySelector(".sq-step.st-next, .sq-step.st-running");
-    const key = live ? `${PC.diagramKey}/${live.dataset.track}/${live.dataset.step}` : null;
-    if (live && key !== PC.scrolledTo) live.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!live) { PC.scrolledTo = null; return; }
+    const b = live.getBBox();
+    const hl = document.createElementNS(SVG_NS, "rect");
+    hl.setAttribute("class", "sq-hl");
+    for (const [a, v] of [["x", b.x - 8], ["y", b.y - 5], ["width", b.width + 16], ["height", b.height + 10],
+      ["rx", 4]]) hl.setAttribute(a, String(v));
+    live.insertBefore(hl, live.firstChild);
+    const key = `${PC.diagramKey}/${live.dataset.track}/${live.dataset.step}`;
+    if (key !== PC.scrolledTo) box.scrollTop = Math.max(0, b.y + b.height / 2 - box.clientHeight / 2);
     PC.scrolledTo = key;
   }
 
   function renderSteps(steps) {
     const box = $("pcSteps");
     if (!steps.length) {
-      box.replaceChildren(h("p", { class: "empty" }, t(PC.st && PC.st.state !== "idle" ? "pc.steps.not_in_run" : "pc.steps.none")));
+      box.replaceChildren(h("p", { class: "empty" }, t("pc.steps.none")));
       return;
     }
+    const multi = new Set(steps.map((s) => s.track)).size > 1;
     box.replaceChildren(h("table", { class: "tbl pc-steptbl" },
       h("thead", null, h("tr", null, ...["pc.col.step", "pc.col.kind", "pc.col.status", "pc.col.message"]
         .map((k) => h("th", null, t(k))))),
       h("tbody", null, ...steps.map((s) => h("tr", { onclick: () => openStep(PC.view, s.dtrack, s.sid, s) },
-        h("td", null, steps.some((x) => x.track !== s.track) ? `${s.track} ${s.id}` : s.id),
-        h("td", null, s.kind),
+        h("td", null, multi ? `${s.track} ${s.id}` : s.id),
+        h("td", null, stepName(s)),
         h("td", null, h("span", { class: `badge ${STEP_CLASS[s.status] || ""}` }, t(`pc.step.${s.status}`)),
           s.acked ? h("span", { class: "muted" }, ` ${t("pc.acked_short")}`) : null),
-        h("td", { class: "wrap" }, s.message || ""))))));
+        h("td", { class: "wrap" }, s.message || h("span", { class: "muted" }, s.desc || "")))))));
   }
 
   // ------------------------------------------------------------------ banner
 
-  function actorLabel(a) { return t(`pc.actor.${a}`); }
-
   function renderBanner() {
-    const st = PC.st;
+    const st = runOf();
     const box = $("pcBanner");
-    if (!st || st.state === "idle") {
+    if (!st) {
       box.className = "pc-banner idle";
       box.replaceChildren(h("span", { class: "muted" }, t("pc.banner.idle")));
       return;
@@ -202,7 +306,7 @@
     if (st.state === "done") {
       box.className = `pc-banner done r-${st.result || "error"}`;
       const c = st.counts || {};
-      box.replaceChildren(h("b", null, t("pc.banner.done")), " ", resultBadge(st.result || "error"), " ",
+      box.replaceChildren(h("b", null, t("pc.banner.done")), " ", resultBadge(st.result || "error", st.error), " ",
         h("span", null, t("pc.banner.counts", { pass: c.pass || 0, fail: c.fail || 0, incomplete: c.incomplete || 0,
           error: (c.error || 0) + (c.aborted || 0), skipped: c.skipped || 0 })),
         h("span", { class: "muted" }, ` ${t("pc.banner.note")}`));
@@ -211,16 +315,18 @@
     const items = st.next || [];
     box.className = "pc-banner live";
     if (!items.length) {
-      box.replaceChildren(h("b", null, t("pc.banner.next")), " ", h("span", { class: "muted" }, t("pc.banner.between")));
+      box.replaceChildren(h("b", null, t("pc.banner.next")), " ",
+        h("span", { class: "muted" }, t(st.state === "aborting" ? "pc.banner.aborting" : "pc.banner.between")));
       return;
     }
     box.replaceChildren(...items.map((n) => {
+      const text = n.prompt || n.what;
       const kids = [h("b", { class: "pc-next-l" }, t("pc.banner.next")),
-        h("span", { class: `pc-actor a-${n.actor}` }, actorLabel(n.actor)),
-        h("span", { class: "pc-what" }, n.prompt || n.what),
-        h("span", { class: "muted" }, `${n.track} · ${t("pc.col.step")} ${n.step}`)];
+        h("span", { class: `pc-actor a-${n.actor}` }, t(`pc.actor.${n.actor}`)),
+        h("span", { class: "pc-what", title: text }, text),
+        h("span", { class: "muted" }, `${st.current} · ${t("pc.step_n", { n: n.index, m: n.total })}`)];
       if (n.window_s != null) {
-        kids.push(h("span", { class: "pc-count", "data-remaining": n.remaining_s == null ? "" : n.remaining_s,
+        kids.push(h("span", { class: "pc-chip", "data-remaining": n.remaining_s == null ? "" : n.remaining_s,
           "data-kind": n.window_kind || "wall", "data-window": n.window_s },
         countdownText(n.remaining_s, n.window_s, n.window_kind)));
       }
@@ -247,7 +353,7 @@
   // Wall windows count down locally between polls.
   function tickCountdown() {
     const dt = (Date.now() - PC.fetched) / 1000;
-    for (const el of document.querySelectorAll("#pcBanner .pc-count")) {
+    for (const el of document.querySelectorAll("#pcBanner .pc-chip")) {
       if (el.dataset.remaining === "" || el.dataset.kind !== "wall") continue;
       el.textContent = countdownText(Number(el.dataset.remaining) - dt, Number(el.dataset.window), "wall");
     }
@@ -261,37 +367,41 @@
     $("pcRunAll").disabled = live;
     $("pcAbort").disabled = !live;
     $("pcSuite").disabled = live;
-    const done = !!PC.st && PC.st.state === "done" && !PC.st.error;
+    const run = runOf();
+    const done = !!run && run.state === "done" && !run.error;
     for (const id of ["pcJson", "pcJunit"]) {
       const a = $(id);
       a.classList.toggle("disabled", !done);
       if (done) { a.removeAttribute("aria-disabled"); a.removeAttribute("tabindex"); }
       else { a.setAttribute("aria-disabled", "true"); a.setAttribute("tabindex", "-1"); }
     }
-    const st = PC.st;
-    $("pcStatus").textContent = !st || st.state === "idle" ? "" : t("pc.status", { suite: st.suite,
-      state: t(`pc.state.${st.state}`), mode: t(`pc.mode.${st.mode}`), current: st.current || st.case || "-" });
-    $("pcError").textContent = (st && st.error) || "";
+    $("pcStatus").textContent = !run ? "" : t("pc.status", { suite: run.suite, state: t(`pc.state.${run.state}`),
+      mode: t(`pc.mode.${run.mode}`), current: run.current || run.case || "-" });
+    $("pcError").textContent = (run && run.error) || "";
+    $("pcHint").hidden = $("pcMode").value !== "step";
   }
 
+  // One request at a time; a refresh asked for meanwhile runs once right after.
   async function refresh() {
-    if (PC.busy) return;
+    if (PC.busy) { PC.again = true; return; }
     PC.busy = true;
     try {
-      const q = PC.view && !PC.follow ? `?case=${enc(PC.view)}` : "";
-      const st = await api("GET", `/api/precheck/current${q}`);
-      PC.fetched = Date.now();
-      const prev = PC.st;
-      PC.st = st;
-      if (st.state !== "idle" && st.suite !== PC.suite && !prev) await selectSuite(st.suite);
-      if (st.state === "running" && $("pcMode").value !== st.mode) $("pcMode").value = st.mode;
-      if (PC.follow && st.current && st.current !== PC.view) await showCase(st.current, false);
-      renderControls();
-      renderBanner();
-      renderCases();
-      const steps = st.case === PC.view ? (st.steps || []) : [];
-      renderSteps(steps);
-      markDiagram(steps, st.case === PC.view ? st.next : []);
+      do {
+        PC.again = false;
+        const q = PC.view && !PC.follow ? `?case=${enc(PC.view)}` : "";
+        const st = await api("GET", `/api/precheck/current${q}`);
+        PC.fetched = Date.now();
+        PC.st = st;
+        // while a run is active the page shows its suite
+        if (running() && st.suite !== PC.suite) await selectSuite(st.suite);
+        if (st.state === "running" && $("pcMode").value !== st.mode) $("pcMode").value = st.mode;
+        const run = runOf();
+        if (PC.follow && run && run.current && run.current !== PC.view) await showCase(run.current, false);
+        renderControls();
+        renderBanner();
+        renderCases();
+        renderViewSteps();
+      } while (PC.again);
     } catch (e) { $("pcError").textContent = e.message; }
     finally { PC.busy = false; }
   }
@@ -302,25 +412,29 @@
     const body = { suite: PC.suite, params: paramValues(), mode: $("pcMode").value };
     if (!all) {
       const ids = PC.info.cases.filter((c) => PC.checked.has(c.id) && c.status === "covered").map((c) => c.id);
-      if (!ids.length) { Shell.toast(t("pc.none_selected"), "error"); return; }
+      if (!ids.length) { notice(t("pc.none_selected"), "err"); return; }
       body.cases = ids;
     }
     try {
-      await api("POST", "/api/precheck/run", body);
+      const r = await api("POST", "/api/precheck/run", body);
       PC.follow = true;
-      Shell.toast(t("pc.started", { suite: PC.suite }), "ok");
-    } catch (e) { fail(e); }
+      PC.casesSig = null;
+      if (r.ignored_params && r.ignored_params.length) {
+        notice(t("pc.ignored", { names: r.ignored_params.join(", ") }), "warn");
+      } else notice(t("pc.started", { suite: PC.suite }), "ok");
+    } catch (e) { notice(String(e.message || e), "err"); }
     await refresh();
   }
 
   async function post(url, body) {
-    try { await api("POST", url, body); } catch (e) { fail(e); }
+    try { await api("POST", url, body); } catch (e) { notice(String(e.message || e), "err"); }
     await refresh();
   }
   const nextStep = () => post("/api/precheck/next");
   const operator = (action) => post("/api/precheck/operator", { action });
 
   async function changeMode() {
+    renderControls();
     if (running()) await post("/api/precheck/mode", { mode: $("pcMode").value });
   }
 
@@ -328,13 +442,14 @@
 
   async function openStep(caseId, dtrack, sid, rec) {
     const steps = PC.st && PC.st.case === caseId ? PC.st.steps || [] : [];
-    const s = rec || [...steps].reverse().find((x) => x.dtrack === dtrack && x.sid === sid);
-    if (!s) { Shell.toast(t("pc.step.not_run"), "error"); return; }
+    const s = rec && rec.status !== "planned" ? rec
+      : [...steps].reverse().find((x) => x.dtrack === dtrack && x.sid === sid);
+    if (!s) { notice(t("pc.step.not_run"), "err"); return; }
     let d;
     try {
       d = await api("GET", `/api/precheck/step?case=${enc(caseId)}&track=${enc(s.track)}&step=${enc(s.id)}`);
-    } catch (e) { fail(e); return; }
-    $("pcStepTitle").textContent = `${caseId} · ${s.track} · ${t("pc.col.step")} ${s.id} (${s.kind})`;
+    } catch (e) { notice(String(e.message || e), "err"); return; }
+    $("pcStepTitle").textContent = `${caseId} · ${s.track} · ${t("pc.col.step")} ${s.id} · ${stepName(s)}`;
     const r = d.record || {};
     const frames = d.frames || [];
     $("pcStepBody").replaceChildren(
@@ -372,10 +487,16 @@
   }
 
   $("dlgPrecheck").addEventListener("close", stopTimers);
+  // the step details close on Esc (native), the Close button and a click on the backdrop
+  $("dlgPcStep").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+  $("pcDiagram").addEventListener("scroll", (e) => {
+    const g = e.currentTarget.querySelector(".sq-heads");
+    if (g) g.setAttribute("transform", `translate(0 ${e.currentTarget.scrollTop})`);
+  });
   $("pcSuite").addEventListener("change", (e) => selectSuite(e.target.value));
   $("pcMode").addEventListener("change", changeMode);
-  for (const id of ["pcProfile", "pcCov"]) $(id).addEventListener("change", renderCases);
-  $("pcSearch").addEventListener("input", renderCases);
+  for (const id of ["pcProfile", "pcCov"]) $(id).addEventListener("change", filterChanged);
+  $("pcSearch").addEventListener("input", filterChanged);
   $("pcAll").addEventListener("change", (e) => {
     for (const c of shownCases()) {
       if (c.status !== "covered") continue;

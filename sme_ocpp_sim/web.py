@@ -458,8 +458,13 @@ class PrecheckRunBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     suite: str = Field(..., min_length=1, description="e.g. cert/1.6")
     cases: Optional[List[str]] = Field(None, description="Case ids to run (default: every covered case)")
-    params: Dict[str, Any] = Field(default_factory=dict, description="Suite parameters, e.g. {cp: CP1}")
+    params: Dict[str, Union[str, int, float, bool]] = Field(default_factory=dict,
+                                                            description="Suite parameters, e.g. {cp: CP1}")
     mode: Literal["auto", "step"] = "auto"
+
+
+#: POST /api/precheck/abort waits this long for the run to end, then answers with state "aborting".
+ABORT_WAIT_S = 15.0
 
 
 class PrecheckModeBody(BaseModel):
@@ -1042,11 +1047,17 @@ def _router(engine: OcppEngine) -> APIRouter:
     # ---- pre-check (cert suites in the running app; precheck.py)
 
     def pc_call(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
+        from . import precheck
         from .scenario.model import ScenarioError
         try:
             return fn(*args, **kw)
+        except precheck.NotFound as e:
+            raise bad(404, e) from None
         except ScenarioError as e:
-            raise bad(404 if "unknown suite" in str(e) or "unknown case" in str(e) else 400, e) from None
+            raise bad(400, e) from None
+
+    def traffic_running() -> bool:
+        return engine.traffic.status().get("state") == "running"
 
     def pc_run():
         if PC["run"] is None:
@@ -1081,15 +1092,21 @@ def _router(engine: OcppEngine) -> APIRouter:
         cur = current_runner()
         if cur is not None and not cur.done:
             raise bad(409, f"scenario {cur.scenario.name!r} is running (abort it first)")
-        run = pc_call(precheck.PrecheckRun, engine, body.suite, ids=body.cases, params=body.params, mode=body.mode)
-        PC["run"] = run
+        if traffic_running():
+            raise bad(409, "the traffic generator is running (stop it first: it would act on the case chargers)")
+        # loading every case's YAML takes a while for a whole suite: off the event loop
+        run = await asyncio.to_thread(pc_call, precheck.PrecheckRun, engine, body.suite, ids=body.cases,
+                                      params=body.params, mode=body.mode)
+        if precheck_running():   # another request started one meanwhile
+            raise bad(409, f"pre-check {PC['run'].suite} is running (abort it first)")
+        PC["run"] = engine.precheck = run
         run.start()
-        return {"ok": True, **run.status()}
+        return {"ok": True, "ignored_params": run.ignored_params, **run.status()}
 
     @r.get("/precheck/current", summary="State of the current / last pre-check (state idle when none): per-case "
            "results, the next / running step per track (who acts, what, seconds left) and the step records of the "
            "current case (or of case=)")
-    def precheck_current(case: Optional[str] = Query(None)):
+    async def precheck_current(case: Optional[str] = Query(None)):
         if PC["run"] is None:
             return {"state": "idle"}
         return PC["run"].status(case)
@@ -1122,12 +1139,15 @@ def _router(engine: OcppEngine) -> APIRouter:
         run = PC["run"]
         if run is None or not run.abort():
             raise bad(409, "no pre-check is running")
-        await run.wait()
+        try:
+            await asyncio.wait_for(asyncio.shield(run.wait()), ABORT_WAIT_S)
+        except asyncio.TimeoutError:
+            pass   # status state "aborting": it ends in the background
         return {"ok": True, **run.status()}
 
     @r.get("/precheck/step", summary="One step of a case: expected (the step as planned, parameters filled in) "
            "and actual (its record and evidence frames)")
-    def precheck_step(case: str = Query(...), track: str = Query(...), step: str = Query(...)):
+    async def precheck_step(case: str = Query(...), track: str = Query(...), step: str = Query(...)):
         out = pc_run().step_detail(case, track, step)
         if out is None:
             raise bad(404, f"{case}: no step {track} {step} in this run")
@@ -1135,7 +1155,7 @@ def _router(engine: OcppEngine) -> APIRouter:
 
     @r.get("/precheck/result", summary="Suite verdict of the last finished pre-check (ocppsim-suite-verdict/1 JSON, "
            "or JUnit XML with format=junit)")
-    def precheck_result(format: Literal["json", "junit"] = Query("json")):
+    async def precheck_result(format: Literal["json", "junit"] = Query("json")):
         from .scenario import cert
         run = pc_run()
         if not run.done:
@@ -1155,6 +1175,8 @@ def _router(engine: OcppEngine) -> APIRouter:
     @r.put("/traffic", summary="Replace the traffic: block (reload; a change restarts the running traffic, "
            "enabled starts / stops it)")
     async def traffic_put(body: TrafficConfig):
+        if body.enabled and precheck_running():
+            raise bad(409, f"pre-check {PC['run'].suite} is running (traffic would act on its chargers)")
         data = engine.config.model_dump()
         data["traffic"] = body.model_dump()
         await apply(data)
@@ -1162,6 +1184,8 @@ def _router(engine: OcppEngine) -> APIRouter:
 
     @r.post("/traffic/start", summary="Start the standing traffic now (not saved: traffic.enabled is unchanged)")
     async def traffic_start():
+        if precheck_running():
+            raise bad(409, f"pre-check {PC['run'].suite} is running (traffic would act on its chargers)")
         if not engine._started:
             raise bad(409, "the engine is not running")
         try:

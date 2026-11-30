@@ -223,6 +223,11 @@ class ScenarioRunner:
     def _wall(self) -> float:
         return time.monotonic() - self._w0
 
+    def elapsed(self, kind: str = "wall") -> float:
+        """Seconds since the scenario start: ``wall`` or ``sim`` (compare with a step record's ``t_wall`` /
+        ``t_sim``)."""
+        return self._sim() if kind == "sim" else self._wall()
+
     def _target(self, spec: Tuple[str, Any], base: float = 0.0) -> float:
         """Sim seconds since the start at which ``spec`` (a parsed ``at`` / ``until``) falls; ``base`` = start of a
         relative one."""
