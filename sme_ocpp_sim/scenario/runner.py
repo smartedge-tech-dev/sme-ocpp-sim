@@ -393,6 +393,7 @@ class ScenarioRunner:
                                                        severity=s.severity, evse=s.evse, instance=s.instance,
                                                        transaction=s.transaction),
                 "cache_token": lambda: ops.cache_token(eng, cid, s.id_tag, s.status),
+                "set_frequency": lambda: ops.set_frequency(eng, s.hz, s.charger),
                 "power_loss": lambda: ops.power_loss(eng, cid, s.reconnect_after_s)}
         out = sync[s.do]() if s.do in sync else await calls[s.do]()
         rec.message = _short(out)

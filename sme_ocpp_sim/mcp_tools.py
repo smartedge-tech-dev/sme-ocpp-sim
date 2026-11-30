@@ -172,6 +172,20 @@ def build_registry(app: Any) -> McpRegistry:
               "limit_w": {"type": "number", "minimum": 0, "description": "Limit in W; omit to remove the limit"}}),
         destructive=False)
 
+    add("set_frequency", "OCPP 2.1 only: set the simulated grid frequency in Hz (omit hz = back to the config "
+        "grid_frequency_hz) of one charger, or of every 2.1 charger without charger. A LocalFrequency transaction "
+        "adjusts its power to it (v2xBaseline + v2xFreqWattCurve).", "POST", "/api/grid/frequency",
+        _obj({"hz": {"type": "number", "minimum": 40, "maximum": 70, "description": "Grid frequency in Hz"},
+              "charger": {"type": "string", "description": "Charger id; omit for every OCPP 2.1 charger"}},
+             cid=False), destructive=False)
+    add("set_priority_charging", "OCPP 2.1 only: start (on true) or end (on false) priority charging of the "
+        "connector's transaction as the driver would at the station (K22); needs a PriorityCharging profile. The "
+        "station sends NotifyPriorityCharging (queued while offline).", "POST",
+        "/api/chargers/{cid}/priority-charging",
+        _obj({"connector": _CONNECTOR, "on": {"type": "boolean", "default": True,
+                                              "description": "true = start, false = end"}}),
+        destructive=False)
+
     # ---- fault injection (expert)
     add("set_impairments", "Replace a charger's impairments block (applied live, no reconnect): block (CSMS -> "
         "charger action -> NotImplemented / NotSupported / NoReply), latency_ms / jitter_ms / direction / seed, "

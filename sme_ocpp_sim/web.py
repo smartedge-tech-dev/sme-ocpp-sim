@@ -190,6 +190,18 @@ class ExternalLimitBody(BaseModel):
     limit_w: Optional[float] = Field(None, ge=0)  # None = remove the limit
 
 
+class FrequencyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hz: Optional[float] = Field(None, ge=40, le=70)  # None = back to the config value
+    charger: Optional[str] = Field(None, min_length=1)  # None = every OCPP 2.1 charger
+
+
+class PriorityChargingBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    connector: int = Field(1, ge=1)
+    on: bool = True
+
+
 class DerAlarmBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     control_type: str  # DERControlEnumType
@@ -619,6 +631,14 @@ def _router(engine: OcppEngine) -> APIRouter:
         except ValueError as e:
             raise bad(400, e) from None
         return {"ok": True}
+
+    @r.post("/grid/frequency", summary="Set the simulated grid frequency (OCPP 2.1 LocalFrequency)")
+    async def grid_frequency(body: FrequencyBody):
+        return _act_sync(ops.set_frequency, engine, body.hz, body.charger)
+
+    @r.post("/chargers/{cid}/priority-charging", summary="Start or end local priority charging (OCPP 2.1 K22)")
+    async def priority_charging(cid: str, body: PriorityChargingBody = Body(default_factory=PriorityChargingBody)):
+        return _act_sync(ops.priority_charging, engine, cid, body.connector, body.on)
 
     @r.post("/chargers/{cid}/der-alarm", summary="Send a DER alarm (NotifyDERAlarm, OCPP 2.1)")
     async def der_alarm(cid: str, body: DerAlarmBody):

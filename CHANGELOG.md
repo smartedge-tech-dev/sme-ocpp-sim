@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- OCPP 2.1 frequency response (Q08): LocalFrequency transactions follow the simulated grid frequency (`v2xBaseline` +
+  `v2xFreqWattCurve`, update threshold `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`), AFRRSignal adds the
+  `v2xSignalWattCurve` value. New charger key `grid_frequency_hz` (default 50.0, also a template field), changed at run
+  time by the scenario action `set_frequency`, `POST /api/grid/frequency`, the MCP tool `set_frequency` and a
+  "Grid frequency" field in the Smart Charging panel. `POST /api/grid/frequency`, `set_frequency` and the scenario step answer 409 / fail when no OCPP 2.1 charger is affected; the snapshot has `grid_frequency_hz` and `applied_frequency_hz`; resetting applies the config value at once. Curves with a repeated x value or a non-finite value are `Rejected` `InvalidSchedule`.
+- OCPP 2.1 `SmartChargingCtrlr.SetpointPriority` (`ExternalSystem` / `CSMS`, Q06.FR.21 / FR.22); a winning external setpoint is reported as operationMode ExternalSetpoint over any transaction mode.
+- OCPP 2.1 `evseSleep` (Q10): TransactionEvents carry `evseSleep` while an Idle period with `evseSleep` is in force;
+  `evse_sleep` in the snapshot and the Web UI; no extra TransactionEvent when the EVSE sleeps or wakes (Q10.FR.03 / FR.04).
+- NotifyPriorityCharging is queued while offline and sent on reconnection in order with the transaction events; it is not counted as a TransactionEvent (`messagesInQueue`, `tx_queue`), at most 10 wait.
+- Local priority charging (K22) from the Web UI (connector card), `POST /api/chargers/{id}/priority-charging` and the
+  MCP tool `set_priority_charging`.
+
+### Changed
+
+- AFRRSignal is `Rejected` `NoSignalWattCurve` when no LocalFrequency period with a `v2xSignalWattCurve` applies
+  (it was always `Accepted`); a signal with a later timestamp stays pending until then and signals are cleared when the
+  applying signal-curve periods change (Q08.FR.10 / FR.11). GetCompositeSchedule: no `setpoint` for LocalFrequency, composite `limit_L2` / `limit_L3` not modelled (K08.FR.04 / FR.09). `SmartChargingCtrlr.SupportsEvseSleep` is now true.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added

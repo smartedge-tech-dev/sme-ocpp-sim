@@ -40,7 +40,24 @@ Smart charging 2.1 and V2X basics (2.1-M2; rules in :mod:`.profiles` / :mod:`.co
 - UsePriorityCharging (K21): ``Rejected`` ``TxNotFound`` (no such transaction), ``NoProfile`` ``NotFound`` (no
   PriorityCharging profile on its EVSE or evseId 0), else ``Accepted``; a change sends NotifyPriorityCharging
   after the answer. :meth:`Station21.set_priority_charging` is the local request (K22). Priority charging ends with
-  the transaction. NotifyPriorityCharging is not queued while offline.
+  the transaction. NotifyPriorityCharging goes through the outbox like a TransactionEvent: queued while offline
+  and sent on reconnection, in order with the transaction events, retried like them (K22 remarks). It is not a
+  TransactionEvent: GetTransactionStatus ``messagesInQueue`` and ``tx_queue`` do not count it. At most
+  :data:`MAX_PRIORITY_NOTICES` wait; beyond it the oldest is dropped.
+- Frequency (Q07 / Q08): the grid frequency is ``grid_frequency_hz`` of the charger config, changed at run time by
+  :meth:`Station21.set_frequency`. A LocalFrequency period follows it (see :mod:`.composite`); the frequency the
+  station acts on only moves when it changed by V2XChargingCtrlr.LocalFrequencyUpdateThreshold mHz or more
+  (Q08.FR.07). :meth:`Station21.set_frequency` with ``None`` goes back to the config value at once.
+- AFRRSignal: ``Rejected`` ``NoSignalWattCurve`` when no LocalFrequency period with a v2xSignalWattCurve applies
+  (Q08.FR.11), else ``Accepted``. Lifetime: a signal whose timestamp has passed is the current one; one with a
+  later timestamp is pending and replaces the current one at its timestamp (a timer re-evaluates the power then);
+  a newer pending one replaces the older pending one. Both are cleared when the set of LocalFrequency periods with
+  a signal curve that apply changes (the period ends, the profile is replaced or updated, an external setpoint takes
+  over, the transaction ends). CentralFrequency follows the CSMS setpoint (Q07: the CSMS measures the frequency).
+- SmartChargingCtrlr.SetpointPriority (Q06.FR.20 - FR.22): ``ExternalSystem`` (default) or ``CSMS``.
+- evseSleep (Q10): SmartChargingCtrlr.SupportsEvseSleep is true (read-only); while an Idle period with evseSleep
+  is in force every TransactionEvent carries ``evseSleep`` true (Q10.FR.03 / FR.04). Q10 asks for no message of
+  its own when the EVSE falls asleep or wakes; entering Idle already sends ``OperationModeChanged``.
 - maxOfflineDuration (Q11 / Q12): offline = from the end of a session to the next ``on_online``.
 - Meter values: Power.Active.Export, Energy.Active.Export.Register and Current.Export are served when configured;
   once a transaction has discharged they are also added next to their Import counterparts in every reading, so
@@ -80,14 +97,15 @@ Transaction limits, tariffs and cost, availability (2.1-M3; calculation in :mod:
   StatusNotification, NotifyEvent (Connector.AvailabilityState, trigger ``Delta``) or both. TriggerMessage
   StatusNotification still sends StatusNotification.
 
-Not modelled: frequency response (CentralFrequency follows its setpoint, LocalFrequency and LocalLoadBalancing
-charge within the limits), SetpointPriority, setpointReactive and the _L2 / _L3 values (accepted, not applied),
-evseSleep, ISO 15118-20 renegotiation after NotifyAllowedEnergyTransfer. A RequestStartTransaction profile is
+Not modelled: LocalLoadBalancing (charges within the limits), setpointReactive and the _L2 / _L3 values
+(accepted, not applied: no reactive power or per-phase model), the DER FreqWatt / FreqDroop controls (stored and
+reported only), ISO 15118-20 renegotiation after NotifyAllowedEnergyTransfer. A RequestStartTransaction profile is
 converted and checked with the 2.1 rules (as SetChargingProfile), then with the 2.0.1 RequestStart rules.
 """
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import functools
 import logging
@@ -106,11 +124,11 @@ from ..v201.enums import (ChargingProfileStatusEnumType, ChargingRateUnitEnumTyp
                           ReasonEnumType, TransactionEventEnumType, TriggerReasonEnumType)
 from ..v201.profiles import REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT
 from ..v201.station import (CURRENT, CURRENT_DECIMALS, ENERGY, LOCATION, POWER, POWER_DECIMALS,
-                            REASON_INVALID_DURATION, REASON_UNKNOWN_EVSE, Station201, _Evse, _Tx)
+                            REASON_INVALID_DURATION, REASON_UNKNOWN_EVSE, Station201, _Evse, _Out, _Tx)
 from . import der
 from . import models as m
 from .adapter import Adapter21
-from .composite import CompositeSchedule21, Setting, composite_schedule, setting_at
+from .composite import CompositeSchedule21, Grid, Setting, composite_schedule, setting_at
 from .profiles import (DYNAMIC, MODE, PRIORITY, ProfileStore21, UpdateRejected, charging_profile21,
                        reject_reason_21)
 from .der import DerStore
@@ -125,6 +143,14 @@ V2X_ENABLED = (V2X, "Enabled")
 V2X_TRANSFER_MODES = (V2X, "SupportedEnergyTransferModes")
 V2X_OPERATION_MODES = (V2X, "SupportedOperationModes")
 SC_ADDITIONAL_PURPOSES = (dm.SMART_CHARGING, "SupportedAdditionalPurposes")
+SC_SETPOINT_PRIORITY = (dm.SMART_CHARGING, "SetpointPriority")
+V2X_FREQ_THRESHOLD = (V2X, "LocalFrequencyUpdateThreshold")
+SETPOINT_PRIORITIES = ("ExternalSystem", "CSMS")
+DEFAULT_FREQ_THRESHOLD_MHZ = 10
+REASON_NO_SIGNAL_WATT_CURVE = "NoSignalWattCurve"
+#: Most NotifyPriorityCharging waiting in the outbox (the oldest is dropped beyond it).
+MAX_PRIORITY_NOTICES = 10
+NOTIFY_PRIORITY = "NotifyPriorityCharging"
 #: The operation modes the simulator accepts (see the module docstring for what each does).
 OPERATION_MODES = tuple(x.value for x in MODE)
 ADDITIONAL_PURPOSES = ("PriorityCharging", "LocalGeneration")
@@ -171,7 +197,10 @@ class Station21(Station201):
     def __init__(self, host: StationHost, *, strict: bool = False) -> None:
         super().__init__(host, strict=strict)
         #: Store-and-ack state (see the module docstring); in memory, lost on restart.
-        self.afrr_signal: Optional[m.AFRRSignalRequest] = None
+        self.afrr_signal: Optional[m.AFRRSignalRequest] = None  # current (timestamp passed)
+        self.afrr_pending: Optional[m.AFRRSignalRequest] = None  # later timestamp, replaces afrr_signal then
+        self._afrr_keys: frozenset = frozenset()  # the signal-curve periods in force when it was accepted
+        self._afrr_timer: Optional[asyncio.TimerHandle] = None
         self.allowed_energy_transfer: Dict[str, List[str]] = {}
         self.default_tariffs: Dict[int, List[m.TariffType]] = {}  # by EVSE id (several with validFrom, I07.FR.20)
         self.tx_tariffs: Dict[str, m.TariffType] = {}  # driver-specific tariffs by transactionId (I08 / I11)
@@ -198,6 +227,9 @@ class Station21(Station201):
         self._modes: Dict[int, Any] = {}  # EVSE id -> operationMode last reported for its transaction
         self._pull_due: Dict[int, datetime] = {}  # Dynamic profile id -> next PullDynamicScheduleUpdate
         self._pulling: Set[int] = set()
+        #: Grid frequency (Q08): the current one and the one the station acts on (LocalFrequencyUpdateThreshold).
+        self.grid_frequency_hz: float = float(self.cfg.grid_frequency_hz)
+        self._freq_applied: float = self.grid_frequency_hz
         for name in _MEASURAND_LISTS:  # the export measurands are valid values in 2.1
             var = self.dm.lookup(*name)
             if var is not None and var.values_list is not None:
@@ -226,8 +258,90 @@ class Station21(Station201):
     # ------------------------------------------------------------------ Q08 / Q01
 
     def _afrr_signal(self, req: m.AFRRSignalRequest) -> m.AFRRSignalResponse:
-        self.afrr_signal = req
+        keys = self._signal_keys()
+        if not keys:  # Q08.FR.11
+            return self.models.AFRRSignalResponse(status="Rejected",
+                                                  status_info=self._info(REASON_NO_SIGNAL_WATT_CURVE))
+        self.settle()
+        if keys != self._afrr_keys:
+            self._clear_afrr()
+        self._afrr_keys = keys
+        delay = (req.timestamp - self.host.clock()).total_seconds()
+        if delay <= 0:
+            self.afrr_signal, self.afrr_pending = req, None  # Q08.FR.10
+            self._cancel_afrr_timer()
+        else:
+            self.afrr_pending = req
+            self._cancel_afrr_timer()
+            try:
+                self._afrr_timer = asyncio.get_running_loop().call_later(delay, self._afrr_due)
+            except RuntimeError:  # no event loop (unit tests): the next tick promotes it
+                pass
+        self.host.after_reply(self.tick)
         return self.models.AFRRSignalResponse(status="Accepted")
+
+    def _signal_keys(self) -> frozenset:
+        return frozenset(k for k in (self._setting(e).signal_curve for e in self.evses.values()) if k is not None)
+
+    def _cancel_afrr_timer(self) -> None:
+        if self._afrr_timer is not None:
+            self._afrr_timer.cancel()
+            self._afrr_timer = None
+
+    def _clear_afrr(self) -> None:
+        self.afrr_signal = self.afrr_pending = None
+        self._afrr_keys = frozenset()
+        self._cancel_afrr_timer()
+
+    def _promote_afrr(self) -> None:
+        p = self.afrr_pending
+        if p is not None and p.timestamp <= self.host.clock():
+            self.afrr_signal, self.afrr_pending = p, None
+
+    def _afrr_due(self) -> None:
+        self._afrr_timer = None
+        self.settle()
+        self._promote_afrr()
+        self.tick()
+
+    def _afrr_tick(self) -> None:
+        """Promote a due pending signal; clear both when the signal-curve periods in force changed."""
+        if self.afrr_signal is None and self.afrr_pending is None:
+            return
+        self._promote_afrr()
+        if self._signal_keys() != self._afrr_keys:
+            self._clear_afrr()
+
+    def _frequency(self) -> float:
+        """The frequency the station acts on: it follows the grid once it moved by LocalFrequencyUpdateThreshold
+        (mHz) or more (Q08.FR.07)."""
+        threshold = self.dm.int_value(V2X_FREQ_THRESHOLD)
+        if round(abs(self.grid_frequency_hz - self._freq_applied) * 1000, 6) >= threshold:
+            self._freq_applied = self.grid_frequency_hz
+        return self._freq_applied
+
+    def _grid(self) -> Grid:
+        afrr, pending = self.afrr_signal, self.afrr_pending
+        return Grid(frequency_hz=self._frequency(),
+                    afrr=None if afrr is None else (afrr.timestamp, afrr.signal),
+                    afrr_pending=None if pending is None else (pending.timestamp, pending.signal),
+                    csms_setpoint_priority=self.dm.value(SC_SETPOINT_PRIORITY) == "CSMS")
+
+    def set_frequency(self, hz: Optional[float]) -> float:
+        """Set the simulated grid frequency in Hz (``None`` = back to ``grid_frequency_hz`` of the config); returns
+        the new frequency. LocalFrequency transactions follow it (Q08.FR.06 / FR.07)."""
+        reset = hz is None
+        hz = float(self.cfg.grid_frequency_hz if hz is None else hz)
+        if not 40.0 <= hz <= 70.0:
+            raise ValueError(f"frequency {hz} Hz: must be 40..70")
+        self.settle()
+        self.grid_frequency_hz = hz
+        if reset:
+            self._freq_applied = hz  # back to the config value exactly, whatever the threshold
+        else:
+            self._frequency()  # the threshold decides now, not at the next evaluation
+        self.tick()
+        return hz
 
     def _notify_allowed_energy_transfer(
             self, req: m.NotifyAllowedEnergyTransferRequest) -> m.NotifyAllowedEnergyTransferResponse:
@@ -716,7 +830,9 @@ class Station21(Station201):
                 values_list=ADDITIONAL_PURPOSES, **ro),
             var((dm.SMART_CHARGING, "SupportsDynamicProfiles"), dm.DT.boolean, "true", derived=True, **ro),
             var((dm.SMART_CHARGING, "SupportsLimitAtSoC"), dm.DT.boolean, "true", derived=True, **ro),
-            var((dm.SMART_CHARGING, "SupportsEvseSleep"), dm.DT.boolean, "false", derived=True, **ro),
+            var((dm.SMART_CHARGING, "SupportsEvseSleep"), dm.DT.boolean, "true", derived=True, **ro),
+            var(SC_SETPOINT_PRIORITY, dm.DT.option_list, SETPOINT_PRIORITIES[0], values_list=SETPOINT_PRIORITIES),
+            var(V2X_FREQ_THRESHOLD, dm.DT.integer, str(DEFAULT_FREQ_THRESHOLD_MHZ), min_limit=1),
             # E16 / I (2.1-M3)
             var(TX_SUPPORTED_LIMITS, dm.DT.member_list, ",".join(SUPPORTED_LIMITS), values_list=SUPPORTED_LIMITS,
                 **ro),
@@ -748,7 +864,7 @@ class Station21(Station201):
             return Setting(limit=0.0)  # E05.FR.02 / E16.FR.05
         return setting_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
                           number_phases=self._phases(e.id), voltage=self.supply.phase_voltage_v(),
-                          priority=set(self.priority), soc=self._socs())
+                          priority=set(self.priority), soc=self._socs(), grid=self._grid())
 
     def _limit_w(self, e: _Evse) -> Optional[float]:
         s = self._setting(e)
@@ -785,12 +901,14 @@ class Station21(Station201):
             self._check_limit(e)
         self._pull_dynamic(self.host.clock())
         self._der_tick()
+        self._afrr_tick()
 
     def _end_tx(self, e: _Evse, *args: Any, **kw: Any) -> None:
         tx = e.tx
         super()._end_tx(e, *args, **kw)
         self.priority.pop(e.id, None)
         self._modes.pop(e.id, None)
+        self._afrr_tick()  # the transaction's signal-curve period no longer applies
         if tx is not None:
             for store in (self.tx_tariffs, self.tx_limits, self._local_limits, self._csms_limits, self._limit_reached,
                       self._tx_time, self._costs,
@@ -812,6 +930,8 @@ class Station21(Station201):
         if once:
             info = info.model_copy(update={k: v for k, v in once.items() if getattr(info, k) is None})
         out = super()._queue_event(e, tx, event, trigger, info, push=False, **kw)
+        if event is not TransactionEventEnumType.ended and self._setting(e).evse_sleep:
+            out.req.evse_sleep = True  # Q10.FR.03 / FR.04 (SupportsEvseSleep is true)
         cost = self._costs.get(tx.tx_id)
         if (event is TransactionEventEnumType.ended and cost is not None and cost.tariff is not None
                 and self._local_cost()):
@@ -902,7 +1022,7 @@ class Station21(Station201):
         phases, volts = self._phases(evse_id), self.supply.phase_voltage_v()
         sched = composite_schedule(self.profiles, evse_id, now, duration, unit, transactions=self._transactions(),
                                    number_phases=phases, voltage=volts, priority=set(self.priority),
-                                   soc=self._socs())
+                                   soc=self._socs(), grid=self._grid())
         max_w = self.cfg.max_power_w * (self.connector_count if evse_id == 0 else 1)
         W = ChargingRateUnitEnumType.w
 
@@ -1016,7 +1136,14 @@ class Station21(Station201):
         return True
 
     def _notify_priority(self, tx_id: str, on: bool) -> None:
-        self._notify(lambda: self._adapter.send_notify_priority_charging(tx_id, on), "NotifyPriorityCharging")
+        """K21.FR.05 / FR.08, K22.FR.03 / FR.05: queued in the outbox, so it is kept while offline and sent on
+        reconnection (K22 remarks), in order with the transaction events."""
+        waiting = [x for x in self._outq if x.what == NOTIFY_PRIORITY and x is not self._outq_busy]
+        if len(waiting) >= MAX_PRIORITY_NOTICES:
+            self._outq.remove(waiting[0])
+            log.warning("%s: %d NotifyPriorityCharging queued, oldest dropped", self.cfg.id, len(waiting))
+        self._push(_Out(NOTIFY_PRIORITY, lambda: self._adapter.send_notify_priority_charging(tx_id, on),
+                        transactional=True))
 
     def _use_priority_charging(self, req: m.UsePriorityChargingRequest) -> m.UsePriorityChargingResponse:
         R = self.models.UsePriorityChargingResponse
@@ -1081,11 +1208,14 @@ class Station21(Station201):
 
     def snapshot(self) -> Dict[str, Any]:
         snap = super().snapshot()
+        snap["grid_frequency_hz"] = self.grid_frequency_hz
+        snap["applied_frequency_hz"] = self._freq_applied
         for c in snap["connectors"]:
             e = self.evses[c["id"]]
             c["energy_export_wh"] = round(e.pw.energy_export_wh, 3) if e.pw is not None else 0.0
             c["operation_mode"] = (self._modes.get(e.id) or MODE.charging_only).value if e.tx is not None else None
             c["priority_charging"] = e.id in self.priority
+            c["evse_sleep"] = e.tx is not None and self._setting(e).evse_sleep
             tx = e.tx
             cost = self._costs.get(tx.tx_id) if tx is not None else None
             c["tx_limit"] = dict(self.tx_limits.get(tx.tx_id, {})) or None if tx is not None else None

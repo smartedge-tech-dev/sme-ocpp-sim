@@ -312,6 +312,9 @@ function renderDetail(fresh) {
 // The parts that depend on the OCPP version: keys or variables, the external limit, "Connector" or "EVSE".
 function renderVersionParts(c) {
   const dm = hasDeviceModel(c);
+  const freq = c.grid_frequency_hz != null, fIn = $("freqHz");
+  $("freqForm").hidden = !freq;
+  if (freq && document.activeElement !== fIn) fIn.placeholder = String(c.grid_frequency_hz);
   const box = $("detailBody");
   if (box.dataset.sel !== c.id) {   // another charger: drop the rows of the previous one until loadKeys answers
     box.dataset.sel = c.id;
@@ -402,6 +405,10 @@ function card(c, x) {
       btn("op.swipe", () => tagThen(id, conn, "swipe")),
       btn("op.start", () => tagThen(id, conn, "start"), { disabled: !!tx }),
       btn("op.stop", () => op(id, "stop", { connector: conn }), { disabled: !tx }),
+      x.priority_charging != null && tx
+        ? btn(x.priority_charging ? "op.priority_off" : "op.priority_on",
+          () => op(id, "priority-charging", { connector: conn, on: !x.priority_charging }))
+        : null,
       x.status === "Faulted"
         ? btn("op.clear_fault", () => op(id, "clear-fault", { connector: conn }))
         : btn("op.fault", () => faultThen(id, conn), { danger: true })));
@@ -1284,6 +1291,22 @@ $("extForm").addEventListener("submit", (e) => {
   if (Number.isFinite(v)) setExternalLimit(v);
 });
 $("extClear").addEventListener("click", () => setExternalLimit(null));
+// Grid frequency of an OCPP 2.1 charger (LocalFrequency); null = back to the config value.
+async function setFrequency(hz) {
+  const id = S.sel;
+  if (!id) return;
+  try {
+    await api("POST", "/api/grid/frequency", { charger: id, hz });
+    $("freqHz").value = "";
+    Shell.toast(t("sc.freq.applied"), "ok");
+  } catch (e) { fail(e); }
+}
+$("freqForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = $("freqHz").valueAsNumber;
+  if (Number.isFinite(v)) setFrequency(v);
+});
+$("freqReset").addEventListener("click", () => setFrequency(null));
 bindForm("setForm", "setErr", applySettings);
 bindForm("addForm", "addErr", addCharger);
 $("addTemplate").addEventListener("change", syncAddTemplate);

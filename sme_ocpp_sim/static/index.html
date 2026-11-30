@@ -83,6 +83,13 @@
             <button class="btn small" id="extSet" type="submit" data-i18n="sc.ext.set">Set</button>
             <button class="btn small" id="extClear" type="button" data-i18n="sc.ext.clear">Remove</button>
           </form>
+          <!-- OCPP 2.1 only: the simulated grid frequency, POST /api/grid/frequency. -->
+          <form class="extlimit" id="freqForm" hidden>
+            <span data-i18n="sc.freq.title">Grid frequency</span>
+            <label class="inline"><input id="freqHz" type="number" min="40" max="70" step="0.01" required> Hz</label>
+            <button class="btn small" type="submit" data-i18n="sc.freq.set">Set</button>
+            <button class="btn small" id="freqReset" type="button" data-i18n="sc.freq.reset">Default</button>
+          </form>
           <p class="hint" id="extHint" data-i18n="sc.ext.hint" hidden>Installs a ChargingStationExternalConstraints profile and sends NotifyChargingLimit; Remove sends ClearedChargingLimit.</p>
         </div>
 

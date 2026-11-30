@@ -45,7 +45,7 @@ messages are retried `TransactionMessageAttempts` times at `TransactionMessageRe
 | DataTransfer | Default answer `UnknownVendorId` |
 | SetChargingProfile | ChargePointMaxProfile (connector 0 only) / TxDefaultProfile / TxProfile (needs a running transaction) |
 | ClearChargingProfile | Filters `id` / `connectorId` / `chargingProfilePurpose` / `stackLevel` |
-| GetCompositeSchedule | Optional `chargingRateUnit`; same evaluator as the live power limit |
+| GetCompositeSchedule | Periods carry `operationMode` (omitted for ChargingOnly), `dischargeLimit` and `setpoint`; Idle periods have no values; LocalFrequency periods have no `setpoint` (it follows the frequency, not the schedule) |
 | SendLocalList | Full / Differential. `listVersion` must be > 0 (else CALLERROR `PropertyConstraintViolation`); a Differential update must raise it (`VersionMismatch`). More entries than `SendLocalListMaxLength`, duplicate tags, a Full entry without `idTagInfo` or more than `LocalAuthListMaxLength` tags → `Failed` (the list is unchanged); `NotSupported` while `LocalAuthListEnabled` is false |
 | GetLocalListVersion | The stored version; 0 before the first list |
 | ClearCache | Clears the Authorization Cache; `Rejected` while `AuthorizationCacheEnabled` is false |
@@ -170,7 +170,7 @@ New CSMS to station messages:
 
 | Message | Status | Behaviour |
 |---|---|---|
-| AFRRSignal | Store-and-ack | Stored (the last signal is kept), `Accepted` |
+| AFRRSignal | Smart charging | `Rejected` `NoSignalWattCurve` when no LocalFrequency period with a `v2xSignalWattCurve` applies (an external setpoint that wins counts as not applying; Q08.FR.11); else `Accepted`. A signal whose timestamp has passed is the current one and its `v2xSignalWattCurve` value is added to the LocalFrequency setpoint (Q08.FR.10); one with a later timestamp is pending: the current one stays in effect until then, and at the timestamp it replaces the current one (a timer re-evaluates the power at once). A newer pending signal replaces an older pending one. Both are cleared when the set of LocalFrequency signal-curve periods that apply changes: the period ends, the profile is replaced or updated (also by UpdateDynamicSchedule), an external setpoint takes over, or the transaction ends |
 | NotifyAllowedEnergyTransfer | Store-and-ack | Stored per transaction, `Accepted`; `Rejected` if the transaction is unknown |
 | SetDefaultTariff, GetTariffs, ClearTariffs, ChangeTransactionTariff | Supported | See [Transaction limits, tariffs and availability](#ocpp-21-m3) |
 | SetDERControl, GetDERControl, ClearDERControl | Supported | See [DER control and periodic event streams](#ocpp-21-der) |
@@ -241,24 +241,31 @@ specification leaves to the implementation, and options that are not modelled, a
 |---|---|
 | Purposes PriorityCharging, LocalGeneration | Accepted (SmartChargingCtrlr.SupportedAdditionalPurposes). PriorityCharging replaces TxProfile / TxDefaultProfile while priority charging is active for the transaction; a LocalGeneration limit is added on top of the composite limit |
 | Kind Dynamic (K28) | One schedule with one period starting at 0, else `Rejected` `InvalidSchedule`. `dynUpdateTime` is set on receipt; with `duration` the profile is valid for `duration` seconds after the last update, then the next lower profile applies |
-| operationMode | Checked per purpose (K01.FR.111 - FR.116, reasonCode `InvalidOperationMode`). ChargingOnly charges within `limit`; CentralSetpoint, ExternalSetpoint and CentralFrequency follow `setpoint` (negative = discharge), capped to [`dischargeLimit`, `limit`]; Idle draws 0 W; ExternalLimits, LocalFrequency and LocalLoadBalancing charge within the limits (no frequency or load measurement is simulated). A ChargingStationExternalConstraints setpoint (ExternalSetpoint) takes precedence (Q06.FR.21) over the transaction profile whatever its mode (a ChargingOnly transaction period then reports ExternalSetpoint); only Idle wins over it |
-| GetCompositeSchedule | Periods carry `operationMode` (omitted for ChargingOnly), `dischargeLimit` and `setpoint`; Idle periods have no values |
+| operationMode | Checked per purpose (K01.FR.111 - FR.116, reasonCode `InvalidOperationMode`). ChargingOnly charges within `limit`; CentralSetpoint, ExternalSetpoint and CentralFrequency follow `setpoint` (negative = discharge), capped to [`dischargeLimit`, `limit`]; CentralFrequency follows the CSMS `setpoint` because the CSMS measures the frequency (Q07); Idle draws 0 W; ExternalLimits and LocalLoadBalancing charge within the limits. LocalFrequency follows the simulated grid frequency (config `grid_frequency_hz`): setpoint = `v2xBaseline` + the `v2xFreqWattCurve` value at the frequency (linear interpolation between the points, held at the first / last point outside the curve; Q08.FR.06 / FR.07). The station acts on a new frequency only once it moved by `V2XChargingCtrlr.LocalFrequencyUpdateThreshold` (mHz, default 10, read-write) or more (Q08.FR.07). A LocalFrequency period with `limit` / `dischargeLimit` / `setpoint` / `setpointReactive` is `Rejected` `InvalidSchedule` (Q08.FR.04), one without `v2xBaseline` or with fewer than 2 curve points `Rejected` `NoFreqWattCurve` (Q08.FR.03), one whose unit is not W `Rejected` `InvalidSchedule` (Q08.FR.05). A `v2xFreqWattCurve` / `v2xSignalWattCurve` with a repeated x value (frequency / signal) or a non-finite value, or a non-finite `v2xBaseline`, is `Rejected` `InvalidSchedule` (the simulator's choice: such a curve is not a function). The result is capped by the other limits (e.g. ChargingStationMaxProfile) like any setpoint. A ChargingStationExternalConstraints setpoint (ExternalSetpoint) takes precedence (Q06.FR.21) over the transaction profile whatever its mode (the reported operationMode is then ExternalSetpoint, also over a CentralSetpoint / CentralFrequency / LocalFrequency period, not only ChargingOnly); with `SmartChargingCtrlr.SetpointPriority` = `CSMS` a TxProfile / TxDefaultProfile setpoint wins instead (Q06.FR.22); only Idle wins over both |
+| GetCompositeSchedule | Periods carry `operationMode` (omitted for ChargingOnly), `dischargeLimit` and `setpoint`; Idle periods have no values; LocalFrequency periods carry no `setpoint` (it follows the frequency); no `v2xBaseline`, curves or `evseSleep` appear in composite periods (K08.FR.04 merges `limit` / `dischargeLimit` / `setpoint` only) |
 | `limitAtSoC` | Caps limit and setpoint while the EV's SoC is at or above `soc` (the current SoC also for future periods) |
 | `maxOfflineDuration` | A profile is not valid after that many seconds offline; on reconnection the ones with `invalidAfterOfflineDuration` that expired are deleted, the others are valid again. A station that has never connected counts as online (no offline time runs before the first connection) |
 | Operation mode change | TransactionEvent `Updated` with triggerReason `OperationModeChanged` and `transactionInfo.operationMode` |
 | Discharge physics | Power is negative while discharging, down to 10 % SoC at most at the EV's charging maximum. Energy.Active.Import.Register and Energy.Active.Export.Register both only grow; once a transaction has discharged, the Export measurands are reported next to the Import ones. The Web UI shows the signed power, the exported energy and the operation mode |
-| V2XChargingCtrlr | `Enabled` (true, read-write; false = no discharge and no bidirectional modes), `SupportedEnergyTransferModes`, `SupportedOperationModes` |
+| V2XChargingCtrlr | `Enabled` (true, read-write; false = no discharge and no bidirectional modes), `SupportedEnergyTransferModes`, `SupportedOperationModes`, `LocalFrequencyUpdateThreshold` (mHz, default 10, read-write) |
+| SmartChargingCtrlr.SetpointPriority | OptionList `ExternalSystem` (default) or `CSMS`, read-write: which setpoint wins when both an external and a CSMS setpoint apply (Q06.FR.21 / FR.22) |
+| evseSleep (Q10) | `SmartChargingCtrlr.SupportsEvseSleep` is true (read-only). While an Idle period with `evseSleep` true is in force, every TransactionEvent carries `evseSleep` true (Q10.FR.03 / FR.04); no extra TransactionEvent is sent when the EVSE falls asleep or wakes (Q10 asks for none; entering Idle already sends OperationModeChanged). Idle draws 0 W; an Idle period with `setpointReactive` is `Rejected` `InvalidSchedule` (Q10.FR.01 / FR.02). The Web UI and the snapshot show `evse_sleep` per connector |
 
 | Message | Direction | Behaviour |
 |---|---|---|
 | UpdateDynamicSchedule | CSMS to station | `Accepted` for a Dynamic profile (given values replace the period's), `Rejected` `InvalidProfile` for another kind, `Rejected` `NotFound` for an unknown id |
 | PullDynamicScheduleUpdate | Station to CSMS | Sent at `dynUpdateTime + dynUpdateInterval` and then every interval while online; an `Accepted` update is applied. The Mini CSMS answers with the current values of the Dynamic profiles it sent, else `Rejected` `InvalidProfile` |
 | UsePriorityCharging | CSMS to station | `Accepted`, `NoProfile` (no PriorityCharging profile on the EVSE or EVSE 0) or `Rejected` `TxNotFound`; a change sends NotifyPriorityCharging |
-| NotifyPriorityCharging | Station to CSMS | After each switch of priority charging (remote or local); not queued while offline |
+| NotifyPriorityCharging | Station to CSMS | After each switch of priority charging (remote or local). While offline it is queued in the outbox like a TransactionEvent and sent on reconnection, in order with the transaction events (K22 remarks); retried with the TransactionEvent attempt settings. It is not a TransactionEvent: GetTransactionStatus `messagesInQueue` and the `tx_queue` count ignore it; at most 10 wait, beyond that the oldest is dropped. Local priority charging (K22.FR.01 - FR.05) is started / ended from the Web UI (connector card button), REST `POST /api/chargers/{id}/priority-charging` or MCP `set_priority_charging`; without a PriorityCharging profile it is refused (409, K22.FR.01) |
 
-Not modelled: frequency response, SmartChargingCtrlr.SetpointPriority, `setpointReactive` and the `_L2` / `_L3`
-values (accepted, not applied), `evseSleep`, randomized delay and local time (`Rejected`), ISO 15118-20
-renegotiation.
+Not modelled:
+
+- LocalLoadBalancing (charges within the limits)
+- `setpointReactive` and the `_L2` / `_L3` values (checked and accepted, not applied: the simulator has no reactive-power or per-phase power model)
+- composite `limit_L2` / `limit_L3` (K08.FR.09)
+- the DER FreqWatt / FreqDroop controls (stored and reported, they do not change the power: the specification gives no precedence rule between them and the Q07 / Q08 modes)
+- randomized delay and local time (`Rejected`)
+- ISO 15118-20 renegotiation
 
 ### Transaction limits, tariffs and availability (2.1-M3) { #ocpp-21-m3 }
 
