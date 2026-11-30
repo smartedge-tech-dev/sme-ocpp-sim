@@ -605,7 +605,8 @@ class DeviceModel:
         self._vars: Dict[Key, Variable] = {}
         self._components: Dict[ComponentKey, int] = {}
         self._listeners: Dict[Key, Listener] = {}
-        #: Variables the station's own configuration (:meth:`configure`) ever set: restored even when ReadOnly.
+        #: Variables set via ``set_variable`` / :meth:`configure` since the station was built: restored by
+        #: :meth:`restore_values` even when ReadOnly.
         self._configured: set = set()
         #: Called with the variable after any stored ``Actual`` changed (SetVariables / ``configure``; monitors).
         self.watchers: List[Callable[[Variable], None]] = []
@@ -677,8 +678,9 @@ class DeviceModel:
     def restore_values(self, saved: Dict[Key, Dict[AttributeEnumType, str]],
                        keep: Iterable[Tuple[str, str]] = (), *, watch: bool = True) -> None:
         """Put back the values of :meth:`save_values`, except the variables named ``(component, variable)`` in
-        ``keep`` and the ReadOnly ones (derived from the station's settings / state) that :meth:`configure` never
-        set (a scenario's ``set_variable`` of e.g. TxCtrlr.StopTxOnEVSideDisconnect is undone). The listener of a changed
+        ``keep`` (even when set via ``set_variable`` / :meth:`configure`) and the ReadOnly ones (derived from the
+        station's settings / state), unless set via ``set_variable`` / :meth:`configure` since the station was
+        built (e.g. TxCtrlr.StopTxOnEVSideDisconnect: undone). The listener of a changed
         ``Actual`` is called as after an accepted SetVariables, the watchers (monitors) only with ``watch``; a
         failing one is logged, the rest is still restored.
 

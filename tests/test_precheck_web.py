@@ -501,9 +501,103 @@ def test_201_reset_undoes_a_case_impairment(tmp_path):
         async def change():
             await ops.impair(engine, "CP1", {"hold_queue": True})
 
-        run = _two_cases(c, engine, "cert/2.0.1", "TC_E_31_CSMS", "TC_E_33_CSMS", change)
+        _two_cases(c, engine, "cert/2.0.1", "TC_E_31_CSMS", "TC_E_33_CSMS", change)
         assert ops.charger_cfg(engine, "CP1")[1].impairments.hold_queue is False
-        c.portal.call(change)   # the last case's impair step is undone at the end of the run too
-        for cid in list(run._impairments):
-            c.portal.call(run._restore_impairments, "(end of run)", cid)
+
+
+def test_201_end_of_run_undoes_the_last_case_impairment(tmp_path):
+    """The last case's impair step does not outlive the run (_main's finally), with a stub case runner."""
+    from sme_ocpp_sim.scenario import ops
+
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        _online_station(engine)
+        run, _ = _run(engine, "cert/2.0.1", "TC_E_31_CSMS")
+
+        async def case(sc):
+            await run._reset(sc)
+            await ops.impair(engine, "CP1", {"hold_queue": True})
+            return {"result": "pass", "steps": []}
+
+        run._run_case = case
+        c.portal.call(run._main)
+        assert run.error is None and run.state == "done"
         assert ops.charger_cfg(engine, "CP1")[1].impairments.hold_queue is False
+
+
+def _tx_events(engine, seq):
+    import json
+
+    out = []
+    for e in engine.frame_log.since(seq, charger="CP1", action="TransactionEvent"):
+        msg = json.loads(e.raw)
+        if msg[0] == 2:
+            out.append(msg[3]["eventType"])
+    return out
+
+
+def test_201_reset_ends_an_evconnected_transaction_without_a_new_one(tmp_path):
+    """TxStartPoint EVConnected and an open transaction: exactly one Ended, no new Started (no plug in the reset)."""
+    from sme_ocpp_sim.scenario import ops
+
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        st = _online_station(engine)
+        run, sc = _run(engine, "cert/2.0.1", "TC_E_31_CSMS")
+        c.portal.call(run._reset, sc)
+        seq = {}
+
+        async def change():
+            st.set_variable("TxCtrlr", "TxStartPoint", "EVConnected")
+            seq["n"] = engine.frame_log.last_seq
+            await ops.plug(engine, "CP1", 1)
+            for _ in range(100):
+                if st.has_transaction(1):
+                    break
+                await asyncio.sleep(0.05)
+            assert st.has_transaction(1)
+
+        c.portal.call(change)
+        c.portal.call(run._reset, sc)
+        assert not st.has_transaction(1)
+        # the case's own Started, then one Ended from the reset and no Started of a new transaction
+        assert _tx_events(engine, seq["n"]) == ["Started", "Ended"]
+
+
+def test_201_reset_of_an_idle_station_sends_nothing(tmp_path):
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        _online_station(engine)
+        run, sc = _run(engine, "cert/2.0.1", "TC_E_31_CSMS")
+        c.portal.call(run._reset, sc)
+        seq = engine.frame_log.last_seq
+        c.portal.call(run._reset, sc)
+        assert [e.action for e in engine.frame_log.since(seq, charger="CP1") if e.action != "Heartbeat"] == []
+
+
+def test_201_restore_keep_list_and_hash_setting(tmp_path):
+    """A keep-list variable stays even when set via configure; the certificate hash setting round-trips."""
+    from sme_ocpp_sim.protocol.v201 import device_model as dm
+
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        st = _online_station(engine)
+
+        def go():
+            start = st.dm.value(dm.TX_STOP_POINT)
+            saved = st.dm.save_values()
+            st.dm.configure(dm.TX_STOP_POINT, "EVConnected")
+            st.dm.restore_values(saved, keep=[dm.TX_STOP_POINT])
+            kept = st.dm.value(dm.TX_STOP_POINT)
+            st.dm.restore_values(saved)
+            state = st.save_state()
+            st.set_variable("OCPPSim", "CertificateHashAlgorithm", "SHA384")
+            st.restore_state(state)
+            back = st.security.hash_algorithm
+            st.set_variable("OCPPSim", "CertificateHashAlgorithm", "SHA512")
+            st.restore_state({k: v for k, v in state.items() if k != "hash_algorithm"})   # an older baseline
+            return start, kept, st.dm.value(dm.TX_STOP_POINT), back, st.security.hash_algorithm
+
+        start, kept, restored, back, older = c.portal.call(go)
+        assert kept == "EVConnected" != start and restored == start
+        assert back == "SHA256" and older == "SHA512"

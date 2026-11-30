@@ -513,7 +513,7 @@ class Station16(VersionStation):
         put_attrs(self.local_list, state["local_list"])
         put_attrs(self.cache, state["cache"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
-        self.security.hash_algorithm = state["hash_algorithm"]   # set_variable of the simulator-only setting
+        self.security.hash_algorithm = state.get("hash_algorithm", self.security.hash_algorithm)   # set_variable of the simulator-only setting
         self._pending_profile = None
         frames = False
         for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);

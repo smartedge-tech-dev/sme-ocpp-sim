@@ -252,6 +252,11 @@ class VersionStation(ABC):
     async def stop_tx(self, connector: int) -> bool:
         raise NotImplementedError
 
+    async def force_end_tx(self, connector: int) -> bool:
+        """End the transaction now, whatever the stop points (the web pre-check's reset between cases). False when
+        there is none. Default: :meth:`stop_tx`, which already ends it (OCPP 1.6)."""
+        return await self.stop_tx(connector)
+
     async def fault(self, connector: int, error_code: str) -> None:
         raise NotImplementedError
 

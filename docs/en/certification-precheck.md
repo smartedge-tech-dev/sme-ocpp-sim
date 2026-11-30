@@ -195,9 +195,8 @@ use it in your own scenarios too:
 the configured chargers and CSMS, with the same semantics as `scenario run --suite` (parameters, the operator hook's
 `before_case` event, the suite verdict with its counts incl. `incomplete`). The app's engine keeps running, so instead
 of a freshly started engine each case first ends what an earlier case left on its chargers (stops transactions,
-unplugs, clears faults) and waits until their frames settle. A transaction that was stopped after its cable was
-pulled (StopTxOnEVSideDisconnect false: it waits for a cable event) is ended by plugging the cable in and pulling it
-again. One pre-check or scenario runs at a time.
+unplugs, clears faults) and waits until their frames settle. A transaction is ended whatever TxStopPoint says (Ended,
+StopAuthorized / Local), also one that was stopped after its cable was pulled and waits for a cable event. One pre-check or scenario runs at a time.
 
 So that a case does not see what an earlier one changed on the station (e.g. TC_004_2's `ConnectionTimeOut=5`
 expiring TC_011_1's wait for the cable), each case starts from the station's state when it was first used by a
@@ -207,8 +206,8 @@ runs reuse it. Before every later case, once no transaction is left, it is put b
 the restore is skipped for that case (logged).
 
 - **Reset between cases:** the 1.6 configuration keys; the 2.0.1 / 2.1 device-model variables (all attribute values
-  of the writable ones, and of the ReadOnly ones a case's `set_variable` changed, e.g. TxCtrlr.TxStopPoint; the
-  other ReadOnly ones are derived from the station's state) and variable monitors, restored without
+  of the writable ones, and of the ReadOnly ones set via `set_variable` / configure since the station was built,
+  e.g. TxCtrlr.TxStopPoint, except the credentials below; the other ReadOnly ones are derived from the station's state) and variable monitors, restored without
   a NotifyEvent; charging profiles installed by the CSMS; the local authorization list and its version, the
   authorization cache; connector / EVSE and station availability (Inoperative back to Operative, with its
   StatusNotification); 2.0.1 / 2.1 display messages; installed CA certificates; a 1.6 SecurityProfile change waiting
@@ -217,7 +216,8 @@ the restore is skipped for that case (logged).
   reservation, and one cancelled after it is not re-created. A changed setting's listener runs as after an accepted
   ChangeConfiguration / SetVariables (e.g. a new heartbeat interval takes effect). Also undone: a case's `impair`
   step (the charger's `impairments` go back to what they were when the run reached it, before the next case and at
-  the end of the run; e.g. TC_E_31's `hold_queue`), an unused `set_ev`, `external_limit` (it is a charging
+  the end of the run, also after an abort; e.g. TC_E_31's `hold_queue`; an impairment edit made in the UI during a
+  pre-check is overwritten too), an unused `set_ev`, `external_limit` (it is a charging
   profile), `set_monitor`, `cache_token` and the simulator-only certificate hash setting.
 - **Not reset:** the connection's credentials and network settings, because the CSMS now expects the new ones and
   reverting them would lock the charger out. In 1.6 these are `AuthorizationKey` and `SecurityProfile`. In
