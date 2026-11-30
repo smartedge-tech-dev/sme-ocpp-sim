@@ -809,26 +809,32 @@ class Station201(VersionStation):
     def save_state(self) -> Any:
         return {"variables": self.dm.save_values(),
                 "monitors": ({i: copy.copy(x) for i, x in self.monitors.monitors.items()}, self.monitors._next_id),
-                "profiles": {"_installed": list(self.profiles._installed)},
+                "profiles": copy_attrs(self.profiles),
                 "local_list": copy_attrs(self.local_list), "cache": copy_attrs(self.cache),
-                "reservations": dict(self.reservations), "display_messages": dict(self.display_messages),
+                "reservations": {i: replace(r, timer=None) for i, r in self.reservations.items()},
+                "display_messages": dict(self.display_messages),
                 "station_operative": self.station_operative,
                 "operative": {i: e.operative for i, e in self.evses.items()},
-                "roots": {k: list(v) for k, v in self.security.roots.items()}}
+                "roots": {k: list(v) for k, v in self.security.roots.items()}, **self._save_more()}
+
+    def _save_more(self) -> Dict[str, Any]:
+        """Version state for :meth:`save_state` beside the 2.0.1 one (2.1: DER controls, streams ...)."""
+        return {}
+
+    def _restore_more(self, state: Any) -> None:
+        """Put back what :meth:`_save_more` saved; runs with the monitors, before the variables."""
 
     def restore_state(self, state: Any) -> bool:
-        self.dm.restore_values(state["variables"], keep=self._KEEP_VARIABLES)
-        mons, next_id = state["monitors"]
-        self.monitors.monitors = {i: copy.copy(x) for i, x in mons.items()}
-        self.monitors._next_id = next_id
+        """The stores first, then the monitors (with :meth:`_restore_more`), the variables last and without the
+        monitor watchers, so a monitor never sees a half-restored station or raises a NotifyEvent for it."""
         put_attrs(self.profiles, state["profiles"])
         put_attrs(self.local_list, state["local_list"])
         put_attrs(self.cache, state["cache"])
         self.display_messages = dict(state["display_messages"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
         frames = False
-        for rid, r in list(self.reservations.items()):
-            if state["reservations"].get(rid) is not r:
+        for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);
+            if rid not in state["reservations"]:          # one cancelled since is not re-created
                 del self.reservations[rid]
                 r.cancel_timer()
                 frames = True
@@ -839,6 +845,11 @@ class Station201(VersionStation):
             if e is not None:
                 frames |= e.operative != op
                 e.operative, e.pending_operative = op, None
+        mons, next_id = state["monitors"]
+        self.monitors.monitors = {i: copy.copy(x) for i, x in mons.items()}
+        self.monitors._next_id = next_id
+        self._restore_more(state)
+        self.dm.restore_values(state["variables"], keep=self._KEEP_VARIABLES, watch=False)
         if frames:
             self._refresh_all()
         return frames

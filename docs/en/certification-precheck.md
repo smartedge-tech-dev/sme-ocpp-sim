@@ -198,22 +198,29 @@ of a freshly started engine each case first ends what an earlier case left on it
 unplugs, clears faults) and waits until their frames settle. One pre-check or scenario runs at a time.
 
 So that a case does not see what an earlier one changed on the station (e.g. TC_004_2's `ConnectionTimeOut=5`
-expiring TC_011_1's wait for the cable), the state of each charger is saved before the first case on it and put
-back before every later one, as if freshly booted from the config:
+expiring TC_011_1's wait for the cable), each case starts from the station's state when it was first used by a
+pre-check while online and idle. That baseline is saved at the first case that finds the charger online (boot
+accepted) with no transaction; until then nothing is restored. It is kept for the app's lifetime, so later pre-check
+runs reuse it. Before every later case, once no transaction is left, it is put back; if a transaction is still open,
+the restore is skipped for that case (logged).
 
-- **Reset between cases:** the 1.6 configuration keys; the 2.0.1 / 2.1 device-model variables (all attribute values)
-  and variable monitors; charging profiles installed by the CSMS; reservations made since (dropped without
-  ReservationStatusUpdate); the local authorization list and its version, the authorization cache; connector / EVSE
-  and station availability (Inoperative back to Operative, with its StatusNotification); display messages; installed
-  CA certificates; 2.1 DER controls, periodic event streams, default tariffs, allowed energy transfer and the AFRR
-  signal. A changed setting's listener runs as after an accepted ChangeConfiguration / SetVariables (e.g. a new
-  heartbeat interval takes effect).
-- **Not reset:** the connection's credentials and network settings (1.6 `AuthorizationKey` / `SecurityProfile`,
-  2.0.1 `SecurityProfile` / `BasicAuthPassword` / `NetworkConfigurationPriority` and network profiles, the client
-  certificate from CertificateSigned): the CSMS now expects the new ones, so reverting them would lock the charger
-  out. Firmware update / log upload jobs and the security event log (history, not settings). The energy register
-  and transaction ids, which keep counting as on a real charger. Simulation switches set by the user (impairments,
-  DataTransfer answers). The CSMS's own state: reset it with the operator hook's `before_case` event.
+- **Reset between cases:** the 1.6 configuration keys; the 2.0.1 / 2.1 device-model variables (all attribute values
+  of the writable ones; ReadOnly ones are derived from the station's state) and variable monitors, restored without
+  a NotifyEvent; charging profiles installed by the CSMS; the local authorization list and its version, the
+  authorization cache; connector / EVSE and station availability (Inoperative back to Operative, with its
+  StatusNotification); 2.0.1 / 2.1 display messages; installed CA certificates; a 1.6 SecurityProfile change waiting
+  for a Reset; 2.1 DER controls, periodic event streams, default tariffs, allowed energy transfer and the AFRR signal.
+  Reservations made after the baseline are dropped without a ReservationStatusUpdate. The baseline normally has no
+  reservation, and one cancelled after it is not re-created. A changed setting's listener runs as after an accepted
+  ChangeConfiguration / SetVariables (e.g. a new heartbeat interval takes effect).
+- **Not reset:** the connection's credentials and network settings, because the CSMS now expects the new ones and
+  reverting them would lock the charger out. In 1.6 these are `AuthorizationKey` and `SecurityProfile`. In
+  2.0.1 / 2.1 they are `SecurityCtrlr.SecurityProfile`, `SecurityCtrlr.BasicAuthPassword`,
+  `OCPPCommCtrlr.NetworkConfigurationPriority` and the network profiles set by SetNetworkProfile. The client
+  certificate installed by CertificateSigned is also kept. Not reset either: firmware update / log upload jobs and
+  the security event log (history, not settings); the energy register and transaction ids, which keep counting as on
+  a real charger; simulation switches set by the user (impairments, DataTransfer answers); the CSMS's own state
+  (reset it with the operator hook's `before_case` event).
 
 | Area | What it does |
 |---|---|

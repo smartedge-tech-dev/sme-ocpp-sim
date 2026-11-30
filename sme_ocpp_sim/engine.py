@@ -186,6 +186,8 @@ class OcppEngine(BaseEngine):
         self.trace_start_path: Optional[str] = None
         #: The scenario runner of the current / last scenario (``scenario.runner``; one at a time).
         self.scenario: Optional[Any] = None
+        #: Web pre-check: charger id -> (station, its saved state) (``precheck.PrecheckRun._restore``).
+        self.precheck_baselines: Dict[str, Any] = {}
         #: The standing traffic (:class:`.scenario.traffic.StandingTraffic`, config ``traffic:``).
         from .scenario.traffic import StandingTraffic  # lazy: scenario imports the engine
         self.traffic = StandingTraffic(self)

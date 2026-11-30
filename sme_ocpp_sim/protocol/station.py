@@ -23,7 +23,11 @@ from .base import AuthResult, BootResult, Command, ConfigEntry, VersionAdapter
 
 def copy_attrs(obj: Any) -> Dict[str, Any]:
     """For :meth:`VersionStation.save_state`: the attributes of a plain store object (local list, auth cache,
-    profile store ...), each container copied one level deep."""
+    profile store ...), each container copied one level deep (the items themselves are shared: use it only for
+    stores whose items are replaced, never changed in place).
+
+    Assumes a fixed set of attributes: everything is set in ``__init__`` / by the dataclass and no method adds or
+    deletes one later, so :func:`put_attrs` puts back the whole store."""
     return {k: copy.copy(v) for k, v in vars(obj).items()}
 
 

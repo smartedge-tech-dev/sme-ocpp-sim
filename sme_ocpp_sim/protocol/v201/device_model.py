@@ -269,6 +269,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import datetime
+import logging
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ...rpc.transport import derived_security_profile
@@ -279,6 +280,7 @@ from .enums import (AttributeEnumType, DataEnumType, GetVariableStatusEnumType, 
 AT = AttributeEnumType
 DT = DataEnumType
 MU = MutabilityEnumType
+log = logging.getLogger(__name__)
 GS = GetVariableStatusEnumType
 SS = SetVariableStatusEnumType
 
@@ -670,22 +672,31 @@ class DeviceModel:
         return {k: dict(v.values) for k, v in self._vars.items()}
 
     def restore_values(self, saved: Dict[Key, Dict[AttributeEnumType, str]],
-                       keep: Iterable[Tuple[str, str]] = ()) -> None:
+                       keep: Iterable[Tuple[str, str]] = (), *, watch: bool = True) -> None:
         """Put back the values of :meth:`save_values`, except the variables named ``(component, variable)`` in
-        ``keep``; the listener and the watchers of a changed ``Actual`` are called, as after an accepted
-        SetVariables."""
+        ``keep`` and the ReadOnly ones (derived from the station's settings / state). The listener of a changed
+        ``Actual`` is called as after an accepted SetVariables, the watchers (monitors) only with ``watch``; a
+        failing one is logged, the rest is still restored.
+
+        Assumes the variables are fixed when the station is built (none is added or removed later)."""
         skip = set(keep)
         for k, values in saved.items():
             var = self._vars.get(k)
-            if var is None or (var.component, var.variable) in skip or var.values == values:
+            if (var is None or (var.component, var.variable) in skip or var.mutability is MU.read_only
+                    or var.values == values):
                 continue
             changed = var.values.get(AT.actual) != values.get(AT.actual)
             var.values = dict(values)
-            if changed:
-                fn = self._listeners.get(k)
+            if not changed:
+                continue
+            fn = self._listeners.get(k)
+            try:
                 if fn is not None and AT.actual in values:
                     fn(values[AT.actual])
-                self._watch(var)
+                if watch:
+                    self._watch(var)
+            except Exception:  # noqa: BLE001 - the value is already restored; go on with the others
+                log.exception("device model listener failed for %s", var.label())
 
     def _watch(self, var: Variable) -> None:
         for fn in list(self.watchers):

@@ -501,7 +501,8 @@ class Station16(VersionStation):
     def save_state(self) -> Any:
         return {"config": self.store.values(), "profiles": copy_attrs(self.profiles),
                 "local_list": copy_attrs(self.local_list), "cache": copy_attrs(self.cache),
-                "reservations": dict(self.reservations), "station_operative": self._station_operative,
+                "reservations": {i: replace(r, timer=None) for i, r in self.reservations.items()},
+                "station_operative": self._station_operative,
                 "operative": {i: c.operative for i, c in self.conns.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()}}
 
@@ -513,8 +514,8 @@ class Station16(VersionStation):
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
         self._pending_profile = None
         frames = False
-        for rid, r in list(self.reservations.items()):
-            if state["reservations"].get(rid) is not r:
+        for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);
+            if rid not in state["reservations"]:          # one cancelled since is not re-created
                 del self.reservations[rid]
                 r.cancel_timer()
                 frames = True

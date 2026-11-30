@@ -88,6 +88,7 @@ converted and checked with the 2.1 rules (as SetChargingProfile), then with the 
 
 from __future__ import annotations
 
+import copy
 import functools
 import logging
 from dataclasses import replace
@@ -97,7 +98,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from ...charging import power
 from ...rpc import CallError
 from .. import base as d
-from ..station import StationHost, copy_attrs, put_attrs
+from ..station import StationHost
 from ..v201 import device_model as dm
 from ..v201.adapter import connector_status
 from ..v201.composite import convert
@@ -1062,19 +1063,21 @@ class Station21(Station201):
                      ",".join(map(str, dropped)))
         await super().on_online()
 
-    def save_state(self) -> Any:
-        return {**super().save_state(), "der": copy_attrs(self.der), "streams": copy_attrs(self.streams),
+    def _save_more(self) -> Dict[str, Any]:
+        return {"der": copy.deepcopy(vars(self.der)), "streams": copy.deepcopy(vars(self.streams)),
                 "default_tariffs": {k: list(v) for k, v in self.default_tariffs.items()},
                 "allowed_energy_transfer": {k: list(v) for k, v in self.allowed_energy_transfer.items()},
                 "afrr_signal": self.afrr_signal}
 
-    def restore_state(self, state: Any) -> bool:
-        put_attrs(self.der, state["der"])
-        put_attrs(self.streams, state["streams"])
+    def _restore_more(self, state: Any) -> None:
+        # deep copies: DER entries and streams change in place; the streams go back together with the monitors
+        # they belong to (StreamStore.by_monitor)
+        for store, saved in ((self.der, state["der"]), (self.streams, state["streams"])):
+            for k, v in copy.deepcopy(saved).items():
+                setattr(store, k, v)
         self.default_tariffs = {k: list(v) for k, v in state["default_tariffs"].items()}
         self.allowed_energy_transfer = {k: list(v) for k, v in state["allowed_energy_transfer"].items()}
         self.afrr_signal = state["afrr_signal"]
-        return super().restore_state(state)
 
     def snapshot(self) -> Dict[str, Any]:
         snap = super().snapshot()
