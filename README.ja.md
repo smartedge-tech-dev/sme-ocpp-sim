@@ -71,7 +71,7 @@ SME OCPPSim は無償の MIT ライセンスで、[smart-edge (智届科技)](ht
   </tr>
   <tr>
     <td width="50%"><a href="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/ja/add-charger.png"><img src="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/ja/add-charger.png" alt="充電器の追加: 充電器テンプレートから複数台を一括追加"></a><br><sub>充電器の追加: 充電器テンプレートから複数台を一括追加</sub></td>
-    <td width="50%"><sub>1.6 / 2.0.1 混在サイトの例: <code>configs/mixed-site.yaml</code></sub></td>
+    <td width="50%"><a href="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/ja/precheck-run.png"><img src="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/ja/precheck-run.png" alt="事前チェック画面: 実行中のケースのシーケンス図と「次」バナー（オペレーターのステップ）"></a><br><sub>事前チェック画面: 実行中のケースのシーケンス図と「次」バナー（オペレーターのステップ）</sub></td>
   </tr>
 </table>
 

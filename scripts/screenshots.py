@@ -6,9 +6,14 @@ Starts the dev CSMS peers ``tests/peers/ocpp16_peer.py`` and ``tests/peers/ocpp2
 charger, sends a TxDefaultProfile to the 2.0.1 station CP-0001 and sets an external (EMS) limit on it, and
 captures the web UI with Playwright in English, Japanese and Chinese (light) plus a dark overview. A second
 simulator runs ``configs/mini-csms-demo.yaml`` (two chargers on the built-in Mini CSMS, its port moved to a free
-one) for the Mini CSMS panel. Output: ``docs/assets/screenshots/{en,ja,zh}/``.
+one, heartbeat interval 15 s, chargers authorizing at the CSMS) for the Mini CSMS panel and, against that Mini CSMS, for the pre-check page
+(``cert/1.6`` TC_001 / TC_003 / TC_012 in auto mode, then TC_003 in step mode and one step's details).
+Output: ``docs/assets/screenshots/{en,ja,zh}/``. Takes about 10 minutes.
 
-    .venv\\Scripts\\python scripts\\screenshots.py
+    .venv\\Scripts\\python scripts\\screenshots.py                    # everything
+    .venv\\Scripts\\python scripts\\screenshots.py --only precheck    # one group: site, mini, precheck
+
+Needs the dev dependencies (Playwright, Pillow, ``ocpp``) and ``python -m playwright install chromium`` once.
 """
 
 from __future__ import annotations
@@ -57,6 +62,14 @@ EXTERNAL_LIMIT_W = 5000            # external (EMS) limit of the whole FOCUS sta
 WARMUP_S = 15                      # let power ramp and frames accumulate before the first page
 HISTORY_S = 25                     # time on the page before capturing, so the charts have a history
 GIF_FRAMES, GIF_STEP_S, GIF_COLOURS = 12, 0.6, 128
+# Pre-check page (precheck-*.png): the OCPP 1.6 cert suite against the Mini CSMS of the second simulator.
+PC_SUITE, PC_CP = "cert/1.6", "DEMO-16"   # the suite default tag TAG1 is accepted by the Mini CSMS
+PC_CASES = ["TC_001_CSMS", "TC_003_CSMS", "TC_012_CSMS"]  # cold boot, charging session, remote stop (operator)
+PC_STEP_CASE, PC_STEP_NEXT = "TC_003_CSMS", 4  # step mode: Next step presses before the capture
+PC_DETAIL_STEP = 3                             # the step row opened in precheck-step-detail.png (1-based)
+PC_VIEWPORT = {"width": 1280, "height": 900}
+# Edits of the Mini CSMS demo for the pre-check: TC_001_CSMS waits for a Heartbeat, TC_003_CSMS for an Authorize.
+MINI_EDITS = (("interval: 300", "interval: 15"), ("auth_mode: accept_all", "auth_mode: csms_only"))
 
 # Relative TxDefaultProfile with a step every PERIOD_S seconds of wall time. Charging schedules run on the wall
 # clock (time_scale only speeds up the power model), so short periods keep several steps inside the chart window
@@ -264,6 +277,103 @@ async def capture_mini_csms(browser, lang: str, base: str) -> None:
     await ctx.close()
 
 
+async def pc_wait(base: str, cond, what: str, timeout: float = 240):
+    """Poll /api/precheck/current until ``cond(state)`` holds; returns that state."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        st = await asyncio.to_thread(http, base, "GET", "/api/precheck/current")
+        if cond(st):
+            return st
+        if st.get("state") == "done" and what not in ("done", "start"):
+            raise RuntimeError(f"pre-check ended while waiting for {what}: {st.get('result')}")
+        await asyncio.sleep(0.5)
+    raise TimeoutError(f"pre-check: no {what}")
+
+
+def pc_next(st: dict, key: str):
+    """The first 'next' item of the running case that is an operator step / paused (key operator / paused)."""
+    return next((n for n in st.get("next") or [] if n.get(key) or n.get("phase") == key), None)
+
+
+async def pc_run(page, base: str, cases: list, mode: str) -> None:
+    """Choose the suite, mode, parameters and cases in the page and press Run selected, as a user would."""
+    await page.select_option("#pcSuite", PC_SUITE)
+    await page.select_option("#pcMode", mode)
+    await page.wait_for_selector(f'#pcCases [data-case="{cases[0]}"]')
+    await page.locator("#pcParamMain input").first.fill(PC_CP)
+    checked = page.locator("#pcCases input[type=checkbox]:checked")
+    while await checked.count():  # click, not uncheck(): the list is redrawn after every change
+        await checked.first.click()
+    for cid in cases:
+        box = page.locator(f'#pcCases [data-case="{cid}"] input[type=checkbox]')
+        if not await box.is_checked():
+            await box.click()
+    await page.click("#pcRunSel")
+    await pc_wait(base, lambda s: s.get("state") == "running", "start")
+
+
+async def pc_scroll_cases(page, first: str) -> None:
+    """Scroll the case list so that case ``first`` is the top row."""
+    await page.evaluate("""(id) => { const box = document.getElementById('pcCases');
+        box.scrollTop = box.querySelector(`[data-case="${id}"]`).offsetTop - box.offsetTop; }""", first)
+    await page.wait_for_timeout(300)
+
+
+def pc_report(base: str) -> None:
+    """Print each case's result (and the first failed step) of the last run."""
+    for c in http(base, "GET", "/api/precheck/result?format=json")["cases"]:
+        print("pre-check", c["id"], c["result"], c.get("message") or "")
+
+
+async def capture_precheck(browser, lang: str, base: str) -> None:
+    """precheck-run.png, precheck-step.png and precheck-step-detail.png of the Mini CSMS simulator."""
+    out = OUT / lang
+    ctx = await browser.new_context(viewport=PC_VIEWPORT, device_scale_factor=1, locale=lang)
+    await ctx.add_init_script(
+        f"try {{ localStorage.setItem('{STORAGE}.lang', '{lang}');"
+        f" localStorage.setItem('{STORAGE}.theme', 'light'); }} catch (e) {{}}")
+    page = await ctx.new_page()
+    await page.goto(base + "/")
+    await page.wait_for_function("document.querySelectorAll('#chargerRows tr').length >= 2")
+    await page.evaluate("openPrecheckPanel()")
+    await page.wait_for_function("document.getElementById('pcSuite').options.length > 0")
+
+    # 1. Auto run of three cases, captured while the last one waits for the operator (RemoteStopTransaction).
+    await pc_run(page, base, PC_CASES, "auto")
+    await pc_wait(base, lambda s: s.get("current") == PC_CASES[-1] and pc_next(s, "operator"), "operator step")
+    await pc_scroll_cases(page, PC_CASES[0])
+    await page.wait_for_timeout(2500)
+    await page.screenshot(path=out / "precheck-run.png", clip=await inner_rect(page, "#dlgPrecheck"))
+    # The operator's part from the Mini CSMS, so the case passes and the run ends.
+    tx = [x for x in http(base, "GET", f"/api/csms/chargers/{PC_CP}")["transactions"] if x.get("active")]
+    if tx:
+        http(base, "POST", f"/api/csms/chargers/{PC_CP}/call",
+             {"action": "RemoteStopTransaction", "payload": {"transactionId": int(tx[-1]["id"])}})
+    await pc_wait(base, lambda s: s.get("state") == "done", "done", timeout=120)
+    pc_report(base)
+
+    # 2. Step mode: a few steps of the charging session, paused before the next one.
+    await pc_run(page, base, [PC_STEP_CASE], "step")
+    for _ in range(PC_STEP_NEXT):
+        await pc_wait(base, lambda s: pc_next(s, "paused"), "pause")
+        await asyncio.to_thread(http, base, "POST", "/api/precheck/next")
+        await asyncio.sleep(1)
+    await pc_wait(base, lambda s: pc_next(s, "paused"), "pause")
+    await pc_scroll_cases(page, PC_CASES[0])
+    await page.wait_for_timeout(2500)
+    await page.screenshot(path=out / "precheck-step.png", clip=await inner_rect(page, "#dlgPrecheck"))
+
+    # 3. Details of a finished step: expected beside actual with its evidence frame.
+    await page.locator("#pcSteps tbody tr").nth(PC_DETAIL_STEP - 1).click()
+    await page.wait_for_selector("#dlgPcStep[open]")
+    await page.wait_for_timeout(500)
+    await page.screenshot(path=out / "precheck-step-detail.png", clip=await inner_rect(page, "#dlgPcStep"))
+    await page.keyboard.press("Escape")
+    await asyncio.to_thread(http, base, "POST", "/api/precheck/abort")
+    await pc_wait(base, lambda s: s.get("state") != "running", "end of the run", timeout=60)
+    await ctx.close()
+
+
 def launch(tmp: Path, site: str, port: int, *extra: str):
     """Write ``site`` to ``tmp`` and start the simulator on ``port``; returns (process, log file)."""
     tmp.mkdir(parents=True, exist_ok=True)
@@ -278,7 +388,7 @@ def launch(tmp: Path, site: str, port: int, *extra: str):
     return proc, log
 
 
-async def main() -> None:
+async def main(parts: set) -> None:
     versions = charger_ids()
     ids = list(versions)
     peer = CsmsPeer(hb_interval=10, registered={c for c, v in versions.items() if v == "1.6"})
@@ -292,6 +402,8 @@ async def main() -> None:
     base, mini_base = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{mini_port}"
     proc, log = launch(tmp / "site", site, port)
     mini_site = MINI_CONFIG.read_text(encoding="utf-8").replace(MINI_URL, f"ws://127.0.0.1:{csms_port}/ocpp")
+    for old, new in MINI_EDITS:
+        mini_site = mini_site.replace(old, new)
     mini_proc, mini_log = launch(tmp / "mini", mini_site, mini_port, "--csms-port", str(csms_port))
     try:
         await wait_http(base, proc)
@@ -316,11 +428,16 @@ async def main() -> None:
         await asyncio.sleep(WARMUP_S)
         async with async_playwright() as pw:
             browser = await pw.chromium.launch()
-            for lang in LANGS:
-                await capture_lang(browser, lang, base)
+            if "site" in parts:
+                for lang in LANGS:
+                    await capture_lang(browser, lang, base)
             await asyncio.sleep(max(0.0, MINI_WARMUP_S - (time.monotonic() - mini_started)))
-            for lang in LANGS:
-                await capture_mini_csms(browser, lang, mini_base)
+            if "mini" in parts:
+                for lang in LANGS:
+                    await capture_mini_csms(browser, lang, mini_base)
+            if "precheck" in parts:  # last: the pre-check ends the transactions of the Mini CSMS simulator
+                for lang in LANGS:
+                    await capture_precheck(browser, lang, mini_base)
             await browser.close()
     finally:
         for p, f in ((proc, log), (mini_proc, mini_log)):
@@ -334,5 +451,14 @@ async def main() -> None:
         print(f"{p.relative_to(ROOT)}  {p.stat().st_size / 1024:.0f} KiB")
 
 
+PARTS = ("site", "mini", "precheck")
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--lang", nargs="+", choices=LANGS, default=list(LANGS), help="UI languages (default: all)")
+    ap.add_argument("--only", nargs="+", choices=PARTS, default=list(PARTS),
+                    help="capture only these groups (default: all)")
+    args = ap.parse_args()
+    LANGS = tuple(args.lang)
+    asyncio.run(main(set(args.only)))

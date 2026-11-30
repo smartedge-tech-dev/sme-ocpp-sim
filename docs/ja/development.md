@@ -69,7 +69,10 @@ README とドキュメントの画像は `scripts/screenshots.py` で作成し�
 `variables.png`、`settings.png`、`add-charger.png`（テンプレートからの一括追加を入力した充電器追加ダイアログ。送信はしません）、
 `overview-dark.png`、`live.gif` を `docs/assets/screenshots/{en,ja,zh}/` に書き出します（日本語の横長画像
 `ja/overview-wide.png` も）。`mini-csms.png` は、`configs/mini-csms-demo.yaml` を Mini CSMS の空きポートで動かす
-2 つ目のシミュレーターから撮影します。言語とテーマは上記の `localStorage` キーで設定します。
+2 つ目のシミュレーター（ハートビート間隔 15 秒、充電器は CSMS で認証）から撮影します。同じシミュレーターで事前チェック画面の
+`precheck-run.png`（`cert/1.6` の TC_001 / TC_003 / TC_012_CSMS を自動モードで実行し、オペレーター待ちの状態）、
+`precheck-step.png`（TC_003_CSMS のステップモード）、`precheck-step-detail.png` も撮影します。
+言語とテーマは上記の `localStorage` キーで設定します。`--only site mini precheck` と `--lang en ja zh` で一部だけ撮影できます。
 
 ## ドキュメント
 

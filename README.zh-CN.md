@@ -55,7 +55,7 @@ SME OCPPSim 免费且采用 MIT 许可证，由 [smart-edge (智届科技)](http
   </tr>
   <tr>
     <td width="50%"><a href="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/zh/add-charger.png"><img src="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/zh/add-charger.png" alt="添加充电桩：从充电桩模板一次添加多台"></a><br><sub>添加充电桩：从充电桩模板一次添加多台</sub></td>
-    <td width="50%"><sub>1.6 / 2.0.1 混合站点示例：<code>configs/mixed-site.yaml</code></sub></td>
+    <td width="50%"><a href="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/zh/precheck-run.png"><img src="https://raw.githubusercontent.com/smartedge-tech-dev/sme-ocpp-sim/main/docs/assets/screenshots/zh/precheck-run.png" alt="预检页面：运行中用例的时序图与“下一步”提示（操作员步骤）"></a><br><sub>预检页面：运行中用例的时序图与“下一步”提示（操作员步骤）</sub></td>
   </tr>
 </table>
 

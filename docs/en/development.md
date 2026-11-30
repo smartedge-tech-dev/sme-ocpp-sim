@@ -71,8 +71,11 @@ captures every language in the light theme plus a dark overview and writes `over
 `smart-charging.png`, `frames.png`, `variables.png`, `settings.png`, `add-charger.png` (the Add charger dialog
 filled in for a bulk add from a template, not submitted), `overview-dark.png` and `live.gif` to
 `docs/assets/screenshots/{en,ja,zh}/` (and the wide `ja/overview-wide.png`). A second simulator runs
-`configs/mini-csms-demo.yaml` with the Mini CSMS on a free port for `mini-csms.png`. Language and theme are set
-through the `localStorage` keys above.
+`configs/mini-csms-demo.yaml` with the Mini CSMS on a free port (heartbeat interval 15 s, chargers authorizing at the
+CSMS) for `mini-csms.png` and the pre-check page: `precheck-run.png` (`cert/1.6` TC_001 / TC_003 / TC_012_CSMS in
+auto mode, waiting for the operator), `precheck-step.png` (TC_003_CSMS in step mode) and `precheck-step-detail.png`.
+Language and theme are set through the `localStorage` keys above. `--only site mini precheck` and `--lang en ja zh`
+capture a part only.
 
 ## Documentation
 

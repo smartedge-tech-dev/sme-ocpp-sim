@@ -66,8 +66,10 @@ transaction，并向 2.0.1 充电站 `CP-0001` 下发 TxDefaultProfile 和外部
 `charger.png`、`smart-charging.png`、`frames.png`、`variables.png`、`settings.png`、`add-charger.png`（已填好从模板批量添加的
 添加充电桩对话框，不提交）、`overview-dark.png` 和 `live.gif` 写入
 `docs/assets/screenshots/{en,ja,zh}/`（另有日文宽图 `ja/overview-wide.png`）。`mini-csms.png` 来自第二个模拟器：它以空闲端口上的
-Mini CSMS 运行 `configs/mini-csms-demo.yaml`。语言和主题通过上面的 `localStorage`
-键设置。
+Mini CSMS 运行 `configs/mini-csms-demo.yaml`（心跳间隔 15 秒，充电桩在 CSMS 处认证）。同一模拟器还用于预检页面的
+`precheck-run.png`（以自动模式运行 `cert/1.6` 的 TC_001 / TC_003 / TC_012_CSMS，等待操作员）、
+`precheck-step.png`（TC_003_CSMS 单步模式）和 `precheck-step-detail.png`。语言和主题通过上面的 `localStorage`
+键设置。`--only site mini precheck` 与 `--lang en ja zh` 可以只截取一部分。
 
 ## 文档
 
