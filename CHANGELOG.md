@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   user lanes; CALLs, answers, operator triggers, checks and waits per step). `html` is one static page per suite
   with the case list and inline SVG diagrams (no scripts, no CDN); `mermaid` / `json` write one file per case plus
   an index.
+- Example operator drivers for the pre-check operator hook in `scripts/operator_drivers/`: `steve.py` (SteVe 3.15.0,
+  OCPP 1.6) and `citrineos.py` (CitrineOS 2.1.0, OCPP 2.0.1). Each triggers the CSMS command an `await_csms` step
+  waits for and resets the CSMS state in `before_case`; see the README there. Examples, not part of the package.
 
 ### Changed
 
@@ -41,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Web UI pre-check: the reset between cases now cancels a firmware update or log upload an earlier case left running
+  (the update went on installing and rebooted the station during the next case, and a later UpdateFirmware was
+  answered AcceptedCanceled instead of Accepted).
 - Web UI pre-check: the reset between cases now ends a transaction that was stopped after its cable was pulled
   (StopTxOnEVSideDisconnect false; it waited for a cable event, the reset timed out and skipped the restore, e.g.
   TC_G_11 -> TC_G_14 against CitrineOS); a case's `impair` step (e.g. TC_E_31's `hold_queue`, which held back every

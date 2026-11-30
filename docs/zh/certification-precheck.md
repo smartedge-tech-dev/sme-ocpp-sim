@@ -146,6 +146,20 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
 **安全**：`exec` 不经 shell 运行你自己配置的本地命令。CSMS 发来的内容不会被拼进 argv，事件只经 stdin 传递。
 配置中有 `operator_hook` 时，从 Web UI / REST API 启动的场景也会调用钩子。
 
+#### 操作员驱动
+
+`scripts/operator_drivers/` 提供 **SteVe**（`steve.py`）和 **CitrineOS**（`citrineos.py`）的操作员驱动示例。
+它们各自针对一套本地测试环境，只是示例，不属于安装的包。接入方式：
+
+```yaml
+operator_hook:
+  exec: [python, scripts/operator_drivers/steve.py]   # 在仓库根目录运行
+```
+
+`await_csms` 时驱动让 CSMS 发出命令；`before_case` 时重置上一个用例遗留的 CSMS 状态。
+真实的 CSMS 在用例之间必须重置状态，否则遗留的交易或预约会让下一个用例失败。
+各驱动的用法、设置和限制见 [README](https://github.com/smartedge-tech-dev/sme-ocpp-sim/tree/main/scripts/operator_drivers)。
+
 `TC_E_38_CSMS`（2.0.1）：SuspendedEV 在约 1100 模拟秒后（SoC 97 → 100）才出现，因此该场景以 120 倍运行模拟时钟
 （`clock.time_scale`）；用 `--time-scale 1` 时需要 `--param reply_within=20m`。
 
