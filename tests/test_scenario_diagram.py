@@ -189,3 +189,36 @@ tracks:
     assert "<script" not in svg and "<b " not in svg and "<img" not in svg
     root = ET.fromstring(svg)   # well-formed: nothing broke out of an attribute or a text node
     assert not [a for el in root.iter() for a in el.attrib if a.lower().startswith("on")]
+
+
+CONTRACT = """
+format: ocppsim-scenario/1
+name: contract
+tracks:
+- name: main
+  charger: CP1
+  steps:
+  - {do: plug}
+  - {id: boot, expect: {frame: {dir: tx, action: StatusNotification}}}
+- charger: CP2
+  steps:
+  - {do: send, action: Heartbeat}
+"""
+
+
+def test_svg_contract_of_the_precheck_page():
+    """What the web pre-check page (precheck.js) relies on: one ``g.sq-step`` per step with ``data-step`` (the step
+    id, else its 1-based position) and ``data-track`` (the track name, else ``track<n>``), and participant heads
+    (``.sq-head`` / ``.sq-head-t``) that the page gathers into a sticky ``.sq-heads`` group."""
+    sc = load_text(CONTRACT)
+    root = ET.fromstring(diagram.to_svg(sc, uid="pc"))
+    ns = "{http://www.w3.org/2000/svg}"
+
+    def classes(el):
+        return (el.get("class") or "").split()
+
+    steps = [g for g in root.iter(f"{ns}g") if "sq-step" in classes(g)]
+    assert {(g.get("data-track"), g.get("data-step")) for g in steps} == {("main", "1"), ("main", "boot"),
+                                                                          ("track2", "1")}
+    assert any("sq-head" in classes(el) for el in root.iter())
+    assert any("sq-head-t" in classes(el) for el in root.iter())
