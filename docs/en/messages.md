@@ -210,8 +210,21 @@ DER control (R04 / R05):
   (`tbc` on all but the last) with the real `isSuperseded`. ClearDERControl: `Accepted` / `NotFound`.
 - NotifyDERAlarm (R05): `POST /api/chargers/{id}/der-alarm` (or the scenario op `send`) stands in for a grid
   anomaly.
-- The controls are stored and reported only: they do not change the simulated power (there is no grid voltage or
-  frequency model).
+- FreqDroop and FreqWatt change the simulated power on the grid frequency (`grid_frequency_hz`, `set_frequency`);
+  the other controls (Volt-Watt, Volt-Var, the power factor and trip controls, ...) are stored and reported only:
+  the simulator has no grid voltage or power factor model.
+  - FreqDroop: above `overFreq` the power rises by (f - `overFreq`) / (nominal x `overDroop`) x the EVSE maximum
+    power, below `underFreq` it falls by (`underFreq` - f) / (nominal x `underDroop`) x that maximum (nominal = the
+    configured `grid_frequency_hz`). A setpoint moves by that amount; without a setpoint a fall lowers the limit
+    (not below 0) and a rise changes nothing. `responseTime` is not simulated.
+  - FreqWatt: the curve (x = Hz, y = %) caps the power at y % of the EVSE maximum power (`PctMaxW`) or of the limit
+    in force (`PctWAvail`, R04.FR.50); another yUnit is ignored. A negative value only lowers a setpoint.
+  - Both active: droop first, then the FreqWatt cap; the result stays within the profile's limit / dischargeLimit.
+
+  **Interpretation** (the specification states no precedence): a transaction in CentralFrequency or LocalFrequency
+  follows its charging profile and the DER frequency controls do not apply (the Q07 remark names frequency support
+  as the purpose of those profiles, droop / Freq-Watt as grid-code settings); Idle stays at 0 W. In every other
+  operationMode the active controls apply.
 
 Periodic event streams (N11 - N15):
 
@@ -258,12 +271,36 @@ specification leaves to the implementation, and options that are not modelled, a
 | UsePriorityCharging | CSMS to station | `Accepted`, `NoProfile` (no PriorityCharging profile on the EVSE or EVSE 0) or `Rejected` `TxNotFound`; a change sends NotifyPriorityCharging |
 | NotifyPriorityCharging | Station to CSMS | After each switch of priority charging (remote or local). While offline it is queued in the outbox like a TransactionEvent and sent on reconnection, in order with the transaction events (K22 remarks); retried with the TransactionEvent attempt settings. It is not a TransactionEvent: GetTransactionStatus `messagesInQueue` and the `tx_queue` count ignore it; at most 10 wait, beyond that the oldest is dropped. Local priority charging (K22.FR.01 - FR.05) is started / ended from the Web UI (connector card button), REST `POST /api/chargers/{id}/priority-charging` or MCP `set_priority_charging`; without a PriorityCharging profile it is refused (409, K22.FR.01) |
 
+Per-phase values and reactive power:
+
+- `limit_L2` / `limit_L3`, `dischargeLimit_L2` / `_L3`, `setpoint_L2` / `_L3` and `setpointReactive_L2` / `_L3`
+  (only in a TxProfile, see below) are applied: with them the plain value is phase L1 (V2X.06, K01.FR.145). The
+  other leading limits (totals) are spread evenly over the phases the EVSE uses. Per phase the lowest limit, the
+  dischargeLimit closest to 0 and the setpoint capped by both apply. GetCompositeSchedule reports them (limit =
+  L1, `limit_L2` / `limit_L3`, K08.FR.09; the same for dischargeLimit / setpoint / setpointReactive), each phase
+  capped at its share of the hardware maximum.
+- The EVSE uses L1 .. L*n* (*n* = the lowest `numberPhases`, at most the phases of the EV and the supply), or with
+  `numberPhases` 1 the `phaseToUse` phase (K01.FR.46). The simulated EV draws a balanced load: the total limit is
+  *n* x the lowest per-phase limit of a used phase, the total setpoint the sum of the used phases' setpoints capped
+  by that limit.
+- `setpointReactive` (positive = inductive) is followed at once in CentralSetpoint / ExternalSetpoint (also from an
+  external ExternalSetpoint profile, Q06.FR.06; SetpointPriority decides between them as for the setpoint,
+  Q06.FR.20 - FR.22), capped at +/- the hardware maximum, not by limit / dischargeLimit (V2X.04). Other modes do not
+  use it; Idle with `setpointReactive` stays `Rejected`. The composite reports it as `setpointReactive` (K08.FR.04).
+- Meter values: Power.Reactive.Import / Power.Reactive.Export (var, inductive = import) when configured. With
+  `meter.phase_values` Current.Import / Export, Power.Active.Import / Export and Power.Reactive.Import / Export are
+  also reported per phase: on the used phases (`numberPhases`, `phaseToUse`), 0 on the others.
+
+**Interpretation** (the specification does not say): an absent `_L2` / `_L3` value next to a given one is taken as
+the L1 value. On a 1-phase EVSE, or with `numberPhases` 1, only the used phase counts (L1, or `phaseToUse`); the
+`_L2` / `_L3` values of the other phases do not change the power but are still reported in the composite schedule.
+A `phaseToUse` beyond the supply phases puts the load on L1.
+
 Not modelled:
 
 - LocalLoadBalancing (charges within the limits)
-- `setpointReactive` and the `_L2` / `_L3` values (checked and accepted, not applied: the simulator has no reactive-power or per-phase power model)
-- composite `limit_L2` / `limit_L3` (K08.FR.09)
-- the DER FreqWatt / FreqDroop controls (stored and reported, they do not change the power: the specification gives no precedence rule between them and the Q07 / Q08 modes)
+- unbalanced per-phase loads (the simulated EV draws a balanced load) and `responseTime` of the DER controls
+- the DER controls other than FreqDroop / FreqWatt (stored and reported: no grid voltage or power factor model)
 - randomized delay and local time (`Rejected`)
 - ISO 15118-20 renegotiation
 

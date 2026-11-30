@@ -195,7 +195,18 @@ DER 控制（R04 / R05）：
 - GetDERControl：无匹配为 `NotFound`，否则 `Accepted` 并发送每条最多 24 个控制的 ReportDERControl（除最后一条外
   带 `tbc`），`isSuperseded` 为实际状态。ClearDERControl：`Accepted` / `NotFound`。
 - NotifyDERAlarm（R05）：`POST /api/chargers/{id}/der-alarm`（或场景操作 `send`）代替电网异常。
-- 控制只存储与上报，不改变模拟功率（没有电网电压 / 频率模型）。
+- FreqDroop 与 FreqWatt 按电网频率（`grid_frequency_hz`、`set_frequency`）改变模拟功率；其他控制（Volt-Watt、
+  Volt-Var、功率因数与脱扣类等）只存储与上报（模拟器没有电网电压 / 功率因数模型）。
+  - FreqDroop：高于 `overFreq` 时功率增加 (f - `overFreq`) / (额定 x `overDroop`) x EVSE 最大功率，低于 `underFreq`
+    时减少 (`underFreq` - f) / (额定 x `underDroop`) x 最大功率（额定 = 配置的 `grid_frequency_hz`）。有 setpoint 时
+    setpoint 移动该量；没有 setpoint 时降低会压低限值（不低于 0），升高则不改变任何东西。不模拟 `responseTime`。
+  - FreqWatt：曲线（x = Hz，y = %）把功率限制在 EVSE 最大功率（`PctMaxW`）或当前限值（`PctWAvail`，R04.FR.50）的
+    y %；其他 yUnit 忽略。负值只会压低 setpoint。
+  - 两者都生效时先 droop 再 FreqWatt 上限；结果保持在 profile 的 limit / dischargeLimit 之内。
+
+  **解释**（规范没有给出优先规则）：处于 CentralFrequency / LocalFrequency 的交易跟随其充电 profile，DER 频率控制不生效
+  （Q07 的注释把这两种 profile 的目的定为频率支持，droop / Freq-Watt 则是并网规范的设置）；Idle 保持 0 W。其他
+  operationMode 下生效中的控制都会应用。
 
 周期事件流（N11 - N15）：
 
@@ -239,12 +250,30 @@ DER 控制（R04 / R05）：
 | UsePriorityCharging | CSMS → 充电站 | `Accepted`、`NoProfile`（EVSE 和 EVSE 0 都没有 PriorityCharging profile）或 `Rejected` `TxNotFound`；状态切换时发送 NotifyPriorityCharging |
 | NotifyPriorityCharging | 充电站 → CSMS | 每次切换优先充电（远程或本地）后发送。离线时与 TransactionEvent 一样进入发件箱排队，重连后与交易事件按顺序发出（K22 备注）；重试沿用 TransactionEvent 的尝试设置。它不是 TransactionEvent：GetTransactionStatus 的 `messagesInQueue` 和 `tx_queue` 计数都不包含它；最多等待 10 条，超出则丢弃最旧的。本地优先充电（K22.FR.01 - FR.05）可从 Web UI（连接器卡片按钮）、REST `POST /api/chargers/{id}/priority-charging` 或 MCP `set_priority_charging` 开始 / 结束；没有 PriorityCharging profile 时被拒绝（409，K22.FR.01） |
 
+分相值与无功功率：
+
+- 应用 `limit_L2` / `limit_L3`、`dischargeLimit_L2` / `_L3`、`setpoint_L2` / `_L3` 与 `setpointReactive_L2` / `_L3`
+  （仅限 TxProfile，见下）：有它们时不带后缀的值是 L1 相的值（V2X.06，K01.FR.145）。其他生效限值（总量）平均分摊到 EVSE
+  使用的相。每相取最小的 limit、最接近 0 的 dischargeLimit，以及受两者限制的 setpoint。GetCompositeSchedule 上报它们
+  （limit = L1、`limit_L2` / `limit_L3`，K08.FR.09；dischargeLimit / setpoint / setpointReactive 同理），每相受其硬件最大值份额限制。
+- EVSE 使用 L1 .. L*n*（*n* = 最小的 `numberPhases`，不超过 EV 与电源的相数），`numberPhases` 为 1 时使用 `phaseToUse`
+  指定的相（K01.FR.46）。模拟 EV 是平衡负载：总限值 = *n* x 已用相中最小的相限值，总 setpoint = 已用相 setpoint 之和（受该限值限制）。
+- `setpointReactive`（正 = 感性）在 CentralSetpoint / ExternalSetpoint 下立即跟随（也可来自外部 ExternalSetpoint profile，
+  Q06.FR.06；两者之间按 SetpointPriority 选择，同 setpoint，Q06.FR.20 - FR.22），受 +/- 硬件最大值限制，不受 limit /
+  dischargeLimit 限制（V2X.04）。其他模式不使用；带 `setpointReactive` 的 Idle 仍 `Rejected`。合成日程以 `setpointReactive`
+  上报（K08.FR.04）。
+- 电表值：配置时上报 Power.Reactive.Import / Power.Reactive.Export（var，感性 = Import）。启用 `meter.phase_values` 时，
+  Current.Import / Export、Power.Active.Import / Export 与 Power.Reactive.Import / Export 也按相上报：已用相（`numberPhases`、
+  `phaseToUse`）有值，其他相为 0。
+
+**解释**（规范未说明）：只给出 `_L2` / `_L3` 其中之一时，缺的那个取 L1 的值。1 相 EVSE 或 `numberPhases` 为 1 时只有已用相
+（L1 或 `phaseToUse`）生效；其他相的 `_L2` / `_L3` 不改变功率，但仍在合成日程中上报。超出电源相数的 `phaseToUse` 把负载放在 L1。
+
 未建模：
 
 - LocalLoadBalancing（在限值内充电）
-- `setpointReactive` 与 `_L2` / `_L3` 值（检查并接受，但不应用：模拟器没有无功功率或分相功率模型）
-- 合成日程中的 `limit_L2` / `limit_L3`（K08.FR.09）
-- DER 的 FreqWatt / FreqDroop 控制（存储并上报，不改变功率：规范没有给出它们与 Q07 / Q08 模式之间的优先规则）
+- 分相不平衡负载（模拟 EV 是平衡负载）与 DER 控制的 `responseTime`
+- FreqDroop / FreqWatt 以外的 DER 控制（只存储与上报：没有电网电压 / 功率因数模型）
 - 随机延迟与本地时间（`Rejected`）
 - ISO 15118-20 重新协商
 
