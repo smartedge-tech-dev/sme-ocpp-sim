@@ -1026,15 +1026,13 @@ suites:
     - id: TC_J_01_CSMS
       title: Clock-aligned values, idle
       profile: meter_values
-      status: partial
+      status: covered
       file: 2.0.1/TC_J_01_CSMS.yaml
-      reason: the case also expects a FiscalMetering NotifyEvent with the clock-aligned values; its variable is not specified, so the simulator does not send it
     - id: TC_J_02_CSMS
       title: Clock-aligned values, transaction
       profile: meter_values
-      status: partial
+      status: covered
       file: 2.0.1/TC_J_02_CSMS.yaml
-      reason: the case also expects a FiscalMetering NotifyEvent with the clock-aligned values; its variable is not specified, so the simulator does not send it
     - id: TC_J_03_CSMS
       title: Clock-aligned values at end
       profile: meter_values

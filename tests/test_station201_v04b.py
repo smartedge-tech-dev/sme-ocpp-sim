@@ -44,6 +44,32 @@ def test_aligned_interval_sends_meter_values_for_the_grid_meter_and_idle_evses_o
     _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1")})
 
 
+def _fiscal(s):
+    return [e["event_data"][0] for e in s.events if e["event_data"][0]["component"]["name"] == "FiscalMetering"]
+
+
+def test_aligned_values_are_followed_by_fiscal_metering_notify_events():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        await _until(lambda: {(e["component"].get("evse") or {}).get("id") for e in _fiscal(s)} >= {None, 1},
+                     timeout=8)
+        grid = next(e for e in _fiscal(s) if "evse" not in e["component"])
+        assert grid["trigger"] == "Periodic" and grid["event_notification_type"] == "HardWiredNotification"
+        assert grid["variable"] == {"name": "EnergyImportRegister"}
+        float(grid["actual_value"])
+        # Same timestamp as the clock-aligned MeterValues of that boundary.
+        assert grid["timestamp"] in {mv["timestamp"] for mv in _aligned(s, 0)}
+        # In a transaction, the EVSE sends a MeterValueClock event and no FiscalMetering event of its own.
+        await rt.station.plug(1)
+        await rt.station.swipe(1, TAG)
+        await _until(lambda: any(e["trigger_reason"] == "MeterValueClock" for e in _events(s)), timeout=5)
+        n = len([e for e in _fiscal(s) if e["component"].get("evse")])
+        await _until(lambda: len([e for e in _fiscal(s) if "evse" not in e["component"]]) >= 3, timeout=5)
+        await asyncio.sleep(0.2)
+        assert len([e for e in _fiscal(s) if e["component"].get("evse")]) <= n + 1  # at most an in-flight one
+    _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1")})
+
+
 def test_aligned_interval_sends_meter_value_clock_events_for_a_transaction():
     async def body(peer, rt):
         s = await _online(peer, rt)

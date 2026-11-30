@@ -143,7 +143,12 @@ Interpretations (not defined by the spec)
   (J01.FR.22). With AlignedDataCtrlr.SendDuringIdle true nothing is sent while a transaction runs (J01.FR.20; the
   per-EVSE instance of J01.FR.19 is not modelled). The loop runs while the boot is accepted and wakes at least
   every :data:`ALIGNED_POLL_S`, so an Interval change applies within that; a boundary passed offline is not sent
-  later. No FiscalMetering NotifyEvent is sent.
+  later. Each of those MeterValues (evseId 0 and the idle EVSEs) is followed by a FiscalMetering NotifyEvent
+  (v0.5, the pre-check cases TC_J_01 / TC_J_02_CSMS): trigger ``Periodic``, ``HardWiredNotification``, the boundary
+  as timestamp, variable EnergyImportRegister (Appendices: the cumulative import reading) with the Wh register as
+  actualValue; the component carries the EVSE (none for evseId 0, the station-level meter). Interpretation: the
+  cases name only the component and the trigger, so the variable is the one billing reading the Appendices list
+  for FiscalMetering; it is not a device model variable (FiscalMetering is optional there).
 - Operator fault codes are the fault-type values of ``ReasonEnumType`` (:attr:`Station201.fault_codes`): a 2.0.1
   StatusNotification has no error code, so the code is only the ``stoppedReason`` of an interrupted transaction
   (NotifyEvent is not sent).
@@ -168,8 +173,8 @@ Interpretations (not defined by the spec)
   Authorization Cache entries and a running transaction; ``clear`` removes the token from the list (the list
   version is kept) and the cache. The station holds no data by customerIdentifier / customerCertificate (an
   empty report, nothing cleared). NotifyEvent (:meth:`Station201.notify_event`, one part, not queued offline):
-  sent when ConnectorPlugRetentionLock.Problem changes (G20). No FiscalMetering NotifyEvent is sent with the
-  clock-aligned values (J01 / J02): the event's variable is not specified for it, so it is left out.
+  sent when ConnectorPlugRetentionLock.Problem changes (G20) and with the clock-aligned values (FiscalMetering,
+  see the clock-aligned meter values above).
 - Display messages (v0.4, O01 - O06): SetDisplayMessage checks, in this order: DisplayMessageCtrlr.Enabled false
   -> ``Rejected`` (interpretation: a disabled feature); a priority / state / format not in
   DisplayMessageCtrlr.SupportedPriorities / SupportedStates / SupportedFormats -> ``NotSupportedPriority`` /
@@ -434,6 +439,9 @@ CURRENT_DECIMALS = 3
 SOC_DECIMALS = 1
 LOCATION = "Outlet"
 SOC_LOCATION = "EV"
+#: The NotifyEvent sent with each clock-aligned MeterValues (TC_J_01 / TC_J_02_CSMS, see the module docstring).
+FISCAL_METERING = "FiscalMetering"
+FISCAL_REGISTER = "EnergyImportRegister"
 
 #: Connector id of every EVSE (one connector per EVSE, plan §11.1 Q11).
 CONNECTOR_ID = 1
@@ -1899,17 +1907,26 @@ class Station201(VersionStation):
             return self.models.ClearDisplayMessageResponse(status=ClearMessageStatusEnumType.unknown)
         return self.models.ClearDisplayMessageResponse(status=ClearMessageStatusEnumType.accepted)
 
-    def notify_event(self, component: str, variable: str, actual_value: str, *,
-                     trigger: EventTriggerEnumType = EventTriggerEnumType.delta,
-                     kind: EventNotificationEnumType = EventNotificationEnumType.hard_wired_notification,
-                     evse_id: Optional[int] = None, connector_id: Optional[int] = None,
-                     component_instance: Optional[str] = None, variable_instance: Optional[str] = None,
-                     cleared: Optional[bool] = None, transaction_id: Optional[str] = None,
-                     tech_info: Optional[str] = None, variable_monitoring_id: Optional[int] = None,
-                     timestamp: Optional[datetime] = None) -> Optional[int]:
-        """Send one NotifyEvent (N07 shape, one part) for a component / variable; returns its ``eventId``, or
-        ``None`` when it was not sent (not registered; a monitor event may be queued by ``_emit_monitor_events``).
-        A monitor event gives ``kind`` / ``trigger`` / ``variable_monitoring_id`` (N07.FR.06)."""
+    def notify_event(self, component: str, variable: str, actual_value: str, **kw: Any) -> Optional[int]:
+        """Send one NotifyEvent (N07 shape, one part) for a component / variable in the background; returns its
+        ``eventId``, or ``None`` when it was not sent (not registered; a monitor event may be queued by
+        ``_emit_monitor_events``). A monitor event gives ``kind`` / ``trigger`` / ``variable_monitoring_id``
+        (N07.FR.06); the keywords are those of :meth:`_event_request`."""
+        req = self._event_request(component, variable, actual_value, **kw)
+        if req is None:
+            return None
+        self.host.spawn(self.host.safe(self._adapter.send_notify_event(req), "NotifyEvent"))
+        return self._event_id
+
+    def _event_request(self, component: str, variable: str, actual_value: str, *,
+                       trigger: EventTriggerEnumType = EventTriggerEnumType.delta,
+                       kind: EventNotificationEnumType = EventNotificationEnumType.hard_wired_notification,
+                       evse_id: Optional[int] = None, connector_id: Optional[int] = None,
+                       component_instance: Optional[str] = None, variable_instance: Optional[str] = None,
+                       cleared: Optional[bool] = None, transaction_id: Optional[str] = None,
+                       tech_info: Optional[str] = None, variable_monitoring_id: Optional[int] = None,
+                       timestamp: Optional[datetime] = None) -> Any:
+        """The NotifyEventRequest of one event (a new ``eventId``), or ``None`` while not registered."""
         if not self.host.connected or self.host.registration != d.BootStatus.ACCEPTED.value:
             return None
         self._event_id += 1
@@ -1920,9 +1937,7 @@ class Station201(VersionStation):
             cleared=cleared, transaction_id=transaction_id, tech_info=tech_info, event_notification_type=kind,
             component=self.models.ComponentType(name=component, instance=component_instance, evse=evse),
             variable=self.models.VariableType(name=variable, instance=variable_instance))
-        req = self.models.NotifyEventRequest(generated_at=self.host.clock(), seq_no=0, event_data=[event])
-        self.host.spawn(self.host.safe(self._adapter.send_notify_event(req), "NotifyEvent"))
-        return self._event_id
+        return self.models.NotifyEventRequest(generated_at=self.host.clock(), seq_no=0, event_data=[event])
 
     # ================================================================== variable monitoring (v0.4, N02 - N08)
 
@@ -2676,6 +2691,18 @@ class Station201(VersionStation):
         for ev in events:
             if ev.samples:
                 await self.host.safe(self._adapter.send_meter_sample(ev), "MeterValues")
+                await self._fiscal_event(ev.evse_id, at)
+
+    async def _fiscal_event(self, evse_id: int, at: datetime) -> None:
+        """The FiscalMetering NotifyEvent of one clock-aligned MeterValues (evseId 0: the station-level meter), sent
+        before the next MeterValues so the order on the wire is fixed."""
+        samples = self._grid_samples([ENERGY]) if evse_id == 0 else self._samples(self.evses[evse_id], [ENERGY])
+        wh = next((s.value for s in samples if s.measurand == ENERGY and s.phase is None), None)
+        req = None if wh is None else self._event_request(
+            FISCAL_METERING, FISCAL_REGISTER, dm._decimal(round(wh, 3)), trigger=EventTriggerEnumType.periodic,
+            evse_id=evse_id or None, timestamp=at)
+        if req is not None:
+            await self.host.safe(self._adapter.send_notify_event(req), "NotifyEvent")
 
     def _grid_samples(self, measurands: Sequence[str]) -> List[d.Sample]:
         """evseId 0 (the grid meter): summed energy / power / current of the EVSEs, the supply voltage."""

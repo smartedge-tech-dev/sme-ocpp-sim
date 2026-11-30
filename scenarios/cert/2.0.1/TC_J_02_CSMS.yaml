@@ -65,6 +65,16 @@ tracks:
       then:
         message_type: CALLRESULT
     within: ${meter_within}
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyEvent
+        payload:
+          eventData.0.trigger: Periodic
+          eventData.0.component.name: FiscalMetering
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
   - do: unplug
   - expect:
       frame:

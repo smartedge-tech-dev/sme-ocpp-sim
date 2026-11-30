@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 2.0.1 / 2.1 clock-aligned meter values: every MeterValues for evseId 0 and each idle EVSE is followed by a
+  `Periodic` FiscalMetering NotifyEvent (variable EnergyImportRegister, the Wh register, the boundary as timestamp).
+  Certification pre-check: TC_J_01/02_CSMS are now covered (2.0.1: 209 covered, 31 partial, 11 not covered).
 - OCPP 2.1 frequency response (Q08): LocalFrequency transactions follow the simulated grid frequency (`v2xBaseline` +
   `v2xFreqWattCurve`, update threshold `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`), AFRRSignal adds the
   `v2xSignalWattCurve` value. New charger key `grid_frequency_hz` (default 50.0, also a template field), changed at run
