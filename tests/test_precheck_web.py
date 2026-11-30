@@ -26,21 +26,26 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-@pytest.fixture
-def app(tmp_path):
+def _client(tmp_path, version="1.6"):
     port = _free_port()
     cfg = {"simulation": {"time_scale": 3600},
-           "csms_defaults": {"url": f"ws://127.0.0.1:{port}/ocpp", "ocpp_version": "1.6",
+           "csms_defaults": {"url": f"ws://127.0.0.1:{port}/ocpp", "ocpp_version": version,
                              "reconnect": {"min_s": 0.05, "max_s": 0.2, "jitter": 0}},
            "chargers": [{"id": "CP1", "auth_mode": "csms_only"}],
-           "mini_csms": {"enabled": True, "port": port, "versions": ["1.6"], "boot": {"interval": 2}}}
+           "mini_csms": {"enabled": True, "port": port, "versions": [version], "boot": {"interval": 2}}}
     text = yaml.safe_dump(cfg)
     path = tmp_path / "sim.yaml"
     path.write_text(text, encoding="utf-8")
     engine = OcppEngine(SimConfig.model_validate(cfg), config_text=text, config_path=path)
     engine.push_interval = 0.05
     engine.stop_grace_s = 0.2
-    with TestClient(create_app(engine, path)) as client:
+    return TestClient(create_app(engine, path)), engine
+
+
+@pytest.fixture
+def app(tmp_path):
+    client, engine = _client(tmp_path)
+    with client:
         yield client, engine
 
 
@@ -201,3 +206,237 @@ def test_step_gate_released_on_abort_and_skip_without_waiter():
     asyncio.run(go())
     # no await_csms step waits: nothing to skip
     assert ScenarioRunner.operator_skip(SimpleNamespace(_skips={}, _events={}), "x") is False
+
+
+def _online_station(engine, timeout=30.0):
+    from sme_ocpp_sim.scenario import ops
+
+    end = time.monotonic() + timeout
+    rt = ops.runtime(engine, "CP1")
+    while not rt.online:
+        assert time.monotonic() < end, "CP1 did not come online"
+        time.sleep(0.05)
+    return rt.station
+
+
+def _reset_twice(c, engine, suite, case_id, change):
+    """Two cases in a row on the shared engine: the first ``_reset`` saves the station's state, ``change`` stands
+    in for what the first case does to the station, the second ``_reset`` (before the next case) undoes it."""
+    from sme_ocpp_sim import precheck
+    from sme_ocpp_sim.scenario import cert
+
+    run = precheck.PrecheckRun(engine, suite, ids=[case_id])
+    sc = cert.scenario_of(precheck.case_of(suite, case_id))
+    cert.apply_params(sc, {"cp": "CP1"}, strict=False)
+    c.portal.call(run._reset, sc)
+    c.portal.call(change)
+    c.portal.call(run._reset, sc)
+
+
+def test_reset_restores_16_configuration_between_cases(app):
+    c, engine = app
+    st = _online_station(engine)
+    assert st.store.value("ConnectionTimeOut") == "60"
+    password = st.store.value("AuthorizationKey")
+
+    def change():   # e.g. TC_004_2's set_variable ConnectionTimeOut=5, a local list, ChangeAvailability
+        assert st.store.set("ConnectionTimeOut", "5").value == "Accepted"
+        st.local_list.version = 7
+        st.conns[1].operative = False
+
+    _reset_twice(c, engine, SUITE, BOOT, change)
+    assert st.store.value("ConnectionTimeOut") == "60"
+    assert st.local_list.version == 0 and st.conns[1].operative
+    assert st.store.value("AuthorizationKey") == password   # credentials agreed with the CSMS are kept
+
+
+def test_reset_restores_201_variables_between_cases(tmp_path):
+    from sme_ocpp_sim import precheck
+    from sme_ocpp_sim.protocol.v201 import device_model as dm
+    from sme_ocpp_sim.scenario import cert
+
+    suite = "cert/2.0.1"
+    case_id = next(x.id for x in cert.cases(precheck._suite_key(suite)) if x.status == "covered")
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        st = _online_station(engine)
+        default = st.dm.value(dm.EV_CONNECTION_TIMEOUT)
+
+        def change():
+            st.dm.configure(dm.EV_CONNECTION_TIMEOUT, "5")
+            st.display_messages[1] = object()
+            st.evses[1].operative = False
+
+        _reset_twice(c, engine, suite, case_id, change)
+        assert st.dm.value(dm.EV_CONNECTION_TIMEOUT) == default != "5"
+        assert st.display_messages == {} and st.evses[1].operative
+
+
+def _run(engine, suite, case_id):
+    from sme_ocpp_sim import precheck
+    from sme_ocpp_sim.scenario import cert
+
+    run = precheck.PrecheckRun(engine, suite, ids=[case_id])
+    sc = cert.scenario_of(precheck.case_of(suite, case_id))
+    cert.apply_params(sc, {"cp": "CP1"}, strict=False)
+    return run, sc
+
+
+def test_second_run_reuses_the_baseline(app):
+    c, engine = app
+    st = _online_station(engine)
+    run1, sc = _run(engine, SUITE, BOOT)
+    c.portal.call(run1._reset, sc)
+    saved = engine.precheck_baselines["CP1"]
+    c.portal.call(lambda: st.store.set("ConnectionTimeOut", "5"))
+    run2, sc2 = _run(engine, SUITE, BOOT)
+    c.portal.call(run2._reset, sc2)
+    assert engine.precheck_baselines["CP1"] is saved and st.store.value("ConnectionTimeOut") == "60"
+
+
+def test_offline_station_gets_no_baseline(app, monkeypatch):
+    from sme_ocpp_sim.scenario import ops
+
+    c, engine = app
+    st = _online_station(engine)
+    monkeypatch.setattr(type(ops.runtime(engine, "CP1")), "online", property(lambda self: False))
+    run, sc = _run(engine, SUITE, BOOT)
+    c.portal.call(run._reset, sc)
+    assert "CP1" not in engine.precheck_baselines
+    c.portal.call(lambda: st.store.set("ConnectionTimeOut", "5"))
+    c.portal.call(run._reset, sc)
+    assert "CP1" not in engine.precheck_baselines and st.store.value("ConnectionTimeOut") == "5"
+
+
+def test_open_transaction_skips_the_restore(app, monkeypatch):
+    from sme_ocpp_sim import precheck
+    from sme_ocpp_sim.scenario import ops
+
+    c, engine = app
+    st = _online_station(engine)
+    run, sc = _run(engine, SUITE, BOOT)
+    c.portal.call(run._reset, sc)
+    c.portal.call(lambda: st.store.set("ConnectionTimeOut", "5"))
+    monkeypatch.setattr(precheck, "SETTLE_MAX_S", 0.5)
+    monkeypatch.setattr(ops.runtime(engine, "CP1"), "has_transaction", lambda conn: True)
+    c.portal.call(run._reset, sc)
+    assert st.store.value("ConnectionTimeOut") == "5"
+
+
+def test_16_failing_listener_does_not_stop_the_restore(app):
+    c, engine = app
+    st = _online_station(engine)
+
+    def boom(key, value):
+        raise RuntimeError("listener")
+
+    def go():
+        state = st.save_state()
+        st.store.set("ConnectionTimeOut", "5")
+        st.store.set("HeartbeatInterval", "77")
+        st.profiles._installed.append("P")
+        st.store.add_listener(boom)
+        try:
+            st.restore_state(state)
+        finally:
+            st.store.remove_listener(boom)
+        return st.store.value("ConnectionTimeOut"), st.store.value("HeartbeatInterval"), list(st.profiles._installed)
+
+    timeout, hb, profiles = c.portal.call(go)
+    assert timeout == "60" and hb != "77" and profiles == []
+
+
+def test_201_restore_stores_and_keeps_credentials(tmp_path):
+    from datetime import datetime, timezone
+
+    from sme_ocpp_sim.protocol.v201 import device_model as dm
+    from sme_ocpp_sim.runtime.local_auth import Reservation
+
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        st = _online_station(engine)
+        kept = [v for v in (st.dm.lookup(*n) for n in st._KEEP_VARIABLES) if v is not None]
+        assert kept
+
+        def boom(value):
+            raise RuntimeError("listener")
+
+        def go():
+            state = st.save_state()
+            before = {v.label(): dict(v.values) for v in kept}
+            for v in kept:
+                v.values[dm.AT.actual] = "changed-by-the-csms"
+            st.dm.on_change(dm.EV_CONNECTION_TIMEOUT, boom)
+            st.dm.lookup(*dm.EV_CONNECTION_TIMEOUT).values[dm.AT.actual] = "5"
+            st.dm.lookup(*dm.HEARTBEAT_INTERVAL).values[dm.AT.actual] = "77"
+            st.reservations[99] = Reservation(99, 1, "TAG", datetime.now(timezone.utc))
+            st.profiles._installed.append("P")
+            st.monitors.monitors[77] = "M"
+            st.security.roots["X"] = ["cert"]
+            st.restore_state(state)
+            out = ({v.label(): v.values[dm.AT.actual] for v in kept}, st.dm.value(dm.EV_CONNECTION_TIMEOUT),
+                   st.dm.value(dm.HEARTBEAT_INTERVAL), dict(st.reservations), list(st.profiles._installed),
+                   77 in st.monitors.monitors, "X" in st.security.roots)
+            for v in kept:   # put the real credentials back for the rest of the session
+                v.values = before[v.label()]
+            return out
+
+        creds, timeout, hb, reservations, profiles, monitor, root = c.portal.call(go)
+        assert set(creds.values()) == {"changed-by-the-csms"}
+        assert timeout != "5" and hb != "77"
+        assert reservations == {} and profiles == [] and not monitor and not root
+
+
+def test_201_availability_restore_sends_one_status_notification(tmp_path):
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        st = _online_station(engine)
+        state = c.portal.call(st.save_state)
+        flog = engine.frame_log
+
+        def status(seq):
+            return [e for e in flog.since(seq) if e.direction == "tx" and e.message_type == "CALL"
+                    and e.action == "StatusNotification"]
+
+        seq0 = flog.last_seq
+
+        def off():
+            st.evses[1].operative = False
+            st._refresh_all()
+
+        c.portal.call(off)
+        end = time.monotonic() + 10
+        while not any("Unavailable" in e.raw for e in status(seq0)):
+            assert time.monotonic() < end
+            time.sleep(0.05)
+        seq = flog.last_seq
+        assert c.portal.call(st.restore_state, state) is True
+        time.sleep(1.5)
+        sns = status(seq)
+        assert len(sns) == 1 and "Available" in sns[0].raw and st.evses[1].operative
+
+
+def test_21_der_and_streams_are_not_aliased(tmp_path):
+    from collections import deque
+    from types import SimpleNamespace
+
+    client, engine = _client(tmp_path, "2.1")
+    with client as c:
+        st = _online_station(engine)
+
+        def go():
+            st.der.entries["c1"] = SimpleNamespace(v=1)
+            st.streams.streams[5] = SimpleNamespace(id=5, monitor_id=77, buffer=deque([1]))
+            state = st.save_state()
+            st.der.entries["c1"].v = 2
+            st.streams.streams[5].buffer.append(2)
+            st.restore_state(state)
+            first = st.der.entries["c1"].v, len(st.streams.streams[5].buffer)
+            st.der.entries["c1"].v = 3
+            st.restore_state(state)
+            second = st.der.entries["c1"].v
+            st.der.entries.clear()
+            st.streams.streams.clear()
+            return first, second
+
+        assert c.portal.call(go) == ((1, 1), 1)

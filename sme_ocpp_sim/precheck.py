@@ -303,11 +303,47 @@ class PrecheckRun:
         runner.start()
         return await runner.wait()
 
+    @staticmethod
+    def _idle(rt: Any) -> bool:
+        return not any(rt.has_transaction(c) for c in range(1, rt.connector_count + 1))
+
+    def _restore(self, case: str, cid: str, rt: Any) -> bool:
+        """Save or restore the persistent state of ``cid``'s station (configuration keys / variables and monitors,
+        charging profiles, local list and cache, reservations, availability, display messages, CA certificates:
+        :meth:`.VersionStation.save_state`), so each case starts as the station was when a pre-check first used it
+        while online and idle.
+
+        The baseline lives on the engine (``engine.precheck_baselines``: charger id -> (station, state)), so a
+        later run reuses it; a rebuilt station (another object) gets a new one. It is taken only while the charger
+        is online (boot accepted) with no transaction, else at the first later case where that holds; until then
+        nothing is restored. With a transaction still open nothing is restored either. True when the restore
+        queued frames."""
+        baselines = getattr(self.engine, "precheck_baselines", None)
+        if baselines is None:
+            baselines = self.engine.precheck_baselines = {}
+        station, saved = rt.station, baselines.get(cid)
+        try:
+            if saved is None or saved[0] is not station:
+                if not rt.online or not self._idle(rt):
+                    log.info("pre-check %s: %s is offline or has a transaction: no baseline yet, nothing restored",
+                             case, cid)
+                    return False
+                baselines[cid] = (station, station.save_state())
+                return False
+            if not self._idle(rt):
+                log.warning("pre-check %s: %s still has a transaction: its state is not restored", case, cid)
+                return False
+            return bool(station.restore_state(saved[1]))
+        except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
+            log.warning("pre-check %s: restore %s: %s: %s", case, cid, type(e).__name__, e)
+            return False
+
     async def _reset(self, sc: Any) -> None:
         """Instead of the CLI's fresh engine: end what an earlier case (or the user) left on the case's chargers -
-        stop transactions, unplug, clear faults - and wait until their frames settle (no new frame for
-        :data:`SETTLE_S`, at most :data:`SETTLE_MAX_S`), so they do not land in the case's frame window. A problem
-        is logged; the case still runs."""
+        stop transactions, unplug, clear faults -, wait until no transaction is left and their frames settle (no
+        new frame for :data:`SETTLE_S`, at most :data:`SETTLE_MAX_S`), so they do not land in the case's frame
+        window, then restore the chargers' persistent state (:meth:`_restore`) and let its frames settle too. A
+        problem is logged; the case still runs."""
         from .scenario import ops
         from .scenario.model import expand
 
@@ -316,12 +352,14 @@ class PrecheckRun:
         except ScenarioError:
             return   # the runner reports it
         touched = False
+        rts: Dict[str, Any] = {}
         for cid in sorted(cids):
             try:
                 rt = ops.runtime(self.engine, cid)
                 n = ops.charger_cfg(self.engine, cid)[1].connectors
             except Exception:  # noqa: BLE001 - unknown charger: the runner reports it
                 continue
+            rts[cid] = rt
             for conn in range(1, n + 1):
                 for fn in (ops.stop, ops.unplug, ops.clear_fault):
                     try:
@@ -334,8 +372,16 @@ class PrecheckRun:
                     except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
                         log.warning("pre-check %s: reset %s %s connector %s: %s: %s", sc.name, cid,
                                     fn.__name__, conn, type(e).__name__, e)
-        if not touched:
-            return
+        if touched:
+            await self._settle(lambda: all(self._idle(rt) for rt in rts.values()))
+        restored = False
+        for cid, rt in rts.items():
+            restored |= self._restore(sc.name, cid, rt)
+        if restored:
+            await self._settle(lambda: True)
+
+    async def _settle(self, ready: Any) -> None:
+        """Wait until ``ready()`` holds and no new frame came for :data:`SETTLE_S` (at most :data:`SETTLE_MAX_S`)."""
         flog = self.engine.frame_log
         loop = asyncio.get_running_loop()
         end, last, quiet_since = loop.time() + SETTLE_MAX_S, flog.last_seq, loop.time()
@@ -343,7 +389,7 @@ class PrecheckRun:
             await asyncio.sleep(0.1)
             if flog.last_seq != last:
                 last, quiet_since = flog.last_seq, loop.time()
-            elif loop.time() - quiet_since >= SETTLE_S:
+            elif loop.time() - quiet_since >= SETTLE_S and ready():
                 break
 
     def _on_case(self, case: Any, entry: Dict[str, Any]) -> None:

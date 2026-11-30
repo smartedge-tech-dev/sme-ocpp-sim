@@ -39,6 +39,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `TC_E_38_CSMS` (2.0.1) runs its sim clock at 120x (`clock.time_scale`): its SuspendedEV message comes only after
   about 1100 sim seconds.
 
+### Fixed
+
+- Web UI pre-check: station state no longer leaks between cases. The cases share the running engine, so a setting
+  one case changed stayed for the next (TC_004_2's `ConnectionTimeOut=5` made TC_011_1 time out waiting for the
+  cable). Each case now starts from the station's state when it was first used by a pre-check while online and idle
+  (kept for the app's lifetime, reused by later runs). The restore covers configuration keys / writable device-model
+  variables and monitors, charging profiles, reservations made since, local list and auth cache, availability,
+  display messages, CA certificates and 2.1 DER controls / streams / default tariffs. It is skipped while a
+  transaction is still open. Connection credentials and network settings are kept (see the pre-check docs,
+  "Web UI").
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

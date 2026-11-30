@@ -373,6 +373,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import functools
 import logging
 import uuid
@@ -393,7 +394,7 @@ from .. import base as d
 from ..base import AuthResult as A
 from ..base import DomainStatus as S
 from ..meter_faults import MeterFaults, impairments_of, meter_faults
-from ..station import StationHost, VersionStation
+from ..station import StationHost, VersionStation, copy_attrs, put_attrs
 from . import device_model as dm
 from . import models as m
 from .monitoring import Event as MonitorEvent
@@ -800,6 +801,58 @@ class Station201(VersionStation):
     def _wake_heartbeat(self) -> None:
         self._hb_wake.set()  # broadcast to the waiting loop, then re-arm
         self._hb_wake = asyncio.Event()
+
+    #: Not restored by :meth:`restore_state`: the connection's credentials and network profiles, agreed with the
+    #: CSMS.
+    _KEEP_VARIABLES = (dm.SECURITY_PROFILE, dm.BASIC_AUTH_PASSWORD, dm.NETWORK_CONFIGURATION_PRIORITY)
+
+    def save_state(self) -> Any:
+        return {"variables": self.dm.save_values(),
+                "monitors": ({i: copy.copy(x) for i, x in self.monitors.monitors.items()}, self.monitors._next_id),
+                "profiles": copy_attrs(self.profiles),
+                "local_list": copy_attrs(self.local_list), "cache": copy_attrs(self.cache),
+                "reservations": {i: replace(r, timer=None) for i, r in self.reservations.items()},
+                "display_messages": dict(self.display_messages),
+                "station_operative": self.station_operative,
+                "operative": {i: e.operative for i, e in self.evses.items()},
+                "roots": {k: list(v) for k, v in self.security.roots.items()}, **self._save_more()}
+
+    def _save_more(self) -> Dict[str, Any]:
+        """Version state for :meth:`save_state` beside the 2.0.1 one (2.1: DER controls, streams ...)."""
+        return {}
+
+    def _restore_more(self, state: Any) -> None:
+        """Put back what :meth:`_save_more` saved; runs with the monitors, before the variables."""
+
+    def restore_state(self, state: Any) -> bool:
+        """The stores first, then the monitors (with :meth:`_restore_more`), the variables last and without the
+        monitor watchers, so a monitor never sees a half-restored station or raises a NotifyEvent for it."""
+        put_attrs(self.profiles, state["profiles"])
+        put_attrs(self.local_list, state["local_list"])
+        put_attrs(self.cache, state["cache"])
+        self.display_messages = dict(state["display_messages"])
+        self.security.roots = {k: list(v) for k, v in state["roots"].items()}
+        frames = False
+        for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);
+            if rid not in state["reservations"]:          # one cancelled since is not re-created
+                del self.reservations[rid]
+                r.cancel_timer()
+                frames = True
+        frames |= self.station_operative != state["station_operative"]
+        self.station_operative = state["station_operative"]
+        for i, op in state["operative"].items():
+            e = self.evses.get(i)
+            if e is not None:
+                frames |= e.operative != op
+                e.operative, e.pending_operative = op, None
+        mons, next_id = state["monitors"]
+        self.monitors.monitors = {i: copy.copy(x) for i, x in mons.items()}
+        self.monitors._next_id = next_id
+        self._restore_more(state)
+        self.dm.restore_values(state["variables"], keep=self._KEEP_VARIABLES, watch=False)
+        if frames:
+            self._refresh_all()
+        return frames
 
     def snapshot(self) -> Dict[str, Any]:
         def evse(e: _Evse) -> Dict[str, Any]:
