@@ -194,14 +194,18 @@ DER 制御（R04 / R05）:
 - SetDERControl: `controlType` に対応する設定以外がある、または対応する設定がない場合（`InvalidValue`、
   R04.FR.17）、`startTime` / `duration` 付きのデフォルト制御（`InvalidSchedule`、FR.13）、スケジュールされた
   EnterService / Gradients 制御（FR.15）は `Rejected`。すべての controlType に対応します。同じ `controlId` は
-  保存済みの制御を置き換えます。`priority` は値が小さいほど優先: 値が同じか小さい新しい制御は、同じ種類
+  保存済みの制御を置き換えます（開始済みのスケジュール制御は NotifyDERStartStop `started` false で停止を通知し、
+  それが無効化していた最良の制御が再び競合します）。`priority` は値が小さいほど優先: 同じ種類・type の他の制御に
+  より小さい値があれば新しい制御が superseded として保存され、他は何も変わりません。そうでなければ値が同じか
+  小さい新しい制御は、同じ種類
   （デフォルト / スケジュール）・同じ type の他の制御を無効化（superseded）し（実行中のスケジュール制御は新しい
   制御の開始時、FR.07）、`supersededIds` でそれを示します。値が大きい新しい制御は自身が superseded として保存
   されます（`supersededIds` = 自身の id、FR.08）。同値やデフォルト / 未開始の場合は仕様が一部しか規定しておらず、
   同値では新しい制御が優先されます。
 - スケジュール制御（`isDefault` false）は `startTime`（なければ設定時）に開始し、`duration` 後にステーション
   時計で終了します（毎秒チェック）。開始と終了は NotifyDERStartStop で通知し（開始により無効化した制御は
-  `supersededIds`）、終了した制御は削除します（FR.10）。オフライン中は送信しません。
+  `supersededIds`、`timestamp` = 予定の開始 / 終了時刻）、終了した制御は削除します（FR.10）。開始と終了は
+  オンライン（ブート受理済み）の間だけ評価し、オフライン中に過ぎたものは再接続時に予定時刻で通知します。
 - GetDERControl: 該当なしは `NotFound`、それ以外は `Accepted` の後、最大 24 制御ずつの ReportDERControl
   （最後以外は `tbc`）、`isSuperseded` は実際の状態。ClearDERControl: `Accepted` / `NotFound`。
 - NotifyDERAlarm（R05）: `POST /api/chargers/{id}/der-alarm`（またはシナリオ操作 `send`）が系統異常の代わりです。
@@ -214,10 +218,13 @@ DER 制御（R04 / R05）:
   OpenPeriodicEventStream を送信し、`Rejected`（またはオフライン）の場合モニターは NotifyEvent で報告を続けます。
 - ストリームが開いている間、モニターのイベントはバッファされ、`values` 個たまったとき（1 メッセージにつき最大
   その数）または前回から `interval` 秒後（値がある場合のみ）に NotifyPeriodicEventStream（SEND）で送信します。
-  `basetime` = 最初の値の時刻、`t` = そこからの秒数、`pending` = バッファに残る値の数。オフライン中は値を保持
-  します（ストリームごとに最大 1000）。
+  `basetime` = 最初の値の時刻、`t` = そこからの秒数、`pending` = バッファに残る値の数（ストリームごとに最大
+  1000）。`cleared` のイベントは NotifyEvent で送ります（ストリームの値では表せないため）。
+- ストリームは 1 セッション限りです。接続が切れるとバッファごと破棄し（ClosePeriodicEventStream なし）、モニターは
+  NotifyEvent に戻ります。`periodicEventStream` 付きの SetVariableMonitoring で新しいストリームを開きます。
 - そのモニターの ClearVariableMonitoring、`periodicEventStream` なしの SetVariableMonitoring、モニターを削除する
-  SetMonitoringBase は、バッファの値を送った後 ClosePeriodicEventStream を送信します。`periodicEventStream` 付きの
+  SetMonitoringBase は、バッファの値を（1 メッセージ `values` 個ずつ）送った後 ClosePeriodicEventStream を送信
+  します。OpenPeriodicEventStream の応答前に閉じたストリームは、`Accepted` の応答直後に閉じます。`periodicEventStream` 付きの
   SetVariableMonitoring はストリームのパラメーターを変更します。
 - GetPeriodicEventStream は開いているストリームを返します。AdjustPeriodicEventStream: 不明なストリーム
   （`NotFound`）、正の `interval` / `values` がない params（`InvalidValue`）は `Rejected`、それ以外は `Accepted`。

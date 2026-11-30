@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import jsonschema
 from datetime import datetime, timedelta, timezone
@@ -19,7 +20,7 @@ from test_v21_smart_charging import _call
 from sme_ocpp_sim.protocol.v201.schema import bundled_schema_dir
 from sme_ocpp_sim.protocol.v21 import codec as c21
 from sme_ocpp_sim.protocol.v21 import models as m
-from sme_ocpp_sim.protocol.v21.der import DerStore
+from sme_ocpp_sim.protocol.v21.der import DerEntry, DerStore
 from sme_ocpp_sim.protocol.v21.streams import Stream
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
@@ -66,20 +67,22 @@ def test_default_controls_supersede_by_priority():
     assert store.set(_req(_ctl("D3", 9, default=True)), NOW) == ("Accepted", None, ["D3"])  # higher value loses
     assert store.active(NOW) == {"VoltWatt": "D2"}
     assert store.set(_req(_ctl("D2", 2, default=True, ctype="VoltVar")), NOW)[0] == "Accepted"  # same id replaces
-    assert store.active(NOW) == {"VoltVar": "D2"}
+    # the best control the old D2 superseded (D1 before D3) competes again
+    assert store.active(NOW) == {"VoltWatt": "D1", "VoltVar": "D2"}
+    assert store.entries["D3"].superseded_by == "D1"
 
 
 def test_scheduled_controls_start_stop_and_supersede():
     store = DerStore()
     store.set(_req(_ctl("A", 5, start=NOW, duration=600)), NOW)
-    assert store.due(NOW) == [("A", True, [])]  # FR.20
+    assert store.due(NOW) == [("A", True, [], NOW)]  # FR.20
     # FR.07: an active control with a higher priority value runs until the start of the new one
     assert store.set(_req(_ctl("B", 1, start=NOW + timedelta(seconds=60), duration=60)), NOW) == (
         "Accepted", None, [])
     assert store.due(NOW + timedelta(seconds=30)) == []
-    assert store.due(NOW + timedelta(seconds=60)) == [("B", True, ["A"])]  # FR.21
+    assert store.due(NOW + timedelta(seconds=61)) == [("B", True, ["A"], NOW + timedelta(seconds=60))]  # FR.21
     assert store.entries["A"].superseded
-    assert store.due(NOW + timedelta(seconds=120)) == [("B", False, [])]  # FR.22, deleted (FR.10)
+    assert store.due(NOW + timedelta(seconds=125)) == [("B", False, [], NOW + timedelta(seconds=120))]  # FR.22
     assert "B" not in store.entries
     # FR.08: an active control with a lower priority value supersedes the new one at once
     store.set(_req(_ctl("C", 1)), NOW)
@@ -123,6 +126,9 @@ def test_station_der_messages_and_multi_part_report():
     assert _handle(st, "GetDERControl", {"requestId": 1, "controlType": "FreqDroop"}, v) == {"status": "NotFound"}
     assert _handle(st, "ClearDERControl", {"isDefault": False, "controlType": "VoltVar"}, v) == {"status": "Accepted"}
     assert all(c.control_type.value == "VoltWatt" for c in st.der_controls.values())
+    st._der_tick()  # offline: nothing starts
+    assert sent == [] and not st.der.entries["C0"].started
+    _go_online(rt)
     st._der_tick()  # C0, the one not superseded scheduled VoltWatt control, starts now (FR.20)
     assert len(sent) == 1
     req = st.notify_der_alarm("VoltWatt", "OverVoltage", alarm_ended=True)
@@ -209,6 +215,172 @@ def test_periodic_event_stream_and_der_round_trip():
             await _with_charger(url, "2.1", body)
         await _with_csms(_cfg(), with_csms)
     asyncio.run(main())
+
+
+# ---------------------------------------------------------------------- review fixes (rivals, replace, offline, races)
+
+
+def _go_online(rt):
+    rt.connected, rt.registration = True, "Accepted"
+
+
+class _Wire:
+    """The outbound side: records ``(kind, ...)``; OpenPeriodicEventStream is answered ``open_status``."""
+
+    def __init__(self, open_status="Accepted"):
+        self.sent, self.open_status = [], open_status
+
+    async def send_open_periodic_event_stream(self, req):
+        self.sent.append(("Open", req.constant_stream_data.id))
+        return m.OpenPeriodicEventStreamResponse(status=self.open_status)
+
+    async def send_close_periodic_event_stream(self, sid):
+        self.sent.append(("Close", sid))
+
+    async def send_notify_periodic_event_stream(self, msg):
+        self.sent.append(("Data", [x.v for x in msg.data], msg.pending))
+
+    def __getattr__(self, name):
+        if not name.startswith("send_"):
+            raise AttributeError(name)
+
+        async def send(*args, **kw):
+            self.sent.append((name,))
+        return send
+
+
+def _wired(rt, st):
+    """Online station whose background sends are collected and run by ``run()``."""
+    _go_online(rt)
+    wire, tasks = _Wire(), []
+    st._adapter = wire
+    rt.spawn = lambda coro: tasks.append(coro) or coro
+
+    async def safe(aw, what):
+        return await aw
+    rt.safe = safe
+
+    def run():
+        while tasks:
+            asyncio.run(tasks.pop(0))
+    return wire, run
+
+
+def test_der_set_decides_before_superseding_any_rival():
+    store = DerStore()
+    store.set(_req(_ctl("X", 5, start=NOW + timedelta(hours=1))), NOW)
+    store.entries["Y"] = DerEntry(_req(_ctl("Y", 1, start=NOW + timedelta(hours=2))), NOW)  # a 2nd live rival
+    assert store.set(_req(_ctl("C", 3, start=NOW + timedelta(hours=3))), NOW) == ("Accepted", None, ["C"])
+    assert not store.entries["X"].superseded and not store.entries["Y"].superseded  # nothing half-applied
+    assert store.entries["C"].superseded_by == "Y"
+
+
+def test_der_replacing_a_started_control_stops_it_and_revives_its_rival():
+    store = DerStore()
+    store.set(_req(_ctl("A", 5)), NOW)
+    store.due(NOW)
+    assert store.set(_req(_ctl("B", 7)), NOW) == ("Accepted", None, ["B"])  # FR.08
+    t = NOW + timedelta(seconds=10)
+    # the new A (priority 9) loses against B, which competes again after the old A is gone
+    assert store.set(_req(_ctl("A", 9)), t) == ("Accepted", None, ["A"])
+    assert store.due(t) == [("A", False, [], t), ("B", True, [], t)]
+    assert store.active(t) == {"VoltWatt": "B"}
+
+
+def test_der_offline_start_is_caught_up_with_the_scheduled_times():
+    rt, st = _station21()
+    clock = [NOW]
+    rt._clock = lambda: clock[0]
+    sent = []
+    st._notify = lambda send, what: sent.append(send.args[0])
+    st.der.set(_req(_ctl("S", 1, start=NOW + timedelta(seconds=60), duration=60)), NOW)
+    st.der.set(_req(_ctl("T", 1, ctype="VoltVar", start=NOW + timedelta(seconds=300))), NOW)
+    st.der.set(_req(_ctl("P", 1, ctype="WattVar", start=NOW - timedelta(hours=1), duration=60)), NOW)  # past
+    clock[0] = NOW + timedelta(seconds=90)
+    st._der_tick()  # offline: nothing changes
+    assert sent == [] and not st.der.entries["S"].started
+    clock[0] = NOW + timedelta(seconds=400)
+    _go_online(rt)
+    st._der_tick()
+    assert [(r.control_id, r.started, r.timestamp) for r in sent] == [
+        ("S", True, NOW + timedelta(seconds=60)), ("S", False, NOW + timedelta(seconds=120)),
+        ("T", True, NOW + timedelta(seconds=300))]
+    assert set(st.der.entries) == {"T"}  # S ended, P never was in effect
+
+
+def test_report_der_control_parts_at_24_and_25():
+    rt, st = _station21()
+    for i in range(25):
+        st.der.set(_req(_ctl(f"C{i}", i, default=True)), NOW)
+    ids = list(st.der.entries)
+    assert [c21.dump(r).get("tbc") for r in st._der_reports(1, ids[:24])] == [None]
+    assert [c21.dump(r).get("tbc") for r in st._der_reports(1, ids)] == [True, None]
+
+
+def test_open_accepted_after_the_stream_was_closed_closes_it():
+    rt, st = _station21()
+    wire, run = _wired(rt, st)
+    s = st.streams.create(7, 0, 2, NOW)
+    st._open_stream(s.id)
+    st._close_stream(s.id)  # the monitor went before the answer: nothing to flush
+    run()
+    assert wire.sent == [("Open", s.id), ("Close", s.id)] and st.streams.streams == {}
+
+
+def test_close_flushes_in_chunks_of_params_values():
+    rt, st = _station21()
+    wire, run = _wired(rt, st)
+    s = st.streams.create(7, 0, 2, NOW)
+    s.open = True
+    for i in range(5):
+        s.buffer.append((NOW, str(i)))
+    st._close_stream(s.id)
+    run()
+    assert wire.sent == [("Data", ["0", "1"], 3), ("Data", ["2", "3"], 1), ("Data", ["4"], 0), ("Close", s.id)]
+
+
+def test_set_monitoring_base_closes_the_stream():
+    rt, st = _station21()
+    wire, run = _wired(rt, st)
+    later = []
+    rt.after_reply = later.append
+
+    def replies():
+        while later:
+            r = later.pop(0)()
+            if asyncio.iscoroutine(r):
+                asyncio.run(r)
+        run()
+
+    res = _handle(st, "SetVariableMonitoring", {"setMonitoringData": [{
+        "value": 1, "type": "Periodic", "severity": 6, "component": {"name": "ChargingStation"},
+        "variable": {"name": "AvailabilityState"}, "periodicEventStream": {"values": 2}}]})
+    mid = res["setMonitoringResult"][0]["id"]
+    replies()
+    s = st.streams.by_monitor(mid)
+    assert s is not None and s.open
+    assert _handle(st, "SetMonitoringBase", {"monitoringBase": "HardWiredOnly"})["status"] == "Accepted"
+    replies()
+    assert wire.sent[-1] == ("Close", s.id) and st.streams.streams == {}
+
+
+def test_streams_end_with_the_session_and_cleared_events_use_notify_event(monkeypatch):
+    rt, st = _station21()
+    base = next(k for k in type(st).__mro__[1:] if "_emit_monitor_events" in vars(k))
+    plain = []
+    monkeypatch.setattr(base, "_emit_monitor_events", lambda self, evs: plain.extend(evs))
+    s = st.streams.create(7, 0, 5, NOW)
+    s.open = True
+    mon = SimpleNamespace(id=7, severity=0)
+    evs = [SimpleNamespace(monitor=mon, actual_value="1", cleared=False),
+           SimpleNamespace(monitor=mon, actual_value="0", cleared=True)]
+    st._emit_monitor_events(evs)
+    assert [v for _, v in s.buffer] == ["1"] and plain == [evs[1]]  # cleared cannot ride the stream
+    st.on_session_ended()
+    assert st.streams.streams == {}
+    plain.clear()
+    st._emit_monitor_events(evs[:1])
+    assert plain == evs[:1]  # back to NotifyEvent
 
 
 def test_web_der_alarm(tmp_path):

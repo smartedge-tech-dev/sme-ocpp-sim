@@ -10,11 +10,17 @@
   NotifyPeriodicEventStream SEND when it holds ``params.values`` values (at most that many per message, N15.FR.07 /
   FR.08) or ``params.interval`` seconds after the last flush (N15.FR.06; nothing is sent for an empty buffer, the
   message needs one value). ``basetime`` = the time of the first value, ``t`` = seconds from it (N15.FR.09),
-  ``pending`` = the values still buffered (N15.FR.04). Offline the values stay buffered (the oldest beyond
-  :data:`BUFFER_MAX` are dropped) and are flushed once online.
+  ``pending`` = the values still buffered (N15.FR.04); at most :data:`BUFFER_MAX` values are buffered (the oldest
+  are dropped). A ``cleared`` event is sent as NotifyEvent, not buffered: a stream value cannot carry ``cleared``.
+- Streams live for one session (AMBIGUOUS, the spec does not say what a reconnect does to them): when the
+  connection ends every stream is dropped with its buffer, without ClosePeriodicEventStream, and the monitors report
+  by NotifyEvent again (queued offline as in 2.0.1). A SetVariableMonitoring with ``periodicEventStream`` opens a
+  new stream.
 - ClearVariableMonitoring of the monitor, a SetVariableMonitoring of it without ``periodicEventStream`` and
-  SetMonitoringBase removing it close the stream: the buffer is flushed, then ClosePeriodicEventStream is sent
-  (N13.FR.03 / FR.05 / FR.06). Setting the monitor again with ``periodicEventStream`` adjusts the open stream.
+  SetMonitoringBase removing it close the stream: the buffer is flushed (``params.values`` values per message),
+  then ClosePeriodicEventStream is sent (N13.FR.03 / FR.05 / FR.06); a stream closed while not online loses its
+  buffer. A stream closed while its OpenPeriodicEventStream is unanswered is closed at the CSMS too when the answer
+  is ``Accepted``. Setting the monitor again with ``periodicEventStream`` adjusts the open stream.
 - GetPeriodicEventStream lists the open streams (N12.FR.01). AdjustPeriodicEventStream: ``Rejected`` for an unknown
   stream or params without a positive ``interval`` / ``values`` (N14.FR.02), else ``Accepted`` (N14.FR.03).
 """
@@ -55,7 +61,8 @@ class Stream:
                                       or (now - self.last_flush).total_seconds() >= self.interval)
         if not (force or full or late):
             return None
-        n = len(self.buffer) if force or self.values <= 0 else min(self.values, len(self.buffer))
+        # ``force`` only skips the due check: a message still holds at most ``values`` values (N15.FR.07 / FR.08)
+        n = len(self.buffer) if self.values <= 0 else min(self.values, len(self.buffer))
         self.last_flush = now
         return [self.buffer.popleft() for _ in range(n)]
 

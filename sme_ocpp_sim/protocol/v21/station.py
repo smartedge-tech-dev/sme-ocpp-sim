@@ -20,7 +20,8 @@ DER control and periodic event streams (2.1-M4; rules in :mod:`.der` / :mod:`.st
   NotifyDERAlarm (R05). The controls do not change the simulated power.
 - SetVariableMonitoring ``periodicEventStream`` opens a stream (OpenPeriodicEventStream); the monitor's events
   are then sent as NotifyPeriodicEventStream SENDs; GetPeriodicEventStream / AdjustPeriodicEventStream; clearing
-  the monitor closes it (ClosePeriodicEventStream). MonitoringCtrlr.MaxPeriodicEventStreams (ReadOnly, 4).
+  the monitor closes it (ClosePeriodicEventStream); streams are dropped when the session ends.
+  MonitoringCtrlr.MaxPeriodicEventStreams (ReadOnly, 4).
 
 Smart charging 2.1 and V2X basics (2.1-M2; rules in :mod:`.profiles` / :mod:`.composite`):
 
@@ -535,10 +536,13 @@ class Station21(Station201):
             await self.host.safe(self._adapter.send_report_der_control(report), "ReportDERControl")
 
     def _der_tick(self) -> None:
-        """Start / end the scheduled DER controls due now and report it (R04.FR.10, FR.20 - FR.22)."""
-        now = self.host.clock()
-        for control_id, started, superseded in self.der.due(now):
-            req = self.models.NotifyDERStartStopRequest(control_id=control_id, started=started, timestamp=now,
+        """Start / end the scheduled DER controls due now and report it (R04.FR.10, FR.20 - FR.22). Only while the
+        notices can be sent (online, boot accepted): offline nothing starts or ends, the next online tick catches up
+        with the scheduled times as ``timestamp``."""
+        if not self.host.online:
+            return
+        for control_id, started, superseded, at in self.der.due(self.host.clock()):
+            req = self.models.NotifyDERStartStopRequest(control_id=control_id, started=started, timestamp=at,
                                                         superseded_ids=superseded or None)
             self._notify(functools.partial(self._adapter.send_notify_der_start_stop, req), "NotifyDERStartStop")
 
@@ -603,11 +607,14 @@ class Station21(Station201):
             res = await self.host.safe(self._adapter.send_open_periodic_event_stream(
                 self.models.OpenPeriodicEventStreamRequest(constant_stream_data=self._stream_data(s))),
                 "OpenPeriodicEventStream")
-            if res is not None and getattr(res.status, "value", res.status) == "Accepted" \
-                    and self.streams.streams.get(stream_id) is s:
+            accepted = res is not None and getattr(res.status, "value", res.status) == "Accepted"
+            if accepted and self.streams.streams.get(stream_id) is s:
                 s.open, s.last_flush = True, self.host.clock()
-            else:  # N11.FR.07: the monitor keeps reporting by NotifyEvent
-                self.streams.streams.pop(stream_id, None)
+                return
+            self.streams.streams.pop(stream_id, None)  # N11.FR.07: the monitor keeps reporting by NotifyEvent
+            if accepted:  # closed while the open was in flight: close it at the CSMS too (nothing was buffered)
+                await self.host.safe(self._adapter.send_close_periodic_event_stream(stream_id),
+                                     "ClosePeriodicEventStream")
 
         if not self.host.online or self.host.spawn(run()) is None:
             self.streams.streams.pop(stream_id, None)
@@ -618,8 +625,12 @@ class Station21(Station201):
         s = self.streams.streams.pop(stream_id, None)
         if s is None or not s.open:
             return
+        if not self.host.online:  # the buffer is lost with the stream (nothing can be sent)
+            log.info("%s: ClosePeriodicEventStream %s not sent (not online); %d buffered values dropped", self.cfg.id,
+                     stream_id, len(s.buffer))
+            return
         batches = []
-        while s.buffer:  # N13.FR.03: every buffered value goes out before the close
+        while s.buffer:  # N13.FR.03: every buffered value goes out before the close, params.values per message
             batches.append(self._stream_message(s, s.batch(self.host.clock(), force=True)))
 
         async def run() -> None:
@@ -629,7 +640,7 @@ class Station21(Station201):
             await self.host.safe(self._adapter.send_close_periodic_event_stream(stream_id),
                                  "ClosePeriodicEventStream")
 
-        if not self.host.online or self.host.spawn(run()) is None:
+        if self.host.spawn(run()) is None:
             log.info("%s: ClosePeriodicEventStream %s not sent (not online)", self.cfg.id, stream_id)
 
     def _stream_message(self, s: Any, values: List[Tuple[datetime, str]]) -> m.NotifyPeriodicEventStream:
@@ -641,7 +652,8 @@ class Station21(Station201):
 
     def _emit_monitor_events(self, events: Sequence[Any]) -> None:
         """Events of a monitor with an open stream go into its buffer (N15 scenario #1), the others as in 2.0.1;
-        then every due stream is flushed (also when no event came, for ``params.interval``)."""
+        then every due stream is flushed (also when no event came, for ``params.interval``). A ``cleared`` event
+        goes out as NotifyEvent even with a stream: a stream value (``t``, ``v``) cannot carry ``cleared``."""
         rest = list(events)
         if self.streams.streams:
             rest = []
@@ -650,7 +662,7 @@ class Station21(Station201):
             now = self.host.clock()
             for ev in events:
                 s = self.streams.by_monitor(ev.monitor.id)
-                if s is None or not s.open:
+                if s is None or not s.open or ev.cleared:
                     rest.append(ev)
                 elif enabled and ev.monitor.severity <= level:
                     s.buffer.append((now, ev.actual_value))
@@ -1037,6 +1049,11 @@ class Station21(Station201):
         super().on_session_ended()
         self._pulling.clear()  # the session tasks (and so the in-flight pulls) are cancelled
         self.profiles.go_offline(self.host.clock())
+        if self.streams.streams:  # streams live for one session: the monitors report by NotifyEvent again
+            log.info("%s: periodic event streams %s dropped with the session (%d buffered values)", self.cfg.id,
+                     ",".join(map(str, self.streams.streams)),
+                     sum(len(s.buffer) for s in self.streams.streams.values()))
+            self.streams.streams.clear()
 
     async def on_online(self) -> None:
         dropped = self.profiles.go_online(self.host.clock())

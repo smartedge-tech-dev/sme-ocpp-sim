@@ -5,17 +5,22 @@ Rules (OCPP 2.1 Part 2 R04; a lower ``priority`` value has preference):
 - Every DERControlEnumType is supported (no ``NotSupported``). SetDERControl is ``Rejected`` when a setting other than
   the one of its controlType is present, or that one is missing (R04.FR.16 / FR.17), for a default control with a
   ``startTime`` / ``duration`` (FR.13) and for a scheduled EnterService / Gradients control (FR.15).
-- The same controlId replaces the stored control. Otherwise a new control competes with the not superseded control(s)
-  of the same controlType and isDefault: when it has the lower (or the same) priority value the other one is
-  superseded (FR.03 / FR.06) - an already active scheduled one only once the new one starts (FR.07, see
-  :meth:`DerStore.due`); else the new control itself is stored superseded (FR.08). ``supersededIds`` of the answer
-  name the superseded control. AMBIGUOUS: the spec only covers a new control with a lower priority value for
-  defaults and not yet active scheduled controls; a tie lets the newer control win, and a new control with a higher
-  value is superseded at once in every case (as FR.08).
+- The same controlId replaces the stored control: a started scheduled one is reported stopped (NotifyDERStartStop
+  ``started`` false), and the best control it had superseded is no longer superseded and competes again (a started
+  one is started anew). A new control competes with the not superseded control(s) of the same controlType and
+  isDefault. The decision comes first: when any of them has a lower priority value the new control itself is stored
+  superseded (FR.08) and nothing else changes; otherwise every one of them is superseded (FR.03 / FR.06) - an
+  already active scheduled one only once the new one starts (FR.07, see :meth:`DerStore.due`). ``supersededIds`` of
+  the answer name the superseded control(s). AMBIGUOUS: the spec only covers a new control with a lower priority
+  value for defaults and not yet active scheduled controls; a tie lets the newer control win, and a new control with
+  a higher value is superseded at once in every case (as FR.08).
 - A scheduled control without ``startTime`` starts when it is set. It is active from ``startTime`` until
   ``startTime + duration`` (no ``duration`` = until cleared); at the end it is deleted (FR.10). Start and end are
-  reported by NotifyDERStartStop (FR.20 - FR.22), checked once a second on the station clock; a control whose start
-  passed while it was superseded is never started.
+  reported by NotifyDERStartStop (FR.20 - FR.22) with the scheduled start / end time as ``timestamp``. The station
+  evaluates them once a second on its clock, but only while it can send the notice (online, boot accepted): a start
+  or end that passed offline is caught up on reconnect (both notices for a control that started and ended meanwhile;
+  a control that had ended before it was set is deleted without notice). A control whose start passed while it was
+  superseded is never started.
 - The controls are only stored and reported: they do not change the simulated power (no grid voltage / frequency
   model).
 """
@@ -36,6 +41,8 @@ DER_FIELD = {
 SETTING_FIELDS = ("curve", *DER_FIELD.values())
 #: Controls that exist only as defaults (R04.FR.14 / FR.15).
 DEFAULT_ONLY = ("EnterService", "Gradients")
+#: A NotifyDERStartStop to send: ``(controlId, started, supersededIds, timestamp)``.
+Notice = Tuple[str, bool, List[str], datetime]
 
 
 def control_type(ctl: Any) -> str:
@@ -58,6 +65,10 @@ class DerEntry:
     started: bool = False
     #: Active scheduled controls this one supersedes when it starts (FR.07 / FR.21).
     supersedes_on_start: List[str] = field(default_factory=list)
+    #: The controlId that superseded this one (re-evaluated when that control is replaced).
+    superseded_by: Optional[str] = None
+    #: When this control stopped being superseded (its start notice is then not earlier than this).
+    resumed_at: Optional[datetime] = None
 
     @property
     def priority(self) -> int:
@@ -77,6 +88,8 @@ class DerEntry:
 @dataclass
 class DerStore:
     entries: Dict[str, DerEntry] = field(default_factory=dict)  # by controlId, in insertion order
+    #: NotifyDERStartStop notices not yet handed out by :meth:`due` (a replaced started control).
+    notices: List[Notice] = field(default_factory=list)
 
     # ------------------------------------------------------------------ SetDERControl
 
@@ -98,23 +111,47 @@ class DerStore:
         reason = self.reject_reason(req)
         if reason is not None:
             return "Rejected", reason, []
-        self.entries.pop(req.control_id, None)
+        old = self.entries.pop(req.control_id, None)
+        if old is not None:
+            self._retire(req.control_id, old, now)
         new = DerEntry(req, now)
+        rivals = list(self._rivals(req))
+        # decide first: one rival with preference keeps everything else as it is
+        winner = next((oid for oid, o in rivals if o.priority < new.priority), None)
         superseded: List[str] = []
-        for other_id, other in self._rivals(req):
-            if new.priority <= other.priority:  # the new control has preference
+        if winner is not None:  # FR.08 (and AMBIGUOUS: the same for defaults / not yet active controls)
+            new.superseded, new.superseded_by = True, winner
+            superseded = [req.control_id]
+        else:  # the new control has preference over every rival
+            for other_id, other in rivals:
                 if not req.is_default and other.started:
                     new.supersedes_on_start.append(other_id)  # FR.07: the active one runs until the new start
                 else:
-                    other.superseded = True  # FR.03 / FR.06
+                    other.superseded, other.superseded_by = True, req.control_id  # FR.03 / FR.06
                     superseded.append(other_id)
-            else:  # FR.08 (and AMBIGUOUS: the same for defaults / not yet active controls)
-                new.superseded = True
-                superseded = [req.control_id]
-                new.supersedes_on_start.clear()
-                break
         self.entries[req.control_id] = new
         return "Accepted", None, superseded
+
+    def _retire(self, cid: str, old: DerEntry, now: datetime) -> None:
+        """``old`` (already removed) is replaced by a control with the same id: a started scheduled one is reported
+        stopped, and the best control it superseded competes again."""
+        if old.started and not old.superseded and not old.request.is_default:
+            self.notices.append((cid, False, [], now))  # FR.22
+        for e in self.entries.values():
+            e.supersedes_on_start = [x for x in e.supersedes_on_start if x != cid]
+        losers = [(oid, e) for oid, e in self.entries.items() if e.superseded and e.superseded_by == cid]
+        if not losers:
+            return
+        # lowest priority value first, the newer on a tie (as in set)
+        best_id, best = min(reversed(losers), key=lambda kv: kv[1].priority)
+        if any(o.priority < best.priority for _, o in self._rivals(best.request)):
+            best_id = next(oid for oid, o in self._rivals(best.request) if o.priority < best.priority)
+        else:
+            best.superseded, best.superseded_by, best.resumed_at = False, None, now
+            best.started = False  # started anew (with a notice) by due()
+        for oid, e in losers:
+            if oid != best_id:
+                e.superseded_by = best_id
 
     def _rivals(self, req: Any) -> Iterator[Tuple[str, DerEntry]]:
         for cid, e in list(self.entries.items()):
@@ -139,25 +176,32 @@ class DerStore:
 
     # ------------------------------------------------------------------ schedule (FR.10, FR.20 - FR.22)
 
-    def due(self, now: datetime) -> List[Tuple[str, bool, List[str]]]:
-        """Start / end the scheduled controls due at ``now``: ``(controlId, started, supersededIds)`` notices, in
-        order; ended (and expired superseded) controls are deleted."""
-        out: List[Tuple[str, bool, List[str]]] = []
+    def due(self, now: datetime) -> List[Notice]:
+        """Start / end the scheduled controls due at ``now``: ``(controlId, started, supersededIds, timestamp)``
+        notices in timestamp order (the scheduled start / end, so a start or end missed while the caller could not
+        report it is caught up with its real time); ended (and expired superseded) controls are deleted. Call it
+        only when the notices can be sent: the state changes here."""
+        out, self.notices = self.notices, []
         for cid, e in sorted(self.entries.items(), key=lambda kv: kv[1].start):
             if e.request.is_default or cid not in self.entries:
                 continue
             end = e.end
-            if not e.started and not e.superseded and e.start <= now and (end is None or now < end):
+            if end is not None and end <= (e.resumed_at or e.set_at):  # never in effect while stored
+                del self.entries[cid]
+                continue
+            if not e.started and not e.superseded and e.start <= now:
                 e.started = True
-                gone = [x for x in e.supersedes_on_start if x in self.entries]
+                at = max(e.start, e.resumed_at or e.start)
+                gone = [x for x in e.supersedes_on_start if x in self.entries and not self.entries[x].superseded]
                 for x in gone:
-                    self.entries[x].superseded = True
+                    self.entries[x].superseded, self.entries[x].superseded_by = True, cid
                 e.supersedes_on_start = []
-                out.append((cid, True, gone))
+                out.append((cid, True, gone, at))
             if end is not None and now >= end:
                 del self.entries[cid]
                 if e.started and not e.superseded:
-                    out.append((cid, False, []))
+                    out.append((cid, False, [], end))
+        out.sort(key=lambda n: n[3])
         return out
 
     def active(self, now: datetime) -> Dict[str, str]:

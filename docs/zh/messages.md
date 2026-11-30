@@ -184,13 +184,14 @@ DER 控制（R04 / R05）：
 
 - SetDERControl：带有与 `controlType` 不对应的设置、或缺少对应设置（`InvalidValue`，R04.FR.17），带
   `startTime` / `duration` 的默认控制（`InvalidSchedule`，FR.13），以及计划型 EnterService / Gradients 控制
-  （FR.15）均为 `Rejected`。支持所有 controlType。相同 `controlId` 替换已存储的控制。`priority` 值越小越优先：
-  值更小或相等的新控制使同类型、同种类（默认 / 计划）的其他控制失效（superseded；正在执行的计划控制在新控制开始时
+  （FR.15）均为 `Rejected`。支持所有 controlType。相同 `controlId` 替换已存储的控制（已开始的计划控制以
+  NotifyDERStartStop `started` false 通知停止，被它失效的最优控制重新参与竞争）。`priority` 值越小越优先：同类型、
+  同种类的其他控制中只要有值更小的，新控制即以 superseded 状态存储、其他不变；否则值更小或相等的新控制使同类型、同种类（默认 / 计划）的其他控制失效（superseded；正在执行的计划控制在新控制开始时
   才失效，FR.07），并在 `supersededIds` 中给出；值更大的新控制本身以 superseded 状态存储（`supersededIds` = 自身
   id，FR.08）。规范对平局及默认 / 未开始的情形只部分规定，平局时新控制优先。
 - 计划控制（`isDefault` false）在 `startTime`（无则为设置时）开始，`duration` 后按充电站时钟结束（每秒检查）；
-  开始与结束通过 NotifyDERStartStop 通知（开始时失效的控制放在 `supersededIds`），结束的控制被删除（FR.10）。
-  离线时不发送。
+  开始与结束通过 NotifyDERStartStop 通知（开始时失效的控制放在 `supersededIds`，`timestamp` = 计划的开始 / 结束
+  时间），结束的控制被删除（FR.10）。开始与结束只在在线（boot 已接受）时评估，离线期间经过的在重连后按计划时间补发。
 - GetDERControl：无匹配为 `NotFound`，否则 `Accepted` 并发送每条最多 24 个控制的 ReportDERControl（除最后一条外
   带 `tbc`），`isSuperseded` 为实际状态。ClearDERControl：`Accepted` / `NotFound`。
 - NotifyDERAlarm（R05）：`POST /api/chargers/{id}/der-alarm`（或场景操作 `send`）代替电网异常。
@@ -203,9 +204,12 @@ DER 控制（R04 / R05）：
   （或离线），监视器继续用 NotifyEvent 上报。
 - 事件流打开期间，监视器的事件被缓冲，在缓冲达到 `values` 个（每条消息最多这么多）或距上次发送 `interval` 秒后
   （仅当有值时）以 NotifyPeriodicEventStream（SEND）发送；`basetime` = 第一个值的时间，`t` = 距其秒数，
-  `pending` = 仍在缓冲中的值数。离线时值保留在缓冲中（每个流最多 1000 个）。
+  `pending` = 仍在缓冲中的值数（每个流最多 1000 个）。`cleared` 事件用 NotifyEvent 发送（流的值无法携带它）。
+- 事件流只在一个会话内有效：连接断开时连同缓冲一起丢弃（不发 ClosePeriodicEventStream），监视器回到 NotifyEvent；
+  新的带 `periodicEventStream` 的 SetVariableMonitoring 会打开新的事件流。
 - 对该监视器的 ClearVariableMonitoring、不带 `periodicEventStream` 的 SetVariableMonitoring、以及删除它的
-  SetMonitoringBase，会先发送缓冲的值，再发送 ClosePeriodicEventStream。带 `periodicEventStream` 的
+  SetMonitoringBase，会先发送缓冲的值（每条消息 `values` 个），再发送 ClosePeriodicEventStream；在
+  OpenPeriodicEventStream 应答前已关闭的事件流，在 `Accepted` 应答后立即关闭。带 `periodicEventStream` 的
   SetVariableMonitoring 调整该事件流。
 - GetPeriodicEventStream 列出打开的事件流。AdjustPeriodicEventStream：未知事件流（`NotFound`）或 params 中没有正的
   `interval` / `values`（`InvalidValue`）为 `Rejected`，否则 `Accepted`。
