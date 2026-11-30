@@ -75,13 +75,13 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 充电站
 | GetCertificateStatus | Not supported | ISO 15118 |
 | Heartbeat | 支持 | 每隔 `OCPPCommCtrlr.HeartbeatInterval`（被接受的 BootNotification 也会设置该值） |
 | LogStatusNotification | 支持 | GetLog 的进度（Uploading → Uploaded / UploadFailure；被新 GetLog 取消的上传发送 AcceptedCanceled）；TriggerMessage 时上传中为 `Uploading`，否则 `Idle` |
-| MeterValues | 支持 | 收到 TriggerMessage 时发送（context `Trigger`，测量项取自 `AlignedDataCtrlr.Measurands`）；交易中的计量值随 TransactionEvent 发送；另按 `AlignedDataCtrlr.Interval` 发送时钟对齐值（context `Sample.Clock`，evseId 0 与无交易的 EVSE；v0.4） |
+| MeterValues | 支持 | 收到 TriggerMessage 时发送（context `Trigger`，测量项取自 `AlignedDataCtrlr.Measurands`）；交易中的计量值随 TransactionEvent 发送；另按 `AlignedDataCtrlr.Interval` 发送时钟对齐值（context `Sample.Clock`，evseId 0 与无交易的 EVSE；v0.4），每条之后发送一条 FiscalMetering NotifyEvent |
 | NotifyChargingLimit | 支持 | 设置外部限值时发送（`chargingLimitSource` `EMS`；`SmartChargingCtrlr.NotifyChargingLimitWithSchedules` 为 true 时附带计划）；仅在 Boot 被接受时，见 [Smart Charging](smart-charging.md#ocpp-201) |
 | NotifyCustomerInformation | 支持 | 分段应答 CustomerInformation（每段 512 字符，`seqNo` 从 0 开始，除最后一段外 `tbc`） |
 | NotifyDisplayMessages | 支持 | 作为 GetDisplayMessages 的应答，每 4 条一个分片（除最后一片外带 `tbc`） |
 | NotifyEVChargingNeeds | Not supported | ISO 15118 |
 | NotifyEVChargingSchedule | Not supported | ISO 15118 |
-| NotifyEvent | 支持 | 每个事件一段；`ConnectorPlugRetentionLock.Problem` 变化时（`HardWiredNotification`）以及变量监控触发时（`Alerting` / `Delta` / `Periodic`，带 `variableMonitoringId`，阈值恢复时 `cleared`；仅限 `MonitoringCtrlr.ActiveMonitoringLevel` 以内，离线时 `OfflineQueuingSeverity` 以内的排队）发送；连接器故障只作为 `stoppedReason` 报告 |
+| NotifyEvent | 支持 | 每个事件一段；`ConnectorPlugRetentionLock.Problem` 变化时（`HardWiredNotification`）、evseId 0 与每个空闲 EVSE 的时钟对齐 MeterValues 之后（组件 `FiscalMetering`，变量 `EnergyImportRegister`，`Periodic`，`HardWiredNotification`；会等待应答，CSMS 较慢时下一个边界可能推迟或跳过）以及变量监控触发时（`Alerting` / `Delta` / `Periodic`，带 `variableMonitoringId`，阈值恢复时 `cleared`；仅限 `MonitoringCtrlr.ActiveMonitoringLevel` 以内，离线时 `OfflineQueuingSeverity` 以内的排队）发送；连接器故障只作为 `stoppedReason` 报告 |
 | NotifyMonitoringReport | 支持 | 按 `DeviceDataCtrlr.ItemsPerMessage[GetReport]` 个变量分段应答 GetMonitoringReport（`seqNo` 从 0 起，除最后一段外带 `tbc`） |
 | NotifyReport | 支持 | 分段应答 GetBaseReport（每段 `DeviceDataCtrlr.ItemsPerMessage[GetReport]` 条，`seqNo` 从 0 开始，除最后一段外 `tbc`） |
 | PublishFirmwareStatusNotification | 支持 | PublishFirmware 的进度（带 `requestId`）：Downloading、Downloaded、ChecksumVerified、Published（带发布地址 `http://<充电桩 ID>.local/firmware/<checksum>`），或 DownloadFailed / InvalidChecksum / PublishFailed；TriggerMessage 时为最后的状态，若为 Published 或从未发送则为 `Idle` |

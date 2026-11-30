@@ -143,7 +143,7 @@ Interpretations (not defined by the spec)
   (J01.FR.22). With AlignedDataCtrlr.SendDuringIdle true nothing is sent while a transaction runs (J01.FR.20; the
   per-EVSE instance of J01.FR.19 is not modelled). The loop runs while the boot is accepted and wakes at least
   every :data:`ALIGNED_POLL_S`, so an Interval change applies within that; a boundary passed offline is not sent
-  later. Each of those MeterValues (evseId 0 and the idle EVSEs) is followed by a FiscalMetering NotifyEvent
+  later. Each of those MeterValues (evseId 0 and the idle EVSEs) is followed by an awaited FiscalMetering NotifyEvent
   (v0.5, the pre-check cases TC_J_01 / TC_J_02_CSMS): trigger ``Periodic``, ``HardWiredNotification``, the boundary
   as timestamp, variable EnergyImportRegister (Appendices: the cumulative import reading) with the Wh register as
   actualValue; the component carries the EVSE (none for evseId 0, the station-level meter). Interpretation: the
@@ -2688,19 +2688,28 @@ class Station201(VersionStation):
                                   readings=[TxReading(at, samples, clock)])
         events = [d.MeterSample(0, at, self._grid_samples(measurands), clock)]
         events += [d.MeterSample(e.id, at, self._samples(e, measurands), clock) for e in idle]
+        registers = {ev.evse_id: self._aligned_register(ev) for ev in events}  # read before any send
         for ev in events:
             if ev.samples:
                 await self.host.safe(self._adapter.send_meter_sample(ev), "MeterValues")
-                await self._fiscal_event(ev.evse_id, at)
+                await self._fiscal_event(ev.evse_id, at, registers[ev.evse_id])
 
-    async def _fiscal_event(self, evse_id: int, at: datetime) -> None:
-        """The FiscalMetering NotifyEvent of one clock-aligned MeterValues (evseId 0: the station-level meter), sent
-        before the next MeterValues so the order on the wire is fixed."""
-        samples = self._grid_samples([ENERGY]) if evse_id == 0 else self._samples(self.evses[evse_id], [ENERGY])
-        wh = next((s.value for s in samples if s.measurand == ENERGY and s.phase is None), None)
-        req = None if wh is None else self._event_request(
-            FISCAL_METERING, FISCAL_REGISTER, dm._decimal(round(wh, 3)), trigger=EventTriggerEnumType.periodic,
-            evse_id=evse_id or None, timestamp=at)
+    def _aligned_register(self, ev: d.MeterSample) -> Optional[float]:
+        """The Wh register of one clock-aligned reading: the phase-less Energy.Active.Import.Register sample of the
+        MeterValues itself, so the event's actualValue equals it; when AlignedDataCtrlr.Measurands lacks that
+        measurand, the register is read once here, before any send (no ``_advance`` in between: the same reading)."""
+        samples = ev.samples if any(s.measurand == ENERGY for s in ev.samples) else (
+            self._grid_samples([ENERGY]) if ev.evse_id == 0 else self._samples(self.evses[ev.evse_id], [ENERGY]))
+        return next((s.value for s in samples if s.measurand == ENERGY and s.phase is None), None)
+
+    async def _fiscal_event(self, evse_id: int, at: datetime, wh: Optional[float]) -> None:
+        """The FiscalMetering NotifyEvent of one clock-aligned MeterValues, awaited before the next MeterValues so the
+        order on the wire is fixed (a slow CSMS may delay or skip the next boundary). No register, no event."""
+        if wh is None:
+            return
+        # evseId 0 is the station-level meter: the component then carries no EVSE.
+        req = self._event_request(FISCAL_METERING, FISCAL_REGISTER, dm._decimal(wh),
+                                  trigger=EventTriggerEnumType.periodic, evse_id=evse_id or None, timestamp=at)
         if req is not None:
             await self.host.safe(self._adapter.send_notify_event(req), "NotifyEvent")
 

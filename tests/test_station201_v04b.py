@@ -5,11 +5,13 @@ CSMS peer."""
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 from ocpp.v201 import call
 
+from sme_ocpp_sim.config import ChargerConfig
+from sme_ocpp_sim.runtime.charger import ChargerRuntime
 from sme_ocpp_sim.scenario.model import Step
 from test_station201 import CP, _events, _online, _scenario, _statuses, _until
 
@@ -62,12 +64,78 @@ def test_aligned_values_are_followed_by_fiscal_metering_notify_events():
         # In a transaction, the EVSE sends a MeterValueClock event and no FiscalMetering event of its own.
         await rt.station.plug(1)
         await rt.station.swipe(1, TAG)
-        await _until(lambda: any(e["trigger_reason"] == "MeterValueClock" for e in _events(s)), timeout=5)
-        n = len([e for e in _fiscal(s) if e["component"].get("evse")])
-        await _until(lambda: len([e for e in _fiscal(s) if "evse" not in e["component"]]) >= 3, timeout=5)
-        await asyncio.sleep(0.2)
-        assert len([e for e in _fiscal(s) if e["component"].get("evse")]) <= n + 1  # at most an in-flight one
+        clock = lambda: [e for e in _events(s) if e["trigger_reason"] == "MeterValueClock"]  # noqa: E731
+        await _until(lambda: len(clock()) >= 2, timeout=5)
+        in_tx = {e["meter_value"][0]["timestamp"] for e in clock()}
+        assert not in_tx & {e["timestamp"] for e in _fiscal(s) if e["component"].get("evse")}
     _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1")})
+
+
+class _Host:
+    """The runtime as the station's host, online without a socket (``safe`` is the runtime's own)."""
+
+    def __init__(self, rt, connected=True):
+        self._rt, self.connected, self.registration = rt, connected, "Accepted"
+
+    def __getattr__(self, name):
+        return getattr(self._rt, name)
+
+
+class _Wire:
+    """A fake adapter that records the order of the clock-aligned messages; ``drop`` fails every NotifyEvent."""
+
+    def __init__(self, drop=False):
+        self.sent, self.drop = [], drop
+
+    async def send_meter_sample(self, ev):
+        self.sent.append(("MeterValues", ev))
+
+    async def send_notify_event(self, req):
+        if self.drop:
+            raise ConnectionError("connection dropped")
+        self.sent.append(("NotifyEvent", req))
+
+
+AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
+REGISTER = "Energy.Active.Import.Register"
+
+
+def _offline_station(version, wire, connected=True, measurands=None):
+    rt = ChargerRuntime(ChargerConfig(id=CP, connectors=2), "ws://127.0.0.1:9/ocpp", version)
+    st = rt.station
+    if measurands is not None:
+        st.set_variable("AlignedDataCtrlr", "Measurands", measurands)
+    st.host, st._adapter = _Host(rt, connected), wire
+    return st
+
+
+@pytest.mark.parametrize("version", ["2.0.1", "2.1"])  # 2.1 inherits the 2.0.1 behaviour
+def test_each_aligned_meter_values_is_followed_by_its_fiscal_event(version):
+    wire = _Wire()
+    asyncio.run(_offline_station(version, wire)._send_aligned(AT))
+    assert [kind for kind, _ in wire.sent] == ["MeterValues", "NotifyEvent"] * 3  # evseId 0, 1, 2
+    for (_, mv), (_, req) in zip(wire.sent[::2], wire.sent[1::2]):
+        ev = req.event_data[0]
+        wh = next(x.value for x in mv.samples if x.measurand == REGISTER and x.phase is None)
+        assert float(ev.actual_value) == wh
+        assert ev.timestamp == AT and getattr(ev.trigger, "value", ev.trigger) == "Periodic"
+        assert ev.component.name == "FiscalMetering" and ev.variable.name == "EnergyImportRegister"
+        assert (ev.component.evse.id if ev.component.evse else 0) == mv.evse_id
+
+
+def test_fiscal_event_reads_the_register_when_the_measurands_lack_it():
+    wire = _Wire()
+    asyncio.run(_offline_station("2.0.1", wire, measurands="Power.Active.Import")._send_aligned(AT))
+    assert [kind for kind, _ in wire.sent] == ["MeterValues", "NotifyEvent"] * 3
+    assert not [x for _, mv in wire.sent[::2] for x in mv.samples if x.measurand == REGISTER]
+    assert all(float(req.event_data[0].actual_value) >= 0 for _, req in wire.sent[1::2])
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_a_dropped_connection_does_not_stop_the_aligned_values(connected):
+    wire = _Wire(drop=connected)  # connected: every NotifyEvent fails; else none is built
+    asyncio.run(_offline_station("2.0.1", wire, connected=connected)._send_aligned(AT))
+    assert [mv.evse_id for _, mv in wire.sent] == [0, 1, 2]  # all MeterValues sent, no exception
 
 
 def test_aligned_interval_sends_meter_value_clock_events_for_a_transaction():

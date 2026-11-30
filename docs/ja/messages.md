@@ -77,13 +77,13 @@ Web UI や HTTP API が「コネクター」と言う場合は EVSE id を指し
 | GetCertificateStatus | Not supported | ISO 15118 |
 | Heartbeat | 対応 | `OCPPCommCtrlr.HeartbeatInterval` ごと（受理された BootNotification でも設定されます） |
 | LogStatusNotification | 対応 | GetLog の進捗（Uploading → Uploaded / UploadFailure。新しい GetLog で取り消した送信には AcceptedCanceled）。TriggerMessage では送信中は `Uploading`、それ以外は `Idle` |
-| MeterValues | 対応 | TriggerMessage で送信します（context `Trigger`、計測項目は `AlignedDataCtrlr.Measurands`）。トランザクション中の計測値は TransactionEvent で送ります。`AlignedDataCtrlr.Interval` ごとの時刻同期値も送信します（context `Sample.Clock`、evseId 0 とトランザクションのない EVSE。v0.4） |
+| MeterValues | 対応 | TriggerMessage で送信します（context `Trigger`、計測項目は `AlignedDataCtrlr.Measurands`）。トランザクション中の計測値は TransactionEvent で送ります。`AlignedDataCtrlr.Interval` ごとの時刻同期値も送信します（context `Sample.Clock`、evseId 0 とトランザクションのない EVSE。v0.4）。それぞれの後に FiscalMetering の NotifyEvent を送ります |
 | NotifyChargingLimit | 対応 | 外部制限値を設定したとき（`chargingLimitSource` `EMS`。`SmartChargingCtrlr.NotifyChargingLimitWithSchedules` が true ならスケジュール付き）。Boot 受理中のみ。[Smart Charging](smart-charging.md#ocpp-201) を参照 |
 | NotifyCustomerInformation | 対応 | CustomerInformation への応答を分割して送信します（各 512 文字、`seqNo` は 0 から、最後以外は `tbc`） |
 | NotifyDisplayMessages | 対応 | GetDisplayMessages への応答として 4 件ずつ分割して送信（最後以外は `tbc`） |
 | NotifyEVChargingNeeds | Not supported | ISO 15118 |
 | NotifyEVChargingSchedule | Not supported | ISO 15118 |
-| NotifyEvent | 対応 | イベントごとに 1 パート。`ConnectorPlugRetentionLock.Problem` の変更時（`HardWiredNotification`）と変数モニターの発火時（`Alerting` / `Delta` / `Periodic`、`variableMonitoringId`、閾値復帰で `cleared`。`MonitoringCtrlr.ActiveMonitoringLevel` 以内のみ、オフライン中は `OfflineQueuingSeverity` 以内をキュー）に送信。コネクター故障は `stoppedReason` のみで報告 |
+| NotifyEvent | 対応 | イベントごとに 1 パート。`ConnectorPlugRetentionLock.Problem` の変更時（`HardWiredNotification`）、evseId 0 とアイドルの各 EVSE の時刻同期 MeterValues の後（コンポーネント `FiscalMetering`、変数 `EnergyImportRegister`、`Periodic`、`HardWiredNotification`。応答を待つため、遅い CSMS では次の境界が遅れるか飛ばされます）、変数モニターの発火時（`Alerting` / `Delta` / `Periodic`、`variableMonitoringId`、閾値復帰で `cleared`。`MonitoringCtrlr.ActiveMonitoringLevel` 以内のみ、オフライン中は `OfflineQueuingSeverity` 以内をキュー）に送信。コネクター故障は `stoppedReason` のみで報告 |
 | NotifyMonitoringReport | 対応 | GetMonitoringReport に `DeviceDataCtrlr.ItemsPerMessage[GetReport]` 変数ずつのパートで応答（`seqNo` は 0 から、最後以外は `tbc`） |
 | NotifyReport | 対応 | GetBaseReport への応答を分割して送信します（各 `DeviceDataCtrlr.ItemsPerMessage[GetReport]` 件、`seqNo` は 0 から、最後以外は `tbc`） |
 | PublishFirmwareStatusNotification | 対応 | PublishFirmware の進捗（`requestId` 付き）: Downloading、Downloaded、ChecksumVerified、Published（配信場所 `http://<充電器 ID>.local/firmware/<checksum>` 付き）、または DownloadFailed / InvalidChecksum / PublishFailed。TriggerMessage では最後の状態、Published または未送信なら `Idle` |
