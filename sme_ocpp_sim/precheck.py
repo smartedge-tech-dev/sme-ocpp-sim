@@ -191,6 +191,8 @@ class PrecheckRun:
         self._steps: Dict[str, List[Dict[str, Any]]] = {}   # case -> its step records (finished cases)
         self._dia: Dict[str, Dict[str, Any]] = {}       # case -> {tracks: {runner track: diagram track}, items}
         self._task: Optional[asyncio.Task] = None
+        #: charger id -> (its station, the state saved before the first case on it) (:meth:`_restore`).
+        self._baseline: Dict[str, Tuple[Any, Any]] = {}
 
     # ------------------------------------------------------------ control
 
@@ -303,9 +305,25 @@ class PrecheckRun:
         runner.start()
         return await runner.wait()
 
+    def _restore(self, case: str, cid: str, station: Any) -> bool:
+        """The first case on ``cid`` saves its station's persistent state (configuration keys / variables and
+        monitors, charging profiles, local list and cache, reservations, availability, display messages, CA
+        certificates: :meth:`.VersionStation.save_state`), every later case restores it, so each case starts as on
+        a freshly booted charger. True when the restore queued frames."""
+        saved = self._baseline.get(cid)
+        try:
+            if saved is None or saved[0] is not station:   # first use (or the charger was rebuilt)
+                self._baseline[cid] = (station, station.save_state())
+                return False
+            return bool(station.restore_state(saved[1]))
+        except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
+            log.warning("pre-check %s: restore %s: %s: %s", case, cid, type(e).__name__, e)
+            return False
+
     async def _reset(self, sc: Any) -> None:
         """Instead of the CLI's fresh engine: end what an earlier case (or the user) left on the case's chargers -
-        stop transactions, unplug, clear faults - and wait until their frames settle (no new frame for
+        stop transactions, unplug, clear faults, restore the persistent state saved before the first case on the
+        charger (:meth:`_restore`) - and wait until their frames settle (no new frame for
         :data:`SETTLE_S`, at most :data:`SETTLE_MAX_S`), so they do not land in the case's frame window. A problem
         is logged; the case still runs."""
         from .scenario import ops
@@ -334,6 +352,7 @@ class PrecheckRun:
                     except Exception as e:  # noqa: BLE001 - a reset problem never stops the suite
                         log.warning("pre-check %s: reset %s %s connector %s: %s: %s", sc.name, cid,
                                     fn.__name__, conn, type(e).__name__, e)
+            touched |= self._restore(sc.name, cid, rt.station)
         if not touched:
             return
         flog = self.engine.frame_log

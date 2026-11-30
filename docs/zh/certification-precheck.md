@@ -177,6 +177,20 @@ sme-ocpp-sim scenario run --suite cert/1.6 -c precheck.yaml --param cp=CP001 \
 因此不会为每个用例重新启动引擎，而是在每个用例之前结束先前用例在其充电桩上留下的状态（停止交易、拔枪、清除故障），
 并等待帧稳定。同一时间只能运行一个预检或场景。
 
+为了不让后面的用例看到前面用例对充电桩所做的修改（例如 TC_004_2 的 `ConnectionTimeOut=5` 使 TC_011_1 等待插枪超时），
+每台充电桩的状态在使用它的第一个用例之前保存，并在之后每个用例之前恢复，相当于按配置重新启动后的状态：
+
+- **用例之间恢复：** 1.6 配置键；2.0.1 / 2.1 设备模型变量（所有属性值）和变量监视器；CSMS 安装的充电配置文件；之后新建的
+  预约（直接丢弃，不发送 ReservationStatusUpdate）；本地授权列表及其版本、授权缓存；连接器 / EVSE 和整站的可用性
+  （Inoperative 恢复为 Operative，并发送 StatusNotification）；显示消息；已安装的 CA 证书；2.1 的 DER 控制、周期事件流、
+  默认费率、允许的能量传输和 AFRR 信号。被修改设置的监听器会像接受 ChangeConfiguration / SetVariables 后一样执行
+  （例如心跳间隔会生效）。
+- **不恢复：** 连接凭据和网络设置（1.6 的 `AuthorizationKey` / `SecurityProfile`，2.0.1 的 `SecurityProfile` /
+  `BasicAuthPassword` / `NetworkConfigurationPriority` 及网络配置文件，CertificateSigned 下发的客户端证书）：CSMS 已按新值
+  工作，恢复会导致充电桩无法连接。固件更新 / 日志上传任务和安全事件日志（属于历史而非设置）。电能寄存器和交易 ID
+  （与真实充电桩一样继续累加）。用户设置的仿真开关（故障注入、DataTransfer 应答）。CSMS 自身的状态（请用操作员钩子的
+  `before_case` 事件重置）。
+
 | 区域 | 作用 |
 |---|---|
 | 顶部栏 | 套件（`cert/1.6`、`cert/2.0.1`）、模式（**自动** 一直运行，**单步** 在每个步骤前暂停；运行中可切换）、**运行所选** / **全部运行**（所有 covered 用例）、**中止**，以及套件判定 JSON 和 JUnit XML 下载。 |

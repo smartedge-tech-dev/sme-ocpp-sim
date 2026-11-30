@@ -665,6 +665,28 @@ class DeviceModel:
             fn(var.values[AT.actual])
         self._watch(var)
 
+    def save_values(self) -> Dict[Key, Dict[AttributeEnumType, str]]:
+        """A copy of every variable's attribute values (for :meth:`restore_values`)."""
+        return {k: dict(v.values) for k, v in self._vars.items()}
+
+    def restore_values(self, saved: Dict[Key, Dict[AttributeEnumType, str]],
+                       keep: Iterable[Tuple[str, str]] = ()) -> None:
+        """Put back the values of :meth:`save_values`, except the variables named ``(component, variable)`` in
+        ``keep``; the listener and the watchers of a changed ``Actual`` are called, as after an accepted
+        SetVariables."""
+        skip = set(keep)
+        for k, values in saved.items():
+            var = self._vars.get(k)
+            if var is None or (var.component, var.variable) in skip or var.values == values:
+                continue
+            changed = var.values.get(AT.actual) != values.get(AT.actual)
+            var.values = dict(values)
+            if changed:
+                fn = self._listeners.get(k)
+                if fn is not None and AT.actual in values:
+                    fn(values[AT.actual])
+                self._watch(var)
+
     def _watch(self, var: Variable) -> None:
         for fn in list(self.watchers):
             fn(var)

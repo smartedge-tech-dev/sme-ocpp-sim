@@ -26,21 +26,26 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-@pytest.fixture
-def app(tmp_path):
+def _client(tmp_path, version="1.6"):
     port = _free_port()
     cfg = {"simulation": {"time_scale": 3600},
-           "csms_defaults": {"url": f"ws://127.0.0.1:{port}/ocpp", "ocpp_version": "1.6",
+           "csms_defaults": {"url": f"ws://127.0.0.1:{port}/ocpp", "ocpp_version": version,
                              "reconnect": {"min_s": 0.05, "max_s": 0.2, "jitter": 0}},
            "chargers": [{"id": "CP1", "auth_mode": "csms_only"}],
-           "mini_csms": {"enabled": True, "port": port, "versions": ["1.6"], "boot": {"interval": 2}}}
+           "mini_csms": {"enabled": True, "port": port, "versions": [version], "boot": {"interval": 2}}}
     text = yaml.safe_dump(cfg)
     path = tmp_path / "sim.yaml"
     path.write_text(text, encoding="utf-8")
     engine = OcppEngine(SimConfig.model_validate(cfg), config_text=text, config_path=path)
     engine.push_interval = 0.05
     engine.stop_grace_s = 0.2
-    with TestClient(create_app(engine, path)) as client:
+    return TestClient(create_app(engine, path)), engine
+
+
+@pytest.fixture
+def app(tmp_path):
+    client, engine = _client(tmp_path)
+    with client:
         yield client, engine
 
 
@@ -201,3 +206,67 @@ def test_step_gate_released_on_abort_and_skip_without_waiter():
     asyncio.run(go())
     # no await_csms step waits: nothing to skip
     assert ScenarioRunner.operator_skip(SimpleNamespace(_skips={}, _events={}), "x") is False
+
+
+def _online_station(engine, timeout=30.0):
+    from sme_ocpp_sim.scenario import ops
+
+    end = time.monotonic() + timeout
+    rt = ops.runtime(engine, "CP1")
+    while not rt.online:
+        assert time.monotonic() < end, "CP1 did not come online"
+        time.sleep(0.05)
+    return rt.station
+
+
+def _reset_twice(c, engine, suite, case_id, change):
+    """Two cases in a row on the shared engine: the first ``_reset`` saves the station's state, ``change`` stands
+    in for what the first case does to the station, the second ``_reset`` (before the next case) undoes it."""
+    from sme_ocpp_sim import precheck
+    from sme_ocpp_sim.scenario import cert
+
+    run = precheck.PrecheckRun(engine, suite, ids=[case_id])
+    sc = cert.scenario_of(precheck.case_of(suite, case_id))
+    cert.apply_params(sc, {"cp": "CP1"}, strict=False)
+    c.portal.call(run._reset, sc)
+    c.portal.call(change)
+    c.portal.call(run._reset, sc)
+
+
+def test_reset_restores_16_configuration_between_cases(app):
+    c, engine = app
+    st = _online_station(engine)
+    assert st.store.value("ConnectionTimeOut") == "60"
+    password = st.store.value("AuthorizationKey")
+
+    def change():   # e.g. TC_004_2's set_variable ConnectionTimeOut=5, a local list, ChangeAvailability
+        assert st.store.set("ConnectionTimeOut", "5").value == "Accepted"
+        st.local_list.version = 7
+        st.conns[1].operative = False
+
+    _reset_twice(c, engine, SUITE, BOOT, change)
+    assert st.store.value("ConnectionTimeOut") == "60"
+    assert st.local_list.version == 0 and st.conns[1].operative
+    assert st.store.value("AuthorizationKey") == password   # credentials agreed with the CSMS are kept
+
+
+def test_reset_restores_201_variables_between_cases(tmp_path):
+    from sme_ocpp_sim import precheck
+    from sme_ocpp_sim.protocol.v201 import device_model as dm
+    from sme_ocpp_sim.scenario import cert
+
+    suite = "cert/2.0.1"
+    case_id = next(x.id for x in cert.cases(precheck._suite_key(suite)) if x.status == "covered")
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        st = _online_station(engine)
+        default = st.dm.value(dm.EV_CONNECTION_TIMEOUT)
+
+        def change():
+            st.dm.configure(dm.EV_CONNECTION_TIMEOUT, "5")
+            st.display_messages[1] = object()
+            st.evses[1].operative = False
+
+        _reset_twice(c, engine, suite, case_id, change)
+        assert st.dm.value(dm.EV_CONNECTION_TIMEOUT) == default != "5"
+        assert st.display_messages == {} and st.evses[1].operative

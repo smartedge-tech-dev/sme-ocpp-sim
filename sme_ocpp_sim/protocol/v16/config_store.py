@@ -144,6 +144,24 @@ class ConfigStore:
             raise ValueError(f"configuration key {key!r}: {value!r} is not a valid {d.type.value}")
         self._values[key] = norm
 
+    def values(self) -> Dict[str, str]:
+        """A copy of every key's current value (for :meth:`restore`)."""
+        return dict(self._values)
+
+    def restore(self, values: Mapping[str, str], keep: Iterable[str] = ()) -> None:
+        """Put back the values of :meth:`values` (except the keys in ``keep``), whatever their mutability; the
+        listeners of a changed key are called, as after an accepted ChangeConfiguration."""
+        skip = set(keep)
+        for key, value in values.items():
+            if key in skip or key not in self._values or self._values[key] == value:
+                continue
+            self._values[key] = value
+            for cb in list(self._listeners):
+                try:
+                    cb(key, value)
+                except Exception:  # noqa: BLE001 - as in set()
+                    log.exception("configuration listener failed for %s", key)
+
     def add_listener(self, cb: Listener) -> None:
         self._listeners.append(cb)
 

@@ -203,7 +203,7 @@ from ..base import AuthResult as A
 from ..base import DomainStatus as S
 from ..base import StopReason as R
 from ..meter_faults import MeterFaults, impairments_of, meter_faults
-from ..station import StationHost, VersionStation
+from ..station import StationHost, VersionStation, copy_attrs, put_attrs
 from .adapter import Adapter16
 from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at
 from .config_store import ConfigStore
@@ -494,6 +494,42 @@ class Station16(VersionStation):
 
     def set_heartbeat_interval(self, seconds: int) -> None:
         self.store.set(HEARTBEAT_KEY, str(seconds))
+
+    #: Not restored by :meth:`restore_state`: the connection's credentials, agreed with the CSMS.
+    _KEEP_KEYS = (AUTH_KEY_KEY, SECURITY_PROFILE_KEY)
+
+    def save_state(self) -> Any:
+        return {"config": self.store.values(), "profiles": copy_attrs(self.profiles),
+                "local_list": copy_attrs(self.local_list), "cache": copy_attrs(self.cache),
+                "reservations": dict(self.reservations), "station_operative": self._station_operative,
+                "operative": {i: c.operative for i, c in self.conns.items()},
+                "roots": {k: list(v) for k, v in self.security.roots.items()}}
+
+    def restore_state(self, state: Any) -> bool:
+        self.store.restore(state["config"], keep=self._KEEP_KEYS)
+        put_attrs(self.profiles, state["profiles"])
+        put_attrs(self.local_list, state["local_list"])
+        put_attrs(self.cache, state["cache"])
+        self.security.roots = {k: list(v) for k, v in state["roots"].items()}
+        self._pending_profile = None
+        frames = False
+        for rid, r in list(self.reservations.items()):
+            if state["reservations"].get(rid) is not r:
+                del self.reservations[rid]
+                r.cancel_timer()
+                frames = True
+        if self._station_operative != state["station_operative"]:
+            self._station_operative, frames = state["station_operative"], True
+        self._station_pending = None
+        for i, op in state["operative"].items():
+            c = self.conns.get(i)
+            if c is not None:
+                frames |= c.operative != op
+                c.operative, c.pending_operative = op, None
+        if frames:
+            self._refresh_station()
+            self._refresh_all()
+        return frames
 
     def snapshot(self) -> Dict[str, Any]:
         def conn(c: _Conn) -> Dict[str, Any]:

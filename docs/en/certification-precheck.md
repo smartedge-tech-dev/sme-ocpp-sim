@@ -197,6 +197,24 @@ the configured chargers and CSMS, with the same semantics as `scenario run --sui
 of a freshly started engine each case first ends what an earlier case left on its chargers (stops transactions,
 unplugs, clears faults) and waits until their frames settle. One pre-check or scenario runs at a time.
 
+So that a case does not see what an earlier one changed on the station (e.g. TC_004_2's `ConnectionTimeOut=5`
+expiring TC_011_1's wait for the cable), the state of each charger is saved before the first case on it and put
+back before every later one, as if freshly booted from the config:
+
+- **Reset between cases:** the 1.6 configuration keys; the 2.0.1 / 2.1 device-model variables (all attribute values)
+  and variable monitors; charging profiles installed by the CSMS; reservations made since (dropped without
+  ReservationStatusUpdate); the local authorization list and its version, the authorization cache; connector / EVSE
+  and station availability (Inoperative back to Operative, with its StatusNotification); display messages; installed
+  CA certificates; 2.1 DER controls, periodic event streams, default tariffs, allowed energy transfer and the AFRR
+  signal. A changed setting's listener runs as after an accepted ChangeConfiguration / SetVariables (e.g. a new
+  heartbeat interval takes effect).
+- **Not reset:** the connection's credentials and network settings (1.6 `AuthorizationKey` / `SecurityProfile`,
+  2.0.1 `SecurityProfile` / `BasicAuthPassword` / `NetworkConfigurationPriority` and network profiles, the client
+  certificate from CertificateSigned): the CSMS now expects the new ones, so reverting them would lock the charger
+  out. Firmware update / log upload jobs and the security event log (history, not settings). The energy register
+  and transaction ids, which keep counting as on a real charger. Simulation switches set by the user (impairments,
+  DataTransfer answers). The CSMS's own state: reset it with the operator hook's `before_case` event.
+
 | Area | What it does |
 |---|---|
 | Top bar | Suite (`cert/1.6`, `cert/2.0.1`), mode (**Auto** runs straight through, **Step** pauses before every step; switchable while it runs), **Run selected** / **Run all** (every covered case), **Abort**, downloads of the suite verdict JSON and JUnit XML. |

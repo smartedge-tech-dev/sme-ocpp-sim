@@ -13,11 +13,24 @@ adapter -> ``rpc``. A station sees the shell only through :class:`StationHost`, 
 from __future__ import annotations
 
 import asyncio
+import copy
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Coroutine, Dict, List, Optional, Protocol, Sequence, Tuple
 
 from .base import AuthResult, BootResult, Command, ConfigEntry, VersionAdapter
+
+
+def copy_attrs(obj: Any) -> Dict[str, Any]:
+    """For :meth:`VersionStation.save_state`: the attributes of a plain store object (local list, auth cache,
+    profile store ...), each container copied one level deep."""
+    return {k: copy.copy(v) for k, v in vars(obj).items()}
+
+
+def put_attrs(obj: Any, saved: Dict[str, Any]) -> None:
+    """Put back what :func:`copy_attrs` saved (copied again, so the snapshot can be restored more than once)."""
+    for k, v in saved.items():
+        setattr(obj, k, copy.copy(v))
 
 
 class StationHost(Protocol):
@@ -195,6 +208,18 @@ class VersionStation(ABC):
     @abstractmethod
     def tick(self) -> None:
         """One power-model step of every charging connector."""
+
+    def save_state(self) -> Any:
+        """The persistent state a CSMS (or a scenario) can change - configuration, charging profiles, local list,
+        availability ... - as an opaque value for :meth:`restore_state`. The web pre-check saves it before the
+        first case on this charger and restores it before every later one, in place of the CLI's fresh engine.
+        Call it with no transaction running. Default: ``None`` (nothing to restore)."""
+        return None
+
+    def restore_state(self, state: Any) -> bool:
+        """Put back what :meth:`save_state` returned (with no transaction running). True when it queued frames
+        (e.g. StatusNotifications of a connector made Operative again), so the caller lets them settle."""
+        return False
 
     @abstractmethod
     def snapshot(self) -> Dict[str, Any]:
