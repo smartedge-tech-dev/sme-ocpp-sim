@@ -36,7 +36,7 @@ dependencies = [
 # schema: optional runtime check of 2.0.1 payloads against user-supplied JSON schemas (protocol/v201/schema.py).
 # A dateTime "format" is only checked when rfc3339-validator is installed as well.
 schema = ["jsonschema"]
-dev = ["pytest", "httpx", "ocpp==2.1.0", "jsonschema", "playwright", "pillow"]
+dev = ["pytest", "pytest-xdist", "httpx", "ocpp==2.1.0", "jsonschema", "playwright", "pillow"]
 
 [project.urls]
 Homepage = "https://github.com/smartedge-tech-dev/sme-ocpp-sim"

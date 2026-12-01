@@ -1,31 +1,79 @@
 name: CI
 
+# push: main, the long-lived features/** integration branches and release tags. Every other branch is
+# tested through its pull request only (push + pull_request used to run the whole matrix twice per PR).
 on:
   push:
+    branches: [main, "features/**"]
+    tags: ["v*"]
   pull_request:
 
+# A newer push to the same PR / branch cancels the run it supersedes. main and tags are never cancelled,
+# so every merged commit and every release keeps a result.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+
 jobs:
+  # Docs-only changes (docs/**, top-level *.md) skip the pytest steps; docs.yml builds the site with
+  # mkdocs --strict on every PR. This is not a workflow-level paths-ignore: the "main: required CI" ruleset
+  # requires each matrix check by name, so the test jobs must still start and report success (a job skipped
+  # by a job-level `if` would not report its matrix names). docs/assets/precheck/ is generated and compared
+  # by tests/test_scenario_diagram.py, so it counts as code. Tags, new branches and failed diffs run everything.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          code=true
+          if [ "$GITHUB_REF_TYPE" != tag ] && [ -n "${BASE//0/}" ] && files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
+            echo "$files"
+            if [ -n "$files" ] && ! echo "$files" | grep -vE '^docs/|^[^/]*\.md$' | grep -q . \
+                && ! echo "$files" | grep -q '^docs/assets/precheck/'; then
+              code=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # Keep every entry: the ruleset requires all five check names.
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.12"]
         include:
           - os: macos-latest
             python: "3.12"
+    env:
+      RUN_TESTS: ${{ needs.changes.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - if: env.RUN_TESTS == 'true'
+        uses: actions/checkout@v4
+      - if: env.RUN_TESTS == 'true'
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: python -m pip install -e ".[dev]"
+      - if: env.RUN_TESTS == 'true'
+        run: python -m pip install -e ".[dev]"
       # The sme-sim-common pytest plugin (asyncio timeout + hang dump) is activated automatically.
-      - run: python -m pytest -q
+      # pytest-xdist: one worker per core (tests are independent: free ports, tmp_path, no shared files).
+      - if: env.RUN_TESTS == 'true'
+        run: python -m pytest -q -n auto
       # The 2.0.1 station suites again as OCPP 2.1 (Station21 inherits Station201; 2.1 is a superset of 2.0.1).
-      - run: python -m pytest -q tests/test_station201.py tests/test_station201_remote.py tests/test_station201_device_model.py tests/test_station201_smart_charging.py tests/test_station201_spec_rules.py
+      - if: env.RUN_TESTS == 'true'
+        run: python -m pytest -q -n auto tests/test_station201.py tests/test_station201_remote.py tests/test_station201_device_model.py tests/test_station201_smart_charging.py tests/test_station201_spec_rules.py
         env:
           OCPPSIM_V201_SUITE: "2.1"
 
