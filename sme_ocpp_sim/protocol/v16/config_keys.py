@@ -109,7 +109,8 @@ KEYS: Tuple[ConfigKeyDef, ...] = (
     _k("MaxChargingProfilesInstalled", _INT, True, "10"),  # §9.4.5 p.108
     # ---- Security Whitepaper ed.4 §7 (M8; all optional there). AdditionalRootCertificateCheck is required
     # unless only profile 1 is implemented and AuthorizationKey unless only profile 3 is (§7.1 / §7.2): both are
-    # served. AdditionalRootCertificateCheck is not supported (always false, §7.1 / M05.FR.08 do not apply).
+    # served. AdditionalRootCertificateCheck (R, default false) is set by the charger's ``config_keys`` /
+    # ``set_variable``; while true InstallCertificate follows M05.FR.08 - .13 (v16.station).
     # AuthorizationKey (W, A01) is the Basic Auth password: GetConfiguration lists it without a value, a change
     # reconnects with it (v16.station); its default is the charger's ``password``. CpoName sets the O RDN of a
     # CSR (A02.FR.29). CertificateStoreMaxLength bounds InstallCertificate (M05.FR.03, runtime.security.CERT_MAX).

@@ -486,6 +486,9 @@ class ChargerConfig(StrictModel):
     #: Hash algorithm of the CertificateHashData GetInstalledCertificateIds reports (the station picks one; the
     #: scenario op ``set_variable`` OCPPSim.CertificateHashAlgorithm changes it at run time).
     certificate_hash_algorithm: Literal["SHA256", "SHA384", "SHA512"] = "SHA256"
+    #: OCPP 1.6 UnlockConnector answer (§5.18): ``UnlockFailed`` = the lock did not open, ``NotSupported`` = no
+    #: connector lock. A running transaction is stopped first unless NotSupported.
+    unlock_result: Literal["Unlocked", "UnlockFailed", "NotSupported"] = "Unlocked"
     # BootNotification identity; lengths are the 1.6 CiString limits (chargePointVendor/Model 20,
     # chargePointSerialNumber 25, firmwareVersion 50).
     vendor: QuotedStr = Field("SmartEdge", min_length=1, max_length=20)

@@ -174,12 +174,13 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `basic_auth_user` | （充電器 ID） | Basic 認証のユーザー名。別の値は事前認証用（2.0.1 TC_A_02：CSMS が拒否すべき） |
 | `offered_subprotocols` | （自身のみ） | 提示する Sec-WebSocket-Protocol（順序どおり、1.6 TC_088：`[ocpp0.1]`）。CSMS は充電器自身のサブプロトコルを選ぶ必要があります |
 | `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`：GetInstalledCertificateIds が報告するハッシュ。シナリオ操作 `set_variable` の OCPPSim.CertificateHashAlgorithm で変更可 |
+| `unlock_result` | `Unlocked` | OCPP 1.6：UnlockConnector の応答 `Unlocked` / `UnlockFailed` / `NotSupported`。`NotSupported` 以外は実行中のトランザクションを先に停止します |
 | `vendor` | `"SmartEdge"` | BootNotification の `chargePointVendor`（最大 20 文字） |
 | `model` | `"SIM-AC6"` | `chargePointModel`（最大 20 文字） |
 | `serial` | なし | `chargePointSerialNumber`（最大 25 文字） |
 | `firmware` | `"0.1.0"` | `firmwareVersion`（最大 50 文字） |
 | `connectors` | `1` | コネクター数（1〜32）。すべてのコネクターが以下の電源設定と `max_power_w` を共有します。OCPP 2.0.1 では EVSE の数（各 1 コネクター） |
-| `config_keys` | `{}` | OCPP 1.6: 設定キーの初期値（例: `HeartbeatInterval: 300`）。数値と真偽値は引用符なしで書けます。2.0.1 の充電器では使いません（`variables` を参照）。`AuthorizationKey` はここでは設定できません（`password` を使います）。Security Whitepaper のキー `SecurityProfile`（使用中のプロファイル。ChangeConfiguration で引き上げ、次の Reset で適用）、`CpoName`（既定は `vendor`）、`CertificateStoreMaxLength`、`AdditionalRootCertificateCheck`（`false`）もあります |
+| `config_keys` | `{}` | OCPP 1.6: 設定キーの初期値（例: `HeartbeatInterval: 300`）。数値と真偽値は引用符なしで書けます。2.0.1 の充電器では使いません（`variables` を参照）。`AuthorizationKey` はここでは設定できません（`password` を使います）。Security Whitepaper のキー `SecurityProfile`（使用中のプロファイル。ChangeConfiguration で引き上げ、次の Reset で適用）、`CpoName`（既定は `vendor`）、`CertificateStoreMaxLength`、`AdditionalRootCertificateCheck`（`false`。`true` で Whitepaper M05 のルート置換規則が有効、[メッセージ](messages.md#ocpp-16-interpretations) を参照）もあります |
 | `auth_mode` | `local_then_csms` | `local_only`（`id_tags` のみ）、`csms_only`（常に Authorize）、`local_then_csms`（まず `id_tags`、次に Authorize）、`accept_all` |
 | `id_tags` | `[]` | ローカルで受け付ける ID タグ（各最大 20 文字、重複不可） |
 | `boot_retry_s` | `60.0` | CSMS が interval 0 で Pending / Rejected を返したときの Boot 再送間隔 |

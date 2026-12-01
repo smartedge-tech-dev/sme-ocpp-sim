@@ -223,7 +223,7 @@ class Adapter16(d.VersionAdapter):
     async def _remote_start(self, runtime: d.CommandSink, payload: dict) -> dict:
         req = self._parse("RemoteStartTransaction", payload)
         if req.connector_id is not None:
-            # TODO(spec): connectorId 0 on RemoteStartTransaction is treated as out of range (must be > 0).
+            # §6.33: "connectorId SHALL be > 0"; 0 is out of range.
             _check_connector(req.connector_id, runtime, allow_zero=False)
         profile = None
         if req.charging_profile is not None:
@@ -258,7 +258,8 @@ class Adapter16(d.VersionAdapter):
     async def _trigger(self, runtime: d.CommandSink, payload: dict) -> dict:
         req = self._parse("TriggerMessage", payload)
         if req.connector_id is not None:
-            # TODO(spec): connectorId 0 is accepted for TriggerMessage (charger-wide request).
+            # §5.17: "a request for a statusNotification for connectorId 0 is a request for the status of the
+            # Charge Point", so 0 is accepted although the §6.51 table says connectorId > 0.
             _check_connector(req.connector_id, runtime, allow_zero=True)
         what = d.TriggerWhat(req.requested_message.value)
         st = await runtime.handle(d.Trigger(what, req.connector_id))
@@ -268,7 +269,9 @@ class Adapter16(d.VersionAdapter):
 
     async def _unlock(self, runtime: d.CommandSink, payload: dict) -> dict:
         req = self._parse("UnlockConnector", payload)
-        _check_connector(req.connector_id, runtime, allow_zero=False)
+        if req.connector_id > runtime.connector_count:  # errata 3.87: an unknown connectorId -> NotSupported
+            return dump(m.UnlockConnectorResponse(status=d.UnlockStatus.NOT_SUPPORTED.value))
+        _check_connector(req.connector_id, runtime, allow_zero=False)  # 0 / negative: §6.53 connectorId > 0
         st: d.UnlockStatus = await runtime.handle(d.Unlock(req.connector_id))
         return dump(m.UnlockConnectorResponse(status=st.value))
 

@@ -295,7 +295,9 @@ class Security:
         """Installed CA certificates plus the client certificate (2.0.1 CertificateEntries)."""
         return len(self._all_roots()) + (1 if self.client_cert_file else 0)
 
-    def install(self, use: CertUse, pem: str) -> CertStatus:
+    def install(self, use: CertUse, pem: str, *, replace: bool = False) -> CertStatus:
+        """Install a CA certificate; ``replace``: it replaces every installed certificate of ``use`` (1.6
+        AdditionalRootCertificateCheck, WP M05.FR.09)."""
         try:
             certs = load_chain(pem)
         except ValueError:
@@ -306,8 +308,10 @@ class Security:
         stored = self.roots.setdefault(use, [])
         if cert in stored:
             return CertStatus.ACCEPTED
-        if len(self._all_roots()) >= self.max_certificates:
+        if len(self._all_roots()) - (len(stored) if replace else 0) >= self.max_certificates:
             return CertStatus.REJECTED
+        if replace:
+            stored.clear()
         stored.append(cert)
         return CertStatus.ACCEPTED
 

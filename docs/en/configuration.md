@@ -178,12 +178,13 @@ charger's `session.target_soc`):
 | `basic_auth_user` | (charger id) | Basic Auth username; another value is a pre-certification knob (2.0.1 TC_A_02: the CSMS must refuse it) |
 | `offered_subprotocols` | (own only) | Sec-WebSocket-Protocol values offered, in order (1.6 TC_088: `[ocpp0.1]`); the CSMS must still select the charger's own subprotocol |
 | `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`: hash algorithm GetInstalledCertificateIds reports; scenario op `set_variable` OCPPSim.CertificateHashAlgorithm changes it |
+| `unlock_result` | `Unlocked` | OCPP 1.6: UnlockConnector answer, `Unlocked` / `UnlockFailed` / `NotSupported`; a running transaction is stopped first unless `NotSupported` |
 | `vendor` | `"SmartEdge"` | BootNotification `chargePointVendor` (max. 20 characters) |
 | `model` | `"SIM-AC6"` | `chargePointModel` (max. 20) |
 | `serial` | none | `chargePointSerialNumber` (max. 25) |
 | `firmware` | `"0.1.0"` | `firmwareVersion` (max. 50) |
 | `connectors` | `1` | Number of connectors (1–32); all share the supply settings and `max_power_w` below. OCPP 2.0.1: the number of EVSEs, each with one connector |
-| `config_keys` | `{}` | OCPP 1.6: initial configuration keys, e.g. `HeartbeatInterval: 300`; numbers and booleans may be unquoted. Not used by a 2.0.1 charger (see `variables`). `AuthorizationKey` cannot be set here (it is the `password`); the Security Whitepaper keys `SecurityProfile` (the profile in use; ChangeConfiguration raises it, applied at the next Reset), `CpoName` (default `vendor`), `CertificateStoreMaxLength` and `AdditionalRootCertificateCheck` (`false`) are |
+| `config_keys` | `{}` | OCPP 1.6: initial configuration keys, e.g. `HeartbeatInterval: 300`; numbers and booleans may be unquoted. Not used by a 2.0.1 charger (see `variables`). `AuthorizationKey` cannot be set here (it is the `password`); the Security Whitepaper keys `SecurityProfile` (the profile in use; ChangeConfiguration raises it, applied at the next Reset), `CpoName` (default `vendor`), `CertificateStoreMaxLength` and `AdditionalRootCertificateCheck` (`false`; `true` enables the Whitepaper M05 root replacement rules, see [Messages](messages.md#ocpp-16-interpretations)) are |
 | `auth_mode` | `local_then_csms` | `local_only` (only `id_tags`), `csms_only` (always Authorize), `local_then_csms` (`id_tags` first, then Authorize), `accept_all` |
 | `id_tags` | `[]` | Locally accepted id tags (max. 20 characters each, no duplicates) |
 | `boot_retry_s` | `60.0` | Boot retry delay when the CSMS answers Pending / Rejected with interval 0 |

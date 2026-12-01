@@ -16,9 +16,9 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 / 2.1 充
 | Heartbeat | 用 `currentTime` 记录时钟偏差 |
 | StatusNotification | connector 0 及各 connector；`errorCode`、`info`、`vendorErrorCode`；重连时 StatusNotification（重连时刻）先于排队的交易消息（保留原时间戳）发送 |
 | Authorize | 取决于 `auth_mode`（见 [配置](configuration.md)） |
-| StartTransaction | 取得 `transactionId`；`idTagInfo` 不是 Accepted 时停止交易 |
+| StartTransaction | 取得 `transactionId`。`idTagInfo` 不是 Accepted 时，先继续充电至 `MaxEnergyOnInvalidId` Wh（0 = 不充），然后 `StopTransactionOnInvalidId` 为 true 时以 reason `DeAuthorized` 停止交易，为 false 时只停止供电（`SuspendedEVSE`，交易继续） |
 | StopTransaction | `reason`、`transactionData`：从交易开始起每隔 `MeterValueSampleInterval` 采样的 `StopTxnSampledData` measurand（`Sample.Periodic`）及结束值（`Transaction.End`），每个 `ClockAlignedDataInterval` 时钟边界的 `StopTxnAlignedData` measurand（`Sample.Clock`）；两个 key 都为空时不带。电表不报告的 measurand（Energy.Active.Import.Register、Power.Active.Import、Current.Import、Voltage、SoC 以外）或超过其 `*MaxLength` key 的列表，ChangeConfiguration 回 `Rejected` |
-| MeterValues | 交易中每隔 `MeterValueSampleInterval` 发送采样值；measurand 取自 `MeterValuesSampledData`，带 `location` / `context`。时钟对齐的 MeterValues 消息（`ClockAlignedDataInterval` / `MeterValuesAlignedData`）尚未发送（`transactionData` 中的 `StopTxnAlignedData` 读数会发送） |
+| MeterValues | 交易中每隔 `MeterValueSampleInterval` 发送采样值；measurand 取自 `MeterValuesSampledData`，带 `location` / `context`。时钟对齐：`ClockAlignedDataInterval` > 0 时，从 UTC 零点起的每个时钟边界，每个 connector 发送 `MeterValuesAlignedData` 的 measurand（context `Sample.Clock`），交易进行中带 `transactionId` |
 | DataTransfer | 从 UI 或 HTTP API 手动发送 |
 | FirmwareStatusNotification | Downloading → Downloaded → Installing →（重启、BootNotification）→ Installed；失败注入时为 DownloadFailed / InstallationFailed |
 | DiagnosticsStatusNotification | Uploading → Uploaded / UploadFailed |
@@ -39,7 +39,7 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 / 2.1 充
 | ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported。`AuthorizationKey`（Security Whitepaper A01）：16〜40 个字符，之后用新的 Basic 认证密码重连；Profile 3 时为 `Rejected`。`SecurityProfile`（A05）：仅当高于当前 Profile 且满足前提（1 / 2 需 AuthorizationKey，2 / 3 需 CSMS 根证书，3 需客户端证书，以及合适的 url）时 `Accepted`；在下次 Reset 时生效，无法连接时回退到原 Profile |
 | Reset | Soft / Hard：结束交易、断开、重连并重新 Boot |
 | TriggerMessage | BootNotification / Heartbeat / MeterValues / StatusNotification / FirmwareStatusNotification / DiagnosticsStatusNotification（更新 / 上传进行中时为当前步骤，否则 `Idle`） |
-| UnlockConnector | 始终应答 `Unlocked`（其他应答暂不可配置）；该 connector 上进行中的 transaction 以 reason `UnlockCommand` 结束 |
+| UnlockConnector | 应答充电桩选项 `unlock_result`（默认 `Unlocked`，可选 `UnlockFailed`、`NotSupported`）。Unlocked / UnlockFailed 时先以 reason `UnlockCommand` 结束该 connector 上进行中的交易；NotSupported（无锁止机构）时交易继续。未知 `connectorId` 应答 `NotSupported`（errata 3.87），0 为 CALLERROR `PropertyConstraintViolation` |
 | ChangeAvailability | Accepted / Rejected / Scheduled（交易进行中为 Scheduled） |
 | DataTransfer | 默认应答 `UnknownVendorId` |
 | SetChargingProfile | ChargePointMaxProfile（仅 connector 0）/ TxDefaultProfile / TxProfile（需要进行中的交易） |
@@ -55,7 +55,41 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 / 2.1 充
 | ExtendedTriggerMessage | Security Whitepaper：BootNotification / Heartbeat / MeterValues / StatusNotification 与 TriggerMessage 相同，另加 `SignChargePointCertificate`；`FirmwareStatusNotification`（指 SignedFirmwareStatusNotification）和 `LogStatusNotification` 发送正在进行的更新 / 上传的当前步骤（带 `requestId`），否则为 `Idle`；`connectorId` 0 为 CALLERROR `PropertyConstraintViolation`（Whitepaper 要求 `connectorId` > 0） |
 | SignedUpdateFirmware / GetLog | Security Whitepaper；与 UpdateFirmware / GetDiagnostics 一样仅模拟（共用 `maintenance` 时长设置），所有通知都带请求的 `requestId`。SignedUpdateFirmware：`Accepted`；替换尚未开始安装的更新时为 `AcceptedCanceled`；正在安装时为 `Rejected`（`maintenance.uncancellable: true` 时为更新进行期间）。之后依次发送 SignedFirmwareStatusNotification 的 Downloading、Downloaded、SignatureVerified（不校验签名与 signingCertificate；`maintenance.fail_signature: true` 时改为发送 InvalidSignature 与 InvalidFirmwareSignature 安全事件并结束更新）、[InstallScheduled]、Installing、InstallRebooting（`maintenance.fail_install` 时为 InstallationFailed，`maintenance.fail_install_verification` 时为 InstallVerificationFailed）、重启、Installed。真正的固件签名校验未实现，用 `fail_signature` 代替。GetLog（SecurityLog / DiagnosticsLog 行为相同）：`Accepted`，或替换正在进行的上传时为 `AcceptedCanceled`，`filename` 为 `<id>_<logType>_<UTC 时间>.log`；之后发送 LogStatusNotification 的 Uploading、Uploaded / UploadFailure。ExtendedTriggerMessage 的 LogStatusNotification / FirmwareStatusNotification 发送当前步骤（否则 Idle） |
 | CertificateSigned | Security Whitepaper；与 2.0.1 相同：与未完成的 CSR 一致时 `Accepted`，然后（Profile 3）用新证书重连 |
-| InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper；CentralSystemRootCertificate / ManufacturerRootCertificate，与 2.0.1 相同 |
+| InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper；CentralSystemRootCertificate / ManufacturerRootCertificate，与 2.0.1 相同。`AdditionalRootCertificateCheck` 为 true（在 `config_keys` 中设置；对 CSMS 只读）时只保留一个 CSMS 根证书：新根证书必须由已安装的根证书签发（否则 `Rejected`，M05.FR.10），替换旧根证书并把旧的保留为 fallback；TLS 服务器证书校验失败后下一次连接改用 fallback（M05.FR.13），用新根证书连接成功后删除 fallback（M05.FR.12） |
+
+### 其他行为与解释 { #ocpp-16-interpretations }
+
+- **StopTransactionOnEVSideDisconnect** 为 false：交易中拔枪不会停止交易；connector 报告 `SuspendedEV`，`info`
+  为 `EV side disconnected`，不供电，重新插枪后恢复充电。为 true（默认）：以 reason `EVDisconnected` 停止交易。
+- **用其他 tag 停止**：开始 tag 以外的 tag 会被认证（本地认证列表 / 缓存 / Authorize.req），若为 Accepted 且
+  `parentIdTag` 与开始 tag 相同，则停止交易（reason `Local`，StopTransaction 的 `idTag` 为该 tag），否则拒绝。
+- **LocalListConflict**：本地认证列表中的 tag 收到的 `idTagInfo`（Authorize / StartTransaction / StopTransaction）
+  状态与列表不一致时，发送 connector 0 的 StatusNotification，`errorCode` 为 `LocalListConflict`（列表不变）。
+
+**解释**（规范未规定的部分）：
+
+- 缺少必填字段返回 CALLERROR `OccurenceConstraintViolation`（不是 `ProtocolError`）；不是合法 dateTime 的字符串
+  返回 `TypeConstraintViolation`；多个字段出错时按字段顺序报告第一个。
+- 不检查 `limit` / `minChargingRate` 的 `multipleOf: 0.1`。整数配置键只接受非负整数。
+- Boot 被接受之前 RemoteStartTransaction 应答 `Rejected`；没有 `connectorId` 时使用第一个空闲 connector。
+- TriggerMessage 接受 `connectorId` 0（字段表写 > 0，但 §5.17 用 0 表示充电桩整体状态）；connector 0 或不带
+  `connectorId` 的 MeterValues 为每个 connector 各发送一条（无主电表）。已注册时被触发的 BootNotification
+  无论应答如何都保持注册状态。
+- Hard Reset 与 Soft Reset 一样，断开前先发送 StopTransaction（reason `HardReset`）。
+- connector 故障以 reason `Other` 结束交易。StopTransaction 先于 Finishing / Available 的 StatusNotification
+  发送。§4.9 表中没有的状态迁移不拒绝而是强制执行（记录日志）。
+- MaxEnergyOnInvalidId 按 `meterStart` 起的电量计算，每个 tick 判定一次（可能超出一个 tick 的量）。在
+  StartTransaction 应答之前拔枪仍会停止交易（StopTransactionOnEVSideDisconnect false 只适用于已开始的交易）。
+- 用其他 tag 停止要求该 tag 为 Accepted；开始 tag 的 parent 不明（StartTransaction 的 `parentIdTag`、列表、缓存
+  中都没有）时用 Authorize.req 查询。离线时无法发送 Authorize.req：只有两个 parent 都能在本地得知
+  （StartTransaction 应答、本地认证列表或缓存，需 `LocalAuthorizeOffline`）时才停止，否则拒绝（`Busy`）。
+- StartTransaction 尚未应答（`transactionId` 未知）的交易，其时钟对齐 MeterValues 不带 `transactionId`，
+  不经过交易消息队列发送（与空闲 connector 相同）。
+- LocalListConflict 只比较状态。§5.13 中“收到 ReserveNow.conf 时”更新缓存一句没有可用的 `idTagInfo`，改由预约
+  tag 的 Authorize.conf 更新缓存。
+- UnlockConnector `NotSupported` 不影响进行中的交易（没有锁可开）。
+- AdditionalRootCertificateCheck：fallback 根证书不出现在 GetInstalledCertificateIds 中；每次 TLS 服务器证书校验
+  失败后，下一次连接在新根证书与 fallback 之间切换。
 
 ## OCPP 2.0.1 { #ocpp-201 }
 

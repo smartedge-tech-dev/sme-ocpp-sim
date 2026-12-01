@@ -13,12 +13,12 @@ Conventions:
 - Identifiers such as ``idTag`` are ``str``: leading zeros are preserved.
 - ``dateTime`` fields serialize as UTC with milliseconds and ``Z``; naive values are UTC.
 
-TODO(spec): numeric ranges stated only in the 1.6 spec text (e.g. connectorId >= 0 or > 0,
-non-negative intervals / durations, stackLevel >= 0) are not in the schemas and not enforced
-here; the handlers are expected to check them.
-TODO(spec): the schemas declare ``multipleOf: 0.1`` for ``limit`` and ``minChargingRate``
-("one fraction digit"); not enforced here because float ``multipleOf`` checks reject values
-such as 0.3.
+Numeric ranges stated only in the 1.6 spec text (e.g. connectorId >= 0 or > 0, non-negative
+intervals / durations, stackLevel >= 0) are not in the schemas and not enforced here; the adapter
+(``_check_connector``) and the handlers check them (PropertyConstraintViolation / Rejected).
+Interpretation (messages.md): the schemas declare ``multipleOf: 0.1`` for ``limit`` and
+``minChargingRate`` (§7.13 / §7.14 "one digit fraction"); it is not enforced, because float ``multipleOf``
+checks reject values such as 0.3, and a CSMS sending more digits gets them rounded by the power model.
 """
 
 from __future__ import annotations

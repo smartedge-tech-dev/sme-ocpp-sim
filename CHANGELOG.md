@@ -8,6 +8,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- OCPP 1.6 UnlockConnector: the answer is the new charger option `unlock_result` (`Unlocked` / `UnlockFailed` /
+  `NotSupported`); Unlocked / UnlockFailed stop a running transaction first, NotSupported leaves it running. An
+  unknown `connectorId` is answered `NotSupported` (errata 3.87) instead of a CALLERROR.
+- OCPP 1.6 `StopTransactionOnEVSideDisconnect` false: unplugging suspends the transaction (`SuspendedEV`, info
+  `EV side disconnected`) instead of stopping it; plugging in again resumes charging.
+- OCPP 1.6 `MaxEnergyOnInvalidId`: after a non-Accepted StartTransaction `idTagInfo` the transaction may draw up to
+  that energy before `StopTransactionOnInvalidId` applies.
+- OCPP 1.6: a tag of the same group (same `parentIdTag`) stops the transaction (StopTransaction `idTag` = that tag).
+- OCPP 1.6 LocalListConflict: an `idTagInfo` that contradicts the Local Authorization List sends a connector-0
+  StatusNotification with errorCode `LocalListConflict`.
+- OCPP 1.6 clock-aligned MeterValues: `ClockAlignedDataInterval` / `MeterValuesAlignedData` are now sent (context
+  `Sample.Clock`, one per connector at each boundary).
+- OCPP 1.6 Security Whitepaper `AdditionalRootCertificateCheck` (set in `config_keys`): one CSMS root at a time, a
+  new one must be signed by the installed root, the old one is kept as a fallback until a connection with the new
+  root succeeds (M05.FR.08 - .13).
+
+### Changed
+
+- **Behaviour change** (OCPP 1.6): with `StopTransactionOnInvalidId` false a non-Accepted StartTransaction
+  `idTagInfo` now stops the energy delivery (`SuspendedEVSE`, the transaction goes on, §3.5.4); before, the
+  transaction kept charging. With `MaxEnergyOnInvalidId` > 0 that energy is delivered first.
+- OCPP 1.6: every former `TODO(spec)` was reviewed against the specification; the simulator's own readings are
+  listed under "Further behaviour and interpretations" in the OCPP 1.6 part of the messages page.
+
 ## [0.5.1] - 2026-12-01
 
 ### Added

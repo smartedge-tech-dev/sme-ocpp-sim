@@ -16,9 +16,9 @@ Subprotocol `ocpp1.6`.
 | Heartbeat | `currentTime` is used to record the clock offset |
 | StatusNotification | Connector 0 and every connector; `errorCode`, `info`, `vendorErrorCode`. On a reconnect the StatusNotifications (with the reconnect time) go out before the queued transaction messages (which keep their original timestamps) |
 | Authorize | Depends on `auth_mode` (see [Configuration](configuration.md)) |
-| StartTransaction | Receives the `transactionId`; a non-Accepted `idTagInfo` stops the transaction |
+| StartTransaction | Receives the `transactionId`. A non-Accepted `idTagInfo` first lets the transaction draw up to `MaxEnergyOnInvalidId` Wh (0 = none), then stops it with reason `DeAuthorized` (`StopTransactionOnInvalidId` true) or stops only the energy (false: `SuspendedEVSE`, the transaction goes on) |
 | StopTransaction | `reason`, `transactionData`: the `StopTxnSampledData` measurands every `MeterValueSampleInterval` from the start of the transaction (`Sample.Periodic`) and at the end (`Transaction.End`), the `StopTxnAlignedData` measurands at every `ClockAlignedDataInterval` boundary (`Sample.Clock`); none when both keys are empty. A measurand the meter does not report (other than Energy.Active.Import.Register, Power.Active.Import, Current.Import, Voltage, SoC) or a list longer than its `*MaxLength` key is `Rejected` by ChangeConfiguration |
-| MeterValues | Sampled every `MeterValueSampleInterval` during a transaction; measurands from `MeterValuesSampledData`; with `location` / `context`. Clock-aligned MeterValues messages (`ClockAlignedDataInterval` / `MeterValuesAlignedData`) are not sent yet (`StopTxnAlignedData` readings in `transactionData` are) |
+| MeterValues | Sampled every `MeterValueSampleInterval` during a transaction; measurands from `MeterValuesSampledData`; with `location` / `context`. Clock-aligned: with `ClockAlignedDataInterval` > 0 every connector sends the `MeterValuesAlignedData` measurands (context `Sample.Clock`) at each interval boundary from midnight UTC, with the `transactionId` while a transaction runs |
 | DataTransfer | Sent manually from the UI or the HTTP API |
 | FirmwareStatusNotification | Downloading → Downloaded → Installing → (reboot, BootNotification) → Installed; DownloadFailed / InstallationFailed by failure injection |
 | DiagnosticsStatusNotification | Uploading → Uploaded / UploadFailed |
@@ -40,7 +40,7 @@ messages are retried `TransactionMessageAttempts` times at `TransactionMessageRe
 | ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported. `AuthorizationKey` (Security Whitepaper A01): 16 - 40 characters, then a reconnect with the new Basic Auth password; `Rejected` with profile 3. `SecurityProfile` (A05): `Rejected` unless higher than the current profile with its prerequisites (AuthorizationKey for 1 / 2, a CSMS root for 2 / 3, a client certificate for 3, a fitting url); `Accepted` applies it at the next Reset, falling back to the old profile when it cannot connect |
 | Reset | Soft / Hard: ends transactions, disconnects, reconnects and boots again |
 | TriggerMessage | BootNotification / Heartbeat / MeterValues / StatusNotification / FirmwareStatusNotification / DiagnosticsStatusNotification (the current step while an update / upload runs, else `Idle`) |
-| UnlockConnector | Always answers `Unlocked` (other answers are not configurable yet); a running transaction on the connector ends with reason `UnlockCommand` |
+| UnlockConnector | Answers the charger option `unlock_result` (`Unlocked` by default, `UnlockFailed`, `NotSupported`). With Unlocked / UnlockFailed a running transaction on the connector first ends with reason `UnlockCommand`; NotSupported (no connector lock) leaves it running. An unknown `connectorId` is answered `NotSupported` (errata 3.87), 0 is CALLERROR `PropertyConstraintViolation` |
 | ChangeAvailability | Accepted / Rejected / Scheduled (Scheduled while a transaction is running) |
 | DataTransfer | Default answer `UnknownVendorId` |
 | SetChargingProfile | ChargePointMaxProfile (connector 0 only) / TxDefaultProfile / TxProfile (needs a running transaction) |
@@ -56,7 +56,47 @@ messages are retried `TransactionMessageAttempts` times at `TransactionMessageRe
 | ExtendedTriggerMessage | Security Whitepaper: BootNotification / Heartbeat / MeterValues / StatusNotification as TriggerMessage, plus `SignChargePointCertificate`; `FirmwareStatusNotification` (it means SignedFirmwareStatusNotification) and `LogStatusNotification` send the current step of a running update / upload with its `requestId`, else `Idle`; `connectorId` 0 is CALLERROR `PropertyConstraintViolation` (the whitepaper requires `connectorId` > 0) |
 | SignedUpdateFirmware / GetLog | Security Whitepaper; simulated like UpdateFirmware / GetDiagnostics (same `maintenance` timings), every notification with the request's `requestId`. SignedUpdateFirmware: `Accepted`, `AcceptedCanceled` when it replaces an update that is not installing yet, `Rejected` while one installs (with `maintenance.uncancellable: true`: while one runs); then SignedFirmwareStatusNotification Downloading, Downloaded, SignatureVerified (no signature or signingCertificate is checked; `maintenance.fail_signature: true` sends InvalidSignature and an InvalidFirmwareSignature security event instead and the update ends), [InstallScheduled], Installing, InstallRebooting (InstallationFailed with `maintenance.fail_install`, InstallVerificationFailed with `maintenance.fail_install_verification`), reboot, Installed. Real firmware signature verification is not implemented; `fail_signature` stands in for it. GetLog (SecurityLog / DiagnosticsLog alike): `Accepted` or `AcceptedCanceled` (replaces a running upload) with `filename` `<id>_<logType>_<UTC time>.log`, then LogStatusNotification Uploading, Uploaded / UploadFailure. ExtendedTriggerMessage LogStatusNotification / FirmwareStatusNotification sends the current step (else Idle) |
 | CertificateSigned | Security Whitepaper; as 2.0.1: `Accepted` for a chain matching the outstanding CSR, then (profile 3) reconnect with it |
-| InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper; CentralSystemRootCertificate / ManufacturerRootCertificate, as 2.0.1 |
+| InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper; CentralSystemRootCertificate / ManufacturerRootCertificate, as 2.0.1. With `AdditionalRootCertificateCheck` true (set in `config_keys`; read-only for the CSMS): one CSMS root at a time; a new one must be signed by the installed root (else `Rejected`, M05.FR.10), replaces it and keeps the old one as a fallback, which the charger tries after a TLS server check failure (M05.FR.13) and removes once it connected with the new root (M05.FR.12) |
+
+### Further behaviour and interpretations { #ocpp-16-interpretations }
+
+- **StopTransactionOnEVSideDisconnect** false: unplugging during a transaction does not stop it; the connector
+  reports `SuspendedEV` with `info` `EV side disconnected`, no energy flows, and plugging in again resumes
+  charging. true (default): the transaction stops with reason `EVDisconnected`.
+- **Stopping with another tag**: a tag other than the start tag is authorized (Local Authorization List / cache /
+  Authorize.req) and stops the transaction (reason `Local`, StopTransaction `idTag` = that tag) when it is Accepted
+  and has the same `parentIdTag` as the start tag; otherwise the swipe is refused.
+- **LocalListConflict**: an `idTagInfo` (Authorize / StartTransaction / StopTransaction) for a tag of the Local
+  Authorization List whose status differs from the list entry sends a StatusNotification for connector 0 with
+  `errorCode` `LocalListConflict` (the list is not changed).
+
+**Interpretations** (the specification leaves these open):
+
+- A missing required field is CALLERROR `OccurenceConstraintViolation` (not `ProtocolError`); a string that is not a
+  valid dateTime is `TypeConstraintViolation`; when several fields fail, the first one in field order is reported.
+- `multipleOf: 0.1` of `limit` / `minChargingRate` is not enforced. Integer configuration keys take non-negative
+  integers only.
+- RemoteStartTransaction is `Rejected` before an accepted boot; without `connectorId` the first free connector is used.
+- TriggerMessage accepts `connectorId` 0 (§5.17 uses it for the charge point status although the field table says
+  > 0); MeterValues for connector 0 or without `connectorId` sends one reading per connector (no main meter).
+  A triggered BootNotification while registered keeps the registration whatever the answer.
+- A Hard Reset also sends the StopTransactions (reason `HardReset`) before closing, like a Soft Reset.
+- A connector fault ends the transaction with reason `Other`. StopTransaction goes out before the Finishing /
+  Available StatusNotification. A state transition outside the §4.9 table is applied (and logged), not refused.
+- MaxEnergyOnInvalidId counts the energy since `meterStart` and is checked every tick (it may overshoot by one
+  tick). An unplug before the StartTransaction answer still stops the transaction (StopTransactionOnEVSideDisconnect
+  false applies to a started transaction).
+- Stopping with another tag needs that tag Accepted; when the start tag's parent is unknown (no StartTransaction
+  `parentIdTag`, list or cache entry) it is asked with an Authorize.req. Offline no Authorize.req is possible: the
+  stop works only when both parents are known locally (StartTransaction answer, Local Authorization List or cache,
+  with `LocalAuthorizeOffline`); otherwise the swipe is refused (`Busy`).
+- A clock-aligned MeterValues for a transaction whose StartTransaction is not answered yet (no `transactionId`)
+  goes out without `transactionId`, outside the transaction message queue (like an idle connector's).
+- LocalListConflict compares the status only. The cache update "upon receipt of a ReserveNow.conf" (§5.13) has no
+  `idTagInfo` to use; the cache is updated by the Authorize.conf of the reserved tag instead.
+- UnlockConnector `NotSupported` leaves a running transaction alone (no lock, nothing to unlock).
+- AdditionalRootCertificateCheck: the fallback root is not listed by GetInstalledCertificateIds; after each TLS
+  server check failure the next attempt switches between the new root and the fallback.
 
 ## OCPP 2.0.1 { #ocpp-201 }
 

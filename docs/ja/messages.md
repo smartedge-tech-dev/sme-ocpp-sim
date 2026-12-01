@@ -16,9 +16,9 @@ SME OCPPSim は OCPP 1.6J の Charge Point と OCPP 2.0.1 / 2.1 の Charging Sta
 | Heartbeat | `currentTime` から時刻のずれを記録します |
 | StatusNotification | コネクター 0 と各コネクター。`errorCode`、`info`、`vendorErrorCode`。再接続時は StatusNotification（再接続時刻）をキュー内のトランザクションメッセージ（元のタイムスタンプのまま）より先に送信します |
 | Authorize | `auth_mode` に従います（[設定](configuration.md) を参照） |
-| StartTransaction | `transactionId` を取得します。`idTagInfo` が Accepted 以外ならトランザクションを停止します |
+| StartTransaction | `transactionId` を取得します。`idTagInfo` が Accepted 以外なら、まず `MaxEnergyOnInvalidId` Wh（0 = なし）まで充電を続け、その後 `StopTransactionOnInvalidId` が true なら理由 `DeAuthorized` でトランザクションを停止、false なら電力供給だけを止めます（`SuspendedEVSE`、トランザクションは継続） |
 | StopTransaction | `reason`、`transactionData`：トランザクション開始から `MeterValueSampleInterval` ごとの `StopTxnSampledData` の測定項目（`Sample.Periodic`）と終了時の値（`Transaction.End`）、`ClockAlignedDataInterval` の時刻境界ごとの `StopTxnAlignedData` の測定項目（`Sample.Clock`）。両キーが空なら含めません。メーターが報告しない測定項目（Energy.Active.Import.Register、Power.Active.Import、Current.Import、Voltage、SoC 以外）や `*MaxLength` キーより長いリストは ChangeConfiguration で `Rejected` |
-| MeterValues | トランザクション中 `MeterValueSampleInterval` ごとにサンプル値を送信。測定項目は `MeterValuesSampledData`、`location` / `context` 付き。時刻同期の MeterValues メッセージ（`ClockAlignedDataInterval` / `MeterValuesAlignedData`）はまだ送信しません（`transactionData` の `StopTxnAlignedData` の読み値は送ります） |
+| MeterValues | トランザクション中 `MeterValueSampleInterval` ごとにサンプル値を送信。測定項目は `MeterValuesSampledData`、`location` / `context` 付き。時刻同期：`ClockAlignedDataInterval` > 0 のとき、UTC 0 時から数えた各区切りで全コネクターが `MeterValuesAlignedData` の測定項目（context `Sample.Clock`）を送信します（トランザクション中は `transactionId` 付き） |
 | DataTransfer | UI または HTTP API から手動で送信します |
 | FirmwareStatusNotification | Downloading → Downloaded → Installing →（再起動、BootNotification）→ Installed。失敗注入で DownloadFailed / InstallationFailed |
 | DiagnosticsStatusNotification | Uploading → Uploaded / UploadFailed |
@@ -40,7 +40,7 @@ Boot 受理後に再送されるため、CSMS が同じメッセージを 2 回�
 | ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported。`AuthorizationKey`（Security Whitepaper A01）は 16〜40 文字で、新しい Basic 認証パスワードで再接続します。プロファイル 3 では `Rejected`。`SecurityProfile`（A05）は現在より高く、前提条件（1 / 2 は AuthorizationKey、2 / 3 は CSMS ルート、3 はクライアント証明書、合う URL）を満たす場合だけ `Accepted`。次の Reset で適用し、接続できなければ元のプロファイルに戻します |
 | Reset | Soft / Hard: トランザクションを終了し、切断・再接続して再度 Boot します |
 | TriggerMessage | BootNotification / Heartbeat / MeterValues / StatusNotification / FirmwareStatusNotification / DiagnosticsStatusNotification（更新 / 送信の実行中は現在の段階、それ以外は `Idle`） |
-| UnlockConnector | 常に `Unlocked` を返します（他の応答はまだ設定できません）。コネクタで実行中のトランザクションは理由 `UnlockCommand` で終了します |
+| UnlockConnector | 充電器オプション `unlock_result`（既定 `Unlocked`、`UnlockFailed`、`NotSupported`）を返します。Unlocked / UnlockFailed では、コネクターで実行中のトランザクションを先に理由 `UnlockCommand` で終了します。NotSupported（コネクターロックなし）では継続します。未知の `connectorId` は `NotSupported`（errata 3.87）、0 は CALLERROR `PropertyConstraintViolation` |
 | ChangeAvailability | Accepted / Rejected / Scheduled（トランザクション中は Scheduled） |
 | DataTransfer | 既定の応答は `UnknownVendorId` |
 | SetChargingProfile | ChargePointMaxProfile（コネクター 0 のみ）/ TxDefaultProfile / TxProfile（実行中のトランザクションが必要） |
@@ -56,7 +56,46 @@ Boot 受理後に再送されるため、CSMS が同じメッセージを 2 回�
 | ExtendedTriggerMessage | Security Whitepaper。BootNotification / Heartbeat / MeterValues / StatusNotification は TriggerMessage と同じ、加えて `SignChargePointCertificate`。`FirmwareStatusNotification`（SignedFirmwareStatusNotification を指す）と `LogStatusNotification` は実行中の更新 / アップロードの現在の段階を `requestId` 付きで送り、なければ `Idle`。`connectorId` 0 は CALLERROR `PropertyConstraintViolation`（Whitepaper は `connectorId` > 0） |
 | SignedUpdateFirmware / GetLog | Security Whitepaper。UpdateFirmware / GetDiagnostics と同じく模擬のみ（`maintenance` の時間設定も共通）、通知にはすべて要求の `requestId` を付けます。SignedUpdateFirmware: `Accepted`、まだインストール前の更新を置き換えるときは `AcceptedCanceled`、インストール中は `Rejected`（`maintenance.uncancellable: true` のときは更新の実行中）。続いて SignedFirmwareStatusNotification の Downloading、Downloaded、SignatureVerified（署名と signingCertificate は検証しません。`maintenance.fail_signature: true` のときは代わりに InvalidSignature と InvalidFirmwareSignature セキュリティイベントを送り、更新を終了）、[InstallScheduled]、Installing、InstallRebooting（`maintenance.fail_install` で InstallationFailed、`maintenance.fail_install_verification` で InstallVerificationFailed）、再起動、Installed。実際のファームウェア署名検証は未実装で、`fail_signature` で代用します。GetLog（SecurityLog / DiagnosticsLog は同じ動作）: `Accepted` または実行中のアップロードを置き換える `AcceptedCanceled`、`filename` は `<id>_<logType>_<UTC 時刻>.log`。続いて LogStatusNotification の Uploading、Uploaded / UploadFailure。ExtendedTriggerMessage の LogStatusNotification / FirmwareStatusNotification は現在の段階（なければ Idle）を送ります |
 | CertificateSigned | Security Whitepaper。2.0.1 と同様に未処理の CSR と一致すれば `Accepted`、その後（プロファイル 3）新しい証明書で再接続 |
-| InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper。CentralSystemRootCertificate / ManufacturerRootCertificate、2.0.1 と同様 |
+| InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper。CentralSystemRootCertificate / ManufacturerRootCertificate、2.0.1 と同様。`AdditionalRootCertificateCheck` が true（`config_keys` で設定。CSMS からは読み取り専用）のとき CSMS ルートは 1 枚のみ。新しいルートはインストール済みのルートで署名されている必要があり（そうでなければ `Rejected`、M05.FR.10）、旧ルートを置き換えて fallback として保持します。TLS のサーバー証明書検証に失敗すると次の接続で fallback を試し（M05.FR.13）、新しいルートで接続できたら fallback を削除します（M05.FR.12） |
+
+### その他の動作と解釈 { #ocpp-16-interpretations }
+
+- **StopTransactionOnEVSideDisconnect** が false：トランザクション中にケーブルを抜いても停止しません。コネクターは
+  `info` `EV side disconnected` 付きで `SuspendedEV` を報告し、電力は流れず、再び差し込むと充電を再開します。
+  true（既定）：理由 `EVDisconnected` でトランザクションを停止します。
+- **別のタグでの停止**：開始タグ以外のタグは認証（ローカル認証リスト / キャッシュ / Authorize.req）され、Accepted で
+  開始タグと同じ `parentIdTag` を持てばトランザクションを停止します（理由 `Local`、StopTransaction の `idTag` は
+  そのタグ）。それ以外は拒否します。
+- **LocalListConflict**：ローカル認証リストにあるタグについて、受信した `idTagInfo`（Authorize / StartTransaction /
+  StopTransaction）のステータスがリストと異なると、コネクター 0 の StatusNotification を `errorCode`
+  `LocalListConflict` で送信します（リストは変更しません）。
+
+**解釈**（仕様に定めがないもの）：
+
+- 必須フィールドの欠落は CALLERROR `OccurenceConstraintViolation`（`ProtocolError` ではない）、dateTime として
+  不正な文字列は `TypeConstraintViolation`、複数フィールドが不正な場合はフィールド順で最初のものを返します。
+- `limit` / `minChargingRate` の `multipleOf: 0.1` は検査しません。整数の設定キーは 0 以上の整数のみ受け付けます。
+- RemoteStartTransaction は Boot 受理前は `Rejected`。`connectorId` がなければ最初の空きコネクターを使います。
+- TriggerMessage は `connectorId` 0 を受け付けます（フィールド表は > 0 ですが §5.17 は充電器の状態に 0 を使う）。
+  コネクター 0 または `connectorId` なしの MeterValues はコネクターごとに 1 件送ります（主メーターなし）。
+  登録済みで要求された BootNotification は、応答にかかわらず登録状態を保ちます。
+- Hard Reset も Soft Reset と同様、切断前に StopTransaction（理由 `HardReset`）を送ります。
+- コネクターの故障はトランザクションを理由 `Other` で終了します。StopTransaction は Finishing / Available の
+  StatusNotification より先に送ります。§4.9 の表にない状態遷移は拒否せず適用します（ログに記録）。
+- MaxEnergyOnInvalidId は `meterStart` からの電力量で数え、tick ごとに判定します（1 tick 分超えることがあります）。
+  StartTransaction の応答前にケーブルを抜いた場合は停止します（StopTransactionOnEVSideDisconnect false は開始済みの
+  トランザクションに適用）。
+- 別のタグでの停止にはそのタグが Accepted であることが必要です。開始タグの親が不明（StartTransaction の
+  `parentIdTag`、リスト、キャッシュのいずれにもない）の場合は Authorize.req で問い合わせます。オフラインでは
+  Authorize.req を送れないため、両方の親がローカルで分かる場合（StartTransaction の応答、ローカル認証リスト、
+  キャッシュ。`LocalAuthorizeOffline` が必要）だけ停止し、それ以外は拒否します（`Busy`）。
+- StartTransaction の応答前（`transactionId` 未定）のトランザクションの時刻同期 MeterValues は `transactionId`
+  なしで、トランザクションメッセージのキューを通さずに送ります（空きコネクターと同じ）。
+- LocalListConflict はステータスのみを比較します。§5.13 の「ReserveNow.conf 受信時」のキャッシュ更新は使える
+  `idTagInfo` がないため、予約タグの Authorize.conf でキャッシュを更新します。
+- UnlockConnector `NotSupported` は実行中のトランザクションに影響しません（ロックがない）。
+- AdditionalRootCertificateCheck：fallback のルートは GetInstalledCertificateIds に出ません。TLS のサーバー証明書
+  検証に失敗するたびに、次の接続は新しいルートと fallback を切り替えます。
 
 ## OCPP 2.0.1 { #ocpp-201 }
 

@@ -23,7 +23,7 @@ def normalize(defn: ConfigKeyDef, value: str) -> Optional[str]:
         low = v.lower()
         return low if low in (_TRUE, _FALSE) else None
     if defn.type is KeyType.INT:
-        # All 1.6 integer keys are counts / seconds / percentages. TODO(spec): verify ranges against OCPP 1.6 §9
+        # All 1.6 integer keys are counts / seconds / Wh (§9 states no ranges; none is meaningful below 0).
         # Only plain ASCII digits: int() would also take "+5", "1_0" and non-ASCII digits. This also rejects
         # negative values (simulator choice, see config_keys).
         if not (v.isascii() and v.isdigit()):
