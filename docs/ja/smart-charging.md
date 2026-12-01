@@ -1,7 +1,7 @@
 # Smart Charging
 
 SME OCPPSim は OCPP 1.6 の Smart Charging プロファイル（SetChargingProfile、ClearChargingProfile、
-GetCompositeSchedule、RemoteStartTransaction に含まれる充電プロファイル）を実装しています。
+GetCompositeSchedule、RemoteStartTransaction に含まれる充電プロファイル）を実装しています。OCPP 2.0.1 の充電器は 2.0.1 のルールで同じモデルに従います（下記 [OCPP 2.0.1](#ocpp-201) を参照）。OCPP 2.1 の充電器も同じ評価関数を使います。2.1 の追加（放電、operation mode、相別・無効電力の setpoint、周波数応答）は [スマート充電と V2X](messages.md#ocpp-21-smart-charging) を参照してください。
 
 ## 計画と電力を 1 つの評価関数で
 

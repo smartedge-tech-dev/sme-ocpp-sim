@@ -22,10 +22,10 @@ sme-ocpp-sim run -c configs/mini-csms-demo.yaml
 
 | 项目 | 行为 |
 |---|---|
-| 版本 | OCPP 1.6J 与 2.0.1（子协议 `ocpp1.6` / `ocpp2.0.1`），可用 `mini_csms.versions` 限定 |
+| 版本 | OCPP 1.6J、2.0.1 与 2.1（子协议 `ocpp1.6` / `ocpp2.0.1` / `ocpp2.1`），可用 `mini_csms.versions` 限定 |
 | 子协议 | 取站点提供的第一个已启用子协议。若无匹配，握手完成但不带 `Sec-WebSocket-Protocol`，随即关闭连接（代码 1002），拒绝记录显示在面板中 |
 | 站点 ID | URL 路径的最后一段：`ws://host:9000/<任意>/<站点 ID>` |
-| 安全 | Profile 0（无认证）或 Profile 1（HTTP Basic 认证，`auth.basic: true`）。无 TLS 服务器，不支持 Profile 2 / 3 |
+| 安全 | Profile 0（无认证）、Profile 1（HTTP Basic 认证，`auth.basic: true`）；配置 `mini_csms.tls` 后以 `wss://` 支持 Profile 2（TLS 上的 Basic 认证）与 Profile 3（客户端证书），见下文 TLS |
 | BootNotification | `boot.status`（`Accepted` / `Pending` / `Rejected`）与 `boot.interval` |
 | 授权 | `authorize.default`，按标签覆盖 `authorize.tags`（Authorize、StartTransaction、StopTransaction、TransactionEvent） |
 | 交易 | 1.6 StartTransaction 从一个计数器分配 transactionId；2.0.1 TransactionEvent Started / Updated / Ended 按 transactionId 跟踪 |
@@ -84,7 +84,7 @@ mini_csms:
 
 !!! warning "暴露范围"
     `host: "0.0.0.0"` 且 `auth.basic: false` 时，任何能访问该端口的人都能以任意站点 ID 连接并得到应答（启动时会记录警告日志）。
-    Mini CSMS 没有 TLS（profile 2 / 3），也没有限流：只在可信网络中使用，监听 `127.0.0.1` 以外的地址时请开启 Basic Auth。
+    Mini CSMS 没有限流：只在可信网络中使用，监听 `127.0.0.1` 以外的地址时请开启 Basic Auth。
     固定上限：同时连接 500（超出的握手返回 HTTP 503），记住的站点 200（先忘记最早断开的）。Basic Auth 失败无论原因都返回同样的
     `401` 和 `WWW-Authenticate`（原因只显示在面板的拒绝列表中）。CSMS 发送的秘密值（1.6 `AuthorizationKey`、2.0.1
     `BasicAuthPassword`、SetNetworkProfile 的 VPN / APN 密码）在报文日志和发送记录中显示为 `********`，充电桩收到的是真实值。

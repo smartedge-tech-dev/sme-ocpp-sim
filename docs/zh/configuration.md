@@ -233,7 +233,7 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 
 ### variables（OCPP 2.0.1） { #variables }
 
-2.0.1 充电桩用 Device Model 代替 `config_keys`。它自带模拟器实际使用的最小标准变量集，例如
+2.0.1 充电桩用 Device Model 代替 `config_keys`。它自带模拟器实际使用的标准变量集，例如
 `OCPPCommCtrlr.HeartbeatInterval`、`SampledDataCtrlr.TxUpdatedInterval`（初始值为 `meter_sample_interval_s`，
 未设置则为 60）和 `TxUpdatedMeasurands`、`AuthCtrlr.AuthorizeRemoteStart`、`TxCtrlr.StopTxOnInvalidId`、
 `OCPPCommCtrlr.MessageAttempts[TransactionEvent]`、`DeviceDataCtrlr.ItemsPerMessage[GetReport|GetVariables|SetVariables]`、

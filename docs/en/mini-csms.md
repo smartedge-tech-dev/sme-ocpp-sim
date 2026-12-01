@@ -25,10 +25,10 @@ to see the stations.
 
 | Area | Behaviour |
 |---|---|
-| Versions | OCPP 1.6J and 2.0.1 (subprotocols `ocpp1.6` / `ocpp2.0.1`); `mini_csms.versions` limits them |
+| Versions | OCPP 1.6J, 2.0.1 and 2.1 (subprotocols `ocpp1.6` / `ocpp2.0.1` / `ocpp2.1`); `mini_csms.versions` limits them |
 | Subprotocol | The first subprotocol the station offers that is enabled. If none is, the handshake completes without `Sec-WebSocket-Protocol` and the connection is closed at once (code 1002); the refusal is listed in the panel |
 | Station id | The last path segment of the URL: `ws://host:9000/<anything>/<station id>` |
-| Security | Profile 0 (no authentication) or Profile 1 (HTTP Basic Auth, `auth.basic: true`). No TLS server: profiles 2 / 3 are not supported |
+| Security | Profile 0 (no authentication), Profile 1 (HTTP Basic Auth, `auth.basic: true`), and with `mini_csms.tls` a `wss://` endpoint for profile 2 (Basic Auth over TLS) and profile 3 (client certificate), see TLS below |
 | BootNotification | `boot.status` (`Accepted` / `Pending` / `Rejected`) and `boot.interval` |
 | Authorization | `authorize.default`, per tag overrides in `authorize.tags` (Authorize, StartTransaction, StopTransaction, TransactionEvent) |
 | Transactions | 1.6 StartTransaction gets a transactionId from one counter; 2.0.1 TransactionEvent Started / Updated / Ended is tracked by its transactionId |
@@ -92,7 +92,7 @@ publish the port as well (`-p 9000:9000`). For Profile 1, list the station in `a
 
 !!! warning "Exposure"
     With `host: "0.0.0.0"` and `auth.basic: false` anyone who can reach the port can connect as any station id
-    and is answered (the simulator logs a warning at start). The Mini CSMS has no TLS (profiles 2 / 3) and no rate
+    and is answered (the simulator logs a warning at start). The Mini CSMS has no rate
     limiting: use it on a trusted network only, and turn on Basic Auth when it listens beyond `127.0.0.1`. Fixed
     limits: 500 open connections (further handshakes get HTTP 503), 200 remembered stations (the oldest
     disconnected one is forgotten first). A failed Basic Auth is always the same `401` with `WWW-Authenticate`

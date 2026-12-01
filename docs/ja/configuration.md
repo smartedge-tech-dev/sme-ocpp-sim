@@ -241,7 +241,7 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 
 ### variables（OCPP 2.0.1） { #variables }
 
-2.0.1 の充電器は `config_keys` の代わりに Device Model を持ちます。シミュレーターが動作に使う最小限の標準変数を
+2.0.1 の充電器は `config_keys` の代わりに Device Model を持ちます。シミュレーターが動作に使う標準変数を
 備えています。例: `OCPPCommCtrlr.HeartbeatInterval`、`SampledDataCtrlr.TxUpdatedInterval`（初期値は
 `meter_sample_interval_s`、未指定なら 60）と `TxUpdatedMeasurands`、`AuthCtrlr.AuthorizeRemoteStart`、
 `TxCtrlr.StopTxOnInvalidId`、`OCPPCommCtrlr.MessageAttempts[TransactionEvent]`、

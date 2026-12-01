@@ -245,7 +245,7 @@ Firmware update and diagnostics / log upload simulation of one charger (`charger
 
 ### variables (OCPP 2.0.1) { #variables }
 
-A 2.0.1 charger has a Device Model instead of `config_keys`. It ships a minimal set of standard variables the
+A 2.0.1 charger has a Device Model instead of `config_keys`. It ships a set of standard variables the
 simulator acts on, e.g. `OCPPCommCtrlr.HeartbeatInterval`, `SampledDataCtrlr.TxUpdatedInterval` (initial value
 `meter_sample_interval_s`, else 60) and `TxUpdatedMeasurands`, `AuthCtrlr.AuthorizeRemoteStart`,
 `TxCtrlr.StopTxOnInvalidId`, `OCPPCommCtrlr.MessageAttempts[TransactionEvent]`,
