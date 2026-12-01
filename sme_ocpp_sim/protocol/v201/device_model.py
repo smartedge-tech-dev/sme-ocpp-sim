@@ -42,7 +42,7 @@ Interpretations (not defined by the spec)
   a new SecurityCtrlr.BasicAuthPassword.
 - Report bases: ``FullInventory`` = every variable; ``ConfigurationInventory`` = every variable that is not
   ``ReadOnly`` (B07.FR.07); ``SummaryInventory`` (B07.FR.09) = ChargingStation.AvailabilityState and each
-  EVSE's AvailabilityState (the Connector's equals its EVSE's, one connector per EVSE, so it is left out; no
+  EVSE's AvailabilityState (a Connector's follows its EVSE's, so it is left out; no
   Problem / Tripped / Overload / Fallback variables are modelled), plus YAML variables with ``summary: true``.
   ``supportsMonitoring`` is ``true`` (v0.4: a monitor may be set on any variable, N04; which monitor types fit
   is checked by ``monitoring``).
@@ -270,6 +270,7 @@ import math
 from dataclasses import dataclass, field
 from datetime import datetime
 import logging
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ...rpc.transport import derived_security_profile
@@ -928,6 +929,7 @@ def station_availability(states: Sequence[str]) -> str:
 
 def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_TIMEOUT_S, url: str = "",
                        availability: Optional[Callable[[int], str]] = None,
+                       connector_availability: Optional[Callable[[int, int], str]] = None,
                        power_w: Optional[Callable[[int], float]] = None,
                        profile_count: Optional[Callable[[], int]] = None,
                        list_entries: Optional[Callable[[], int]] = None,
@@ -944,7 +946,9 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
     heartbeat_s = DEFAULT_HEARTBEAT_S
     interval = cfg.meter_sample_interval_s
     tx_updated_interval_s = DEFAULT_TX_UPDATED_INTERVAL_S if interval is None else interval
-    evses = range(1, cfg.connectors + 1)
+    lay = _Layout(cfg)
+    tree = lay.tree
+    evses = [e.id for e in tree]
 
     def var(name: Tuple[str, str], data_type: DataEnumType, value: str, **kw: Any) -> Variable:
         return Variable(name[0], name[1], data_type, {AT.actual: value}, **kw)
@@ -1048,24 +1052,35 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         ro((CHARGING_STATION, "AvailabilityState"), DT.option_list, "Available", values_list=AVAILABILITY_STATES,
            summary=True, getter=lambda: station_availability([state(i) for i in evses])),
         # v0.4 variable monitoring: the pre-configured / hard-wired monitors watch these two
-        ro(STATION_POWER, DT.decimal, "0", unit="W", max_limit=cfg.max_power_w * cfg.connectors if cfg.max_power_w else None,
+        ro(STATION_POWER, DT.decimal, "0", unit="W", max_limit=lay.station_max_power_w if cfg.max_power_w else None,
            getter=(lambda: _decimal(sum(power_w(i) for i in evses))) if power_w is not None else None),
         var(STATION_PROBLEM, DT.boolean, "false", mutability=MU.read_only),
     ]
-    for evse in evses:
+    for ecfg in tree:
+        evse = ecfg.id
         live = (lambda i=evse: state(i))  # type: ignore[misc]
         watts = (lambda i=evse: _decimal(power_w(i))) if power_w is not None else None  # type: ignore[misc]
         out += [
             ro((EVSE_COMPONENT, "Available"), DT.boolean, "true", evse_id=evse),
             ro((EVSE_COMPONENT, "AvailabilityState"), DT.option_list, "Available", evse_id=evse,
                values_list=AVAILABILITY_STATES, summary=True, getter=live),
-            ro((EVSE_COMPONENT, "Power"), DT.decimal, "0", evse_id=evse, unit="W", max_limit=cfg.max_power_w,
-               getter=watts),
-            ro((EVSE_COMPONENT, "SupplyPhases"), DT.integer, str(cfg.phases), evse_id=evse),
-            ro((CONNECTOR_COMPONENT, "Available"), DT.boolean, "true", evse_id=evse, connector_id=1),
-            ro((CONNECTOR_COMPONENT, "AvailabilityState"), DT.option_list, "Available", evse_id=evse,
-               connector_id=1, values_list=AVAILABILITY_STATES, getter=live),
+            ro((EVSE_COMPONENT, "Power"), DT.decimal, "0", evse_id=evse, unit="W",
+               max_limit=lay.evse_max_power_w(evse), getter=watts),
+            ro((EVSE_COMPONENT, "SupplyPhases"), DT.integer, str(lay.evse_phases(evse)), evse_id=evse),
         ]
+        for ccfg in ecfg.connectors:
+            c = ccfg.id
+            conn_live = ((lambda i=evse, j=c: connector_availability(i, j))  # type: ignore[misc]
+                         if connector_availability is not None else live)
+            out += [
+                ro((CONNECTOR_COMPONENT, "Available"), DT.boolean, "true", evse_id=evse, connector_id=c),
+                ro((CONNECTOR_COMPONENT, "AvailabilityState"), DT.option_list, "Available", evse_id=evse,
+                   connector_id=c, values_list=AVAILABILITY_STATES, getter=conn_live),
+                # Appendices 2.13.4 (Required): ConnectorEnumType (+ cGBT / cChaoJi / OppCharge); "Unknown" when
+                # the config gives no type
+                ro((CONNECTOR_COMPONENT, "ConnectorType"), DT.string, ccfg.type or lay.connector_type or "Unknown",
+                   evse_id=evse, connector_id=c),
+            ]
     # v0.4: a harmless WriteOnly variable (nothing reads it) so a CSMS can monitor a write-only value (N07.FR.10).
     out.append(var(WRITE_ONLY_PROBE, DT.string, "", mutability=MU.write_only, max_limit=WRITE_ONLY_PROBE_MAX))
     meter = getattr(cfg, "meter", None)
@@ -1078,6 +1093,32 @@ _DEFINITION_FIELDS = ("data_type", "mutability", "unit", "min_limit", "max_limit
                       "reboot_required", "persistent", "constant", "summary")
 _ATTRIBUTE_FIELDS: Mapping[str, AttributeEnumType] = {"value": AT.actual, "target": AT.target,
                                                       "min_set": AT.min_set, "max_set": AT.max_set}
+
+
+class _Layout:
+    """The EVSE layout of a charger config: a ``ChargerConfig`` (its ``evses`` tree), or any object with
+    ``connectors`` / ``max_power_w`` / ``phases`` (N EVSEs of one connector each)."""
+
+    def __init__(self, cfg: Any) -> None:
+        self.cfg = cfg
+        tree = getattr(cfg, "evse_tree", None)
+        if tree is None:
+            one = [SimpleNamespace(id=1, type=None)]
+            tree = [SimpleNamespace(id=i, connectors=one) for i in range(1, cfg.connectors + 1)]
+        self.tree = tree
+        self.connector_type = getattr(cfg, "connector_type", None)
+
+    def evse_max_power_w(self, evse_id: int) -> Any:
+        f = getattr(self.cfg, "evse_max_power_w", None)
+        return f(evse_id) if f is not None else self.cfg.max_power_w
+
+    def evse_phases(self, evse_id: int) -> int:
+        f = getattr(self.cfg, "evse_supply", None)
+        return f(evse_id)[1] if f is not None else self.cfg.phases
+
+    @property
+    def station_max_power_w(self) -> float:
+        return sum(self.evse_max_power_w(e.id) for e in self.tree)
 
 
 def apply_config(model: DeviceModel, entries: Iterable[Any], evse_count: int) -> None:
@@ -1130,6 +1171,7 @@ def apply_config(model: DeviceModel, entries: Iterable[Any], evse_count: int) ->
 
 def build(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_TIMEOUT_S, url: str = "",
           availability: Optional[Callable[[int], str]] = None, power_w: Optional[Callable[[int], float]] = None,
+          connector_availability: Optional[Callable[[int, int], str]] = None,
           profile_count: Optional[Callable[[], int]] = None,
           list_entries: Optional[Callable[[], int]] = None,
           certificate_entries: Optional[Callable[[], int]] = None,
@@ -1138,9 +1180,10 @@ def build(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_TIMEOUT_S, url
     version adds) and the charger's ``variables``."""
     model = DeviceModel([*standard_variables(cfg, message_timeout_s=message_timeout_s, url=url,
                                              availability=availability, power_w=power_w,
+                                             connector_availability=connector_availability,
                                              profile_count=profile_count, list_entries=list_entries,
                                              certificate_entries=certificate_entries), *extra])
-    apply_config(model, cfg.variables, cfg.connectors)
+    apply_config(model, cfg.variables, len(_Layout(cfg).tree))
     return model
 
 

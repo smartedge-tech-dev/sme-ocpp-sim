@@ -183,7 +183,9 @@ charger's `session.target_soc`):
 | `model` | `"SIM-AC6"` | `chargePointModel` (max. 20) |
 | `serial` | none | `chargePointSerialNumber` (max. 25) |
 | `firmware` | `"0.1.0"` | `firmwareVersion` (max. 50) |
-| `connectors` | `1` | Number of connectors (1–32); all share the supply settings and `max_power_w` below. OCPP 2.0.1: the number of EVSEs, each with one connector |
+| `connectors` | `1` | Number of connectors (1–32); all share the supply settings and `max_power_w` below. OCPP 2.0.1 / 2.1: the number of EVSEs, each with one connector (exclusive with [`evses`](#evses-and-connectors-evses-ocpp-201-21)) |
+| `evses` | - | OCPP 2.0.1 / 2.1: EVSEs with several connectors, see [below](#evses-and-connectors-evses-ocpp-201-21) |
+| `connector_type` | - | OCPP 2.0.1 / 2.1: the type of every connector without its own `type` (e.g. `cType2`) |
 | `config_keys` | `{}` | OCPP 1.6: initial configuration keys, e.g. `HeartbeatInterval: 300`; numbers and booleans may be unquoted. Not used by a 2.0.1 charger (see `variables`). `AuthorizationKey` cannot be set here (it is the `password`); the Security Whitepaper keys `SecurityProfile` (the profile in use; ChangeConfiguration raises it, applied at the next Reset), `CpoName` (default `vendor`), `CertificateStoreMaxLength` and `AdditionalRootCertificateCheck` (`false`; `true` enables the Whitepaper M05 root replacement rules, see [Messages](messages.md#ocpp-16-interpretations)) are |
 | `auth_mode` | `local_then_csms` | `local_only` (only `id_tags`), `csms_only` (always Authorize), `local_then_csms` (`id_tags` first, then Authorize), `accept_all` |
 | `id_tags` | `[]` | Locally accepted id tags (max. 20 characters each, no duplicates) |
@@ -308,7 +310,48 @@ In the web UI the **Variables (Device Model)** table of a 2.0.1 charger shows th
 
 A mixed 1.6 / 2.0.1 example is [`configs/mixed-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/mixed-site.yaml).
 
-Not supported yet: the 2.0.1 `evses` tree (several connectors per EVSE) and `behaviors`. Charger templates: see [Excel and templates](excel-templates.md).
+### EVSEs and connectors (`evses`, OCPP 2.0.1 / 2.1)
+
+`connectors: N` is a station with N EVSEs of one connector each. For EVSEs with several connectors, an OCPP
+2.0.1 / 2.1 charger takes the `evses` tree instead (exclusive with `connectors`; a 1.6 charger with `evses` or
+`connector_type` is a config error):
+
+```yaml
+chargers:
+  - id: "CS-TWIN"
+    ocpp_version: "2.0.1"
+    max_power_w: 22000
+    voltage_v: 230
+    phases: 3
+    evses:
+      - id: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+          - { id: 2, type: "cType2" }
+      - id: 2
+        max_power_w: 7400
+        phases: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+```
+
+- `evses[].id` and `evses[].connectors[].id` are 1, 2, ... in order (none skipped). `max_power_w`, `phases` and
+  `voltage_v` of an EVSE default to the charger's (`max_power_w` is then per EVSE; the station maximum is the sum).
+- `type` (or the charger-wide `connector_type`): an OCPP ConnectorEnumType value such as `cType2`, `sType2`,
+  `cCCS2`, `cG105` (CHAdeMO), plus `cGBT` / `cChaoJi` / `OppCharge`; OCPP 2.1 also takes any other string of up to
+  20 characters. It is reported as Connector.ConnectorType in the Device Model (`Unknown` when not set) and matched
+  by ReserveNow `connectorType`.
+- Only one connector of an EVSE is used at a time (E01.FR.14): plugging another connector of an EVSE in use is
+  refused. Statuses are reported per connector: Available / Unavailable / Faulted / Reserved for every connector of
+  the EVSE, Occupied only for the connector in use (G01.FR.08). The TransactionEvent `evse` carries that connector.
+- Connector numbers in the Web UI, the HTTP API, scenarios and MCP count through all connectors of all EVSEs in
+  order: in the example connector 1 = EVSE 1 / connector 1, 2 = EVSE 1 / connector 2, 3 = EVSE 2 / connector 1
+  (with `connectors: N`, connector i = EVSE i). Operations that act on an EVSE (external limit, composite
+  schedule, installed profiles) use the EVSE of the given connector. The snapshot of each connector carries
+  `evse_id`, `connector_id`, `connector_type` and `in_use_by` (the connector number in use on its EVSE, else
+  null); the Web UI groups the cards by EVSE.
+
+Not supported yet: `behaviors`. Charger templates: see [Excel and templates](excel-templates.md).
 
 
 ## mini_csms { #mini_csms }

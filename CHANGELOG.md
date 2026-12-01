@@ -25,6 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - OCPP 1.6 Security Whitepaper `AdditionalRootCertificateCheck` (set in `config_keys`): one CSMS root at a time, a
   new one must be signed by the installed root, the old one is kept as a fallback until a connection with the new
   root succeeds (M05.FR.08 - .13).
+- OCPP 2.0.1 / 2.1 `evses` tree (#109): EVSEs with several connectors
+  (`evses: [{id, connectors: [{id, type}], max_power_w, phases, voltage_v}]`, exclusive with `connectors: N`; a
+  1.6 charger with `evses` is a config error). StatusNotification, TransactionEvent `evse` and the Device Model
+  EVSE / Connector components follow the tree; only one connector of an EVSE is used at a time (E01.FR.14), and
+  Occupied is reported for the connector in use only (G01.FR.08). Per-EVSE `max_power_w` / `phases` /
+  `voltage_v` override the charger's. Connector numbers of the Web UI, HTTP API, scenarios and MCP count through
+  all connectors of all EVSEs (unchanged for `connectors: N`); the snapshot adds `evse_id`, `connector_id`,
+  `connector_type` and `in_use_by`, and the Web UI groups the charger cards by EVSE.
+- Connector type (#111, part): connector `type` / charger `connector_type` (ConnectorEnumType, 2.1 also a custom
+  string) is reported as Connector.ConnectorType and matched by ReserveNow `connectorType` (H01.FR.06 / FR.09 /
+  FR.24, H03.FR.02 / FR.05; `Rejected` `UnknownConnectorType` when no EVSE has one).
+- Excel `chargers` sheet columns `connectors_per_evse` and `connector_type`; built-in template `eu-ac-22kw-twin`
+  (one EVSE with a Type 2 socket and cable); example config `configs/evses-demo.yaml`.
 
 ### Changed
 
@@ -33,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   transaction kept charging. With `MaxEnergyOnInvalidId` > 0 that energy is delivered first.
 - OCPP 1.6: every former `TODO(spec)` was reviewed against the specification; the simulator's own readings are
   listed under "Further behaviour and interpretations" in the OCPP 1.6 part of the messages page.
+- OCPP 2.0.1 / 2.1 Device Model: every Connector now has the Required Connector.ConnectorType variable (Appendices
+  2.13.4); a charger without a configured connector type reports `Unknown`, so reports carry one more variable per
+  connector. ReserveNow `connectorType` is still ignored on a charger with no configured connector type.
+- TriggerMessage StatusNotification naming a connector sends only that connector's status.
 
 ## [0.5.1] - 2026-12-01
 

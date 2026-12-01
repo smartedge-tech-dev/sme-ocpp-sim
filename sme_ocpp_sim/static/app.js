@@ -341,7 +341,7 @@ function renderVersionParts(c) {
 // The cards and the connector select are rebuilt only when the charger or its connector set changes; otherwise a
 // card is replaced only when its state (status, plug, transaction, error) changed.
 const cardSig = (x) => JSON.stringify([x.status, x.plugged, x.error_code, x.transaction, x.pending_tag,
-  x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id]);
+  x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id, x.in_use_by]);
 // OCPP 2.1 transaction limits (E16) and cost (I12).
 const LIMIT_TEXT = { max_energy: (v) => `${kwh(v)} kWh`, max_time: (v) => `${Math.round(v / 60)} min`,
   max_cost: (v) => String(v), max_so_c: (v) => `${v} %` };
@@ -351,25 +351,40 @@ const costText = (c) => `${c.amount} ${c.currency}`;
 const powerText = (w) => `${kw(w)} kW${w < 0 ? ` (${t("detail.discharging")})` : ""}`;
 function renderConnectors(c, fresh) {
   const box = $("connectors"), conns = c.connectors || [];
-  const sig = JSON.stringify([c.id, conns.map((x) => x.id)]);
+  const sig = JSON.stringify([c.id, conns.map((x) => [x.id, x.evse_id])]);
   if (fresh || box.dataset.sig !== sig) {
     box.dataset.sig = sig;
-    box.replaceChildren(...conns.map((x) => card(c, x)));
+    // OCPP 2.0.1 / 2.1: the cards are grouped by EVSE when an EVSE has more than one connector (evses tree)
+    const groups = new Map();
+    for (const x of conns) {
+      const k = x.evse_id ?? x.id;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(x);
+    }
+    const tree = [...groups.values()].some((g) => g.length > 1);
+    box.classList.toggle("evse-tree", tree);
+    box.replaceChildren(...(tree
+      ? [...groups.entries()].map(([evse, g]) => h("div", { class: "evse-group", "data-evse": evse },
+        h("div", { class: "evse-head" }, t("detail.evse", { n: evse })),
+        h("div", { class: "cards" }, ...g.map((x) => card(c, x)))))
+      : conns.map((x) => card(c, x))));
     const sel = $("scConnector");
     const want = fresh ? "1" : sel.value;
     sel.replaceChildren(...conns.map((x) => h("option", { value: x.id }, String(x.id))));
     sel.value = conns.some((x) => String(x.id) === want) ? want : sel.options[0] && sel.options[0].value;
     const ext = $("extTarget"), extWant = fresh ? "0" : ext.value;
+    // the external limit is per EVSE: one entry per EVSE, sent as its first connector number
+    const firsts = conns.filter((x, i) => conns.findIndex((y) => (y.evse_id ?? y.id) === (x.evse_id ?? x.id)) === i);
     ext.replaceChildren(h("option", { value: "0" }, t("sc.ext.station")),
-      ...conns.map((x) => h("option", { value: x.id }, t("sc.ext.evse", { n: x.id }))));
-    ext.value = conns.some((x) => String(x.id) === extWant) ? extWant : "0";
+      ...firsts.map((x) => h("option", { value: x.id }, t("sc.ext.evse", { n: x.evse_id ?? x.id }))));
+    ext.value = firsts.some((x) => String(x.id) === extWant) ? extWant : "0";
     return;
   }
   for (const x of conns) {
     const el = box.querySelector(`.card[data-conn="${CSS.escape(String(x.id))}"]`);
     if (el && el.dataset.sig === cardSig(x)) continue;
     const next = card(c, x);
-    if (el) el.replaceWith(next); else box.append(next);
+    if (el) el.replaceWith(next); else box.dataset.sig = "";  // rebuilt on the next render
   }
 }
 
@@ -386,7 +401,10 @@ function card(c, x) {
   return h("div", { class: "card", "data-conn": conn, "data-sig": cardSig(x) },
     h("div", { class: "card-head" }, t("detail.connector", { n: conn }),
       h("span", { class: `badge ${statusClass(x.status)}` }, tk("status", x.status)),
-      x.plugged ? h("span", { class: "muted" }, t("detail.plugged")) : null),
+      x.plugged ? h("span", { class: "muted" }, t("detail.plugged")) : null,
+      x.in_use_by ? h("span", { class: "muted" }, t("detail.in_use_by", { n: x.in_use_by })) : null),
+    x.evse_id != null ? h("div", { class: "muted small" },
+      `EVSE ${x.evse_id} / ${x.connector_id}${x.connector_type ? ` · ${x.connector_type}` : ""}`) : null,
     h("div", { class: "soc" }, bar),
     h("dl", { class: "card-kv" },
       x.error_code && x.error_code !== "NoError" ? kv("detail.error_code", x.error_code) : null,
@@ -403,7 +421,7 @@ function card(c, x) {
       x.cost ? kv("detail.cost", costText(x.cost) + (x.tariff_id ? ` [${x.tariff_id}]` : ""), "cost") : null,
       kv("detail.soc", pct(x.soc_pct), "soc")),
     h("div", { class: "card-ops" },
-      btn("op.plug", () => op(id, "plug", { connector: conn }), { disabled: x.plugged }),
+      btn("op.plug", () => op(id, "plug", { connector: conn }), { disabled: x.plugged || !!x.in_use_by }),
       btn("op.unplug", () => op(id, "unplug", { connector: conn }), { disabled: !x.plugged }),
       btn("op.swipe", () => tagThen(id, conn, "swipe")),
       btn("op.start", () => tagThen(id, conn, "start"), { disabled: !!tx }),

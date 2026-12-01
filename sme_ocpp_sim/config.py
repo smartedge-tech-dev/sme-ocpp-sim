@@ -1,13 +1,14 @@
 """Simulator configuration (YAML, design §7).
 
 Scope: top-level ``simulation`` / ``frame_log`` / ``csms_defaults`` / ``ev_models`` / ``mini_csms`` (built-in
-CSMS, M9) and a flat per-charger model (``connectors`` count instead of the ``evses`` tree; every connector has
-the same supply and ``max_power_w``).
+CSMS, M9) and the per-charger model: ``connectors: N`` (N EVSEs with one connector each) or, OCPP 2.0.1 / 2.1 only,
+the ``evses`` tree (:class:`EvseConfig`: EVSEs with one or more connectors, a connector ``type``, and an optional
+per-EVSE ``max_power_w`` / ``phases`` / ``voltage_v``).
 A 2.0.1 / 2.1 charger takes Device Model ``variables`` (:class:`VariableConfig`) instead of the 1.6 ``config_keys``.
 The EV plugged into a connector is ``session.ev_model`` (a built-in preset of :mod:`.charging.ev` or an
 ``ev_models`` entry), or ``pool``: every transaction draws one from the vehicle pool (:mod:`.charging.vehicles`:
 presets + ``ev_models`` by ``weight``, with their ``initial_soc`` / ``target_soc`` distributions). A charger may take its model defaults from a charger template (``template`` / ``params``,
-:mod:`.templates_builtin`). Not supported: the ``evses`` tree (plan Q11: ``connectors: N``) and ``behaviors`` (v0.3).
+:mod:`.templates_builtin`). Not supported: ``behaviors`` (v0.3).
 
 YAML pitfall: unquoted ``0123``, ``1e5``-like numbers, ``ON`` / ``OFF`` / ``yes`` / ``no`` are not strings in
 YAML 1.1. Identity / text fields therefore only accept real strings and tell the user to quote the value,
@@ -32,7 +33,7 @@ from __future__ import annotations
 import codecs
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 
 import yaml
 from pydantic import (AfterValidator, BeforeValidator, Discriminator, Field, SerializationInfo, Tag, field_validator,
@@ -446,8 +447,43 @@ class ImpairmentConfig(StrictModel):
 #: What the Web API shows instead of a charger password; sent back unchanged it keeps the stored password.
 PASSWORD_MASK = "********"
 
-#: Upper bound for ``connectors`` (simulator limit, not an OCPP one).
+#: Upper bound for ``connectors`` / the connectors of the ``evses`` tree (simulator limit, not an OCPP one).
 MAX_CONNECTORS = 32
+
+
+class ConnectorConfig(StrictModel):
+    """One connector of an ``evses`` entry (OCPP 2.0.1 / 2.1). ``type``: a ConnectorEnumType value (``cType2``,
+    ``cCCS2``, ``cG105`` = CHAdeMO, ``sType2`` ...; 2.1 also takes any other string up to 20 characters);
+    ``None`` = the charger's ``connector_type``. It is Connector.ConnectorType in the Device Model and is matched
+    by a ReserveNow ``connectorType``."""
+    id: int = Field(ge=1)
+    type: Optional[Annotated[QuotedStr, Field(min_length=1, max_length=20)]] = None
+
+
+class EvseConfig(StrictModel):
+    """One EVSE of the ``evses`` tree. Ids are 1, 2, ... in order, the connector ids of an EVSE too (OCPP 2.0.1
+    Part 1: sequential, none skipped). Only one connector of an EVSE is used at a time (E01.FR.14). The supply
+    fields default to the charger's."""
+    id: int = Field(ge=1)
+    connectors: List[ConnectorConfig] = Field(default_factory=lambda: [ConnectorConfig(id=1)], min_length=1)
+    max_power_w: Optional[float] = Field(None, gt=0)
+    phases: Optional[Literal[1, 2, 3]] = None
+    voltage_v: Optional[float] = Field(None, gt=0)
+
+    @model_validator(mode="after")
+    def _sequential(self) -> "EvseConfig":
+        ids = [c.id for c in self.connectors]
+        if ids != list(range(1, len(ids) + 1)):
+            raise ValueError(f"evses: EVSE {self.id}: connector ids must be 1, 2, ... in order (got {ids})")
+        return self
+
+
+class ConnectorPoint(NamedTuple):
+    """A connector as the operator APIs number it (``index``: 1, 2, ... through the EVSEs in order)."""
+    index: int
+    evse_id: int
+    connector_id: int
+    type: Optional[str]
 
 
 def _charger_id(v: str) -> str:
@@ -496,6 +532,12 @@ class ChargerConfig(StrictModel):
     serial: Optional[QuotedStr] = Field(None, max_length=25)
     firmware: Optional[QuotedStr] = Field("0.1.0", max_length=50)
     connectors: int = Field(1, ge=1, le=MAX_CONNECTORS)
+    #: OCPP 2.0.1 / 2.1 only: EVSEs with one or more connectors (exclusive with ``connectors``); ``None`` =
+    #: ``connectors`` EVSEs with one connector each.
+    evses: Optional[List[EvseConfig]] = Field(None, min_length=1)
+    #: OCPP 2.0.1 / 2.1 only: the connector type of every connector without its own ``type`` (``None`` = not
+    #: reported, Connector.ConnectorType ``Unknown``).
+    connector_type: Optional[Annotated[QuotedStr, Field(min_length=1, max_length=20)]] = None
     config_keys: Dict[str, Annotated[str, BeforeValidator(_key_value)]] = Field(default_factory=dict)
     auth_mode: Literal["local_only", "csms_only", "local_then_csms", "accept_all"] = "local_then_csms"
     id_tags: List[Annotated[QuotedStr, Field(min_length=1, max_length=20)]] = Field(default_factory=list)
@@ -544,8 +586,73 @@ class ChargerConfig(StrictModel):
         if isinstance(data, dict) and data.get("template") is not None:
             from .templates_builtin import expand_charger  # lazy: the templates module imports this one
 
+            own = {k for k, v in data.items() if v is not None}
             data = expand_charger(data)
+            # the charger's own ``connectors`` / ``evses`` replaces the other one coming from the template
+            for mine, theirs in (("evses", "connectors"), ("connectors", "evses")):
+                if mine in own and theirs not in own:
+                    data = {k: v for k, v in data.items() if k != theirs}
         return data
+
+    @model_validator(mode="after")
+    def _check_evses(self) -> "ChargerConfig":
+        if self.evses is None:
+            return self
+        if "connectors" in self.model_fields_set:
+            raise ValueError(f"charger {self.id!r}: connectors and evses are exclusive (evses: the EVSEs with "
+                             "their connectors; connectors: N = N EVSEs with one connector each)")
+        ids = [e.id for e in self.evses]
+        if ids != list(range(1, len(ids) + 1)):
+            raise ValueError(f"charger {self.id!r}: evses ids must be 1, 2, ... in order (got {ids})")
+        if self.connector_total > MAX_CONNECTORS:
+            raise ValueError(f"charger {self.id!r}: {self.connector_total} connectors in evses (at most "
+                             f"{MAX_CONNECTORS})")
+        return self
+
+    @property
+    def evse_tree(self) -> List[EvseConfig]:
+        """The EVSEs: ``evses``, else ``connectors`` EVSEs with one connector each."""
+        if self.evses is not None:
+            return self.evses
+        return [EvseConfig(id=i) for i in range(1, self.connectors + 1)]
+
+    @property
+    def evse_count(self) -> int:
+        return len(self.evses) if self.evses is not None else self.connectors
+
+    @property
+    def connector_total(self) -> int:
+        """All connectors (the operator APIs' connector numbers are 1 .. this)."""
+        return sum(len(e.connectors) for e in self.evses) if self.evses is not None else self.connectors
+
+    def connector_points(self) -> List[ConnectorPoint]:
+        """Every connector in operator-API order: EVSE 1 connector 1, EVSE 1 connector 2, ..., EVSE 2 ...; with
+        ``connectors: N`` connector ``i`` is EVSE ``i`` connector 1."""
+        out: List[ConnectorPoint] = []
+        for e in self.evse_tree:
+            for c in e.connectors:
+                out.append(ConnectorPoint(len(out) + 1, e.id, c.id, c.type or self.connector_type))
+        return out
+
+    def _evse_cfg(self, evse_id: int) -> Optional[EvseConfig]:
+        return self.evses[evse_id - 1] if self.evses is not None and 1 <= evse_id <= len(self.evses) else None
+
+    def evse_max_power_w(self, evse_id: int) -> float:
+        """The hardware limit of an EVSE (its ``max_power_w``, else the charger's)."""
+        e = self._evse_cfg(evse_id)
+        return e.max_power_w if e is not None and e.max_power_w is not None else self.max_power_w
+
+    def evse_supply(self, evse_id: int) -> Tuple[float, int]:
+        """(voltage_v, phases) of an EVSE (its own, else the charger's)."""
+        e = self._evse_cfg(evse_id)
+        v = e.voltage_v if e is not None and e.voltage_v is not None else self.voltage_v
+        ph = e.phases if e is not None and e.phases is not None else self.phases
+        return v, ph
+
+    @property
+    def station_max_power_w(self) -> float:
+        """The sum of the EVSE hardware limits."""
+        return sum(self.evse_max_power_w(i) for i in range(1, self.evse_count + 1))
 
     @model_serializer(mode="wrap")
     def _without_template_values(self, handler, info: SerializationInfo):
@@ -831,6 +938,7 @@ class SimConfig(StrictModel):
             self._check_profile(c)
             self._check_variables(c)
             self._check_availability_report(c)
+            self._check_evse_tree(c)
             if c.session.ev_model == POOL:
                 try:
                     self.vehicle_pool(c)
@@ -846,6 +954,24 @@ class SimConfig(StrictModel):
         if c.availability_report != "status" and version != "2.1":
             raise ValueError(f"charger {c.id!r}: availability_report {c.availability_report!r} is for OCPP 2.1 "
                              f"chargers (this one is {version}; 1.6 / 2.0.1 report StatusNotification only)")
+
+    def _check_evse_tree(self, c: ChargerConfig) -> None:
+        version = c.ocpp_version or self.csms_defaults.ocpp_version
+        if version not in ("2.0.1", "2.1"):
+            for name in ("evses", "connector_type"):
+                if getattr(c, name) is not None:
+                    raise ValueError(f"charger {c.id!r}: {name} is for OCPP 2.0.1 / 2.1 chargers (this one is "
+                                     f"{version}; use connectors: N)")
+            return
+        if version == "2.0.1":  # 2.1 also takes a custom type (string[20])
+            from .protocol.v201.enums import ConnectorEnumType  # lazy: config imports no protocol stack
+
+            known = {x.value for x in ConnectorEnumType} | {"cGBT", "cChaoJi", "OppCharge"}  # + Appendices 2.13.4
+            for p in c.connector_points():
+                if p.type is not None and p.type not in known:
+                    raise ValueError(f"charger {c.id!r}: EVSE {p.evse_id} connector {p.connector_id}: unknown "
+                                     f"connector type {p.type!r} (OCPP 2.0.1 ConnectorEnumType: "
+                                     f"{', '.join(sorted(known))})")
 
     def _check_variables(self, c: ChargerConfig) -> None:
         if not c.variables:

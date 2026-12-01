@@ -234,6 +234,8 @@ class Generator:
         if rt.faulted(c) or rt.has_transaction(c):
             return "not available"
         conn = next((x for x in rt.station.snapshot().get("connectors", []) if x.get("id") == c), {})
+        if conn.get("in_use_by"):  # another connector of its EVSE is in use (evses tree)
+            return "EVSE in use"
         return None if conn.get("status") == "Available" else f"status {conn.get('status')}"
 
     async def run_charger(self, cid: str) -> None:

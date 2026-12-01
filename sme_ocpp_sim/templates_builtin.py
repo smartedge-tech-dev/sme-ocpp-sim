@@ -56,7 +56,8 @@ def user_data_dir() -> Path:
     return Path.home() / f".{APP_NAME}"
 
 #: Charger fields a template may set (``TemplateRegistry`` extra keys).
-TEMPLATE_FIELDS = ("vendor", "model", "firmware", "connectors", "max_power_w", "voltage_v", "phases",
+TEMPLATE_FIELDS = ("vendor", "model", "firmware", "connectors", "evses", "connector_type", "max_power_w", "voltage_v",
+                   "phases",
                    "line_to_line", "grid_frequency_hz", "grid_voltage_v", "ramp_up_w_per_s", "ramp_down_w_per_s", "auth_mode", "boot_retry_s",
                    "meter_sample_interval_s", "require_subprotocol", "config_keys", "session", "maintenance",
                    "meter")
@@ -108,6 +109,7 @@ class ChargerTemplates(TemplateRegistry):
             try:
                 ref = ChargerConfig.model_validate({"id": "template-ref", "template": e["name"]})
                 e["fields"] = {k: getattr(ref, k) for k in _DIALOG_FIELDS}
+                e["fields"]["connectors"] = ref.connector_total  # an evses tree: all of its connectors
             except (ValueError, TypeError):
                 pass  # cannot be expanded: the dialog keeps its own values
         return out
@@ -246,6 +248,16 @@ REGISTRY.register_charger("jp-ac-6kw-dual", "AC 6 kW x 2 connectors, 1 phase 200
                           description=f"{_JP}, two connectors (EVSEs) of 6 kW each",
                           descriptions={"ja": f"{_JP_JA}、6 kW のコネクタ（EVSE）2 口",
                                         "zh": f"{_JP_ZH}，2 个 6 kW 连接器（EVSE）"})
+REGISTRY.register_charger("eu-ac-22kw-twin", "AC 22 kW EVSE with socket + cable, 3 phase (OCPP 2.0.1 / 2.1)",
+                          {"model": "SIM-AC22T", "evses": [{"id": 1, "connectors": [{"id": 1, "type": "sType2"},
+                                                                                     {"id": 2, "type": "cType2"}]}],
+                           "max_power_w": 22000.0, "voltage_v": 230.0, "phases": 3, "line_to_line": False},
+                          description="OCPP 2.0.1 / 2.1 only: one EVSE with a Type 2 socket and a tethered Type 2 "
+                                      "cable (evses tree; one connector at a time)",
+                          descriptions={"ja": "OCPP 2.0.1 / 2.1 専用：Type 2 ソケットと Type 2 ケーブル付きの 1 EVSE"
+                                              "（evses ツリー、同時に使えるのは 1 コネクタ）",
+                                        "zh": "仅 OCPP 2.0.1 / 2.1：一个 EVSE 带 Type 2 插座和 Type 2 线缆"
+                                              "（evses 树，同一时间只能用一个连接器）"})
 REGISTRY.register_charger("eu-ac-11kw", "AC 11 kW, 3 phase 230/400 V 16 A",
                           {"model": "SIM-AC11", "connectors": 1, "max_power_w": 11000.0, "voltage_v": 230.0,
                            "phases": 3, "line_to_line": False},

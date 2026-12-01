@@ -8,6 +8,8 @@ CSMS 未在时限内应答的 DataTransfer 为 `504`，CSMS 以 CALLERROR 应答
 
 ## 通用路由
 
+connector 编号（请求体和路径中的 `connector`、快照中 connector 的 `id`）按所有 EVSE 的所有 connector 顺序计为 1, 2, ...。`connectors: N` 时 connector i = EVSE i；OCPP 2.0.1 / 2.1 的 [`evses` 树](configuration.md)中每个 connector 带 `evse_id`、`connector_id`、`connector_type` 和 `in_use_by`，作用于 EVSE 的操作（外部限值、合成计划、已安装的 profile）作用于所给 connector 所属的 EVSE（0 = 充电站）。
+
 | 方法 | 路径 | 含义 |
 |---|---|---|
 | GET | `/healthz` | 存活检查（`200` `{"status": "ok", ...}`，见[健康检查](mcp.md)） |

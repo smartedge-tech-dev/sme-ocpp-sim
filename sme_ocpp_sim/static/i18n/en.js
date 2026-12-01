@@ -50,6 +50,8 @@ Shell.addStrings("en", {
   "detail.log": "Log upload {s}",
   "detail.last_error": "Last error: {e}",
   "detail.connector": "Connector {n}",
+  "detail.evse": "EVSE {n}",
+  "detail.in_use_by": "connector {n} in use",
   "detail.plugged": "plugged in",
   "detail.error_code": "Error code",
   "detail.id_tag": "Id tag",

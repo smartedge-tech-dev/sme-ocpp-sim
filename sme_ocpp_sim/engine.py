@@ -482,7 +482,7 @@ class OcppEngine(BaseEngine):
             e = self.state.get(c.id)
             sub = e.runtime.adapter.subprotocol if e is not None else None
             out.append({"id": c.id, "ocpp_version": version,
-                        "connectors": e.runtime.connector_count if e is not None else c.connectors,
+                        "connectors": e.runtime.connector_count if e is not None else c.connector_total,
                         "csms_url": strip_credentials(url),
                         "vendor": c.vendor, "model": c.model, "serial": c.serial,
                         "security_profile": e.runtime.transport.security_profile if e is not None

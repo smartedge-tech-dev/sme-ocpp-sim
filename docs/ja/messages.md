@@ -99,6 +99,8 @@ Boot 受理後に再送されるため、CSMS が同じメッセージを 2 回�
 
 ## OCPP 2.0.1 { #ocpp-201 }
 
+[`evses` ツリー](configuration.md)（v0.6）では EVSE が複数コネクターを持ち、コネクター番号は全 EVSE の全コネクターを順に数えた番号になります。メッセージには EVSE id とそのコネクター id が載ります。`evseId` 付きの RequestStartTransaction は、その EVSE で接続中のコネクターを使います。接続中のものがなければ、最後に操作者のスワイプで選ばれたコネクター、それもなければ最後に使ったコネクター（起動時はコネクター 1）です。
+
 サブプロトコル `ocpp2.0.1`。`connectors: N` は 1 コネクターの EVSE を N 個持つステーションです。2.0.1 の充電器で
 Web UI や HTTP API が「コネクター」と言う場合は EVSE id を指します。ステーションが動作に使う設定は 1.6 の
 設定キーではなく Device Model の変数です（[設定](configuration.md#variables) を参照）。仕様で定まっていない点は、
@@ -175,7 +177,7 @@ Boot 受理後に再送します（CSMS は `transactionId` + `seqNo` で重複�
 | PublishFirmware | 対応 | ステーションが Local Controller として振る舞います。模擬のみ（ダウンロードも検証もしません）: `Accepted` の後、`maintenance.download_s` 経過後に PublishFirmwareStatusNotification の各段階。失敗注入: `maintenance.fail_download` / `fail_checksum` / `fail_publish`。`retries` / `retryInterval` は未モデル化。新しい要求は実行中の配信と配信済みファイルを置き換えます |
 | RequestStartTransaction | 対応 | `remoteStartId` と任意の `chargingProfile`（`transactionId` なしの TxProfile。新しいトランザクションに紐付けて設定）。`evseId` がなければケーブル接続済みで開始可能な最初の EVSE を使います。`AuthCtrlr.AuthorizeRemoteStart` が true ならトークンを提示時と同様に認証します。type が `Central` / `NoAuthorization` のトークンは認証しません。これで開始したトランザクションの `triggerReason` は、ケーブルが後から接続された場合も `RemoteStart` です。`TxCtrlr.EVConnectionTimeOut` を過ぎてもケーブルを待っているトークンは破棄します |
 | RequestStopTransaction | 対応 | このステーションで実行中のトランザクションなら `Accepted`（`RemoteStop` で終了）、それ以外は `Rejected` |
-| ReserveNow | 対応 | EVSE の状態に応じて Faulted / Unavailable / Occupied、それ以外は Accepted。同じ `id` は予約を置き換えます。`evseId` なしの予約では EVSE を 1 つ空けておきます（`ReservationCtrlr.NonEvseSpecific` が false の間は `Rejected`）。`connectorType` は模擬しません。`ReservationCtrlr.Enabled` が false の間は `Rejected`。予約された EVSE は `Reserved` を報告し、予約した `idToken` かその `groupIdToken` のトークンでのみ開始します。`reservationId` は `Started` イベントで送ります |
+| ReserveNow | 対応 | EVSE の状態に応じて Faulted / Unavailable / Occupied、それ以外は Accepted。同じ `id` は予約を置き換えます。`evseId` なしの予約では EVSE を 1 つ空けておきます（`ReservationCtrlr.NonEvseSpecific` が false の間は `Rejected`）。`connectorType`（v0.6）はその種別のコネクターを持つ EVSE が必要です（なければ `Rejected` `UnknownConnectorType`。`evseId` なしではその種別の EVSE だけで確保、H01.FR.24）。`ReservationCtrlr.Enabled` が false の間は `Rejected`。予約された EVSE は `Reserved` を報告し、予約した `idToken` かその `groupIdToken` のトークンでのみ開始します。`reservationId` は `Started` イベントで送ります |
 | Reset | 対応 | `Immediate` / `OnIdle`（トランザクション中は `Scheduled`）。次の BootNotification の reason は `RemoteReset`。EVSE 単位のリセットは `Rejected` |
 | SendLocalList | 対応 | Full / Differential。`versionNumber` は 1 以上（0 以下は CALLERROR `PropertyConstraintViolation`）。Differential はバージョンを上げる必要があります（`VersionMismatch`）。`LocalAuthListCtrlr.ItemsPerMessage` を超える件数、重複トークン、`idTokenInfo` のない Full のエントリは `Failed`。`LocalAuthListCtrlr.Enabled` が false の間も `Failed` |
 | SetChargingProfile | 対応 | ChargingStationMaxProfile（EVSE 0 のみ）、TxDefaultProfile、TxProfile。CSMS からの ChargingStationExternalConstraints は `Rejected`（`UnsupportedPurpose`）。`chargingSchedule` は 1 つのみ。[Smart Charging](smart-charging.md#ocpp-201) を参照 |

@@ -348,8 +348,12 @@ Interpretations (not defined by the spec)
   (``UnknownEvse``) or an ``expiryDateTime`` that is not in the future; else ``Faulted`` / ``Unavailable`` /
   ``Occupied`` (a transaction, a cable, a waiting token or a reservation on it) for the EVSE, or for every EVSE
   without ``evseId`` (H01.FR.11 - FR.14), else ``Accepted``. The same ``id`` replaces a reservation (H01.FR.02;
-  checked as if the old one did not exist, kept when the new one is refused). ``connectorType`` is not modelled:
-  such a request is handled as one without ``evseId`` (TODO(spec): H01.FR.06 / FR.09 / FR.24). A reserved EVSE
+  checked as if the old one did not exist, kept when the new one is refused). ``connectorType`` (v0.6, the
+  connector ``type`` of the ``evses`` tree): with ``evseId`` the EVSE must have a connector of that type, else
+  ``Rejected`` (``UnknownConnectorType``); without ``evseId`` it is a reservation for any EVSE with such a
+  connector (H01.FR.06 / FR.09): ``Rejected`` when no EVSE has one, else answered and held as one without
+  ``evseId`` but counted only on those EVSEs (H01.FR.24: the last free EVSEs of that type report ``Reserved``
+  on all their connectors), and only an EVSE with that type serves it (H03.FR.02 / FR.05). A reserved EVSE
   reports ``Reserved`` (H01.FR.23) and starts only for the reserved ``idToken`` or a token whose group matches
   the reservation's ``idToken`` / ``groupIdToken`` (H03; the group comes from the authorization, the list or the
   cache, else an AuthorizeRequest, H03.FR.07 / FR.08); any other token is refused (``Reserved``), also a
@@ -383,7 +387,7 @@ import functools
 import logging
 import uuid
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
@@ -523,7 +527,10 @@ NOT_AUTHORIZED_TYPES = frozenset({IdTokenEnumType.central, IdTokenEnumType.no_au
 _ACCEPTED, _PENDING = d.BootStatus.ACCEPTED.value, d.BootStatus.PENDING.value
 def _reservation_view(r: Reservation) -> Dict[str, Any]:
     return {"id": r.id, "connector": r.connector, "id_tag": r.id_token, "parent_id_token": r.parent_id_token,
-            "expiry": r.expiry.isoformat()}
+            "expiry": r.expiry.isoformat(), "connector_type": r.connector_type}
+
+
+REASON_UNKNOWN_CONNECTOR_TYPE = "UnknownConnectorType"
 
 
 _SUSPENSION = {"SuspendedEV": ChargingStateEnumType.suspended_ev, "SuspendedEVSE": ChargingStateEnumType.suspended_evse}
@@ -558,10 +565,16 @@ class _Tx:
 
 @dataclass
 class _Evse:
+    """One EVSE (the state machine: one transaction at a time, E01.FR.14) and its connectors (v0.6 ``evses``)."""
     id: int
     status: S = S.AVAILABLE
-    #: connectorStatus last reported (sent or queued) in this session; ``None`` = not yet.
-    reported: Optional[ConnectorStatusEnumType] = None
+    #: connectorStatus last reported (sent or queued) in this session, per connector id; missing = not yet.
+    reported: Dict[int, ConnectorStatusEnumType] = field(default_factory=dict)
+    #: connector id -> connector type (``None`` = not configured).
+    connectors: Dict[int, Optional[str]] = field(default_factory=lambda: {CONNECTOR_ID: None})
+    #: The connector in use: the plugged one; while none is plugged, the one the last operator swipe chose, else the
+    #: last one used (connector 1 at start). A RequestStartTransaction with ``evseId`` uses it as it is.
+    active: int = CONNECTOR_ID
     plugged: bool = False
     operative: bool = True
     fault: Optional[str] = None
@@ -623,7 +636,18 @@ class Station201(VersionStation):
         self._adapter = self.adapter_cls(strict=strict)
         #: v0.4 signed meter value stub (``meter.signed``): also used for MeterValues outside a transaction.
         self._adapter.meter_signer = self._sign if cfg.meter.signed else None
-        self.evses: Dict[int, _Evse] = {i: _Evse(i) for i in range(1, cfg.connectors + 1)}
+        #: EVSEs by id, and the operator-API connector numbers (1 .. n through the EVSEs) -> (EVSE id, connector id).
+        self.evses: Dict[int, _Evse] = {}
+        self._cpoints: Dict[int, Tuple[int, int]] = {}
+        for p in cfg.connector_points():
+            self.evses.setdefault(p.evse_id, _Evse(p.evse_id, connectors={})).connectors[p.connector_id] = p.type
+            self._cpoints[p.index] = (p.evse_id, p.connector_id)
+        #: EVSEs whose own ``voltage_v`` / ``phases`` differ from the charger's supply.
+        self._evse_supplies: Dict[int, power.AcSupply] = {}
+        for i in self.evses:
+            v, ph = cfg.evse_supply(i)
+            if (v, ph) != (cfg.voltage_v, cfg.phases):
+                self._evse_supplies[i] = power.AcSupply(v, ph, cfg.line_to_line)
         self._meter_faults: Dict[int, MeterFaults] = {}  # impairments.meter per EVSE
         #: Local Authorization List / Authorization Cache / reservations by id (M6).
         self.local_list = LocalAuthList(dm.LOCAL_LIST_MAX)
@@ -639,6 +663,7 @@ class Station201(VersionStation):
         #: The Device Model (M4); ``ValueError`` when the charger's ``variables`` do not apply.
         self.dm = dm.build(cfg, message_timeout_s=host.call_timeout, url=getattr(host, "csms_url", "") or "",
                            availability=lambda i: connector_status(self.evses[i].status).value,
+                           connector_availability=lambda i, c: self._connector_wire(self.evses[i], c).value,
                            power_w=self._power_w, profile_count=lambda: len(self.profiles.profiles()),
                            list_entries=lambda: len(self.local_list),
                            certificate_entries=lambda: self.security.certificate_entries,
@@ -657,7 +682,7 @@ class Station201(VersionStation):
         self.dm.on_change(dm.BASIC_AUTH_PASSWORD, self._password_changed)
         self.dm.on_change(dm.RESERVATION_ENABLED, lambda v: self.host.after_reply(self._refresh_all))
         #: Charging profiles (M5), keyed by EVSE id (0 = the station).
-        self.profiles = ProfileStore(cfg.connectors)
+        self.profiles = ProfileStore(cfg.evse_count)
         #: (vendorId, messageId or None) -> answer for inbound DataTransfer; default UnknownVendorId.
         self.data_transfer_rules: Dict[Tuple[str, Optional[str]], d.DataTransferResult] = {}
         self._outq: Deque[_Out] = deque()
@@ -750,16 +775,36 @@ class Station201(VersionStation):
 
     @property
     def connector_count(self) -> int:
-        return len(self.evses)
+        """The operator-API connectors (all connectors of all EVSEs)."""
+        return len(self._cpoints)
+
+    def connector_index(self, evse_id: int, connector_id: int) -> int:
+        """The operator-API connector number of EVSE ``evse_id`` connector ``connector_id``."""
+        return next(i for i, p in self._cpoints.items() if p == (evse_id, connector_id))
+
+    def _sup(self, e: Optional[_Evse]) -> Any:
+        """The supply of ``e`` (its own ``voltage_v`` / ``phases`` in the ``evses`` tree), else the charger's."""
+        return self._evse_supplies.get(e.id, self.supply) if e is not None else self.supply
+
+    def _hw_max_w(self, e: Optional[_Evse]) -> float:
+        """The hardware limit of ``e`` (``None``: the station, the sum of the EVSEs')."""
+        return self.cfg.station_max_power_w if e is None else self.cfg.evse_max_power_w(e.id)
+
+    def _hw(self, e: _Evse) -> Dict[str, Any]:
+        """``host.step_power`` keywords for an EVSE with its own limit / supply (none otherwise)."""
+        if self.cfg.evses is None:
+            return {}
+        return {"evse_max_w": self._hw_max_w(e), "supply": self._sup(e)}
 
     async def on_online(self) -> None:
         # Bring every state up to date first (a transaction may have ended while offline), then report.
         # ``reported`` is set for every EVSE before the first await, so a refresh meanwhile queues no duplicate.
+        events = []
         for e in self.evses.values():
             e.status = self._target(e)
-            e.reported = connector_status(e.status)
-        for e in self.evses.values():
-            await self.host.safe(self._send_status(self._status_event(e)), "StatusNotification")
+            events += self._status_events(e, force=True)
+        for ev in events:
+            await self.host.safe(self._send_status(ev), "StatusNotification")
         self._adapter.boot_reason = BootReasonEnumType.power_up  # a RemoteReset boot has been accepted
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
@@ -789,7 +834,7 @@ class Station201(VersionStation):
         self._start_offline_poll()
         for e in self.evses.values():
             e.meter_task = None  # cancelled with the other session tasks
-            e.reported = None
+            e.reported = {}
         for item in [x for x in self._outq if not x.transactional]:
             self._outq.remove(item)
 
@@ -870,7 +915,14 @@ class Station201(VersionStation):
         return frames
 
     def snapshot(self) -> Dict[str, Any]:
-        def evse(e: _Evse) -> Dict[str, Any]:
+        def evse(index: int, e: _Evse, c: int) -> Dict[str, Any]:
+            if c != e.active and (e.plugged or e.tx is not None):  # another connector of the EVSE is in use
+                return {"id": index, "evse_id": e.id, "connector_id": c, "connector_type": e.connectors[c],
+                        "status": self._connector_wire(e, c).value,
+                        "connector_status": self._connector_wire(e, c).value, "error_code": e.fault,
+                        "plugged": False, "operative": self._operative(e), "pending_operative": e.pending_operative,
+                        "pending_tag": None, "meter_wh": 0.0, "power_w": 0.0, "soc_pct": None, "transaction": None,
+                        "reservation": None, "in_use_by": self.connector_index(e.id, e.active)}
             tx = None
             if e.tx is not None:
                 tx = {"tx_id": e.tx.tx_id, "id_tag": e.tx.id_token, "meter_start_wh": e.tx.meter_start_wh,
@@ -878,7 +930,8 @@ class Station201(VersionStation):
                       "total_cost": e.tx.total_cost,
                       "charging_state": e.tx.charging_state.value if e.tx.charging_state else None}
             r = self._specific(e)
-            return {"id": e.id, "evse_id": e.id, "connector_id": CONNECTOR_ID, "status": e.status.value,
+            return {"id": index, "evse_id": e.id, "connector_id": c, "connector_type": e.connectors[c],
+                    "in_use_by": None, "status": e.status.value,
                     "connector_status": connector_status(e.status).value, "error_code": e.fault,
                     "plugged": e.plugged, "operative": self._operative(e), "pending_operative": e.pending_operative,
                     "pending_tag": e.pending_tag, "meter_wh": round(e.meter_wh, 3),
@@ -902,7 +955,7 @@ class Station201(VersionStation):
             # 2.0.1 has no station-level status; the 1.6-shaped key keeps the Web UI working.
             "station": {"status": S.AVAILABLE.value if self.station_operative else S.UNAVAILABLE.value,
                         "operative": self.station_operative},
-            "connectors": [evse(e) for e in self.evses.values()],
+            "connectors": [evse(i, self.evses[ev], c) for i, (ev, c) in self._cpoints.items()],
             **self.maint.snapshot(),
             "security": self.security.snapshot(),
         }
@@ -1036,8 +1089,25 @@ class Station201(VersionStation):
             return S.RESERVED
         return S.AVAILABLE
 
-    def _status_event(self, e: _Evse) -> d.ConnectorStatus:
-        return d.ConnectorStatus(e.id, CONNECTOR_ID, e.status, timestamp=self.host.clock())
+    def _connector_wire(self, e: _Evse, c: int) -> ConnectorStatusEnumType:
+        """The connectorStatus of connector ``c`` of ``e``: the EVSE's, except Occupied, which only the connector in
+        use takes - the others stay Available (G01.FR.08: no status for them when a cable is plugged in)."""
+        wire = connector_status(e.status)
+        if wire is ConnectorStatusEnumType.occupied and c != e.active:
+            return ConnectorStatusEnumType.available
+        return wire
+
+    def _status_events(self, e: _Evse, *, force: bool = False) -> List[d.ConnectorStatus]:
+        """The connector status changes of ``e`` not yet reported (``force``: all of its connectors), marked as
+        reported. Each event is captured now: the state may change before it is sent."""
+        out = []
+        for c in e.connectors:
+            wire = self._connector_wire(e, c)
+            if force or e.reported.get(c) != wire:
+                e.reported[c] = wire
+                status = e.status if c == e.active or wire is not ConnectorStatusEnumType.available else S.AVAILABLE
+                out.append(d.ConnectorStatus(e.id, c, status, timestamp=self.host.clock()))
+        return out
 
     def _refresh(self, e: _Evse) -> None:
         """Move ``e`` to its target state; when online and the connectorStatus changed, queue the
@@ -1053,12 +1123,10 @@ class Station201(VersionStation):
 
     def _refresh_one(self, e: _Evse) -> None:
         e.status = self._target(e)
-        wire = connector_status(e.status)
-        if self.host.online and wire != e.reported:
-            e.reported = wire
-            ev = self._status_event(e)  # captured now: the state may change before it is sent
-            for what, send in self._status_sends(ev):  # one outbox item per message: a resend never repeats one
-                self._push(_Out(what, send))
+        if self.host.online:
+            for ev in self._status_events(e):
+                for what, send in self._status_sends(ev):  # one outbox item per message: a resend never repeats one
+                    self._push(_Out(what, send))
 
     def _status_sends(self, ev: d.ConnectorStatus) -> List[Tuple[str, Callable[[], Awaitable[Any]]]]:
         """The messages that report a connector status change (2.0.1: StatusNotification; 2.1 may use
@@ -1082,7 +1150,7 @@ class Station201(VersionStation):
     def _samples(self, e: _Evse, measurands: Sequence[str]) -> List[d.Sample]:
         """Readings of ``measurands``; Voltage / Current.Import once without a phase unless
         ``meter.phase_values`` asks for one value per phase (SampledValue.phase)."""
-        r = power.meter_reading(e.pw, self._ev(e), self.supply) if e.pw is not None else None
+        r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
         watts = r.power_active_import_w if r else 0.0
         amps = r.current_import_a if r else 0.0
         mode = self.cfg.meter.phase_values
@@ -1090,12 +1158,12 @@ class Station201(VersionStation):
         for name in measurands:
             if mode != "off" and name == VOLTAGE:
                 out += [d.Sample(name, v, "V", phase=p, location=LOCATION)
-                        for p, v in power.phase_voltages(self.supply, mode)]
+                        for p, v in power.phase_voltages(self._sup(e), mode)]
                 continue
             if mode != "off" and name == CURRENT:
-                used = r.phases if r else self.supply.phases_used(self._ev(e))
+                used = r.phases if r else self._sup(e).phases_used(self._ev(e))
                 out += [d.Sample(name, round(a, CURRENT_DECIMALS), "A", phase=p, location=LOCATION)
-                        for p, a in power.phase_currents(amps, self.supply, used)]
+                        for p, a in power.phase_currents(amps, self._sup(e), used)]
                 continue
             if name == ENERGY:
                 out.append(d.Sample(name, round(e.meter_wh), "Wh", location=LOCATION))
@@ -1104,7 +1172,7 @@ class Station201(VersionStation):
             elif name == CURRENT:
                 out.append(d.Sample(name, round(amps, CURRENT_DECIMALS), "A", location=LOCATION))
             elif name == VOLTAGE:
-                out.append(d.Sample(name, self.supply.voltage_v, "V", location=LOCATION))
+                out.append(d.Sample(name, self._sup(e).voltage_v, "V", location=LOCATION))
             elif name == SOC and r is not None:
                 out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
         return self._faults(e).noisy(self._scale_voltage(out))  # scaled before the meter faults, which then override exactly
@@ -1131,12 +1199,12 @@ class Station201(VersionStation):
         e = self.evses[evse_id]
         if e.pw is None:
             return 0.0
-        return round(power.meter_reading(e.pw, self._ev(e), self.supply).power_active_import_w, POWER_DECIMALS)
+        return round(power.meter_reading(e.pw, self._ev(e), self._sup(e)).power_active_import_w, POWER_DECIMALS)
 
     def _phases(self, evse_id: int) -> int:
         """Phases a limit in A applies to: the EV's while one charges, else the supply's."""
         e = self.evses.get(evse_id)
-        return self.supply.phases_used(self._ev(e)) if e is not None and e.pw is not None else self.supply.phases
+        return self._sup(e).phases_used(self._ev(e)) if e is not None and e.pw is not None else self._sup(e).phases
 
     def _transactions(self) -> Dict[int, ActiveTransaction]:
         return {e.id: ActiveTransaction(e.tx.tx_id, e.tx.started_at) for e in self.evses.values() if e.tx is not None}
@@ -1145,7 +1213,7 @@ class Station201(VersionStation):
         if e.tx is not None and (e.tx.deauthorized or not self._power_path(e)):
             return 0.0
         return limit_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
-                        number_phases=self._phases(e.id), voltage=self.supply.phase_voltage_v())
+                        number_phases=self._phases(e.id), voltage=self._sup(e).phase_voltage_v())
 
     def _advance(self, e: _Evse) -> None:
         """Step the power model of a charging EVSE up to now and restart the interval."""
@@ -1158,7 +1226,7 @@ class Station201(VersionStation):
 
     def _step_power(self, e: _Evse, dt: float) -> None:
         """Step the power model of ``e`` by ``dt`` s with what applies now (2.1 adds the setpoint)."""
-        e.pw = self.host.step_power(e.pw, dt, self._limit_w(e), e.vehicle)
+        e.pw = self.host.step_power(e.pw, dt, self._limit_w(e), e.vehicle, **self._hw(e))
 
     def settle(self) -> None:
         for e in self.evses.values():
@@ -1314,7 +1382,7 @@ class Station201(VersionStation):
         req = self.models.TransactionEventRequest(
             event_type=event, timestamp=now, trigger_reason=trigger, seq_no=tx.seq(),
             offline=True if not self.host.connected else None, transaction_info=info,
-            evse=None if tx.evse_sent else self.models.EVSEType(id=e.id, connector_id=CONNECTOR_ID),
+            evse=None if tx.evse_sent else self.models.EVSEType(id=e.id, connector_id=e.active),
             id_token=id_token(token, token_type, models=self.models) if token is not None else None, reservation_id=reservation_id,
             meter_value=values)
         tx.evse_sent = True
@@ -1338,7 +1406,8 @@ class Station201(VersionStation):
         tx = e.tx = _Tx(str(uuid.uuid4()), tag or "", int(round(e.meter_wh)), self.host.clock(),
                         token_type=token_type, remote_start_id=remote_start_id, reservation_id=reservation_id,
                         authorized=tag is not None)
-        e.vehicle = self.host.vehicle(e.id)  # a fresh EV session (drawn from the pool for ev_model: pool)
+        # a fresh EV session (drawn from the pool for ev_model: pool), by operator-API connector number
+        e.vehicle = self.host.vehicle(self.connector_index(e.id, e.active))
         e.pw = PowerState(soc_pct=e.vehicle.initial_soc_pct, energy_wh=e.meter_wh)
         e.last_mono = None
         if profile is not None:
@@ -1506,8 +1575,23 @@ class Station201(VersionStation):
         return next((r for r in self._active() if r.connector == e.id), None)
 
     def _general(self) -> List[Reservation]:
-        """Reservations without ``evseId``."""
+        """Reservations without ``evseId`` (with or without ``connectorType``)."""
         return [r for r in self._active() if r.connector == 0]
+
+    @staticmethod
+    def _serves(e: _Evse, r: Reservation) -> bool:
+        """``e`` may serve the reservation without ``evseId`` ``r`` (its ``connectorType``, if any, H03.FR.02)."""
+        return r.connector_type is None or r.connector_type in e.connectors.values()
+
+    def _short(self, general: Sequence[Reservation], free: Sequence[_Evse]) -> bool:
+        """The ``free`` EVSEs cannot serve the reservations without ``evseId`` ``general``: fewer free EVSEs than
+        reservations in all, or than the reservations of one connector type among the EVSEs with that type."""
+        if len(free) < len(general):
+            return True
+        for t in {r.connector_type for r in general if r.connector_type is not None}:
+            if sum(1 for x in free if t in x.connectors.values()) < sum(1 for r in general if r.connector_type == t):
+                return True
+        return False
 
     def _free(self, e: _Evse) -> bool:
         """``e`` could serve a reservation without ``evseId`` now: no fault, operative, no transaction, no waiting
@@ -1517,8 +1601,14 @@ class Station201(VersionStation):
 
     def _held_for_zero(self, e: _Evse) -> bool:
         """``e`` is free and the free EVSEs are no more than the reservations without ``evseId`` (H01.FR.20)."""
-        n = len(self._general())
-        return n > 0 and self._free(e) and sum(1 for x in self.evses.values() if self._free(x)) <= n
+        general = self._general()
+        if not general or not self._free(e):
+            return False
+        mine = [r for r in general if self._serves(e, r)]
+        if not mine:  # e serves none of them: it is never held for them
+            return False
+        others = [x for x in self.evses.values() if x is not e and self._free(x)]
+        return self._short(mine, others) or self._short(general, others)
 
     def _reservation_for(self, e: _Evse, tag: str, group: Optional[str]) -> Tuple[bool, Optional[Reservation]]:
         """May ``tag`` (of ``group``) start on ``e``; the reservation it uses, if any (H03)."""
@@ -1526,12 +1616,12 @@ class Station201(VersionStation):
         if r is not None:
             return (True, r) if r.matches(tag, group) else (False, None)
         general = self._general()
-        mine = next((x for x in general if x.matches(tag, group)), None)
+        mine = next((x for x in general if x.matches(tag, group) and self._serves(e, x)), None)
         if mine is not None:
             return True, mine
         # H01.FR.07 "one EVSE remains available": refused only when this start takes the last free EVSE(s).
-        left = sum(1 for x in self.evses.values() if self._free(x)) - (1 if self._free(e) else 0)
-        return left >= len(general), None
+        left = [x for x in self.evses.values() if x is not e and self._free(x)]
+        return not self._short(general, left), None
 
     def _group_may_help(self, e: _Evse) -> bool:
         r = self._specific(e)
@@ -1644,16 +1734,23 @@ class Station201(VersionStation):
             return answer(RS.rejected, REASON_DISABLED)  # H01.FR.01
         if req.expiry_date_time <= self.host.clock():
             return answer(RS.rejected, REASON_INVALID_EXPIRY)
+        ct = getattr(req.connector_type, "value", req.connector_type)
+        if not any(t for x in self.evses.values() for t in x.connectors.values()):
+            ct = None  # no connector has a configured type: connectorType is ignored (as before v0.6)
         if req.evse_id is None:
             if not self.dm.bool_value(dm.RESERVATION_NON_EVSE_SPECIFIC):
                 return answer(RS.rejected, REASON_NOT_SUPPORTED)  # H01.FR.19
             connector = 0
+            if ct is not None and not any(ct in x.connectors.values() for x in self.evses.values()):
+                return answer(RS.rejected, REASON_UNKNOWN_CONNECTOR_TYPE)
         elif req.evse_id in self.evses:
             connector = req.evse_id
+            if ct is not None and ct not in self.evses[connector].connectors.values():
+                return answer(RS.rejected, REASON_UNKNOWN_CONNECTOR_TYPE)
         else:
             return answer(RS.rejected, REASON_UNKNOWN_EVSE)
         old = self.reservations.pop(req.id, None)  # checked as if it did not exist (H01.FR.02)
-        status = self._reservation_status(connector)
+        status = self._reservation_status(connector, ct)
         if status is not RS.accepted:
             if old is not None:
                 self.reservations[old.id] = old
@@ -1661,17 +1758,19 @@ class Station201(VersionStation):
         if old is not None:
             old.cancel_timer()
         group = req.group_id_token.id_token if req.group_id_token is not None else None
-        r = Reservation(req.id, connector, req.id_token.id_token, req.expiry_date_time, group)
+        r = Reservation(req.id, connector, req.id_token.id_token, req.expiry_date_time, group,
+                        connector_type=ct if connector == 0 else None)
         self._arm(r)
         self.reservations[r.id] = r
         self.host.after_reply(self._refresh_all)  # Reserved after the answer (H01.FR.20 / FR.23)
         return answer(RS.accepted)
 
-    def _reservation_status(self, connector: int) -> ReserveNowStatusEnumType:
+    def _reservation_status(self, connector: int, connector_type: Optional[str] = None) -> ReserveNowStatusEnumType:
         RS = ReserveNowStatusEnumType
         if connector == 0:
-            evses = list(self.evses.values())
-            if sum(1 for e in evses if self._free(e)) > len(self._general()):
+            evses = [e for e in self.evses.values() if connector_type is None or connector_type in e.connectors.values()]
+            new = Reservation(0, 0, "", self.host.clock(), connector_type=connector_type)
+            if not self._short([*self._general(), new], [e for e in self.evses.values() if self._free(e)]):
                 return RS.accepted
             if all(e.fault for e in evses):
                 return RS.faulted  # H01.FR.12
@@ -2107,7 +2206,7 @@ class Station201(VersionStation):
         if evse.id == 0:
             return list(self.evses.values()) if evse.connector_id is None else None
         e = self.evses.get(evse.id)
-        if e is None or evse.connector_id not in (None, CONNECTOR_ID):
+        if e is None or (evse.connector_id is not None and evse.connector_id not in e.connectors):
             return None
         return [e]
 
@@ -2265,7 +2364,7 @@ class Station201(VersionStation):
 
     def _unlock(self, req: m.UnlockConnectorRequest) -> m.UnlockConnectorResponse:
         e = self.evses.get(req.evse_id)
-        if e is None or req.connector_id != CONNECTOR_ID:
+        if e is None or req.connector_id not in e.connectors:
             return self.models.UnlockConnectorResponse(status=UnlockStatusEnumType.unknown_connector,
                                              status_info=self._info(REASON_UNKNOWN_EVSE))
         if e.tx is not None:
@@ -2444,7 +2543,9 @@ class Station201(VersionStation):
         elif what is MT.heartbeat:
             self.host.after_reply(self.host.heartbeat)
         elif what is MT.status_notification:
-            self.host.after_reply(functools.partial(self._trigger_statuses, targets))
+            self.host.after_reply(functools.partial(
+                self._trigger_statuses, targets,
+                connector=req.evse.connector_id if req.evse is not None and req.evse.id else None))
         elif what is MT.meter_values:
             self.host.after_reply(functools.partial(self._trigger_meter_values, targets))
         else:  # TransactionEvent
@@ -2630,14 +2731,14 @@ class Station201(VersionStation):
     async def _trigger_send(self, what: str, send: Callable[[], Awaitable[Any]]) -> None:
         await self.host.safe(send(), what)
 
-    async def _trigger_statuses(self, targets: Sequence[_Evse]) -> None:
-        """Send the current connectorStatus of ``targets`` (also when unchanged): queued while Accepted, directly
-        while Pending (the outbox runs only once the boot is accepted)."""
+    async def _trigger_statuses(self, targets: Sequence[_Evse], connector: Optional[int] = None) -> None:
+        """Send the current connectorStatus of ``targets`` (also when unchanged; only ``connector`` when the request
+        names one): queued while Accepted, directly while Pending (the outbox runs only once the boot is accepted)."""
         events = []  # captured now: a state change during the direct sends below is reported by _refresh
         for e in targets:
             e.status = self._target(e)
-            e.reported = connector_status(e.status)
-            events.append(self._status_event(e))
+            events += [ev for ev in self._status_events(e, force=True)
+                       if connector is None or ev.connector_id == connector]
         for ev in events:
             send = functools.partial(self._adapter.send_connector_status, ev)
             if self.host.online:
@@ -2842,13 +2943,13 @@ class Station201(VersionStation):
 
     def _composite(self, evse_id: int, duration: int,
                    unit: Optional[ChargingRateUnitEnumType]) -> d.GetCompositeResult:
-        if not 0 <= evse_id <= self.connector_count or duration < 1:
+        if not 0 <= evse_id <= len(self.evses) or duration < 1:
             return d.GetCompositeResult(d.CommandStatus.REJECTED)
         now = self.host.clock()
-        phases, volts = self._phases(evse_id), self.supply.phase_voltage_v()
+        phases, volts = self._phases(evse_id), self._sup(self.evses.get(evse_id)).phase_voltage_v()
         sched = composite_schedule(self.profiles, evse_id, now, duration, unit, transactions=self._transactions(),
                                    number_phases=phases, voltage=volts)
-        max_w = self.cfg.max_power_w * (self.connector_count if evse_id == 0 else 1)
+        max_w = self._hw_max_w(self.evses.get(evse_id))
 
         def cap(p: CompositePeriod) -> CompositePeriod:
             # The hardware maximum caps every period and stands for "no limit" (see the module docstring).
@@ -2868,7 +2969,7 @@ class Station201(VersionStation):
                                                   status_info=self._info(REASON_UNSUPPORTED_RATE_UNIT))
         res = self._composite(req.evse_id, req.duration, unit)
         if res.schedule is None:
-            code = REASON_UNKNOWN_EVSE if not 0 <= req.evse_id <= self.connector_count else REASON_INVALID_DURATION
+            code = REASON_UNKNOWN_EVSE if not 0 <= req.evse_id <= len(self.evses) else REASON_INVALID_DURATION
             return self.models.GetCompositeScheduleResponse(status=GenericStatusEnumType.rejected,
                                                   status_info=self._info(code))
         return self.models.GetCompositeScheduleResponse(status=GenericStatusEnumType.accepted,
@@ -2914,16 +3015,30 @@ class Station201(VersionStation):
 
     # ================================================================== operator API (engine / Web API)
 
-    def _evse(self, connector: int) -> _Evse:
+    def _point(self, connector: int) -> Tuple[_Evse, int]:
+        """The EVSE and connector id of operator-API connector ``connector`` (1 .. all connectors of all EVSEs;
+        with ``connectors: N`` connector i is EVSE i)."""
         try:
-            return self.evses[connector]
+            evse_id, c = self._cpoints[connector]
         except KeyError:
-            raise ValueError(f"no EVSE {connector} (1..{self.connector_count})") from None
+            raise ValueError(f"no connector {connector} (1..{self.connector_count})") from None
+        return self.evses[evse_id], c
+
+    def _evse(self, connector: int) -> _Evse:
+        """The EVSE of operator-API connector ``connector``."""
+        return self._point(connector)[0]
+
+    def _evse_id(self, connector: int) -> int:
+        """The EVSE id of operator-API connector ``connector`` (0 = the station)."""
+        return self._evse(connector).id if connector else 0
 
     async def plug(self, connector: int) -> None:
-        e = self._evse(connector)
+        e, c = self._point(connector)
+        if c != e.active and (e.plugged or e.tx is not None):
+            raise ValueError(f"EVSE {e.id} is in use on connector {e.active}: one connector of an EVSE at a time")
         if e.plugged:
             return
+        e.active = c
         if e.tx is not None:  # started before the cable, or kept over an unplug (E10)
             self._advance(e)
             e.plugged = True
@@ -2947,8 +3062,8 @@ class Station201(VersionStation):
 
     async def unplug(self, connector: int) -> None:
         """Never waits for the CSMS."""
-        e = self._evse(connector)
-        if not e.plugged:
+        e, c = self._point(connector)
+        if not e.plugged or c != e.active:
             return
         tx = e.tx
         if tx is not None:
@@ -2971,7 +3086,9 @@ class Station201(VersionStation):
         """Present an id token. ``Accepted`` = a transaction started (or the token waits for the cable),
         ``Stopped`` = it ended its own transaction; the authorization status when refused; ``Busy`` /
         ``Unavailable`` / ``Offline`` / ``Error`` when no transaction could be started."""
-        e = self._evse(connector)
+        e, c = self._point(connector)
+        if not e.plugged and e.tx is None:
+            e.active = c  # the connector the driver means to use
         tx = e.tx
         pre: Optional[Tuple[d.IdTokenInfo, bool]] = None
         master = self.dm.value(dm.MASTER_PASS_GROUP_ID)
@@ -3186,26 +3303,24 @@ class Station201(VersionStation):
         return self._evse(connector).fault
 
     def installed_profiles(self, connector: Optional[int] = None) -> Tuple[InstalledProfile, ...]:
-        """Installed charging profiles (all, or those of EVSE ``connector``; 0 = the station)."""
-        if connector:
-            self._evse(connector)
-        return self.profiles.profiles(connector)
+        """Installed charging profiles (all, or those of the EVSE of ``connector``; 0 = the station)."""
+        return self.profiles.profiles(self._evse_id(connector) if connector is not None else None)
 
     def composite(self, connector: int, duration: int, unit: Optional[str] = None) -> d.GetCompositeResult:
         """The GetCompositeSchedule answer for EVSE ``connector`` (0 = the station) right now, without a CSMS;
         ``unit`` is ``"W"`` / ``"A"``, ``None`` = W."""
         if unit not in (None, "W", "A"):
             raise ValueError(f"unit {unit!r}: W or A")
-        return self._composite(connector, duration, ChargingRateUnitEnumType(unit) if unit else None)
+        evse_id = self._evse_id(connector) if connector in self._cpoints or connector == 0 else -1  # -1: Rejected
+        return self._composite(evse_id, duration, ChargingRateUnitEnumType(unit) if unit else None)
 
     async def set_external_limit(self, connector: int, limit_w: Optional[float]) -> None:
         """Set (``limit_w`` in W) or remove (``None``) the external constraints of EVSE ``connector`` (0 = the
         station); see the module docstring. ``ValueError`` for an unknown EVSE, a negative limit or while
         SmartChargingCtrlr.ExternalControlSignalsEnabled is false."""
-        if connector:
-            self._evse(connector)
-        if not 0 <= connector <= self.connector_count:
-            raise ValueError(f"no EVSE {connector} (0..{self.connector_count})")
+        if connector < 0:
+            raise ValueError(f"no connector {connector} (0..{self.connector_count})")
+        connector = self._evse_id(connector)  # the EVSE of the connector from here on
         if not self.dm.bool_value(dm.EXTERNAL_CONTROL_SIGNALS_ENABLED):
             raise ValueError("SmartChargingCtrlr.ExternalControlSignalsEnabled is false")
         if limit_w is not None and limit_w < 0:
@@ -3240,7 +3355,8 @@ class Station201(VersionStation):
         for e in self.evses.values():
             if e.tx is not None:
                 limit = self._limit_w(e)
-                out[e.id] = self.cfg.max_power_w if limit is None else min(limit, self.cfg.max_power_w)
+                hw = self._hw_max_w(e)
+                out[e.id] = hw if limit is None else min(limit, hw)
         return out
 
     def _report_rate_changes(self, before: Dict[int, float]) -> None:
@@ -3258,8 +3374,11 @@ class Station201(VersionStation):
                               self.models.TransactionType(transaction_id=e.tx.tx_id))
 
     def external_limit(self, connector: int) -> Optional[float]:
-        """The operator external limit in W of EVSE ``connector`` (0 = the station), ``None`` = none."""
-        for ip in self.profiles.profiles(connector):
+        """The operator external limit in W of the EVSE of ``connector`` (0 = the station), ``None`` = none (also
+        for an unknown connector)."""
+        if connector and connector not in self._cpoints:
+            return None
+        for ip in self.profiles.profiles(self._evse_id(connector)):
             if ip.profile.purpose is PURPOSE.charging_station_external_constraints:
                 return ip.profile.schedule.periods[0].limit
         return None

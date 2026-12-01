@@ -9,6 +9,8 @@ Successful requests answer `{"ok": true, ...}` (GET routes return the data itsel
 
 ## Common routes
 
+Connector numbers (`connector` in bodies and paths, `id` of a snapshot connector): 1, 2, ... through all connectors of all EVSEs in order. With `connectors: N` connector i is EVSE i; with an OCPP 2.0.1 / 2.1 [`evses` tree](configuration.md#evses-and-connectors-evses-ocpp-201-21) each snapshot connector carries `evse_id`, `connector_id`, `connector_type` and `in_use_by`, and operations on an EVSE (external limit, composite schedule, installed profiles) act on the EVSE of the given connector (0 = the station).
+
 | Method | Path | Meaning |
 |---|---|---|
 | GET | `/healthz` | Liveness check (`200` `{"status": "ok", ...}`, see [Health check](mcp.md#health-check)) |

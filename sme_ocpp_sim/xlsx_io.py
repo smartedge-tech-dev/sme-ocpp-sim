@@ -40,7 +40,7 @@ from pydantic import ValidationError
 from sme_sim_common.xlsx import Sheet, SheetRow, XlsxSchema
 
 from .config import PASSWORD_MASK, ChargerConfig, EvModelConfig, SimConfig
-from .templates_builtin import registry
+from .templates_builtin import registry, template_values
 
 SESSION_COLUMNS = ("ev_model", "initial_soc", "target_soc")
 #: Data rows accepted per sheet on import (``chargers``; the other sheets get ten times as many); more is an error.
@@ -73,7 +73,9 @@ CHARGERS = Sheet("chargers", [
     ("model", "chargePointModel / model (max 20)"),
     ("serial", "Serial number (max 25)"),
     ("firmware", "Firmware version (max 50)"),
-    ("connectors", "Connectors (2.0.1 / 2.1: EVSEs with one connector each)"),
+    ("connectors", "Connectors (2.0.1 / 2.1: EVSEs)"),
+    ("connectors_per_evse", "2.0.1 / 2.1: connectors per EVSE (blank = 1; more builds the evses tree)"),
+    ("connector_type", "2.0.1 / 2.1: connector type, e.g. cType2, sType2, cCCS2, cG105 (CHAdeMO)"),
     ("max_power_w", "Max power per connector (W)"),
     ("voltage_v", "Nominal supply voltage (V)"),
     ("phases", "1, 2 or 3"),
@@ -85,7 +87,8 @@ CHARGERS = Sheet("chargers", [
     ("initial_soc", "SoC at transaction start (%)"),
     ("target_soc", "SoC where the EV stops (%)"),
     ("extra", "Other fields as YAML flow mapping, e.g. {verify_tls: false}"),
-], kinds={"connectors": "int", "max_power_w": "number", "voltage_v": "number", "phases": "int",
+], kinds={"connectors": "int", "connectors_per_evse": "int", "max_power_w": "number", "voltage_v": "number",
+          "phases": "int",
           "line_to_line": "bool", "id_tags": "list", "initial_soc": "number", "target_soc": "number"},
     required=("id",), max_rows=CHARGERS_ROW_CAP)
 
@@ -180,6 +183,8 @@ def export_rows(cfg: SimConfig) -> Dict[str, List[Dict[str, Any]]]:
                 if col not in d and full.get(col) is not None and col not in SESSION_COLUMNS:
                     d[col] = full[col]
             d["session"] = {**{k: full[k] for k in SESSION_COLUMNS}, **d.get("session", {})}
+        if c.evses is not None:
+            _export_evses(c, d)
         if d.get("password") is not None:
             d["password"] = PASSWORD_MASK
         for k, v in d.pop("config_keys", {}).items():
@@ -190,6 +195,45 @@ def export_rows(cfg: SimConfig) -> Dict[str, List[Dict[str, Any]]]:
         chargers.append({"id": c.id, **d})
     evs = [_flatten_ev(e.model_dump(mode="json", exclude_defaults=True) | {"id": e.id}) for e in cfg.ev_models]
     return {"chargers": chargers, "config_keys": keys, "variables": variables, "ev_models": evs}
+
+
+def _export_evses(c: Any, d: Dict[str, Any]) -> None:
+    """An ``evses`` tree in the chargers row: ``connectors`` / ``connectors_per_evse`` / ``connector_type`` when
+    every EVSE has the same number of connectors of one type and no supply fields of its own, else the tree
+    stays in ``extra``."""
+    d.pop("connectors", None)
+    sizes = {len(e.connectors) for e in c.evses}
+    types = {x.type for e in c.evses for x in e.connectors}
+    own_supply = any(e.max_power_w is not None or e.phases is not None or e.voltage_v is not None for e in c.evses)
+    if len(sizes) != 1 or len(types) != 1 or own_supply:
+        return
+    (t,) = types
+    if t is not None and c.connector_type not in (None, t):
+        return
+    d.pop("evses", None)
+    d["connectors"], d["connectors_per_evse"] = len(c.evses), sizes.pop()
+    if t is not None:
+        d["connector_type"] = t
+
+
+def _import_evses(d: Dict[str, Any], base: Optional[SimConfig]) -> Optional[str]:
+    """``connectors_per_evse`` > 1: the ``evses`` tree of ``connectors`` EVSEs with that many connectors each. A
+    blank ``connectors`` takes the EVSE count of the template, else of the base config's charger with this id;
+    the error text when neither is known."""
+    k = d.pop("connectors_per_evse", None)
+    if k is None or k == 1 or "evses" in d:
+        return None
+    n = d.pop("connectors", None)
+    if n is None and d.get("template") is not None:
+        tv = template_values(str(d["template"]), d.get("params") or {})
+        n = len(tv["evses"]) if tv.get("evses") else tv.get("connectors")
+    if n is None and base is not None:
+        n = next((c.evse_count for c in base.chargers if c.id == d.get("id")), None)
+    if n is None:
+        return ("column 'connectors': blank, and no template or existing charger gives the EVSE count for "
+                "connectors_per_evse")
+    d["evses"] = [{"id": i, "connectors": [{"id": j} for j in range(1, k + 1)]} for i in range(1, n + 1)]
+    return None
 
 
 # ------------------------------------------------------------------ import
@@ -275,6 +319,11 @@ def build(tables: Dict[str, List[SheetRow]], base: Optional[SimConfig], errors: 
         if not r.ok:
             if cid is not None:
                 rows[cid] = (r.row_no, None, [])  # known id for the other sheets, row already reported
+            continue
+        why = _import_evses(d, base)
+        if why is not None:
+            errors.append(f"chargers row {r.row_no}, {why}")
+            rows[cid] = (r.row_no, None, [])
             continue
         session = {k: d.pop(k) for k in SESSION_COLUMNS if k in d}
         if session:

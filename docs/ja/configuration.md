@@ -179,7 +179,9 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `model` | `"SIM-AC6"` | `chargePointModel`（最大 20 文字） |
 | `serial` | なし | `chargePointSerialNumber`（最大 25 文字） |
 | `firmware` | `"0.1.0"` | `firmwareVersion`（最大 50 文字） |
-| `connectors` | `1` | コネクター数（1〜32）。すべてのコネクターが以下の電源設定と `max_power_w` を共有します。OCPP 2.0.1 では EVSE の数（各 1 コネクター） |
+| `connectors` | `1` | コネクター数（1〜32）。すべてのコネクターが以下の電源設定と `max_power_w` を共有します。OCPP 2.0.1 / 2.1 では EVSE の数（各 1 コネクター。`evses` とは排他） |
+| `evses` | - | OCPP 2.0.1 / 2.1: 複数コネクターの EVSE（下記「EVSE とコネクター」参照） |
+| `connector_type` | - | OCPP 2.0.1 / 2.1: 自身の `type` を持たない全コネクターの種別（例 `cType2`） |
 | `config_keys` | `{}` | OCPP 1.6: 設定キーの初期値（例: `HeartbeatInterval: 300`）。数値と真偽値は引用符なしで書けます。2.0.1 の充電器では使いません（`variables` を参照）。`AuthorizationKey` はここでは設定できません（`password` を使います）。Security Whitepaper のキー `SecurityProfile`（使用中のプロファイル。ChangeConfiguration で引き上げ、次の Reset で適用）、`CpoName`（既定は `vendor`）、`CertificateStoreMaxLength`、`AdditionalRootCertificateCheck`（`false`。`true` で Whitepaper M05 のルート置換規則が有効、[メッセージ](messages.md#ocpp-16-interpretations) を参照）もあります |
 | `auth_mode` | `local_then_csms` | `local_only`（`id_tags` のみ）、`csms_only`（常に Authorize）、`local_then_csms`（まず `id_tags`、次に Authorize）、`accept_all` |
 | `id_tags` | `[]` | ローカルで受け付ける ID タグ（各最大 20 文字、重複不可） |
@@ -300,7 +302,45 @@ Web UI では、2.0.1 の充電器の **変数（Device Model）** 表にこれ�
 
 1.6 / 2.0.1 混在の例は [`configs/mixed-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/mixed-site.yaml) です。
 
-未対応: 2.0.1 の `evses` ツリー（EVSE あたり複数コネクター）、`behaviors`。充電器テンプレートは [Excel とテンプレート](excel-templates.md) を参照。
+### EVSE とコネクター（`evses`、OCPP 2.0.1 / 2.1）
+
+`connectors: N` は 1 コネクターの EVSE を N 個持つステーションです。複数コネクターの EVSE は、OCPP 2.0.1 / 2.1 の
+充電器で `evses` ツリーを使います（`connectors` とは排他。1.6 の充電器に `evses` / `connector_type` を書くと設定エラー）。
+
+```yaml
+chargers:
+  - id: "CS-TWIN"
+    ocpp_version: "2.0.1"
+    max_power_w: 22000
+    voltage_v: 230
+    phases: 3
+    evses:
+      - id: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+          - { id: 2, type: "cType2" }
+      - id: 2
+        max_power_w: 7400
+        phases: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+```
+
+- `evses[].id` と `evses[].connectors[].id` は 1, 2, ... の順（欠番なし）。EVSE の `max_power_w` / `phases` /
+  `voltage_v` は省略時に充電器の値（`max_power_w` は EVSE ごと、ステーションの最大値はその合計）。
+- `type`（または充電器全体の `connector_type`）: OCPP ConnectorEnumType の値（`cType2`、`sType2`、`cCCS2`、
+  `cG105`（CHAdeMO）など。`cGBT` / `cChaoJi` / `OppCharge` も可）。OCPP 2.1 は 20 文字以内の任意の文字列も可。
+  Device Model の Connector.ConnectorType（未設定は `Unknown`）として報告し、ReserveNow の `connectorType` と照合します。
+- 1 つの EVSE で同時に使えるのは 1 コネクターだけです（E01.FR.14）。使用中の EVSE の別コネクターへの接続は拒否します。
+  ステータスはコネクターごとに報告します。Available / Unavailable / Faulted / Reserved は EVSE の全コネクター、
+  Occupied は使用中のコネクターだけ（G01.FR.08）。TransactionEvent の `evse` はそのコネクターを示します。
+- Web UI・HTTP API・シナリオ・MCP のコネクター番号は、全 EVSE の全コネクターを順に数えた番号です。上の例では
+  コネクター 1 = EVSE 1 / コネクター 1、2 = EVSE 1 / コネクター 2、3 = EVSE 2 / コネクター 1（`connectors: N` では
+  コネクター i = EVSE i）。EVSE に対する操作（外部制限、合成スケジュール、設定済みプロファイル）は、指定したコネクターの
+  EVSE に作用します。各コネクターのスナップショットには `evse_id`、`connector_id`、`connector_type`、`in_use_by`
+  （その EVSE で使用中のコネクター番号、なければ null）が入り、Web UI はカードを EVSE ごとにまとめて表示します。
+
+未対応: `behaviors`。充電器テンプレートは [Excel とテンプレート](excel-templates.md) を参照。
 
 
 ## mini_csms { #mini_csms }

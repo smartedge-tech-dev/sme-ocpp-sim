@@ -173,7 +173,9 @@ chargers:
 | `model` | `"SIM-AC6"` | `chargePointModel`（最多 20） |
 | `serial` | 无 | `chargePointSerialNumber`（最多 25） |
 | `firmware` | `"0.1.0"` | `firmwareVersion`（最多 50） |
-| `connectors` | `1` | connector 数量（1–32）；所有 connector 共用下面的供电设置和 `max_power_w`。OCPP 2.0.1：EVSE 数量（每个一个 connector） |
+| `connectors` | `1` | connector 数量（1–32）；所有 connector 共用下面的供电设置和 `max_power_w`。OCPP 2.0.1 / 2.1：EVSE 数量（每个一个 connector；与 `evses` 互斥） |
+| `evses` | - | OCPP 2.0.1 / 2.1：多 connector 的 EVSE，见下文「EVSE 与 connector」 |
+| `connector_type` | - | OCPP 2.0.1 / 2.1：未单独设置 `type` 的所有 connector 的类型（如 `cType2`） |
 | `config_keys` | `{}` | OCPP 1.6：配置键初始值，例如 `HeartbeatInterval: 300`；数字和布尔值可以不加引号。2.0.1 充电桩不使用（见 `variables`）。`AuthorizationKey` 不能在这里设置（使用 `password`）；Security Whitepaper 的键 `SecurityProfile`（当前使用的 Profile；ChangeConfiguration 可提升，在下次 Reset 时生效）、`CpoName`（默认 `vendor`）、`CertificateStoreMaxLength`、`AdditionalRootCertificateCheck`（`false`；`true` 启用 Whitepaper M05 根证书替换规则，见 [消息](messages.md#ocpp-16-interpretations)）也在其中 |
 | `auth_mode` | `local_then_csms` | `local_only`（仅 `id_tags`）、`csms_only`（始终 Authorize）、`local_then_csms`（先查 `id_tags`，再 Authorize）、`accept_all` |
 | `id_tags` | `[]` | 本地接受的 ID 标签（每个最多 20 个字符，不可重复） |
@@ -289,7 +291,45 @@ chargers:
 
 1.6 / 2.0.1 混合站点的示例见 [`configs/mixed-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/mixed-site.yaml)。
 
-尚不支持：2.0.1 的 `evses` 树（每个 EVSE 多个 connector）和 `behaviors`。充电桩模板见 [Excel 与模板](excel-templates.md)。
+### EVSE 与 connector（`evses`，OCPP 2.0.1 / 2.1）
+
+`connectors: N` 表示有 N 个 EVSE、每个 EVSE 一个 connector 的充电站。EVSE 有多个 connector 时，OCPP 2.0.1 / 2.1
+充电桩改用 `evses` 树（与 `connectors` 互斥；1.6 充电桩写 `evses` / `connector_type` 为配置错误）：
+
+```yaml
+chargers:
+  - id: "CS-TWIN"
+    ocpp_version: "2.0.1"
+    max_power_w: 22000
+    voltage_v: 230
+    phases: 3
+    evses:
+      - id: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+          - { id: 2, type: "cType2" }
+      - id: 2
+        max_power_w: 7400
+        phases: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+```
+
+- `evses[].id` 和 `evses[].connectors[].id` 按 1, 2, ... 顺序编号（不可跳号）。EVSE 的 `max_power_w` / `phases` /
+  `voltage_v` 省略时取充电桩的值（`max_power_w` 按 EVSE 计，充电站最大值为其总和）。
+- `type`（或充电桩级的 `connector_type`）：OCPP ConnectorEnumType 值，如 `cType2`、`sType2`、`cCCS2`、`cG105`
+  （CHAdeMO），另可用 `cGBT` / `cChaoJi` / `OppCharge`；OCPP 2.1 还接受任意不超过 20 字符的字符串。作为设备模型的
+  Connector.ConnectorType 报告（未设置时为 `Unknown`），并用于匹配 ReserveNow 的 `connectorType`。
+- 同一 EVSE 同一时间只能使用一个 connector（E01.FR.14）：EVSE 使用中时插入其另一个 connector 会被拒绝。状态按
+  connector 报告：Available / Unavailable / Faulted / Reserved 报给该 EVSE 的所有 connector，Occupied 只报给使用中的
+  connector（G01.FR.08）。TransactionEvent 的 `evse` 带的是该 connector。
+- Web UI、HTTP API、场景和 MCP 中的 connector 编号按所有 EVSE 的所有 connector 顺序计数：上例中 connector 1 =
+  EVSE 1 / connector 1，2 = EVSE 1 / connector 2，3 = EVSE 2 / connector 1（`connectors: N` 时 connector i = EVSE i）。
+  作用于 EVSE 的操作（外部限值、合成计划、已安装的 profile）作用于所给 connector 所属的 EVSE。每个 connector 的快照带
+  `evse_id`、`connector_id`、`connector_type` 和 `in_use_by`（该 EVSE 上使用中的 connector 编号，否则为 null）；
+  Web UI 按 EVSE 分组显示卡片。
+
+尚不支持：`behaviors`。充电桩模板见 [Excel 与模板](excel-templates.md)。
 
 
 ## mini_csms { #mini_csms }

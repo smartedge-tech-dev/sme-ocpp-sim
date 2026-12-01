@@ -77,10 +77,11 @@ class StationHost(Protocol):
         """The ``charging.ev.Vehicle`` (model + initial / target SoC) of a new session on ``connector_id``."""
 
     def step_power(self, pw: Any, dt_s: float, evse_limit_w: Optional[float], vehicle: Any = None, *,
-                   setpoint_w: Optional[float] = None) -> Any:
+                   setpoint_w: Optional[float] = None, evse_max_w: Optional[float] = None, supply: Any = None) -> Any:
         """Step one connector's power model (``charging.power.step``) by ``dt_s`` wall seconds at the time scale;
         ``vehicle`` is the session's ``host.vehicle`` (``None``: ``ev`` with the session's target SoC);
-        ``setpoint_w`` is the signed OCPP 2.1 setpoint (negative = discharge; only 2.1 passes it)."""
+        ``setpoint_w`` is the signed OCPP 2.1 setpoint (negative = discharge; only 2.1 passes it); ``evse_max_w`` /
+        ``supply`` replace the charger's ``max_power_w`` / supply for an EVSE of the ``evses`` tree (2.0.1 / 2.1)."""
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> Optional[asyncio.Task]:
         """Start a session task; refused (``coro`` closed, ``None`` returned) when the session is not connected."""

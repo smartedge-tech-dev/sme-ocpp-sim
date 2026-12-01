@@ -50,6 +50,8 @@ Shell.addStrings("zh", {
   "detail.log": "日志上传 {s}",
   "detail.last_error": "最近错误：{e}",
   "detail.connector": "枪 {n}",
+  "detail.evse": "EVSE {n}",
+  "detail.in_use_by": "枪 {n} 使用中",
   "detail.plugged": "已插枪",
   "detail.error_code": "错误码",
   "detail.id_tag": "ID 标签",

@@ -238,7 +238,7 @@ class Station21(Station201):
         self.der = DerStore()  # DER controls (R04)
         self.streams = StreamStore()  # periodic event streams (N11 - N15)
         #: Smart charging 2.1 / V2X state (2.1-M2).
-        self.profiles: ProfileStore21 = ProfileStore21(self.cfg.connectors)
+        self.profiles: ProfileStore21 = ProfileStore21(self.cfg.evse_count)
         self.priority: Dict[int, str] = {}  # EVSE id -> transactionId using priority charging (K21 / K22)
         self._modes: Dict[int, Any] = {}  # EVSE id -> operationMode last reported for its transaction
         self._pull_due: Dict[int, datetime] = {}  # Dynamic profile id -> next PullDynamicScheduleUpdate
@@ -910,7 +910,7 @@ class Station21(Station201):
         if e.tx is not None and (e.tx.deauthorized or e.tx.tx_id in self._limit_reached):
             return Setting(limit=0.0)  # E05.FR.02 / E16.FR.05
         return setting_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
-                          number_phases=self._phases(e.id), voltage=self.supply.phase_voltage_v(),
+                          number_phases=self._phases(e.id), voltage=self._sup(e).phase_voltage_v(),
                           priority=set(self.priority), soc=self._socs(), grid=self._grid())
 
     def _limit_w(self, e: _Evse) -> Optional[float]:
@@ -920,12 +920,12 @@ class Station21(Station201):
     def _der_max_w(self, e: Optional[_Evse]) -> float:
         """The maximum power the EVSE can transfer now: ``max_power_w``, capped by the EV's maximum (``max_ac_w`` /
         ``max_current_a`` on the phases it uses), as the power model does; the base of the DER responses."""
-        hw = float(self.cfg.max_power_w)
+        hw = float(self.cfg.max_power_w if e is None else self._hw_max_w(e))
         if e is None or e.pw is None:
             return hw
         ev = self._ev(e)
-        n = self.supply.phases_used(ev)
-        return min(hw, ev.max_ac_w, ev.max_current_a * self.supply.phase_voltage_v() * n)
+        n = self._sup(e).phases_used(ev)
+        return min(hw, ev.max_ac_w, ev.max_current_a * self._sup(e).phase_voltage_v() * n)
 
     def _der_response(self, s: Setting, e: Optional[_Evse] = None) -> Setting:
         """The setting after the active DER FreqDroop / FreqWatt (:func:`.der.frequency_response`), VoltWatt
@@ -964,9 +964,9 @@ class Station21(Station201):
         if setpoint is not None and setpoint < 0 and not self._bidirectional():
             setpoint = 0.0
         if setpoint is None:
-            e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle)
+            e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, **self._hw(e))
         else:
-            e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, setpoint_w=setpoint)
+            e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, setpoint_w=setpoint, **self._hw(e))
         cost = self._costs.get(e.tx.tx_id) if e.tx is not None and dt > 0 else None
         if cost is not None:  # totalUsage.chargingTime / idleTime (I12)
             sim = dt * self.host.time_scale  # simulated seconds
@@ -1069,9 +1069,9 @@ class Station21(Station201):
     def _report_phases(self, e: _Evse, s: Optional[Setting]) -> Tuple[int, ...]:
         """The supply phases (1 = L1) the EVSE's load is on: the setting's phases (numberPhases / phaseToUse) on
         the supply, at most as many as the EV uses."""
-        n_ev = self.supply.phases_used(self._ev(e))
+        n_ev = self._sup(e).phases_used(self._ev(e))
         used = s.used_phases if s is not None else tuple(range(1, n_ev + 1))
-        rep = tuple(k for k in used if k <= self.supply.phases)[:n_ev]
+        rep = tuple(k for k in used if k <= self._sup(e).phases)[:n_ev]
         return rep or tuple(range(1, n_ev + 1))
 
     def _reactive_var(self, e: _Evse, s: Optional[Setting]) -> Tuple[float, Tuple[float, float, float]]:
@@ -1079,7 +1079,7 @@ class Station21(Station201):
         maximum; 0 without a transaction."""
         if s is None or s.reactive is None:
             return 0.0, (0.0, 0.0, 0.0)
-        hw = self.cfg.max_power_w
+        hw = self._hw_max_w(e)
         total = max(-hw, min(s.reactive, hw))
         rep = self._report_phases(e, s)
         if s.phase_reactive is not None and s.reactive:
@@ -1091,18 +1091,19 @@ class Station21(Station201):
         return total, tuple(total / len(rep) if k in rep else 0.0 for k in (1, 2, 3))  # type: ignore[return-value]
 
     def _per_phase(self, name: str, unit: str, values: Sequence[float], decimals: int) -> List[d.Sample]:
+        # TODO(M3): per-EVSE phases of the evses tree (this uses the charger's supply phase count)
         return [d.Sample(name, round(v, decimals), unit, phase=p, location=LOCATION)
                 for p, v in zip(_PHASE_NAMES[:self.supply.phases], values)]
 
     def _samples(self, e: _Evse, measurands: Any) -> List[d.Sample]:
         out = super()._samples(e, measurands)  # already scaled (before the meter faults)
-        r = power.meter_reading(e.pw, self._ev(e), self.supply) if e.pw is not None else None
+        r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
         s = self._der_response(self._setting(e), e) if e.pw is not None and e.tx is not None else None
         phased = self.cfg.meter.phase_values != "off"
         rep = self._report_phases(e, s)
 
         def spread(total: float, per_current: bool = False) -> List[float]:
-            v = power.watts_to_amps(total, self.supply, len(rep)) if per_current else total / len(rep)
+            v = power.watts_to_amps(total, self._sup(e), len(rep)) if per_current else total / len(rep)
             return [v if k in rep else 0.0 for k in (1, 2, 3)]
 
         if phased:  # the per-phase currents follow numberPhases / phaseToUse
@@ -1158,14 +1159,14 @@ class Station21(Station201):
 
     def _composite(self, evse_id: int, duration: int,
                    unit: Optional[ChargingRateUnitEnumType]) -> d.GetCompositeResult:
-        if not 0 <= evse_id <= self.connector_count or duration < 1:
+        if not 0 <= evse_id <= len(self.evses) or duration < 1:
             return d.GetCompositeResult(d.CommandStatus.REJECTED)
         now = self.host.clock()
-        phases, volts = self._phases(evse_id), self.supply.phase_voltage_v()
+        phases, volts = self._phases(evse_id), self._sup(self.evses.get(evse_id)).phase_voltage_v()
         sched = composite_schedule(self.profiles, evse_id, now, duration, unit, transactions=self._transactions(),
                                    number_phases=phases, voltage=volts, priority=set(self.priority),
                                    soc=self._socs(), grid=self._grid())
-        max_w = self.cfg.max_power_w * (self.connector_count if evse_id == 0 else 1)
+        max_w = self._hw_max_w(self.evses.get(evse_id))
         W = ChargingRateUnitEnumType.w
 
         def cap(p: Any) -> Any:
@@ -1206,7 +1207,7 @@ class Station21(Station201):
             return R(status=GenericStatusEnumType.rejected, status_info=self._info(REASON_UNSUPPORTED_RATE_UNIT))
         res = self._composite(req.evse_id, req.duration, unit)
         if res.schedule is None:
-            code = REASON_UNKNOWN_EVSE if not 0 <= req.evse_id <= self.connector_count else REASON_INVALID_DURATION
+            code = REASON_UNKNOWN_EVSE if not 0 <= req.evse_id <= len(self.evses) else REASON_INVALID_DURATION
             return R(status=GenericStatusEnumType.rejected, status_info=self._info(code))
         return R(status=GenericStatusEnumType.accepted, schedule=composite_schedule_type21(res.schedule, self.models))
 
@@ -1371,7 +1372,9 @@ class Station21(Station201):
         snap["grid_voltage_v"] = self.grid_voltage_v
         snap["applied_frequency_hz"] = self._freq_applied
         for c in snap["connectors"]:
-            e = self.evses[c["id"]]
+            if c.get("in_use_by"):  # another connector of its EVSE is in use: no session values
+                continue
+            e = self.evses[c["evse_id"]]
             c["energy_export_wh"] = round(e.pw.energy_export_wh, 3) if e.pw is not None else 0.0
             c["operation_mode"] = (self._modes.get(e.id) or MODE.charging_only).value if e.tx is not None else None
             c["priority_charging"] = e.id in self.priority

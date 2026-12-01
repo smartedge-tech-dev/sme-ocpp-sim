@@ -8,6 +8,8 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 
 ## 共通ルート
 
+コネクター番号（ボディやパスの `connector`、スナップショットのコネクターの `id`）は、全 EVSE の全コネクターを順に数えた 1, 2, ... です。`connectors: N` ではコネクター i = EVSE i。OCPP 2.0.1 / 2.1 の [`evses` ツリー](configuration.md)では各コネクターに `evse_id`、`connector_id`、`connector_type`、`in_use_by` が入り、EVSE に対する操作（外部制限、合成スケジュール、設定済みプロファイル）は指定したコネクターの EVSE に作用します（0 = ステーション）。
+
 | メソッド | パス | 意味 |
 |---|---|---|
 | GET | `/healthz` | 死活確認（`200` `{"status": "ok", ...}`。[ヘルスチェック](mcp.md) を参照） |

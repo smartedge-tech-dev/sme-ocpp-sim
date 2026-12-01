@@ -30,6 +30,7 @@ Built-in templates (AC only; DC charging is not modelled):
 | `jp-ac-6kw-dual` | `SIM-AC6D` | 2 | 6 kW each | 1 phase 200 V (Japan) |
 | `eu-ac-11kw` | `SIM-AC11` | 1 | 11 kW | 3 phase 230 / 400 V, 16 A |
 | `eu-ac-22kw` | `SIM-AC22` | 1 | 22 kW | 3 phase 230 / 400 V, 32 A |
+| `eu-ac-22kw-twin` | `SIM-AC22T` | 1 EVSE: `sType2` socket + `cType2` cable (OCPP 2.0.1 / 2.1 only) | 22 kW | 3 phase 230 / 400 V, 32 A |
 
 When the configuration is saved, a templated charger keeps only its own overrides (values equal to the template's
 are left out). So a later change of the template applies to every charger that uses it.
@@ -63,7 +64,7 @@ config_keys: {MeterValueSampleInterval: "60"}
 ```
 
 Allowed keys: `name`, `title`, `description`, `params` and the template fields `vendor`, `model`, `firmware`,
-`connectors`, `max_power_w`, `voltage_v`, `phases`, `line_to_line`, `grid_frequency_hz`, `grid_voltage_v`, `ramp_up_w_per_s`, `ramp_down_w_per_s`,
+`connectors`, `evses`, `connector_type`, `max_power_w`, `voltage_v`, `phases`, `line_to_line`, `grid_frequency_hz`, `grid_voltage_v`, `ramp_up_w_per_s`, `ramp_down_w_per_s`,
 `auth_mode`, `boot_retry_s`, `meter_sample_interval_s`, `require_subprotocol`, `config_keys`, `session`,
 `maintenance`. A file with another key or with values that do not make a valid charger is skipped and reported.
 
@@ -84,10 +85,12 @@ trailing digits is a prefix (`CP-` → `CP-1`, `CP-2` …). If any of the new ID
 
 | Sheet | Rows | Columns |
 |---|---|---|
-| `chargers` | One per charger (required sheet) | `id` (required), `template`, `ocpp_version`, `csms_url`, `password`, `vendor`, `model`, `serial`, `firmware`, `connectors`, `max_power_w`, `voltage_v`, `phases`, `line_to_line`, `auth_mode`, `id_tags` (comma separated), `ev_model`, `initial_soc`, `target_soc` (the `session` fields), `extra` |
+| `chargers` | One per charger (required sheet) | `id` (required), `template`, `ocpp_version`, `csms_url`, `password`, `vendor`, `model`, `serial`, `firmware`, `connectors`, `connectors_per_evse` (2.0.1 / 2.1: more than 1 builds the `evses` tree of `connectors` EVSEs with that many connectors each), `connector_type`, `max_power_w`, `voltage_v`, `phases`, `line_to_line`, `auth_mode`, `id_tags` (comma separated), `ev_model`, `initial_soc`, `target_soc` (the `session` fields), `extra` |
 | `config_keys` | One per OCPP 1.6 configuration key | `charger`, `key`, `value` |
 | `variables` | One per OCPP 2.0.1 `variables` entry | `charger`, `component`, `component_instance`, `evse`, `connector`, `variable`, `variable_instance`, `value`, `target`, `min_set`, `max_set`, `extra` (definition of a user-defined variable) |
 | `ev_models` | One per `ev_models` entry | `id`, `capacity_kwh`, `max_ac_kw`, `max_current_a`, `phases`, `min_current_a`, `efficiency`, `weight`, `initial_soc_dist`, `initial_soc_min`, `initial_soc_max`, `initial_soc_mean`, `initial_soc_sd`, `target_soc_dist`, `target_soc_min`, `target_soc_max`, `target_soc_mean`, `target_soc_sd` (`initial_soc` / `target_soc` flattened; a plain number is `fixed` with only `_mean`; a blank `_dist` is `uniform`), `extra` (`curve`, `max_dc_kw`) |
+
+An `evses` tree is exported as `connectors` / `connectors_per_evse` / `connector_type` when every EVSE has the same number of connectors of one type and no supply fields of its own; any other tree goes to `extra`.
 
 `extra` holds every other field as a YAML flow mapping, e.g. `{verify_tls: false, ramp_up_w_per_s: 500}`.
 

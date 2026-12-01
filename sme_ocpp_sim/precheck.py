@@ -312,7 +312,7 @@ class PrecheckRun:
             for cid in list(self._baselines):
                 try:
                     rt = ops.runtime(self.engine, cid)
-                    n = ops.charger_cfg(self.engine, cid)[1].connectors
+                    n = ops.charger_cfg(self.engine, cid)[1].connector_total
                 except Exception as e:  # noqa: BLE001 - e.g. the charger is gone after a reload: logged only
                     log.warning("pre-check %s: end of run %s: %s: %s", self.suite, cid, type(e).__name__, e)
                     continue
@@ -443,7 +443,7 @@ class PrecheckRun:
         for cid in sorted(cids):
             try:
                 rt = ops.runtime(self.engine, cid)
-                n = ops.charger_cfg(self.engine, cid)[1].connectors
+                n = ops.charger_cfg(self.engine, cid)[1].connector_total
             except Exception:  # noqa: BLE001 - unknown charger: the runner reports it
                 continue
             rts[cid] = rt

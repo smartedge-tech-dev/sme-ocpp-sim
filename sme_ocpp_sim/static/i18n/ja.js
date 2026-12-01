@@ -50,6 +50,8 @@ Shell.addStrings("ja", {
   "detail.log": "ログ送信 {s}",
   "detail.last_error": "直近のエラー: {e}",
   "detail.connector": "コネクタ {n}",
+  "detail.evse": "EVSE {n}",
+  "detail.in_use_by": "コネクタ {n} 使用中",
   "detail.plugged": "プラグ接続中",
   "detail.error_code": "エラーコード",
   "detail.id_tag": "IDタグ",
