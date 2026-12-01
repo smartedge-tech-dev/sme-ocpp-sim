@@ -756,7 +756,7 @@ def test_ev_discharge_channel_is_per_evse(monkeypatch):
 def test_reservation_time_pruned_texts_language_and_personal_message_consumed(monkeypatch):
     from types import SimpleNamespace as NS
     rt, st = _station()
-    res = {"id": 5, "expiryDateTime": "2026-12-01T13:00:00Z", "idToken": {"idToken": "A", "type": "Central"}}
+    res = {"id": 5, "expiryDateTime": "2099-01-01T00:00:00Z", "idToken": {"idToken": "A", "type": "Central"}}
     assert _call(st, "ReserveNow", res)["status"] == "Accepted" and 5 in st._reserved_at
     assert _call(st, "CancelReservation", {"reservationId": 5})["status"] == "Accepted"
     assert 5 not in st._reserved_at  # I12.FR.07: a cancelled reservation is never used
