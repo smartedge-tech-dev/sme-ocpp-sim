@@ -1080,13 +1080,25 @@ class Station16(VersionStation):
     def _samples(self, c: _Conn, measurands: Iterable[str]) -> List[d.Sample]:
         """Readings of the configured measurands (others are skipped; SoC only while an EV charges).
         Current.Import is the balanced per-phase current, reported once without a phase unless
-        ``meter.phase_values`` asks for one value per phase (Voltage too)."""
+        ``meter.phase_values`` asks for one value per phase (Voltage too). DC (``current_type: DC``): Voltage is the
+        battery voltage (0 V when no EV charges), Current.Import the DC current, never per phase."""
         r = power.meter_reading(c.pw, self._ev(c), self.supply) if c.pw is not None else None
         watts = r.power_active_import_w if r else 0.0
         amps = r.current_import_a if r else 0.0
-        mode = self.cfg.meter.phase_values
+        dc = self.supply.dc
+        mode = "off" if dc else self.cfg.meter.phase_values
+        ratio = 1.0 if dc or self.behavior_voltage_v is None else self.behavior_voltage_v / self.supply.voltage_v
         out: List[d.Sample] = []
         for name in measurands:
+            if name == VOLTAGE and (dc or ratio != 1.0):
+                if dc:
+                    out.append(d.Sample(name, round(r.voltage_v if r else 0.0, 1), "V", location=LOCATION))
+                elif mode != "off":
+                    out += [d.Sample(name, round(v * ratio, 1), "V", phase=p, location=LOCATION)
+                            for p, v in power.phase_voltages(self.supply, mode)]
+                else:
+                    out.append(d.Sample(name, round(self.supply.voltage_v * ratio, 1), "V", location=LOCATION))
+                continue
             if mode != "off" and name == VOLTAGE:
                 out += [d.Sample(name, v, "V", phase=p, location=LOCATION)
                         for p, v in power.phase_voltages(self.supply, mode)]
@@ -1094,7 +1106,7 @@ class Station16(VersionStation):
             if mode != "off" and name == CURRENT:
                 used = r.phases if r else self.supply.phases_used(self._ev(c))
                 out += [d.Sample(name, round(a, CURRENT_DECIMALS), "A", phase=p, location=LOCATION)
-                        for p, a in power.phase_currents(amps, self.supply, used)]
+                        for p, a in power.phase_currents(amps, self.supply, used, r.shares if r else None)]
                 continue
             if name == ENERGY:
                 out.append(d.Sample(name, round(c.meter_wh), "Wh", location=LOCATION))
@@ -1140,8 +1152,21 @@ class Station16(VersionStation):
         tx = c.tx
         if tx is not None and (tx.energy_blocked or not c.plugged):
             return 0.0  # invalid id without StopTransactionOnInvalidId / cable unplugged at the EV side
+        phases, volts = self._basis(c.id)
         return limit_at(self.profiles, c.id, self.host.clock(), transactions=self._transactions(),
-                        number_phases=self._phases(c.id), voltage=self.supply.phase_voltage_v())
+                        number_phases=phases, voltage=volts)
+
+    def _basis(self, connector_id: int) -> Tuple[int, float]:
+        """``(phases, volts)`` that turn an A limit into W: the charging EV's (:func:`power.limit_basis`: DC = the
+        battery voltage, an unbalanced EV's most loaded phase), else the supply's."""
+        c = self.conns.get(connector_id)
+        if c is not None and c.pw is not None:
+            return power.limit_basis(self.supply, self._ev(c), c.pw.soc_pct)
+        if self.supply.dc:  # no EV charging: the battery voltage of the EV that would start (at its initial SoC)
+            v = c.vehicle if c is not None else None
+            ev, soc = (v.ev, v.initial_soc_pct) if v is not None else (self.ev, self.cfg.session.initial_soc)
+            return 1, power.battery_voltage_v(ev, soc)
+        return self._phases(connector_id), self.supply.phase_voltage_v()
 
     def _advance(self, c: _Conn) -> None:
         """Step the power model of a charging connector up to now (power, energy register, SoC, suspension) and
@@ -1466,7 +1491,7 @@ class Station16(VersionStation):
         if not 0 <= cmd.evse_id <= self.connector_count or cmd.duration < 1:
             return d.GetCompositeResult(d.CommandStatus.REJECTED)
         now = self.host.clock()
-        phases, volts = self._phases(cmd.evse_id), self.supply.phase_voltage_v()
+        phases, volts = self._basis(cmd.evse_id)
         sched = composite_schedule(self.profiles, cmd.evse_id, now, cmd.duration, cmd.unit,
                                    transactions=self._transactions(), number_phases=phases, voltage=volts)
         max_w = self.cfg.max_power_w * (self.connector_count if cmd.evse_id == 0 else 1)

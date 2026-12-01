@@ -214,6 +214,16 @@ class VersionStation(ABC):
     def tick(self) -> None:
         """One power-model step of every charging connector."""
 
+    #: Grid voltage a ``behaviors`` channel drives (v0.6; ``None`` = the nominal ``voltage_v``): the meter Voltage
+    #: of an AC EVSE is scaled by it. OCPP 2.1 keeps its own ``grid_voltage_v`` (DER) instead.
+    behavior_voltage_v: Optional[float] = None
+
+    def apply_channels(self, values: Dict[str, float]) -> None:
+        """New ``grid_voltage_v`` / ``grid_frequency_hz`` values of the ``behaviors`` (called before :meth:`tick`).
+        Default: the voltage scales the reported AC Voltage; the frequency has no effect (only 2.1 uses it)."""
+        if "grid_voltage_v" in values:
+            self.behavior_voltage_v = values["grid_voltage_v"]
+
     def save_state(self) -> Any:
         """The persistent state a CSMS (or a scenario) can change - configuration, charging profiles, local list,
         availability ... - as an opaque value for :meth:`restore_state`. The web pre-check saves it before the

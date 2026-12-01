@@ -341,7 +341,7 @@ Per-phase values and reactive power:
   capped at its share of the hardware maximum (`max_power_w` / the EVSE's phases, whatever the period's
   `numberPhases`).
 - The EVSE uses L1 .. L*n* (*n* = the lowest `numberPhases`, at most the phases of the EV and the supply), or with
-  `numberPhases` 1 the `phaseToUse` phase (K01.FR.46). The simulated EV draws a balanced load: the total limit is
+  `numberPhases` 1 the `phaseToUse` phase (K01.FR.46). An unbalanced EV (`phase_split`): per-phase values (`_L2` / `_L3`) apply per phase (total = the lowest per-phase limit / that phase's share of the current), a total in A caps the most loaded phase (A x V x sum(split) / max(split)) and a total in W stays the total (K01: the sum of all phases). With a balanced EV (the default) the total limit is
   *n* x the lowest per-phase limit of a used phase, the total setpoint the sum of the used phases' setpoints capped
   by that limit.
 - `setpointReactive` (positive = inductive) is followed at once in CentralSetpoint / ExternalSetpoint (also from an
@@ -361,7 +361,7 @@ A `phaseToUse` beyond the supply phases puts the load on L1.
 Not modelled:
 
 - LocalLoadBalancing (charges within the limits)
-- unbalanced per-phase loads (the simulated EV draws a balanced load) and `responseTime` of the DER controls
+- `responseTime` of the DER controls
 - the DER controls other than FreqDroop / FreqWatt / VoltWatt / VoltVar (stored and reported: no power factor or
   trip model), the automatic NotifyDERAlarm when a DER control takes over, and the curves' `hysteresis` / `vRef`
 - randomized delay and local time (`Rejected`)

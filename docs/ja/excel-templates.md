@@ -21,7 +21,7 @@ chargers:
 接続・セキュリティ設定（`id`、`csms_url`、`ocpp_version`、`password`、証明書）はテンプレートに含まれないため、
 どのテンプレートも OCPP 1.6 / 2.0.1 の両方の充電器に使えます。
 
-組み込みテンプレート（AC のみ。DC 充電はモデル化していません）：
+組み込みテンプレート（AC のみ。DC の充電器は `current_type: DC` または DC コネクタタイプを指定。[設定](configuration.md) 参照）：
 
 | 名前 | 型式 | コネクタ | 最大電力 | 電源 |
 |---|---|---|---|---|
@@ -63,7 +63,7 @@ config_keys: {MeterValueSampleInterval: "60"}
 ```
 
 使えるキー：`name`、`title`、`description`、`params` とテンプレート項目 `vendor`、`model`、`firmware`、`connectors`、
-`evses`、`connector_type`、`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`grid_frequency_hz`、`grid_voltage_v`、`ramp_up_w_per_s`、`ramp_down_w_per_s`、`auth_mode`、
+`evses`、`connector_type`、`current_type`、`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`grid_frequency_hz`、`grid_voltage_v`、`ramp_up_w_per_s`、`ramp_down_w_per_s`、`auth_mode`、
 `boot_retry_s`、`meter_sample_interval_s`、`require_subprotocol`、`config_keys`、`session`、`maintenance`。
 それ以外のキーを含むファイルや、有効な充電器にならない値のファイルは読み飛ばされ、報告されます。
 
@@ -84,10 +84,10 @@ config_keys: {MeterValueSampleInterval: "60"}
 
 | シート | 行 | 列 |
 |---|---|---|
-| `chargers` | 充電器 1 台につき 1 行（必須シート） | `id`（必須）、`template`、`ocpp_version`、`csms_url`、`password`、`vendor`、`model`、`serial`、`firmware`、`connectors`、`connectors_per_evse`（2.0.1 / 2.1: 2 以上で `connectors` 個の EVSE がそれぞれその数のコネクターを持つ `evses` ツリーを作る）、`connector_type`、`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`auth_mode`、`id_tags`（カンマ区切り）、`ev_model`、`initial_soc`、`target_soc`（`session` の項目）、`extra` |
+| `chargers` | 充電器 1 台につき 1 行（必須シート） | `id`（必須）、`template`、`ocpp_version`、`csms_url`、`password`、`vendor`、`model`、`serial`、`firmware`、`connectors`、`connectors_per_evse`（2.0.1 / 2.1: 2 以上で `connectors` 個の EVSE がそれぞれその数のコネクターを持つ `evses` ツリーを作る）、`connector_type`、`current_type`、`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`auth_mode`、`id_tags`（カンマ区切り）、`ev_model`、`initial_soc`、`target_soc`（`session` の項目）、`extra` |
 | `config_keys` | OCPP 1.6 構成キー 1 個につき 1 行 | `charger`、`key`、`value` |
 | `variables` | OCPP 2.0.1 `variables` 1 件につき 1 行 | `charger`、`component`、`component_instance`、`evse`、`connector`、`variable`、`variable_instance`、`value`、`target`、`min_set`、`max_set`、`extra`（ユーザー定義変数の定義） |
-| `ev_models` | `ev_models` 1 件につき 1 行 | `id`、`capacity_kwh`、`max_ac_kw`、`max_current_a`、`phases`、`min_current_a`、`efficiency`、`weight`、`initial_soc_dist`、`initial_soc_min`、`initial_soc_max`、`initial_soc_mean`、`initial_soc_sd`、`target_soc_dist`、`target_soc_min`、`target_soc_max`、`target_soc_mean`、`target_soc_sd`（`initial_soc` / `target_soc` を展開。数値は `fixed` と `_mean` のみ。`_dist` が空なら `uniform`）、`extra`（`curve`、`max_dc_kw`） |
+| `ev_models` | `ev_models` 1 件につき 1 行 | `id`、`capacity_kwh`、`max_ac_kw`、`max_current_a`、`max_dc_kw`、`phases`、`min_current_a`、`efficiency`、`weight`、`initial_soc_dist`、`initial_soc_min`、`initial_soc_max`、`initial_soc_mean`、`initial_soc_sd`、`target_soc_dist`、`target_soc_min`、`target_soc_max`、`target_soc_mean`、`target_soc_sd`（`initial_soc` / `target_soc` を展開。数値は `fixed` と `_mean` のみ。`_dist` が空なら `uniform`）、`extra`（`curve`、`dc_curve`、`battery_voltage_v`、`max_dc_current_a`、`phase_split`） |
 
 `evses` ツリーは、全 EVSE のコネクター数と種別が同じで EVSE 独自の電源項目がなければ `connectors` / `connectors_per_evse` / `connector_type` として書き出し、それ以外のツリーは `extra` に入ります。
 

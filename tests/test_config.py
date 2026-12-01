@@ -73,7 +73,7 @@ def test_field_constraints():
     with pytest.raises(ValidationError):
         ChargerConfig(id="A", auth_mode="whatever")
     with pytest.raises(ValidationError):
-        ChargerConfig(id="A", behaviors={})  # v0.2
+        ChargerConfig(id="A", behaviors={"temperature": {"type": "sine"}})  # v0.6: whitelisted channels only
     with pytest.raises(ValidationError, match="duplicate id_tags"):
         ChargerConfig(id="A", id_tags=["T1", "T1"])
 

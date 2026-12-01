@@ -335,7 +335,7 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
   setpoint / setpointReactive も同様）。各相はハードウェア最大値の持ち分（`max_power_w` / EVSE の相数。期間の `numberPhases`
   には依存しません）で制限します。
 - EVSE は L1 .. L*n*（*n* = 最小の `numberPhases`、EV と電源の相数以下）を使い、`numberPhases` 1 のときは `phaseToUse`
-  の相を使います（K01.FR.46）。シミュレーションの EV は平衡負荷です: 合計の制限値 = *n* x 使用相の最小の相制限値、合計の
+  の相を使います（K01.FR.46）。不平衡の EV（`phase_split`）: 相ごとの値（`_L2` / `_L3`）は相ごとに適用（合計 = 使用相の「相制限値 / その相の電流比率」の最小値）、A 単位の合計値は最も負荷の大きい相に適用（A x V x sum(split) / max(split)）、W 単位の合計値は合計のまま（K01: 全相の合計）。平衡負荷の EV（既定）では合計の制限値 = *n* x 使用相の最小の相制限値、合計の
   setpoint = 使用相の setpoint の和（その制限値で制限）。
 - `setpointReactive`（正 = 誘導性）は CentralSetpoint / ExternalSetpoint で即座に追従します（外部の ExternalSetpoint
   プロファイルからも。Q06.FR.06。どちらを使うかは setpoint と同じく SetpointPriority で決まります。Q06.FR.20〜FR.22）。
@@ -353,7 +353,7 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 モデル化していないもの:
 
 - LocalLoadBalancing（制限内で充電します）
-- 相ごとの不平衡負荷（シミュレーションの EV は平衡負荷）と DER 制御の `responseTime`
+- DER 制御の `responseTime`
 - FreqDroop / FreqWatt / VoltWatt / VoltVar 以外の DER 制御（保存して報告のみ。力率・トリップのモデルがないため）、
   DER 制御が引き継いだときの NotifyDERAlarm の自動送信、カーブの `hysteresis` / `vRef`
 - ランダム遅延とローカル時刻（`Rejected`）

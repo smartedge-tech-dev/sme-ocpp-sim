@@ -318,6 +318,10 @@ function renderVersionParts(c) {
   const volt = c.grid_voltage_v != null, vIn = $("voltV");
   $("voltForm").hidden = !volt;
   if (volt && document.activeElement !== vIn) vIn.placeholder = String(c.grid_voltage_v);
+  const vDriven = (c.behavior_channels || []).includes("grid_voltage_v");  // a manual value would last one tick
+  vIn.disabled = vDriven;
+  $("voltReset").disabled = vDriven;
+  vIn.title = vDriven ? "Driven by behaviors.grid_voltage_v" : "";
   const box = $("detailBody");
   if (box.dataset.sel !== c.id) {   // another charger: drop the rows of the previous one until loadKeys answers
     box.dataset.sel = c.id;

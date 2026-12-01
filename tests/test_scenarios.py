@@ -268,6 +268,11 @@ def test_http_api_run_status_abort_result(tmp_path):
         assert c.get("/api/scenarios/result").status_code == 409
         st = c.get("/api/scenarios/current").json()
         assert st["tracks"][0]["charger"] == "CP1" and st["state"] == "running"
+        deadline = time.monotonic() + 10  # the log step must have passed before the abort (slow runners)
+        while st.get("steps", {}).get("pass", 0) < 1 and time.monotonic() < deadline:
+            time.sleep(0.02)
+            st = c.get("/api/scenarios/current").json()
+        assert st["steps"].get("pass") == 1
         r = c.post("/api/scenarios/abort")
         assert r.status_code == 200 and r.json()["result"] == "aborted"
         v = c.get("/api/scenarios/result").json()

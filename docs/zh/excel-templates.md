@@ -20,7 +20,7 @@ chargers:
 连接与安全设置（`id`、`csms_url`、`ocpp_version`、`password`、证书）不属于模板，因此每个模板都适用于
 OCPP 1.6 和 2.0.1 充电桩。
 
-内置模板（仅交流；不模拟直流充电）：
+内置模板（仅交流；直流充电桩设置 `current_type: DC` 或直流连接器类型，见[配置](configuration.md)）：
 
 | 名称 | 型号 | 枪数 | 最大功率 | 供电 |
 |---|---|---|---|---|
@@ -59,7 +59,7 @@ config_keys: {MeterValueSampleInterval: "60"}
 ```
 
 允许的键：`name`、`title`、`description`、`params` 以及模板字段 `vendor`、`model`、`firmware`、`connectors`、
-`evses`、`connector_type`、`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`grid_frequency_hz`、`grid_voltage_v`、`ramp_up_w_per_s`、`ramp_down_w_per_s`、`auth_mode`、
+`evses`、`connector_type`、`current_type`、`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`grid_frequency_hz`、`grid_voltage_v`、`ramp_up_w_per_s`、`ramp_down_w_per_s`、`auth_mode`、
 `boot_retry_s`、`meter_sample_interval_s`、`require_subprotocol`、`config_keys`、`session`、`maintenance`。
 含其他键、或其值构不成有效充电桩的文件会被跳过并报告。
 
@@ -78,10 +78,10 @@ config_keys: {MeterValueSampleInterval: "60"}
 
 | 工作表 | 行 | 列 |
 |---|---|---|
-| `chargers` | 每台充电桩一行（必需） | `id`（必填）、`template`、`ocpp_version`、`csms_url`、`password`、`vendor`、`model`、`serial`、`firmware`、`connectors`、`connectors_per_evse`（2.0.1 / 2.1：大于 1 时生成 `connectors` 个 EVSE、每个有该数量 connector 的 `evses` 树）、`connector_type`、`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`auth_mode`、`id_tags`（逗号分隔）、`ev_model`、`initial_soc`、`target_soc`（`session` 字段）、`extra` |
+| `chargers` | 每台充电桩一行（必需） | `id`（必填）、`template`、`ocpp_version`、`csms_url`、`password`、`vendor`、`model`、`serial`、`firmware`、`connectors`、`connectors_per_evse`（2.0.1 / 2.1：大于 1 时生成 `connectors` 个 EVSE、每个有该数量 connector 的 `evses` 树）、`connector_type`、`current_type`、`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`auth_mode`、`id_tags`（逗号分隔）、`ev_model`、`initial_soc`、`target_soc`（`session` 字段）、`extra` |
 | `config_keys` | 每个 OCPP 1.6 配置键一行 | `charger`、`key`、`value` |
 | `variables` | 每个 OCPP 2.0.1 `variables` 条目一行 | `charger`、`component`、`component_instance`、`evse`、`connector`、`variable`、`variable_instance`、`value`、`target`、`min_set`、`max_set`、`extra`（用户自定义变量的定义） |
-| `ev_models` | 每个 `ev_models` 条目一行 | `id`、`capacity_kwh`、`max_ac_kw`、`max_current_a`、`phases`、`min_current_a`、`efficiency`、`weight`、`initial_soc_dist`、`initial_soc_min`、`initial_soc_max`、`initial_soc_mean`、`initial_soc_sd`、`target_soc_dist`、`target_soc_min`、`target_soc_max`、`target_soc_mean`、`target_soc_sd`（`initial_soc` / `target_soc` 展开；数值为 `fixed` 加 `_mean`；`_dist` 为空即 `uniform`）、`extra`（`curve`、`max_dc_kw`） |
+| `ev_models` | 每个 `ev_models` 条目一行 | `id`、`capacity_kwh`、`max_ac_kw`、`max_current_a`、`max_dc_kw`、`phases`、`min_current_a`、`efficiency`、`weight`、`initial_soc_dist`、`initial_soc_min`、`initial_soc_max`、`initial_soc_mean`、`initial_soc_sd`、`target_soc_dist`、`target_soc_min`、`target_soc_max`、`target_soc_mean`、`target_soc_sd`（`initial_soc` / `target_soc` 展开；数值为 `fixed` 加 `_mean`；`_dist` 为空即 `uniform`）、`extra`（`curve`、`dc_curve`、`battery_voltage_v`、`max_dc_current_a`、`phase_split`） |
 
 `evses` 树在所有 EVSE 的 connector 数量和类型相同、且无 EVSE 级供电字段时导出为 `connectors` / `connectors_per_evse` / `connector_type`，其他树写入 `extra`。
 

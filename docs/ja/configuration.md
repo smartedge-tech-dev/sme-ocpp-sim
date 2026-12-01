@@ -97,7 +97,11 @@ UI での変更はすぐに反映され（再接続するのは変更した充�
 | `capacity_kwh` | 必須 | 電池容量 |
 | `max_ac_kw` | 必須 | AC 充電の最大電力 |
 | `max_current_a` | `32.0` | 1 相あたりの最大電流 |
-| `max_dc_kw` | なし | 将来の互換性のために受け付けます。v0.1 では DC 充電をモデル化していません |
+| `max_dc_kw` | なし | DC 最大充電電力（v0.6）。なし = DC インレットなし（DC の EVSE では 0 W、`SuspendedEV`） |
+| `max_dc_current_a` | なし | バッテリー電圧での DC 電流の上限（A） |
+| `dc_curve` | 組み込み | DC のテーパー `[[SoC%, max_dc_kw に対する比率], ...]`。既定 `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]`（CC/CV 風） |
+| `battery_voltage_v` | `[330, 400]` | SoC 0 % と 100 % のバッテリー電圧（間は線形）。DC の Voltage、DC 電流 = P / V |
+| `phase_split` | なし | AC の不平衡負荷: EV の相ごとの相対電流（L1, L2, L3）。`phases` の数だけ (0, 1] の重み、例 `[1, 0.7, 0.7]`。`max_current_a` / `min_current_a` と A 単位の制限は最も負荷の大きい相に適用 |
 | `phases` | `1` | 車載充電器が使う相数（1、2、3） |
 | `min_current_a` | `6.0` | 1 相あたりこの電流を下回ると EV は充電できません（≤ `max_current_a`） |
 | `efficiency` | `0.9` | 電池に届くエネルギーの割合（0〜1] |
@@ -340,7 +344,48 @@ chargers:
   EVSE に作用します。各コネクターのスナップショットには `evse_id`、`connector_id`、`connector_type`、`in_use_by`
   （その EVSE で使用中のコネクター番号、なければ null）が入り、Web UI はカードを EVSE ごとにまとめて表示します。
 
-未対応: `behaviors`。充電器テンプレートは [Excel とテンプレート](excel-templates.md) を参照。
+充電器テンプレートは [Excel とテンプレート](excel-templates.md) を参照。
+
+## DC 充電・不平衡負荷・behaviors（v0.6）
+
+| 充電器キー | 既定 | 意味 |
+|---|---|---|
+| `current_type` | なし | 明示した `AC` / `DC` はコネクタタイプより優先（`evses` の各エントリの値はさらに優先）。なし = コネクタがすべて DC タイプの EVSE のみ DC。`DC`: すべての EVSE が DC 充電（全 OCPP バージョン。1.6 はこの方法のみ）。`evses` の各エントリで個別に指定可。コネクタがすべて DC タイプ（`cCCS1`, `cCCS2`, `cG105` = CHAdeMO, `cChaoJi`）の EVSE は指定なしでも DC。`voltage_v` / `phases` は AC 入力の意味になります |
+| `behaviors` | なし | チャネル -> behavior（下記） |
+
+**DC（モデルレベル L2）。** EV は `max_dc_kw` x `dc_curve(SoC)` を受け入れます（`max_dc_current_a` x バッテリー電圧、
+EVSE の `max_power_w` が上限）。バッテリー電圧は SoC に比例して上昇します（`battery_voltage_v`）。メーター値（1.6 / 2.0.1
+/ 2.1）: `Voltage` = バッテリー電圧（充電中の EV がなければ 0 V）、`Current.Import` = P / V、`Power.Active.Import`、`SoC`。
+相ごとの値はありません（DC では `meter.phase_values` を無視）。A 単位の Smart Charging 制限はバッテリー電圧で W に換算
+（A x V）、W 単位はそのまま適用。モデル化しないもの: 充電器内のガン間の電力配分、熱によるディレーティング、ISO 15118（対応しません）。
+
+**不平衡負荷。** `phase_split` を持つ EV モデルは相ごとに異なる電流を流します。相ごとの `Current.Import`（2.1 では
+`Power.Active.Import` も）は比率に従い、A 単位の制限（1.6 / 2.0.1 / 2.1 の合計値）は最も負荷の大きい相に適用されます。
+OCPP 2.1 は相ごとの制限（`limit_L2` / `limit_L3`）を相ごとに適用します: 合計 = 使用相の「相制限値 / その相の電流比率」の
+最小値。W 単位の合計値は合計のまま（K01）。
+
+**behaviors。** SME BACnet Sim / Modbus Sim と同じ構文（`sme_sim_common.behaviors`: `sine`, `random`, `random_walk`,
+`expr`, `follow`, `ramp`, `counter`, `pulse`, `replay`（CSV は設定ファイルからの相対パス））で、`tick_seconds` ごとに
+シミュレーション時刻で更新されます（`t` = エンジン開始からのシミュレーション秒、`dt`、`hour` = シミュレーション時刻（UTC）の時刻 0〜24。各チャネルの値も名前として使えます。`pv` は None）。チャネルは次のみ
+（それ以外は設定エラー）:
+
+| チャネル | 効果 |
+|---|---|
+| `grid_voltage_v` | `voltage_v` と同じ表し方の系統電圧。報告する AC の `Voltage` をこれに合わせて換算。2.1 では DER の系統電圧（VoltWatt / VoltVar、`set_voltage` と同じ） |
+| `grid_frequency_hz` | OCPP 2.1 のみ: 系統周波数（LocalFrequency, FreqDroop / FreqWatt、`set_frequency` と同じ） |
+| `available_power_w` | 各 EVSE が使える電力: `max_power_w` の上限 |
+| `ev_max_power_w` | EV が受け入れる電力の上限（充電・放電とも） |
+
+behavior が駆動しているチャネルを手動で `set_voltage` / `set_frequency`（Web UI・HTTP API・シナリオ）しても、次の tick で behavior の値に上書きされます（Web UI はその系統電圧の入力欄を無効化）。相対パスの replay `file` は設定ファイルのディレクトリ基準（設定ファイルのない充電器はカレントディレクトリ）で、ファイルがなければ設定エラーです。
+
+```yaml
+behaviors:
+  grid_voltage_v: { type: sine, min: 225, max: 235, period: 600 }
+  available_power_w: { type: expr, expr: "22000 if hour < 18 else 11000" }
+```
+
+`impairments.meter.voltage_noise_v` は報告する Voltage のノイズの簡易指定として引き続き使えます。例:
+`configs/power-demo.yaml`。
 
 
 ## mini_csms { #mini_csms }

@@ -96,7 +96,11 @@ HTTP API 不会返回密码，而是显示为 `********`。带着掩码原样发
 | `capacity_kwh` | 必填 | 电池容量 |
 | `max_ac_kw` | 必填 | AC 最大充电功率 |
 | `max_current_a` | `32.0` | 每相最大电流 |
-| `max_dc_kw` | 无 | 为向前兼容而接受；v0.1 不模拟 DC 充电 |
+| `max_dc_kw` | 无 | DC 最大充电功率（v0.6）；无 = 没有 DC 插座（在 DC EVSE 上接受 0 W，`SuspendedEV`） |
+| `max_dc_current_a` | 无 | 电池电压下的 DC 电流上限（A） |
+| `dc_curve` | 内置 | DC 衰减曲线 `[[SoC%, 占 max_dc_kw 的比例], ...]`；默认 `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]`（类 CC/CV） |
+| `battery_voltage_v` | `[330, 400]` | SoC 0 % 与 100 % 时的电池电压（其间线性）：即 DC 的 Voltage，DC 电流 = P / V |
+| `phase_split` | 无 | AC 不平衡负载：EV 各相的相对电流（L1, L2, L3），按 `phases` 个数给 (0, 1] 的权重，例 `[1, 0.7, 0.7]`。`max_current_a` / `min_current_a` 与 A 单位限值作用于负载最大的相 |
 | `phases` | `1` | 车载充电机使用的相数（1、2 或 3） |
 | `min_current_a` | `6.0` | 每相电流低于此值时 EV 无法充电（≤ `max_current_a`） |
 | `efficiency` | `0.9` | 进入电池的能量比例（0–1] |
@@ -329,7 +333,44 @@ chargers:
   `evse_id`、`connector_id`、`connector_type` 和 `in_use_by`（该 EVSE 上使用中的 connector 编号，否则为 null）；
   Web UI 按 EVSE 分组显示卡片。
 
-尚不支持：`behaviors`。充电桩模板见 [Excel 与模板](excel-templates.md)。
+充电桩模板见 [Excel 与模板](excel-templates.md)。
+
+## DC 充电、不平衡负载与 behaviors（v0.6）
+
+| 充电桩键 | 默认 | 含义 |
+|---|---|---|
+| `current_type` | 无 | 显式设置的 `AC` / `DC` 优先于连接器类型（`evses` 条目自己的值更优先）；无 = 仅连接器全为 DC 类型的 EVSE 为 DC。`DC`：所有 EVSE 以 DC 充电（所有 OCPP 版本；1.6 只能这样指定）。`evses` 的条目可单独设置；连接器全部为 DC 类型（`cCCS1`、`cCCS2`、`cG105` = CHAdeMO、`cChaoJi`）的 EVSE 不设置也是 DC。此时 `voltage_v` / `phases` 仅表示 AC 输入 |
+| `behaviors` | 无 | 通道 -> behavior，见下文 |
+
+**DC（模型级别 L2）。** EV 接受 `max_dc_kw` x `dc_curve(SoC)`（上限为 `max_dc_current_a` x 电池电压与 EVSE 的
+`max_power_w`）；电池电压随 SoC 线性上升（`battery_voltage_v`）。计量值（1.6 / 2.0.1 / 2.1）：`Voltage` = 电池电压（无 EV
+充电时为 0 V）、`Current.Import` = P / V、`Power.Active.Import`、`SoC`，不分相（DC 忽略 `meter.phase_values`）。A 单位的
+Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生效。不模拟：同一充电桩多枪之间的功率分配、热降额、ISO 15118（不支持）。
+
+**不平衡负载。** 带 `phase_split` 的 EV 模型各相电流不同：分相的 `Current.Import`（2.1 还有 `Power.Active.Import`）按比例
+报告；A 单位限值（1.6 / 2.0.1 / 2.1 的总量）作用于负载最大的相。OCPP 2.1 的分相限值（`limit_L2` / `limit_L3`）按相生效：
+总量 = 各已用相「相限值 / 该相电流占比」的最小值；W 单位的总量仍是总量（K01）。
+
+**behaviors。** 与 SME BACnet Sim / Modbus Sim 相同的语法（`sme_sim_common.behaviors`：`sine`、`random`、`random_walk`、
+`expr`、`follow`、`ramp`、`counter`、`pulse`、`replay`（CSV 路径相对于配置文件）），每个 `tick_seconds` 按模拟时钟步进
+（`t` = 引擎启动以来的模拟秒数、`dt`、`hour` = 模拟时钟（UTC）的一天中时刻 0–24；各通道当前值也可作为名字引用；`pv` 返回 None）。只有以下通道（其他通道为配置错误）：
+
+| 通道 | 作用 |
+|---|---|
+| `grid_voltage_v` | 与 `voltage_v` 同口径的电网电压：报告的 AC `Voltage` 按其换算；2.1 中即 DER 的电网电压（VoltWatt / VoltVar，同 `set_voltage`） |
+| `grid_frequency_hz` | 仅 OCPP 2.1：电网频率（LocalFrequency、FreqDroop / FreqWatt，同 `set_frequency`） |
+| `available_power_w` | 每个 EVSE 可用的功率：限制其 `max_power_w` |
+| `ev_max_power_w` | 限制 EV 接受的功率（充电与放电） |
+
+behavior 驱动的通道上手动 `set_voltage` / `set_frequency`（Web UI、HTTP API、场景）只维持到下一个 tick，随后被 behavior 覆盖（此时 Web UI 禁用电网电压输入框）。相对路径的 replay `file` 以配置文件所在目录为基准（无配置文件的充电桩为当前目录），文件不存在即为配置错误。
+
+```yaml
+behaviors:
+  grid_voltage_v: { type: sine, min: 225, max: 235, period: 600 }
+  available_power_w: { type: expr, expr: "22000 if hour < 18 else 11000" }
+```
+
+`impairments.meter.voltage_noise_v` 仍可作为报告 Voltage 噪声的简写。示例：`configs/power-demo.yaml`。
 
 
 ## mini_csms { #mini_csms }

@@ -239,7 +239,10 @@ class OcppEngine(BaseEngine):
             rt = ChargerRuntime(c, url, version, reconnect=config.csms_defaults.reconnect, frame_log=self._sink,
                                 call_timeout=self.call_timeout, ev=config.resolve_ev(c),
                                 tick_s=sim.tick_seconds, time_scale=sim.time_scale,
-                                vehicle_seed=config.traffic.seed)
+                                vehicle_seed=config.traffic.seed,
+                                behavior_dir=Path(self.config_path).resolve().parent
+                                if getattr(self, "config_path", None) else None,
+                                sim_clock=getattr(self, "clock", None))
             out[c.id] = _Entry(spec, rt)
         return out
 

@@ -646,8 +646,9 @@ class Station201(VersionStation):
         self._evse_supplies: Dict[int, power.AcSupply] = {}
         for i in self.evses:
             v, ph = cfg.evse_supply(i)
-            if (v, ph) != (cfg.voltage_v, cfg.phases):
-                self._evse_supplies[i] = power.AcSupply(v, ph, cfg.line_to_line)
+            dc = cfg.evse_dc(i) if cfg.evses is not None else self.supply.dc
+            if (v, ph, dc) != (cfg.voltage_v, cfg.phases, self.supply.dc):
+                self._evse_supplies[i] = power.AcSupply(v, ph, cfg.line_to_line, dc=dc)
         self._meter_faults: Dict[int, MeterFaults] = {}  # impairments.meter per EVSE
         #: Local Authorization List / Authorization Cache / reservations by id (M6).
         self.local_list = LocalAuthList(dm.LOCAL_LIST_MAX)
@@ -1144,12 +1145,32 @@ class Station201(VersionStation):
         return e.vehicle.ev if e.vehicle is not None else self.ev
 
     def _scale_voltage(self, samples: List[d.Sample]) -> List[d.Sample]:
-        """Hook for a simulated grid voltage (OCPP 2.1); the nominal supply voltage as is here."""
-        return samples
+        """Voltage samples follow a ``behaviors`` grid voltage (scaled from the nominal ``voltage_v``); as is
+        without one. OCPP 2.1 overrides this with its own grid voltage."""
+        v = self.behavior_voltage_v
+        if v is None or v == float(self.cfg.voltage_v):
+            return samples
+        ratio = v / float(self.cfg.voltage_v)
+        return [replace(x, value=round(float(x.value) * ratio, 1)) if x.measurand == VOLTAGE else x for x in samples]
+
+    def _basis(self, e: Optional[_Evse]) -> Tuple[int, float]:
+        """``(phases, volts)`` that turn an A limit into W for ``e``: the charging EV's (:func:`power.limit_basis`:
+        DC = the battery voltage, an unbalanced EV's most loaded phase), else the supply's phases and voltage."""
+        sup = self._sup(e)
+        if e is not None and e.pw is not None:
+            return power.limit_basis(sup, self._ev(e), e.pw.soc_pct)
+        if sup.dc:  # no EV charging: the battery voltage of the EV that would start (at its initial SoC)
+            v = e.vehicle if e is not None else None
+            ev, soc = (v.ev, v.initial_soc_pct) if v is not None else (self.ev, self.cfg.session.initial_soc)
+            return 1, power.battery_voltage_v(ev, soc)
+        return sup.phases, sup.phase_voltage_v()
 
     def _samples(self, e: _Evse, measurands: Sequence[str]) -> List[d.Sample]:
         """Readings of ``measurands``; Voltage / Current.Import once without a phase unless
-        ``meter.phase_values`` asks for one value per phase (SampledValue.phase)."""
+        ``meter.phase_values`` asks for one value per phase (SampledValue.phase). A DC EVSE reports the DC
+        Voltage (battery) / Current.Import once (0 V when no EV charges)."""
+        if self._sup(e).dc:
+            return self._faults(e).noisy(self._dc_samples(e, measurands))
         r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
         watts = r.power_active_import_w if r else 0.0
         amps = r.current_import_a if r else 0.0
@@ -1163,7 +1184,7 @@ class Station201(VersionStation):
             if mode != "off" and name == CURRENT:
                 used = r.phases if r else self._sup(e).phases_used(self._ev(e))
                 out += [d.Sample(name, round(a, CURRENT_DECIMALS), "A", phase=p, location=LOCATION)
-                        for p, a in power.phase_currents(amps, self._sup(e), used)]
+                        for p, a in power.phase_currents(amps, self._sup(e), used, r.shares if r else None)]
                 continue
             if name == ENERGY:
                 out.append(d.Sample(name, round(e.meter_wh), "Wh", location=LOCATION))
@@ -1176,6 +1197,25 @@ class Station201(VersionStation):
             elif name == SOC and r is not None:
                 out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
         return self._faults(e).noisy(self._scale_voltage(out))  # scaled before the meter faults, which then override exactly
+
+    def _dc_samples(self, e: _Evse, measurands: Sequence[str]) -> List[d.Sample]:
+        """DC EVSE readings: Voltage = battery voltage, Current.Import = P / V, no phases (OCPP: DC has none)."""
+        r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
+        out: List[d.Sample] = []
+        for name in measurands:
+            if name == ENERGY:
+                out.append(d.Sample(name, round(e.meter_wh), "Wh", location=LOCATION))
+            elif name == POWER:
+                out.append(d.Sample(name, round(r.power_active_import_w if r else 0.0, POWER_DECIMALS), "W",
+                                    location=LOCATION))
+            elif name == CURRENT:
+                out.append(d.Sample(name, round(r.current_import_a if r else 0.0, CURRENT_DECIMALS), "A",
+                                    location=LOCATION))
+            elif name == VOLTAGE:
+                out.append(d.Sample(name, round(r.voltage_v if r else 0.0, 1), "V", location=LOCATION))
+            elif name == SOC and r is not None:
+                out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
+        return out
 
     def _faults(self, e: _Evse) -> MeterFaults:
         return meter_faults(self._meter_faults, self.host, self.cfg.id, e.id)
@@ -1212,8 +1252,9 @@ class Station201(VersionStation):
     def _limit_w(self, e: _Evse) -> Optional[float]:
         if e.tx is not None and (e.tx.deauthorized or not self._power_path(e)):
             return 0.0
+        phases, volts = self._basis(e)
         return limit_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
-                        number_phases=self._phases(e.id), voltage=self._sup(e).phase_voltage_v())
+                        number_phases=phases, voltage=volts)
 
     def _advance(self, e: _Evse) -> None:
         """Step the power model of a charging EVSE up to now and restart the interval."""
@@ -2946,7 +2987,7 @@ class Station201(VersionStation):
         if not 0 <= evse_id <= len(self.evses) or duration < 1:
             return d.GetCompositeResult(d.CommandStatus.REJECTED)
         now = self.host.clock()
-        phases, volts = self._phases(evse_id), self._sup(self.evses.get(evse_id)).phase_voltage_v()
+        phases, volts = self._basis(self.evses.get(evse_id))
         sched = composite_schedule(self.profiles, evse_id, now, duration, unit, transactions=self._transactions(),
                                    number_phases=phases, voltage=volts)
         max_w = self._hw_max_w(self.evses.get(evse_id))

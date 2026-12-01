@@ -8,7 +8,8 @@ A 2.0.1 / 2.1 charger takes Device Model ``variables`` (:class:`VariableConfig`)
 The EV plugged into a connector is ``session.ev_model`` (a built-in preset of :mod:`.charging.ev` or an
 ``ev_models`` entry), or ``pool``: every transaction draws one from the vehicle pool (:mod:`.charging.vehicles`:
 presets + ``ev_models`` by ``weight``, with their ``initial_soc`` / ``target_soc`` distributions). A charger may take its model defaults from a charger template (``template`` / ``params``,
-:mod:`.templates_builtin`). Not supported: ``behaviors`` (v0.3).
+:mod:`.templates_builtin`). ``behaviors`` (v0.6) drive the whitelisted :data:`BEHAVIOR_CHANNELS` with
+``sme_sim_common.behaviors``; ``current_type`` / DC connector types make an EVSE charge DC.
 
 YAML pitfall: unquoted ``0123``, ``1e5``-like numbers, ``ON`` / ``OFF`` / ``yes`` / ``no`` are not strings in
 YAML 1.1. Identity / text fields therefore only accept real strings and tell the user to quote the value,
@@ -42,7 +43,7 @@ from pydantic_core import to_jsonable_python
 from sme_sim_common.config import StrictModel, atomic_write_text, replace_yaml_block, splice_yaml_block
 from typing_extensions import Annotated
 
-from .charging.ev import PRESETS, EvModel, validate_curve
+from .charging.ev import PRESETS, EvModel, validate_curve, validate_phase_split
 from .charging.vehicles import SocSpec, VehiclePool, build_pool
 from .protocol.registry import check_version
 
@@ -238,9 +239,17 @@ class EvModelConfig(StrictModel):
     capacity_kwh: float = Field(gt=0)
     max_ac_kw: float = Field(gt=0)
     max_current_a: float = Field(32.0, gt=0)
-    #: Accepted for the design §7 shape; DC charging is not modelled in v0.1.
+    #: DC charging (v0.6): max DC power; ``None`` = no DC inlet (0 W on a DC EVSE).
     max_dc_kw: Optional[float] = Field(None, gt=0)
+    #: DC current cap (A); ``None`` = only ``max_dc_kw``.
+    max_dc_current_a: Optional[float] = Field(None, gt=0)
+    #: DC taper SoC% -> fraction of ``max_dc_kw``; None = ev.DEFAULT_DC_CURVE.
+    dc_curve: Optional[List[Tuple[float, float]]] = None
+    #: Battery voltage [at 0 % SoC, at 100 % SoC] (V); None = ev.DEFAULT_BATTERY_V.
+    battery_voltage_v: Optional[Tuple[float, float]] = None
     phases: Literal[1, 2, 3] = 1
+    #: Unbalanced AC load (v0.6): relative current weight per EV phase (L1, L2, L3), each in (0, 1].
+    phase_split: Optional[List[float]] = None
     min_current_a: float = Field(6.0, ge=0)
     efficiency: float = Field(0.9, gt=0, le=1)
     curve: Optional[List[Tuple[float, float]]] = None  # SoC% -> fraction of max; None = ev.DEFAULT_CURVE
@@ -255,7 +264,7 @@ class EvModelConfig(StrictModel):
             raise ValueError(f"{POOL!r} is reserved (session.ev_model: {POOL} draws from the vehicle pool)")
         return v
 
-    @field_validator("curve")
+    @field_validator("curve", "dc_curve")
     @classmethod
     def _curve(cls, v: Optional[List[Tuple[float, float]]]) -> Optional[List[Tuple[float, float]]]:
         if v is not None:
@@ -266,13 +275,27 @@ class EvModelConfig(StrictModel):
     def _currents(self) -> "EvModelConfig":
         if self.min_current_a > self.max_current_a:
             raise ValueError("min_current_a must be <= max_current_a")
+        if self.battery_voltage_v is not None and not 0 < self.battery_voltage_v[0] <= self.battery_voltage_v[1]:
+            raise ValueError("battery_voltage_v must be [V at 0 % SoC, V at 100 % SoC], 0 < first <= second")
+        if self.phase_split is not None:
+            validate_phase_split(tuple(self.phase_split), self.phases)
         return self
 
     def to_model(self) -> EvModel:
-        extra = {"curve": tuple(tuple(p) for p in self.curve)} if self.curve is not None else {}
+        extra: Dict[str, Any] = {}
+        if self.curve is not None:
+            extra["curve"] = tuple(tuple(p) for p in self.curve)
+        if self.dc_curve is not None:
+            extra["dc_curve"] = tuple(tuple(p) for p in self.dc_curve)
+        if self.battery_voltage_v is not None:
+            extra["battery_voltage_v"] = tuple(self.battery_voltage_v)
+        if self.phase_split is not None:
+            extra["phase_split"] = tuple(self.phase_split)
         return EvModel(self.id, capacity_kwh=self.capacity_kwh, max_ac_w=self.max_ac_kw * 1000.0,
                        max_current_a=self.max_current_a, phases=self.phases, min_current_a=self.min_current_a,
-                       efficiency=self.efficiency, **extra)
+                       efficiency=self.efficiency,
+                       max_dc_w=None if self.max_dc_kw is None else self.max_dc_kw * 1000.0,
+                       max_dc_current_a=self.max_dc_current_a, **extra)
 
 
 class SessionConfig(StrictModel):
@@ -469,6 +492,9 @@ class EvseConfig(StrictModel):
     max_power_w: Optional[float] = Field(None, gt=0)
     phases: Optional[Literal[1, 2, 3]] = None
     voltage_v: Optional[float] = Field(None, gt=0)
+    #: ``AC`` / ``DC``; ``None`` = DC when every connector type is a DC one (:data:`DC_CONNECTOR_TYPES`), else the
+    #: charger's ``current_type``.
+    current_type: Optional[Literal["AC", "DC"]] = None
 
     @model_validator(mode="after")
     def _sequential(self) -> "EvseConfig":
@@ -476,6 +502,38 @@ class EvseConfig(StrictModel):
         if ids != list(range(1, len(ids) + 1)):
             raise ValueError(f"evses: EVSE {self.id}: connector ids must be 1, 2, ... in order (got {ids})")
         return self
+
+
+#: Connector types that only carry DC (CCS Combo 1 / 2, CHAdeMO = cG105, ChaoJi): an EVSE whose connectors all have
+#: one of them is a DC EVSE unless its ``current_type`` says otherwise.
+DC_CONNECTOR_TYPES = frozenset({"cCCS1", "cCCS2", "cG105", "cChaoJi"})
+
+#: ``behaviors`` channels (v0.6): what a behavior may drive (see :class:`ChargerConfig`).
+BEHAVIOR_CHANNELS = ("grid_voltage_v", "grid_frequency_hz", "available_power_w", "ev_max_power_w")
+
+
+def _behaviors(v: Dict[str, Any]) -> Dict[str, Any]:
+    from sme_sim_common.behaviors import BEHAVIORS
+
+    for ch, spec in v.items():
+        if ch not in BEHAVIOR_CHANNELS:
+            raise ValueError(f"behaviors: unknown channel {ch!r} (channels: {', '.join(BEHAVIOR_CHANNELS)})")
+        if not isinstance(spec, dict) or not spec.get("type"):
+            raise ValueError(f"behaviors.{ch}: a mapping with a 'type' ({', '.join(BEHAVIORS)})")
+        if spec["type"] not in BEHAVIORS:
+            raise ValueError(f"behaviors.{ch}: unknown behavior type {spec['type']!r} (known: {', '.join(BEHAVIORS)})")
+        if spec["type"] != "replay":  # a replay file is resolved against the config directory at run time
+            from sme_sim_common.behaviors import make_behavior
+
+            try:
+                make_behavior(spec)
+            except Exception as e:  # noqa: BLE001 - any bad spec (type, parameter, expression) is a config error
+                raise ValueError(f"behaviors.{ch}: {e}") from None
+        else:
+            missing = [k for k in ("file", "column") if k not in spec]
+            if missing:
+                raise ValueError(f"behaviors.{ch}: replay needs {', '.join(missing)}")
+    return v
 
 
 class ConnectorPoint(NamedTuple):
@@ -558,6 +616,14 @@ class ChargerConfig(StrictModel):
     #: Grid voltage in V at start (OCPP 2.1 DER VoltWatt / VoltVar, R04), in the terms of ``voltage_v`` (line-to-line
     #: with ``line_to_line``); ``None`` = ``voltage_v``, the nominal. Changed at run time by set_voltage.
     grid_voltage_v: Optional[float] = Field(None, gt=0, le=1000)
+    #: ``DC`` (v0.6): every EVSE charges DC (the EV's battery voltage, DC taper and ``max_dc_kw``); ``voltage_v`` /
+    #: ``phases`` are then the AC input. ``None`` = AC, except an EVSE whose connectors are all DC types
+    #: (:data:`DC_CONNECTOR_TYPES`). An explicit value wins over the connector types; an ``evses`` entry's own
+    #: ``current_type`` wins over both.
+    current_type: Optional[Literal["AC", "DC"]] = None
+    #: Values driven by ``sme_sim_common.behaviors`` each tick (v0.6), channel -> behavior spec; channels:
+    #: :data:`BEHAVIOR_CHANNELS`.
+    behaviors: Annotated[Dict[str, Any], AfterValidator(_behaviors)] = Field(default_factory=dict)
     #: Power ramp in W per simulated second (``None`` = step change).
     ramp_up_w_per_s: Optional[float] = Field(None, gt=0)
     ramp_down_w_per_s: Optional[float] = Field(None, gt=0)
@@ -648,6 +714,17 @@ class ChargerConfig(StrictModel):
         v = e.voltage_v if e is not None and e.voltage_v is not None else self.voltage_v
         ph = e.phases if e is not None and e.phases is not None else self.phases
         return v, ph
+
+    def evse_dc(self, evse_id: int) -> bool:
+        """Whether an EVSE charges DC: its own ``current_type``, else the charger's, else DC when all its connector
+        types are DC ones (:data:`DC_CONNECTOR_TYPES`)."""
+        e = self._evse_cfg(evse_id)
+        if e is not None and e.current_type is not None:
+            return e.current_type == "DC"
+        if self.current_type is not None:
+            return self.current_type == "DC"
+        types = [c.type or self.connector_type for c in e.connectors] if e is not None else [self.connector_type]
+        return all(t in DC_CONNECTOR_TYPES for t in types)
 
     @property
     def station_max_power_w(self) -> float:
@@ -939,6 +1016,10 @@ class SimConfig(StrictModel):
             self._check_variables(c)
             self._check_availability_report(c)
             self._check_evse_tree(c)
+            version = c.ocpp_version or self.csms_defaults.ocpp_version
+            if "grid_frequency_hz" in c.behaviors and version != "2.1":
+                raise ValueError(f"charger {c.id!r}: behaviors.grid_frequency_hz is for OCPP 2.1 chargers (this one "
+                                 f"is {version}; the grid frequency only drives 2.1 LocalFrequency / DER)")
             if c.session.ev_model == POOL:
                 try:
                     self.vehicle_pool(c)
@@ -1048,7 +1129,22 @@ def parse_text(text: str) -> SimConfig:
 
 
 def load_file(path: Union[str, Path]) -> SimConfig:
-    return parse_text(Path(path).read_text(encoding="utf-8"))
+    config = parse_text(Path(path).read_text(encoding="utf-8"))
+    check_behavior_files(config, Path(path).resolve().parent)
+    return config
+
+
+def check_behavior_files(config: SimConfig, base_dir: Path) -> None:
+    """A ``replay`` behavior's CSV must exist (a relative ``file`` is resolved against ``base_dir``, the config
+    file's directory); raises ValueError otherwise."""
+    for c in config.chargers:
+        for ch, spec in c.behaviors.items():
+            if spec.get("type") != "replay":
+                continue
+            p = Path(str(spec["file"]))
+            p = p if p.is_absolute() else base_dir / p
+            if not p.is_file():
+                raise ValueError(f"charger {c.id!r}: behaviors.{ch}: replay file {str(p)!r} not found")
 
 
 #: Top-level blocks :func:`write_back` may rewrite, and their value when everything in them is default.

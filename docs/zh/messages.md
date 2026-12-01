@@ -310,7 +310,7 @@ DER 控制（R04 / R05）：
   （limit = L1、`limit_L2` / `limit_L3`，K08.FR.09；dischargeLimit / setpoint / setpointReactive 同理），每相受其硬件最大值份额限制（`max_power_w` / EVSE 的相数，
   与时段的 `numberPhases` 无关）。
 - EVSE 使用 L1 .. L*n*（*n* = 最小的 `numberPhases`，不超过 EV 与电源的相数），`numberPhases` 为 1 时使用 `phaseToUse`
-  指定的相（K01.FR.46）。模拟 EV 是平衡负载：总限值 = *n* x 已用相中最小的相限值，总 setpoint = 已用相 setpoint 之和（受该限值限制）。
+  指定的相（K01.FR.46）。不平衡 EV（`phase_split`）：分相值（`_L2` / `_L3`）按相生效（总量 = 各已用相「相限值 / 该相电流占比」的最小值），A 单位的总量作用于负载最大的相（A x V x sum(split) / max(split)），W 单位的总量仍是总量（K01：所有相之和）。平衡 EV（默认）：总限值 = *n* x 已用相中最小的相限值，总 setpoint = 已用相 setpoint 之和（受该限值限制）。
 - `setpointReactive`（正 = 感性）在 CentralSetpoint / ExternalSetpoint 下立即跟随（也可来自外部 ExternalSetpoint profile，
   Q06.FR.06；两者之间按 SetpointPriority 选择，同 setpoint，Q06.FR.20 - FR.22），受 +/- 硬件最大值限制，不受 limit /
   dischargeLimit 限制（V2X.04）。其他模式不使用，外部 profile 的也不用（只有 `setpointReactive` 的 ExternalSetpoint profile
@@ -326,7 +326,7 @@ DER 控制（R04 / R05）：
 未建模：
 
 - LocalLoadBalancing（在限值内充电）
-- 分相不平衡负载（模拟 EV 是平衡负载）与 DER 控制的 `responseTime`
+- DER 控制的 `responseTime`
 - FreqDroop / FreqWatt / VoltWatt / VoltVar 以外的 DER 控制（只存储与上报：没有功率因数 / 脱扣模型）、
   DER 控制接管时自动发送 NotifyDERAlarm、曲线的 `hysteresis` / `vRef`
 - 随机延迟与本地时间（`Rejected`）

@@ -100,7 +100,11 @@ The built-in presets are listed under [Vehicle pool](#vehicle-pool).
 | `capacity_kwh` | required | Battery capacity |
 | `max_ac_kw` | required | Maximum AC charging power |
 | `max_current_a` | `32.0` | Maximum current per phase |
-| `max_dc_kw` | none | Accepted for forward compatibility; DC charging is not modelled in v0.1 |
+| `max_dc_kw` | none | Maximum DC charging power (v0.6); none = no DC inlet (the EV takes 0 W on a DC EVSE, `SuspendedEV`) |
+| `max_dc_current_a` | none | DC current cap (A) at the battery voltage |
+| `dc_curve` | built-in | DC taper `[[SoC%, fraction of max_dc_kw], ...]`; default `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]` (CC/CV-like) |
+| `battery_voltage_v` | `[330, 400]` | Battery voltage at 0 % and 100 % SoC (linear in between): the DC Voltage, and DC current = P / V |
+| `phase_split` | none | Unbalanced AC load: relative current per EV phase (L1, L2, L3), one weight in (0, 1] per `phases`, e.g. `[1, 0.7, 0.7]`. `max_current_a` / `min_current_a` and an A limit apply to the most loaded phase |
 | `phases` | `1` | Phases the on-board charger uses (1, 2 or 3) |
 | `min_current_a` | `6.0` | Below this current per phase the EV cannot charge (≤ `max_current_a`) |
 | `efficiency` | `0.9` | Fraction of the energy that reaches the battery (0–1] |
@@ -351,7 +355,49 @@ chargers:
   `evse_id`, `connector_id`, `connector_type` and `in_use_by` (the connector number in use on its EVSE, else
   null); the Web UI groups the cards by EVSE.
 
-Not supported yet: `behaviors`. Charger templates: see [Excel and templates](excel-templates.md).
+Charger templates: see [Excel and templates](excel-templates.md).
+
+## DC charging, unbalanced load and behaviors (v0.6)
+
+| Charger key | Default | Meaning |
+|---|---|---|
+| `current_type` | none | Explicit `AC` / `DC` wins over the connector types (an `evses` entry's own `current_type` wins over both); none = DC only for an EVSE whose connectors are all DC types. `DC`: every EVSE charges DC (all OCPP versions; the only way for 1.6). An `evses` entry may set its own `current_type`; an EVSE whose connectors all have a DC type (`cCCS1`, `cCCS2`, `cG105` = CHAdeMO, `cChaoJi`) is DC without it. `voltage_v` / `phases` are then the AC input only |
+| `behaviors` | none | Channel -> behavior, see below |
+
+**DC (model level L2).** The EV takes `max_dc_kw` x `dc_curve(SoC)` (capped by `max_dc_current_a` x battery voltage and
+the EVSE's `max_power_w`); the battery voltage rises linearly with SoC (`battery_voltage_v`). Meter values (1.6 / 2.0.1
+/ 2.1): `Voltage` = battery voltage (0 V while no EV charges), `Current.Import` = P / V, `Power.Active.Import`, `SoC`,
+never per phase (`meter.phase_values` is ignored on DC). A Smart Charging limit in A becomes W with the battery
+voltage (A x V); W limits apply as they are. Not modelled: power sharing between the guns of a charger, thermal
+derating, ISO 15118 (never).
+
+**Unbalanced load.** An EV model with `phase_split` draws unequal per-phase currents: the per-phase
+`Current.Import` (and on 2.1 `Power.Active.Import`) values follow the split; an A limit (1.6 / 2.0.1 / 2.1 totals)
+caps the most loaded phase. OCPP 2.1 applies per-phase limits (`limit_L2` / `limit_L3`) per phase: the total is the
+lowest per-phase limit / that phase's share of the current; a total in W stays the total (K01).
+
+**behaviors.** The same syntax as SME BACnet Sim / Modbus Sim (`sme_sim_common.behaviors`: `sine`, `random`,
+`random_walk`, `expr`, `follow`, `ramp`, `counter`, `pulse`, `replay` with a CSV relative to the config file), stepped
+every `tick_seconds` on the simulated clock (`t` = simulated seconds since the engine started, `dt`, `hour` = time of day 0–24 of the simulated clock in UTC; the channels' own values are names too; `pv` gives None). Only these
+channels exist (anything else is a configuration error):
+
+| Channel | Effect |
+|---|---|
+| `grid_voltage_v` | Grid voltage in the terms of `voltage_v`: the reported AC `Voltage` is scaled by it; on 2.1 it is the DER grid voltage (VoltWatt / VoltVar, as `set_voltage`) |
+| `grid_frequency_hz` | OCPP 2.1 only: the grid frequency (LocalFrequency, FreqDroop / FreqWatt, as `set_frequency`) |
+| `available_power_w` | Power available to each EVSE: caps its `max_power_w` |
+| `ev_max_power_w` | Caps what the EV takes (charging and discharging) |
+
+A manual `set_voltage` / `set_frequency` (Web UI, HTTP API, scenario) on a channel a behavior drives lasts only until the next tick: the behavior overrides it (the Web UI disables its grid voltage field then). A relative replay `file` is resolved against the config file's directory (the current directory for a charger without a config file); a missing file is a configuration error.
+
+```yaml
+behaviors:
+  grid_voltage_v: { type: sine, min: 225, max: 235, period: 600 }
+  available_power_w: { type: expr, expr: "22000 if hour < 18 else 11000" }
+```
+
+`impairments.meter.voltage_noise_v` stays as the shorthand for noise on the reported Voltage. Example:
+`configs/power-demo.yaml`.
 
 
 ## mini_csms { #mini_csms }

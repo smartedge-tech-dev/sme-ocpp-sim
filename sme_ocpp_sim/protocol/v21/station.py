@@ -127,6 +127,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ...charging import power
+from ...charging.ev import dc_max_power_w, effective_phases, phase_shares
 from ...rpc import CallError
 from .. import base as d
 from ..station import StationHost
@@ -364,6 +365,18 @@ class Station21(Station201):
     def _config_voltage(self) -> float:
         v = self.cfg.grid_voltage_v
         return float(self.cfg.voltage_v if v is None else v)
+
+    def apply_channels(self, values: Dict[str, float]) -> None:
+        """``behaviors`` grid values: as :meth:`set_voltage` / :meth:`set_frequency` (clamped to their ranges), without
+        their extra tick - the runtime ticks right after this."""
+        if "grid_voltage_v" not in values and "grid_frequency_hz" not in values:
+            return
+        self.settle()
+        if "grid_voltage_v" in values:
+            self.grid_voltage_v = min(1000.0, max(1.0, values["grid_voltage_v"]))
+        if "grid_frequency_hz" in values:
+            self.grid_frequency_hz = min(70.0, max(40.0, values["grid_frequency_hz"]))
+            self._frequency()
 
     def set_voltage(self, v: Optional[float]) -> float:
         """Set the simulated grid voltage in V (``None`` = back to the config value); returns the new voltage. The
@@ -909,9 +922,24 @@ class Station21(Station201):
     def _setting(self, e: _Evse) -> Setting:
         if e.tx is not None and (e.tx.deauthorized or e.tx.tx_id in self._limit_reached):
             return Setting(limit=0.0)  # E05.FR.02 / E16.FR.05
+        phases, volts = self._basis(e)
+        shares: Dict[int, Tuple[float, ...]] = {}
+        if e.pw is not None and not self._sup(e).dc:  # unbalanced EV: every limit applies per phase
+            ev = self._ev(e)
+            n = self._sup(e).phases_used(ev)
+            if ev.phase_split is not None and n > 1:
+                shares[e.id] = phase_shares(ev, n)
         return setting_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
-                          number_phases=self._phases(e.id), voltage=self._sup(e).phase_voltage_v(),
-                          priority=set(self.priority), soc=self._socs(), grid=self._grid())
+                          number_phases=phases, voltage=volts,
+                          priority=set(self.priority), soc=self._socs(), grid=self._grid(), phase_shares=shares)
+
+    def _basis(self, e: Optional[_Evse]) -> Tuple[int, float]:
+        """As 2.0.1 for DC; AC keeps the supply's phase voltage: an unbalanced EV is handled per phase by the
+        composite (``phase_shares``), not by a scaled voltage."""
+        sup = self._sup(e)
+        if sup.dc:
+            return super()._basis(e)
+        return self._phases(e.id if e is not None else 0), sup.phase_voltage_v()
 
     def _limit_w(self, e: _Evse) -> Optional[float]:
         s = self._setting(e)
@@ -924,8 +952,10 @@ class Station21(Station201):
         if e is None or e.pw is None:
             return hw
         ev = self._ev(e)
+        if self._sup(e).dc:
+            return min(hw, dc_max_power_w(ev, e.pw.soc_pct))
         n = self._sup(e).phases_used(ev)
-        return min(hw, ev.max_ac_w, ev.max_current_a * self._sup(e).phase_voltage_v() * n)
+        return min(hw, ev.max_ac_w, ev.max_current_a * self._sup(e).phase_voltage_v() * effective_phases(ev, n))
 
     def _der_response(self, s: Setting, e: Optional[_Evse] = None) -> Setting:
         """The setting after the active DER FreqDroop / FreqWatt (:func:`.der.frequency_response`), VoltWatt
@@ -1090,19 +1120,24 @@ class Station21(Station201):
             return total, tuple(v * scale for v in share)  # type: ignore[return-value]
         return total, tuple(total / len(rep) if k in rep else 0.0 for k in (1, 2, 3))  # type: ignore[return-value]
 
-    def _per_phase(self, name: str, unit: str, values: Sequence[float], decimals: int) -> List[d.Sample]:
-        # TODO(M3): per-EVSE phases of the evses tree (this uses the charger's supply phase count)
+    def _per_phase(self, e: _Evse, name: str, unit: str, values: Sequence[float], decimals: int) -> List[d.Sample]:
+        """One sample per phase of ``e``'s supply (its own ``phases`` in the ``evses`` tree)."""
         return [d.Sample(name, round(v, decimals), unit, phase=p, location=LOCATION)
-                for p, v in zip(_PHASE_NAMES[:self.supply.phases], values)]
+                for p, v in zip(_PHASE_NAMES[:self._sup(e).phases], values)]
 
     def _samples(self, e: _Evse, measurands: Any) -> List[d.Sample]:
         out = super()._samples(e, measurands)  # already scaled (before the meter faults)
         r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
         s = self._der_response(self._setting(e), e) if e.pw is not None and e.tx is not None else None
-        phased = self.cfg.meter.phase_values != "off"
+        phased = self.cfg.meter.phase_values != "off" and not self._sup(e).dc  # DC has no phases
         rep = self._report_phases(e, s)
+        # an unbalanced EV (phase_split): the per-phase values follow its current shares
+        shares = dict(zip(sorted(rep), r.shares)) if r is not None and r.shares and len(r.shares) == len(rep) else None
 
         def spread(total: float, per_current: bool = False) -> List[float]:
+            if shares is not None:
+                t = power.watts_to_amps(total, self._sup(e), 1) if per_current else total
+                return [t * shares[k] if k in rep else 0.0 for k in (1, 2, 3)]
             v = power.watts_to_amps(total, self._sup(e), len(rep)) if per_current else total / len(rep)
             return [v if k in rep else 0.0 for k in (1, 2, 3)]
 
@@ -1122,7 +1157,7 @@ class Station21(Station201):
                 extra.append(d.Sample(name, round(r.power_active_export_w, POWER_DECIMALS) if r else 0.0, "W",
                                       location=LOCATION))
             elif phased:
-                extra += self._per_phase(name, "A", spread(r.power_active_export_w if r else 0.0, True),
+                extra += self._per_phase(e, name, "A", spread(r.power_active_export_w if r else 0.0, True),
                                          CURRENT_DECIMALS)
             else:
                 extra.append(d.Sample(name, round(r.current_export_a, CURRENT_DECIMALS) if r else 0.0, "A",
@@ -1131,13 +1166,13 @@ class Station21(Station201):
             for name, watts in ((POWER, r.power_active_import_w if r else 0.0),
                                 (EXPORT_POWER, r.power_active_export_w if r else 0.0)):
                 if name in measurands or (name == EXPORT_POWER and name in wanted):
-                    extra += self._per_phase(name, "W", spread(watts), POWER_DECIMALS)
+                    extra += self._per_phase(e, name, "W", spread(watts), POWER_DECIMALS)
         q, q_phases = self._reactive_var(e, s)
         for name in (x for x in REACTIVE_MEASURANDS if x in measurands):
             sign = 1.0 if name == REACTIVE_IMPORT else -1.0
             extra.append(d.Sample(name, round(max(0.0, sign * q), POWER_DECIMALS), "var", location=LOCATION))
             if phased:
-                extra += self._per_phase(name, "var", [max(0.0, sign * v) for v in q_phases], POWER_DECIMALS)
+                extra += self._per_phase(e, name, "var", [max(0.0, sign * v) for v in q_phases], POWER_DECIMALS)
         return out + (self._faults(e).noisy(extra) if extra else [])
 
     def _set_charging_profile(self, req: m.SetChargingProfileRequest) -> m.SetChargingProfileResponse:
@@ -1162,7 +1197,7 @@ class Station21(Station201):
         if not 0 <= evse_id <= len(self.evses) or duration < 1:
             return d.GetCompositeResult(d.CommandStatus.REJECTED)
         now = self.host.clock()
-        phases, volts = self._phases(evse_id), self._sup(self.evses.get(evse_id)).phase_voltage_v()
+        phases, volts = self._basis(self.evses.get(evse_id))
         sched = composite_schedule(self.profiles, evse_id, now, duration, unit, transactions=self._transactions(),
                                    number_phases=phases, voltage=volts, priority=set(self.priority),
                                    soc=self._socs(), grid=self._grid())

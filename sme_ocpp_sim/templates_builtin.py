@@ -32,7 +32,7 @@ the ``/api/templates*`` routes of ``make_base_app`` (incl. "save a charger as us
     max_power_w: "{kw}000"      # exactly one placeholder: the parameter's value with its type ("7000" here)
     config_keys: {MeterValueSampleInterval: "60"}
 
-Only built-in models the physics supports (AC, 1 or 3 phases); DC charging is not modelled, so there is no DC
+The built-in models are AC only (1 or 3 phases); a DC charger sets ``current_type: DC``, there is no DC
 template. :func:`next_ids` is the id rule of the bulk create (``CP001`` -> ``CP002`` ...).
 """
 
@@ -56,7 +56,8 @@ def user_data_dir() -> Path:
     return Path.home() / f".{APP_NAME}"
 
 #: Charger fields a template may set (``TemplateRegistry`` extra keys).
-TEMPLATE_FIELDS = ("vendor", "model", "firmware", "connectors", "evses", "connector_type", "max_power_w", "voltage_v",
+TEMPLATE_FIELDS = ("vendor", "model", "firmware", "connectors", "evses", "connector_type", "current_type",
+                   "max_power_w", "voltage_v",
                    "phases",
                    "line_to_line", "grid_frequency_hz", "grid_voltage_v", "ramp_up_w_per_s", "ramp_down_w_per_s", "auth_mode", "boot_retry_s",
                    "meter_sample_interval_s", "require_subprotocol", "config_keys", "session", "maintenance",

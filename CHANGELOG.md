@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- DC charging (model level L2, #117): charger / EVSE option `current_type` (`AC` / `DC`; an EVSE whose connectors are
+  all `cCCS1` / `cCCS2` / `cG105` (CHAdeMO) / `cChaoJi` is DC by default). `ev_models` `max_dc_kw` now takes effect,
+  with the new `max_dc_current_a`, `dc_curve` (SoC taper, CC/CV-like) and `battery_voltage_v` (rising with SoC). DC
+  meter values on 1.6 / 2.0.1 / 2.1: `Voltage` = battery voltage, `Current.Import` = P / V, `Power.Active.Import`,
+  `SoC`, never per phase; an A charging limit is converted with the battery voltage. The presets got illustrative
+  `max_dc_w` values (the PHEV preset has no DC inlet). Not modelled: power sharing between guns, thermal derating.
+- Unbalanced per-phase load (#113 part): `ev_models` `phase_split` (relative current per EV phase). Per-phase
+  `Current.Import` (2.1: also `Power.Active.Import`) follows it; an A limit caps the most loaded phase; OCPP 2.1
+  `limit_L2` / `limit_L3` are applied per phase instead of the balanced *n* x lowest-phase fallback, a total in A
+  caps the most loaded phase and a total in W stays the total (K01).
+- `behaviors` (#118): `sme_sim_common.behaviors` (same syntax as SME BACnet / Modbus Sim) on the channels
+  `grid_voltage_v`, `grid_frequency_hz` (2.1 only), `available_power_w` (caps each EVSE's `max_power_w`) and
+  `ev_max_power_w`, stepped every tick on the simulated clock; unknown channels / behavior types are configuration
+  errors. Excel: `chargers.current_type` and `ev_models.max_dc_kw` columns (the other new keys in `extra`). Example:
+  `configs/power-demo.yaml`.
+- OCPP 2.1 per-phase meter values of an EVSE with its own `phases` in the `evses` tree now use that EVSE's phase
+  count (they used the charger's).
+
 - OCPP 1.6 UnlockConnector: the answer is the new charger option `unlock_result` (`Unlocked` / `UnlockFailed` /
   `NotSupported`); Unlocked / UnlockFailed stop a running transaction first, NotSupported leaves it running. An
   unknown `connectorId` is answered `NotSupported` (errata 3.87) instead of a CALLERROR.
@@ -41,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Connectors of type `cCCS1` / `cCCS2` / `cG105` (CHAdeMO) / `cChaoJi` now charge on the DC model unless the
+  charger or the EVSE sets `current_type: AC`.
 - **Behaviour change** (OCPP 1.6): with `StopTransactionOnInvalidId` false a non-Accepted StartTransaction
   `idTagInfo` now stops the energy delivery (`SuspendedEVSE`, the transaction goes on, §3.5.4); before, the
   transaction kept charging. With `MaxEnergyOnInvalidId` > 0 that energy is delivered first.
