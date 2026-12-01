@@ -210,9 +210,10 @@ DER control (R04 / R05):
   (`tbc` on all but the last) with the real `isSuperseded`. ClearDERControl: `Accepted` / `NotFound`.
 - NotifyDERAlarm (R05): `POST /api/chargers/{id}/der-alarm` (or the scenario op `send`) stands in for a grid
   anomaly.
-- FreqDroop and FreqWatt change the simulated power on the grid frequency (`grid_frequency_hz`, `set_frequency`);
-  the other controls (Volt-Watt, Volt-Var, the power factor and trip controls, ...) are stored and reported only:
-  the simulator has no grid voltage or power factor model.
+- FreqDroop and FreqWatt change the simulated power on the grid frequency (`grid_frequency_hz`, `set_frequency`),
+  VoltWatt and VoltVar act on the grid voltage (`grid_voltage_v`, `set_voltage`); the other controls (the power
+  factor controls, FixedVar, WattVar, the trip and momentary cessation curves, EnterService, Gradients,
+  LimitMaxDischarge) are stored and reported only: the simulator has no power factor or trip model.
   - FreqDroop: above `overFreq` the power rises by (f - `overFreq`) / (nominal x `overDroop`) x the EVSE maximum
     power, below `underFreq` it falls by (`underFreq` - f) / (nominal x `underDroop`) x that maximum (nominal = the
     configured `grid_frequency_hz`). A setpoint moves by that amount; without a setpoint a fall lowers the limit
@@ -221,12 +222,26 @@ DER control (R04 / R05):
     in force (`PctWAvail`, R04.FR.50); another yUnit is ignored. A negative value only lowers a setpoint.
   - The EVSE maximum power above is the effective one: `max_power_w`, capped by the EV's maximum (`max_ac_w` /
     `max_current_a` on the phases it uses) while one is connected, as the power model uses it.
-  - Both active: droop first, then the FreqWatt cap; the result stays within the profile's limit / dischargeLimit.
+  - Several active: droop first, then the FreqWatt cap, then the VoltWatt cap; the result stays within the profile's
+    limit / dischargeLimit.
+  - VoltWatt: the curve (x = grid voltage in % of the nominal `voltage_v`, y = %) caps the power like a FreqWatt
+    curve (`PctMaxW` / `PctWAvail`, R04.FR.53).
+  - VoltVar: the reactive power is y % of `max_power_w` (`PctMaxVar`, and `PctMaxW` which R04 scenario #4 also
+    lists) or of the available reserve sqrt(`max_power_w`^2 - P^2) at the present active power P (`PctVarAvail`),
+    reported as Power.Reactive.Import / Export while a transaction runs. Another yUnit is ignored.
+  - The grid voltage applies at once (no threshold). The meter Voltage samples follow it (scaled from `voltage_v`);
+    the power model keeps the nominal voltage for the current / power conversion.
 
   **Interpretation** (the specification states no precedence): a transaction in CentralFrequency or LocalFrequency
   follows its charging profile and the DER frequency controls do not apply (the Q07 remark names frequency support
   as the purpose of those profiles, droop / Freq-Watt as grid-code settings); Idle stays at 0 W. In every other
-  operationMode the active controls apply.
+  operationMode the active controls apply. The same holds for VoltWatt / VoltVar.
+
+  **Interpretation** (R04 gives each curve's yUnit, not its x axis): the x axis of a VoltWatt / VoltVar curve is
+  the grid voltage in % of `voltage_v`; a positive VoltVar y means absorbing (inductive, the sign the
+  DERCurvePointsType description gives for a power factor y); VoltVar replaces a `setpointReactive` of the profile
+  (R04 scenario #4 treats that case as the DER control taking over). `vRef`, `autonomousVRefEnable` /
+  `autonomousVRefTimeConstant`, `hysteresis` and `voltageParams` are stored only.
 
 Periodic event streams (N11 - N15):
 
@@ -304,7 +319,8 @@ Not modelled:
 
 - LocalLoadBalancing (charges within the limits)
 - unbalanced per-phase loads (the simulated EV draws a balanced load) and `responseTime` of the DER controls
-- the DER controls other than FreqDroop / FreqWatt (stored and reported: no grid voltage or power factor model)
+- the DER controls other than FreqDroop / FreqWatt / VoltWatt / VoltVar (stored and reported: no power factor or
+  trip model), the automatic NotifyDERAlarm when a DER control takes over, and the curves' `hysteresis` / `vRef`
 - randomized delay and local time (`Rejected`)
 - ISO 15118-20 renegotiation
 

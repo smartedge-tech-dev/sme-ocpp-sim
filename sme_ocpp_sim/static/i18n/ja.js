@@ -223,6 +223,8 @@ Shell.addStrings("ja", {
   "sc.freq.set": "設定",
   "sc.freq.reset": "既定値",
   "sc.freq.applied": "系統周波数を設定しました",
+  "sc.volt.title": "系統電圧",
+  "sc.volt.applied": "系統電圧を設定しました",
   "sc.ext.title": "外部制限値（EMS）",
   "sc.ext.target": "対象",
   "sc.ext.station": "ステーション全体 (0)",

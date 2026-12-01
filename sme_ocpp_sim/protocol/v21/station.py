@@ -53,6 +53,10 @@ Smart charging 2.1 and V2X basics (2.1-M2; rules in :mod:`.profiles` / :mod:`.co
   :meth:`Station21.set_frequency`. A LocalFrequency period follows it (see :mod:`.composite`); the frequency the
   station acts on only moves when it changed by V2XChargingCtrlr.LocalFrequencyUpdateThreshold mHz or more
   (Q08.FR.07). :meth:`Station21.set_frequency` with ``None`` goes back to the config value at once.
+- Voltage (R04 VoltWatt / VoltVar): the grid voltage is ``grid_voltage_v`` of the charger config (``None`` =
+  ``voltage_v``, the nominal), changed at run time by :meth:`Station21.set_voltage` (``None`` = back to the config
+  value). It applies at once (no threshold). The meter Voltage samples follow it (scaled from ``voltage_v``); the
+  power model keeps the nominal voltage for the current / power conversion.
 - AFRRSignal: ``Rejected`` ``NoSignalWattCurve`` when no LocalFrequency period with a v2xSignalWattCurve applies
   (Q08.FR.11), else ``Accepted``. Lifetime: a signal whose timestamp has passed is the current one; one with a
   later timestamp is pending and replaces the current one at its timestamp (a timer re-evaluates the power then);
@@ -106,7 +110,8 @@ Transaction limits, tariffs and cost, availability (2.1-M3; calculation in :mod:
   StatusNotification still sends StatusNotification.
 
 Not modelled: LocalLoadBalancing (charges within the limits), unbalanced per-phase loads (the EV draws a
-balanced load), the DER controls other than FreqDroop / FreqWatt (no voltage / power factor model), ISO 15118-20
+balanced load), the DER controls other than FreqDroop / FreqWatt / VoltWatt / VoltVar (no power factor or trip
+model), the automatic NotifyDERAlarm when a DER control takes over, ISO 15118-20
 renegotiation after NotifyAllowedEnergyTransfer. A RequestStartTransaction profile is
 converted and checked with the 2.1 rules (as SetChargingProfile), then with the 2.0.1 RequestStart rules.
 """
@@ -132,7 +137,7 @@ from ..v201.enums import (ChargingProfileStatusEnumType, ChargingRateUnitEnumTyp
                           ReasonEnumType, TransactionEventEnumType, TriggerReasonEnumType)
 from ..v201.profiles import REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT
 from ..v201.station import (CURRENT, CURRENT_DECIMALS, ENERGY, LOCATION, POWER, POWER_DECIMALS,
-                            REASON_INVALID_DURATION, REASON_UNKNOWN_EVSE, Station201, _Evse, _Out, _Tx)
+                            REASON_INVALID_DURATION, REASON_UNKNOWN_EVSE, VOLTAGE, Station201, _Evse, _Out, _Tx)
 from . import der
 from . import models as m
 from .adapter import Adapter21
@@ -241,6 +246,8 @@ class Station21(Station201):
         #: Grid frequency (Q08): the current one and the one the station acts on (LocalFrequencyUpdateThreshold).
         self.grid_frequency_hz: float = float(self.cfg.grid_frequency_hz)
         self._freq_applied: float = self.grid_frequency_hz
+        #: Grid voltage (R04 VoltWatt / VoltVar), in the terms of ``voltage_v`` (its nominal).
+        self.grid_voltage_v: float = self._config_voltage()
         for name in _MEASURAND_LISTS:  # the export measurands are valid values in 2.1
             var = self.dm.lookup(*name)
             if var is not None and var.values_list is not None:
@@ -353,6 +360,35 @@ class Station21(Station201):
             self._frequency()  # the threshold decides now, not at the next evaluation
         self.tick()
         return hz
+
+    def _config_voltage(self) -> float:
+        v = self.cfg.grid_voltage_v
+        return float(self.cfg.voltage_v if v is None else v)
+
+    def set_voltage(self, v: Optional[float]) -> float:
+        """Set the simulated grid voltage in V (``None`` = back to the config value); returns the new voltage. The
+        DER VoltWatt / VoltVar controls act on it at once and the meter Voltage follows it."""
+        v = self._config_voltage() if v is None else float(v)
+        if not 0.0 <= v <= 1000.0:
+            raise ValueError(f"voltage {v} V: must be 0..1000")
+        self.settle()
+        self.grid_voltage_v = v
+        self.tick()
+        return v
+
+    def _voltage_pct(self) -> float:
+        """The grid voltage in % of the nominal ``voltage_v`` (the x axis of VoltWatt / VoltVar curves)."""
+        return self.grid_voltage_v / float(self.cfg.voltage_v) * 100.0
+
+    def _scale_voltage(self, samples: List[d.Sample]) -> List[d.Sample]:
+        """Voltage samples follow the grid voltage (the meter measures it), scaled from the nominal."""
+        ratio = self.grid_voltage_v / float(self.cfg.voltage_v)
+        if ratio == 1.0:
+            return samples
+        return [replace(x, value=round(float(x.value) * ratio, 1)) if x.measurand == VOLTAGE else x for x in samples]
+
+    def _grid_samples(self, measurands: Sequence[str]) -> List[d.Sample]:
+        return self._scale_voltage(super()._grid_samples(measurands))
 
     def _notify_allowed_energy_transfer(
             self, req: m.NotifyAllowedEnergyTransferRequest) -> m.NotifyAllowedEnergyTransferResponse:
@@ -892,20 +928,35 @@ class Station21(Station201):
         return min(hw, ev.max_ac_w, ev.max_current_a * self.supply.phase_voltage_v() * n)
 
     def _der_response(self, s: Setting, e: Optional[_Evse] = None) -> Setting:
-        """The setting after the active DER FreqDroop / FreqWatt controls (:func:`.der.frequency_response`); not in
-        CentralFrequency / LocalFrequency (the profile's frequency response has precedence) nor Idle."""
+        """The setting after the active DER FreqDroop / FreqWatt (:func:`.der.frequency_response`), VoltWatt
+        (:func:`.der.volt_watt`) and VoltVar (:func:`.der.volt_var`) controls; not in CentralFrequency /
+        LocalFrequency (the profile's frequency response has precedence) nor Idle."""
         if s.operation_mode in (MODE.idle, MODE.central_frequency, MODE.local_frequency):
             return s
         active = self.der.active(self.host.clock())
-        fw, fd = self.der.entries.get(active.get("FreqWatt", "")), self.der.entries.get(active.get("FreqDroop", ""))
-        if fw is None and fd is None:
+        fw, fd, vw, vv = (self.der.entries.get(active.get(k, ""))
+                          for k in ("FreqWatt", "FreqDroop", "VoltWatt", "VoltVar"))
+        if fw is None and fd is None and vw is None and vv is None:
             return s
-        limit, setpoint = der.frequency_response(
-            fw.request.curve if fw else None, fd.request.freq_droop if fd else None, hz=self.grid_frequency_hz,
-            nominal_hz=float(self.cfg.grid_frequency_hz), max_w=self._der_max_w(e), limit=s.limit,
-            setpoint=s.setpoint, discharge_limit=s.discharge_limit,
-            discharging=(s.operation_mode or MODE.charging_only) in DISCHARGE_MODES)
-        return replace(s, limit=limit, setpoint=setpoint)
+        max_w = self._der_max_w(e)
+        discharging = (s.operation_mode or MODE.charging_only) in DISCHARGE_MODES
+        limit, setpoint = s.limit, s.setpoint
+        if fw is not None or fd is not None:
+            limit, setpoint = der.frequency_response(
+                fw.request.curve if fw else None, fd.request.freq_droop if fd else None, hz=self.grid_frequency_hz,
+                nominal_hz=float(self.cfg.grid_frequency_hz), max_w=max_w, limit=limit, setpoint=setpoint,
+                discharge_limit=s.discharge_limit, discharging=discharging)
+        if vw is not None:
+            limit, setpoint = der.volt_watt(vw.request.curve, self._voltage_pct(), max_w=max_w, limit=limit,
+                                            setpoint=setpoint, discharge_limit=s.discharge_limit,
+                                            discharging=discharging)
+        reactive, phase_reactive = s.reactive, s.phase_reactive
+        if vv is not None:  # replaces setpointReactive (R04 scenario #4), spread evenly over the used phases
+            p_w = e.pw.power_w if e is not None and e.pw is not None else 0.0
+            q = der.volt_var(vv.request.curve, self._voltage_pct(), max_var=float(self.cfg.max_power_w), p_w=p_w)
+            if q is not None:
+                reactive, phase_reactive = q, None
+        return replace(s, limit=limit, setpoint=setpoint, reactive=reactive, phase_reactive=phase_reactive)
 
     def _step_power(self, e: _Evse, dt: float) -> None:
         s = self._der_response(self._setting(e), e)
@@ -1044,9 +1095,9 @@ class Station21(Station201):
                 for p, v in zip(_PHASE_NAMES[:self.supply.phases], values)]
 
     def _samples(self, e: _Evse, measurands: Any) -> List[d.Sample]:
-        out = super()._samples(e, measurands)
+        out = self._scale_voltage(super()._samples(e, measurands))
         r = power.meter_reading(e.pw, self._ev(e), self.supply) if e.pw is not None else None
-        s = self._setting(e) if e.pw is not None and e.tx is not None else None
+        s = self._der_response(self._setting(e), e) if e.pw is not None and e.tx is not None else None
         phased = self.cfg.meter.phase_values != "off"
         rep = self._report_phases(e, s)
 
@@ -1317,6 +1368,7 @@ class Station21(Station201):
     def snapshot(self) -> Dict[str, Any]:
         snap = super().snapshot()
         snap["grid_frequency_hz"] = self.grid_frequency_hz
+        snap["grid_voltage_v"] = self.grid_voltage_v
         snap["applied_frequency_hz"] = self._freq_applied
         for c in snap["connectors"]:
             e = self.evses[c["id"]]

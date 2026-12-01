@@ -315,6 +315,9 @@ function renderVersionParts(c) {
   const freq = c.grid_frequency_hz != null, fIn = $("freqHz");
   $("freqForm").hidden = !freq;
   if (freq && document.activeElement !== fIn) fIn.placeholder = String(c.grid_frequency_hz);
+  const volt = c.grid_voltage_v != null, vIn = $("voltV");
+  $("voltForm").hidden = !volt;
+  if (volt && document.activeElement !== vIn) vIn.placeholder = String(c.grid_voltage_v);
   const box = $("detailBody");
   if (box.dataset.sel !== c.id) {   // another charger: drop the rows of the previous one until loadKeys answers
     box.dataset.sel = c.id;
@@ -1307,6 +1310,22 @@ $("freqForm").addEventListener("submit", (e) => {
   if (Number.isFinite(v)) setFrequency(v);
 });
 $("freqReset").addEventListener("click", () => setFrequency(null));
+// Grid voltage of an OCPP 2.1 charger (DER VoltWatt / VoltVar); null = back to the config value.
+async function setVoltage(v) {
+  const id = S.sel;
+  if (!id) return;
+  try {
+    await api("POST", "/api/grid/voltage", { charger: id, v });
+    $("voltV").value = "";
+    Shell.toast(t("sc.volt.applied"), "ok");
+  } catch (e) { fail(e); }
+}
+$("voltForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = $("voltV").valueAsNumber;
+  if (Number.isFinite(v)) setVoltage(v);
+});
+$("voltReset").addEventListener("click", () => setVoltage(null));
 bindForm("setForm", "setErr", applySettings);
 bindForm("addForm", "addErr", addCharger);
 $("addTemplate").addEventListener("change", syncAddTemplate);

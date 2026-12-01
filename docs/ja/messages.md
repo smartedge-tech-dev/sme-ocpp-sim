@@ -209,8 +209,9 @@ DER 制御（R04 / R05）:
 - GetDERControl: 該当なしは `NotFound`、それ以外は `Accepted` の後、最大 24 制御ずつの ReportDERControl
   （最後以外は `tbc`）、`isSuperseded` は実際の状態。ClearDERControl: `Accepted` / `NotFound`。
 - NotifyDERAlarm（R05）: `POST /api/chargers/{id}/der-alarm`（またはシナリオ操作 `send`）が系統異常の代わりです。
-- FreqDroop と FreqWatt は系統周波数（`grid_frequency_hz`、`set_frequency`）に応じてシミュレーションの電力を変えます。
-  それ以外の制御（Volt-Watt、Volt-Var、力率・トリップ系など）は保存と報告のみです（系統の電圧・力率モデルはありません）。
+- FreqDroop と FreqWatt は系統周波数（`grid_frequency_hz`、`set_frequency`）に応じて、VoltWatt と VoltVar は系統電圧
+  （`grid_voltage_v`、`set_voltage`）に応じてシミュレーションの電力を変えます。それ以外の制御（力率系、FixedVar、WattVar、
+  トリップ・瞬時停止カーブ、EnterService、Gradients、LimitMaxDischarge）は保存と報告のみです（力率・トリップのモデルはありません）。
   - FreqDroop: `overFreq` を超えると (f - `overFreq`) / (公称 x `overDroop`) x EVSE 最大電力だけ電力を上げ、`underFreq`
     を下回ると (`underFreq` - f) / (公称 x `underDroop`) x 最大電力だけ下げます（公称 = 設定の `grid_frequency_hz`）。
     setpoint があれば setpoint をその分動かし、なければ低下は制限値を下げ（0 未満にはしない）、上昇は何も変えません。
@@ -219,11 +220,24 @@ DER 制御（R04 / R05）:
     y % に制限します。他の yUnit は無視します。負の値は setpoint を下げるだけです。
   - 上記の EVSE 最大電力は実効値です: `max_power_w` を、EV 接続中はその最大値（`max_ac_w` / 使用相での
     `max_current_a`）で制限したもの（電力モデルと同じ）。
-  - 両方有効なときはドループの後に FreqWatt の上限を適用し、結果はプロファイルの limit / dischargeLimit の範囲内です。
+  - 複数有効なときはドループ、FreqWatt の上限、VoltWatt の上限の順に適用し、結果はプロファイルの limit / dischargeLimit
+    の範囲内です。
+  - VoltWatt: カーブ（x = 公称 `voltage_v` に対する系統電圧の %、y = %）で FreqWatt カーブと同様に電力を制限します
+    （`PctMaxW` / `PctWAvail`、R04.FR.53）。
+  - VoltVar: 無効電力を `max_power_w` の y %（`PctMaxVar`。R04 シナリオ #4 が挙げる `PctMaxW` も）、または現在の有効電力 P
+    での余裕 sqrt(`max_power_w`^2 - P^2) の y %（`PctVarAvail`）にし、トランザクション中は Power.Reactive.Import / Export
+    として報告します。他の yUnit は無視します。
+  - 系統電圧は直ちに適用します（しきい値なし）。メーターの Voltage はこれに従います（`voltage_v` から比例換算）。
+    電流・電力の換算は公称電圧のままです。
 
   **解釈**（仕様に優先規則がありません）: CentralFrequency / LocalFrequency のトランザクションは充電プロファイルに従い、
   DER の周波数制御は適用しません（Q07 の注記はこれらのプロファイルの目的を周波数支援、ドループ／Freq-Watt をグリッドコード
-  の設定としています）。Idle は 0 W のままです。その他の operationMode では有効な制御を適用します。
+  の設定としています）。Idle は 0 W のままです。その他の operationMode では有効な制御を適用します。VoltWatt / VoltVar も同様です。
+
+  **解釈**（R04 は各カーブの yUnit を定めますが x 軸は定めていません）: VoltWatt / VoltVar カーブの x 軸は `voltage_v` に
+  対する系統電圧の % とします。VoltVar の y が正 = 吸収（誘導性。DERCurvePointsType の説明が力率の y に与える符号）。
+  VoltVar はプロファイルの `setpointReactive` を置き換えます（R04 シナリオ #4 はこの場合を DER 制御が引き継ぐものとして
+  扱います）。`vRef`、`autonomousVRefEnable` / `autonomousVRefTimeConstant`、`hysteresis`、`voltageParams` は保存のみです。
 
 周期イベントストリーム（N11 - N15）:
 
@@ -297,7 +311,8 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 
 - LocalLoadBalancing（制限内で充電します）
 - 相ごとの不平衡負荷（シミュレーションの EV は平衡負荷）と DER 制御の `responseTime`
-- FreqDroop / FreqWatt 以外の DER 制御（保存して報告のみ。系統の電圧・力率モデルがないため）
+- FreqDroop / FreqWatt / VoltWatt / VoltVar 以外の DER 制御（保存して報告のみ。力率・トリップのモデルがないため）、
+  DER 制御が引き継いだときの NotifyDERAlarm の自動送信、カーブの `hysteresis` / `vRef`
 - ランダム遅延とローカル時刻（`Rejected`）
 - ISO 15118-20 の再ネゴシエーション
 

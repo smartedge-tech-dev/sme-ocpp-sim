@@ -90,6 +90,13 @@
             <button class="btn small" type="submit" data-i18n="sc.freq.set">Set</button>
             <button class="btn small" id="freqReset" type="button" data-i18n="sc.freq.reset">Default</button>
           </form>
+          <!-- OCPP 2.1 only: the simulated grid voltage, POST /api/grid/voltage. -->
+          <form class="extlimit" id="voltForm" hidden>
+            <span data-i18n="sc.volt.title">Grid voltage</span>
+            <label class="inline"><input id="voltV" type="number" min="0" max="1000" step="0.1" required> V</label>
+            <button class="btn small" type="submit" data-i18n="sc.freq.set">Set</button>
+            <button class="btn small" id="voltReset" type="button" data-i18n="sc.freq.reset">Default</button>
+          </form>
           <p class="hint" id="extHint" data-i18n="sc.ext.hint" hidden>Installs a ChargingStationExternalConstraints profile and sends NotifyChargingLimit; Remove sends ClearedChargingLimit.</p>
         </div>
 

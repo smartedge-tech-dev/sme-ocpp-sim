@@ -196,6 +196,12 @@ class FrequencyBody(BaseModel):
     charger: Optional[str] = Field(None, min_length=1)  # None = every OCPP 2.1 charger
 
 
+class VoltageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    v: Optional[float] = Field(None, ge=0, le=1000)  # None = back to the config value
+    charger: Optional[str] = Field(None, min_length=1)  # None = every OCPP 2.1 charger
+
+
 class PriorityChargingBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     connector: int = Field(1, ge=1)
@@ -635,6 +641,10 @@ def _router(engine: OcppEngine) -> APIRouter:
     @r.post("/grid/frequency", summary="Set the simulated grid frequency (OCPP 2.1 LocalFrequency)")
     async def grid_frequency(body: FrequencyBody):
         return _act_sync(ops.set_frequency, engine, body.hz, body.charger)
+
+    @r.post("/grid/voltage", summary="Set the simulated grid voltage (OCPP 2.1 DER VoltWatt / VoltVar)")
+    async def grid_voltage(body: VoltageBody):
+        return _act_sync(ops.set_voltage, engine, body.v, body.charger)
 
     @r.post("/chargers/{cid}/priority-charging", summary="Start or end local priority charging (OCPP 2.1 K22)")
     async def priority_charging(cid: str, body: PriorityChargingBody = Body(default_factory=PriorityChargingBody)):

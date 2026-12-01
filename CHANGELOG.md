@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Power.Reactive.Import / Export and as `setpointReactive` in the composite schedule (K08.FR.04).
 - OCPP 2.1 DER FreqDroop / FreqWatt controls change the power on the grid frequency, except in CentralFrequency /
   LocalFrequency (the profile has precedence) and Idle.
+- OCPP 2.1 grid voltage source: config `grid_voltage_v` (default `voltage_v`), scenario `do: set_voltage`,
+  `POST /api/grid/voltage`, MCP `set_voltage` and a Web UI control next to the frequency; the DER VoltWatt (power
+  cap) and VoltVar (reactive power) controls act on it, and the meter Voltage follows it.
 - OCPP 2.1 frequency response (Q08): LocalFrequency transactions follow the simulated grid frequency (`v2xBaseline` +
   `v2xFreqWattCurve`, update threshold `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`), AFRRSignal adds the
   `v2xSignalWattCurve` value. New charger key `grid_frequency_hz` (default 50.0, also a template field), changed at run

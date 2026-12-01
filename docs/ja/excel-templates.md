@@ -62,7 +62,7 @@ config_keys: {MeterValueSampleInterval: "60"}
 ```
 
 使えるキー：`name`、`title`、`description`、`params` とテンプレート項目 `vendor`、`model`、`firmware`、`connectors`、
-`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`grid_frequency_hz`、`ramp_up_w_per_s`、`ramp_down_w_per_s`、`auth_mode`、
+`max_power_w`、`voltage_v`、`phases`、`line_to_line`、`grid_frequency_hz`、`grid_voltage_v`、`ramp_up_w_per_s`、`ramp_down_w_per_s`、`auth_mode`、
 `boot_retry_s`、`meter_sample_interval_s`、`require_subprotocol`、`config_keys`、`session`、`maintenance`。
 それ以外のキーを含むファイルや、有効な充電器にならない値のファイルは読み飛ばされ、報告されます。
 

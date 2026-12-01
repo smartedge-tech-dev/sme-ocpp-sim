@@ -195,8 +195,9 @@ DER 控制（R04 / R05）：
 - GetDERControl：无匹配为 `NotFound`，否则 `Accepted` 并发送每条最多 24 个控制的 ReportDERControl（除最后一条外
   带 `tbc`），`isSuperseded` 为实际状态。ClearDERControl：`Accepted` / `NotFound`。
 - NotifyDERAlarm（R05）：`POST /api/chargers/{id}/der-alarm`（或场景操作 `send`）代替电网异常。
-- FreqDroop 与 FreqWatt 按电网频率（`grid_frequency_hz`、`set_frequency`）改变模拟功率；其他控制（Volt-Watt、
-  Volt-Var、功率因数与脱扣类等）只存储与上报（模拟器没有电网电压 / 功率因数模型）。
+- FreqDroop 与 FreqWatt 按电网频率（`grid_frequency_hz`、`set_frequency`），VoltWatt 与 VoltVar 按电网电压
+  （`grid_voltage_v`、`set_voltage`）改变模拟功率；其他控制（功率因数类、FixedVar、WattVar、脱扣与瞬时停止曲线、
+  EnterService、Gradients、LimitMaxDischarge）只存储与上报（模拟器没有功率因数 / 脱扣模型）。
   - FreqDroop：高于 `overFreq` 时功率增加 (f - `overFreq`) / (额定 x `overDroop`) x EVSE 最大功率，低于 `underFreq`
     时减少 (`underFreq` - f) / (额定 x `underDroop`) x 最大功率（额定 = 配置的 `grid_frequency_hz`）。有 setpoint 时
     setpoint 移动该量；没有 setpoint 时降低会压低限值（不低于 0），升高则不改变任何东西。不模拟 `responseTime`。
@@ -204,11 +205,22 @@ DER 控制（R04 / R05）：
     y %；其他 yUnit 忽略。负值只会压低 setpoint。
   - 上述 EVSE 最大功率为实际有效值：`max_power_w`，连接 EV 时再受 EV 最大值（`max_ac_w` / 所用相上的
     `max_current_a`）限制（与功率模型相同）。
-  - 两者都生效时先 droop 再 FreqWatt 上限；结果保持在 profile 的 limit / dischargeLimit 之内。
+  - 多个生效时依次为 droop、FreqWatt 上限、VoltWatt 上限；结果保持在 profile 的 limit / dischargeLimit 之内。
+  - VoltWatt：曲线（x = 电网电压相对标称 `voltage_v` 的 %，y = %）像 FreqWatt 曲线一样限制功率
+    （`PctMaxW` / `PctWAvail`，R04.FR.53）。
+  - VoltVar：无功功率为 `max_power_w` 的 y %（`PctMaxVar`，以及 R04 场景 #4 也列出的 `PctMaxW`），或当前有功功率 P 下
+    可用余量 sqrt(`max_power_w`^2 - P^2) 的 y %（`PctVarAvail`），交易进行中以 Power.Reactive.Import / Export 上报。
+    其他 yUnit 忽略。
+  - 电网电压立即生效（无阈值）。电表 Voltage 跟随它（由 `voltage_v` 按比例换算）；电流 / 功率换算仍用标称电压。
 
   **解释**（规范没有给出优先规则）：处于 CentralFrequency / LocalFrequency 的交易跟随其充电 profile，DER 频率控制不生效
   （Q07 的注释把这两种 profile 的目的定为频率支持，droop / Freq-Watt 则是并网规范的设置）；Idle 保持 0 W。其他
-  operationMode 下生效中的控制都会应用。
+  operationMode 下生效中的控制都会应用。VoltWatt / VoltVar 同理。
+
+  **解释**（R04 只规定各曲线的 yUnit，没有规定 x 轴）：VoltWatt / VoltVar 曲线的 x 轴取电网电压相对 `voltage_v` 的 %；
+  VoltVar 的 y 为正 = 吸收（感性，即 DERCurvePointsType 说明中功率因数 y 的符号）；VoltVar 取代 profile 的
+  `setpointReactive`（R04 场景 #4 把这种情况视为 DER 控制接管）。`vRef`、`autonomousVRefEnable` /
+  `autonomousVRefTimeConstant`、`hysteresis` 与 `voltageParams` 只存储。
 
 周期事件流（N11 - N15）：
 
@@ -277,7 +289,8 @@ DER 控制（R04 / R05）：
 
 - LocalLoadBalancing（在限值内充电）
 - 分相不平衡负载（模拟 EV 是平衡负载）与 DER 控制的 `responseTime`
-- FreqDroop / FreqWatt 以外的 DER 控制（只存储与上报：没有电网电压 / 功率因数模型）
+- FreqDroop / FreqWatt / VoltWatt / VoltVar 以外的 DER 控制（只存储与上报：没有功率因数 / 脱扣模型）、
+  DER 控制接管时自动发送 NotifyDERAlarm、曲线的 `hysteresis` / `vRef`
 - 随机延迟与本地时间（`Rejected`）
 - ISO 15118-20 重新协商
 
