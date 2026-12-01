@@ -2,7 +2,7 @@
 
 <h1 align="center">SME OCPPSim</h1>
 
-<p align="center"><strong>Simulate a car park full of EV chargers on your laptop.</strong> OCPP 1.6J and 2.0.1 chargers with Smart Charging (plus OCPP 2.1 core),<br>for CSMS and EMS testing, with a live web UI.</p>
+<p align="center"><strong>Simulate a car park full of EV chargers on your laptop.</strong> OCPP 1.6J, 2.0.1 and 2.1 chargers with Smart Charging, V2X and DER,<br>for CSMS and EMS testing, with a live web UI.</p>
 
 <p align="center"><a href="https://smartedge-tech.com/open-source/#ocpp-sim"><b>Website</b></a> · <a href="https://smartedge-tech-dev.github.io/sme-ocpp-sim/"><b>Docs</b></a> · <a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest"><b>Download</b></a></p>
 
@@ -17,38 +17,18 @@ for Windows, Linux and Docker. Simulate dozens to hundreds of AC chargers, plug 
 virtual EVs, start and stop transactions, and watch the charging power follow the Smart Charging profiles your
 CSMS (SteVe, your own CSMS, an EMS...) sends.
 
-- **OCPP 1.6J charge points.** Boot, heartbeat, status, authorize, transactions and meter values; remote
-  start / stop, configuration, reset, trigger message, availability, unlock and data transfer.
-- **OCPP 2.0.1 charging stations**, mixed freely with 1.6 chargers: TransactionEvent with offline queueing,
-  RequestStart / StopTransaction, Reset, ChangeAvailability, TriggerMessage, UnlockConnector, the Device Model
-  (GetVariables / SetVariables / GetBaseReport, shown read-only in the UI) and 2.0.1 Smart Charging with an
-  external (EMS) limit. OCPP 2.1 core is supported too (SEND / CALLRESULTERROR framing, the new 2.1 messages stored and acknowledged); the 2.1 Smart Charging additions come later.
-- **Smart Charging with a closed power loop (1.6 and 2.0.1).** SetChargingProfile, ClearChargingProfile and
-  GetCompositeSchedule. The power limit is computed by the same function that answers GetCompositeSchedule,
-  so the schedule and the meter values cannot diverge. Every point the specification leaves open is documented.
-- **EV and power model.** Battery, SoC, charging curve, phases, ramps, Japanese 200 V single-phase and
-  3-phase delta supplies; Charging / SuspendedEV / SuspendedEVSE follow from the model.
-- **200+ chargers in one process**, connected individually or in bulk.
-- **Authorization, reservations and maintenance (1.6 and 2.0.1).** Local authorization list and
-  authorization cache, ReserveNow / CancelReservation, and simulated firmware update, diagnostics and log
-  upload with status notifications and failure injection.
-- **Security profiles 0 / 1 / 2 / 3**: `ws://`, HTTP Basic, `wss://` with Basic, `wss://` with a TLS client
-  certificate; certificate management (SignCertificate with a generated CSR, CertificateSigned,
-  InstallCertificate ...) and SecurityEventNotification.
-- **Built-in Mini CSMS** (port 9000): a simple OCPP 1.6J / 2.0.1 CSMS in the same process, to try the
-  simulator without SteVe, see what the stations send and send any CALL from a JSON editor.
-- **Pre-certification checks** (not a certification): the OCA test cases of the `cert/1.6` and `cert/2.0.1` suites as scenarios you run against your CSMS, from the command line (`scenario run --suite`) or the web UI pre-check page (sequence diagram, next-actor banner, step mode). An operator hook triggers the CSMS-side steps, with `no_operator` / `incomplete` results (exit code 3); `scenario diagram` draws the cases as sequence diagrams, and example operator drivers for SteVe and CitrineOS are in `scripts/operator_drivers/`. See [Certification pre-check](https://smartedge-tech-dev.github.io/sme-ocpp-sim/certification-precheck/).
-- **Excel import / export and charger templates.** Edit the charger list in Excel, or add N chargers at
-  once from a built-in or your own template.
-- **Frame log** of every OCPP frame with filters and JSON Lines export; HTTP API and WebSocket for test scripts, and an MCP endpoint for AI assistants.
-- **Scenarios and traffic (v0.3).** Scripted test scenarios (YAML, parallel tracks on a sim clock that runs
-  hours in seconds) with a pass / fail verdict as JSON or JUnit, from the CLI (`scenario run`, built-in examples
-  as `builtin:<name>`), the HTTP API, MCP or the Scenario panel; a seeded random traffic generator for standing
-  load; a weighted vehicle profile pool; and anomaly switches (remote start accepted without a transaction,
-  dropped / reordered / noisy meter values, slow answers) next to the connection faults.
-- **YAML configuration**, edited in the browser and saved back to the file (the Windows exe keeps it in
-  `~/.sme-ocpp-sim/config.yaml`).
-- **English, Japanese and Simplified Chinese.** The UI follows the browser language.
+## Features
+
+- **OCPP 1.6J, 2.0.1 and 2.1**, mixed freely in one process: transactions with offline queueing, Device Model and variable monitoring, local authorization, reservations, simulated firmware update and log upload. See [OCPP messages](https://smartedge-tech-dev.github.io/sme-ocpp-sim/messages/).
+- **Smart Charging with a closed power loop** (1.6, 2.0.1 and 2.1): the power limit comes from the same function that answers GetCompositeSchedule, so schedule and meter values never diverge. See [Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/smart-charging/).
+- **OCPP 2.1 V2X and DER**: discharging, operation modes, frequency response on a simulated grid frequency and voltage, per-phase and reactive setpoints, DER controls, priority charging, tariffs and periodic event streams. See [OCPP 2.1](https://smartedge-tech-dev.github.io/sme-ocpp-sim/messages/#ocpp-21).
+- **EV and power model**: battery, SoC, charging curve, phases, ramps and Japanese 200 V supplies, with 200+ chargers in one process.
+- **Security profiles 0 to 3**: `ws://`, HTTP Basic, `wss://` and TLS client certificates, with certificate management and the 1.6 Security Whitepaper. See [Security profiles](https://smartedge-tech-dev.github.io/sme-ocpp-sim/security-profiles/).
+- **Built-in Mini CSMS** on port 9000: an OCPP 1.6J / 2.0.1 / 2.1 CSMS in the same process (optionally `wss://`) with a JSON editor for any CALL. See [Mini CSMS](https://smartedge-tech-dev.github.io/sme-ocpp-sim/mini-csms/).
+- **Scenarios and traffic**: YAML test scenarios on a fast sim clock with JSON / JUnit verdicts, a seeded traffic generator and fault / anomaly injection. See [Scenarios](https://smartedge-tech-dev.github.io/sme-ocpp-sim/scenarios/).
+- **Pre-certification checks** (not a certification): the OCA test cases of `cert/1.6` and `cert/2.0.1` run against your CSMS from the CLI or the web UI pre-check page. See [Pre-check](https://smartedge-tech-dev.github.io/sme-ocpp-sim/certification-precheck/).
+- **Frame log, trace and replay**: every OCPP frame with filters and export, a versioned trace format, `analyze` and `replay` against another CSMS. See [Trace & replay](https://smartedge-tech-dev.github.io/sme-ocpp-sim/trace-replay/).
+- **Automation and configuration**: HTTP API and WebSocket, an MCP endpoint for AI assistants, Excel import / export, charger templates and YAML configuration edited in the browser; English, Japanese and Chinese UI, light and dark theme. See [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/http-api/) and [Excel import / export](https://smartedge-tech-dev.github.io/sme-ocpp-sim/excel-templates/).
 
 SME OCPPSim is free and MIT-licensed, developed by [smart-edge (智届科技)](https://smartedge-tech.com) —
 custom development is available, see [Commercial support & custom development](#commercial-support--custom-development).
@@ -103,7 +83,7 @@ Open <http://127.0.0.1:8082/>. The demo configuration connects three chargers to
 
 - [Configuration](https://smartedge-tech-dev.github.io/sme-ocpp-sim/configuration/) — every YAML field. Saving from the UI rewrites the whole `chargers:`
   block, so don't put comments inside individual charger entries.
-- [OCPP messages](https://smartedge-tech-dev.github.io/sme-ocpp-sim/messages/) — supported and unsupported 1.6J / 2.0.1 actions
+- [OCPP messages](https://smartedge-tech-dev.github.io/sme-ocpp-sim/messages/) — supported and unsupported 1.6J / 2.0.1 / 2.1 actions
 - [Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/smart-charging/) — rules and the interpretations in this implementation
 - [Security profiles](https://smartedge-tech-dev.github.io/sme-ocpp-sim/security-profiles/) — profiles 0 to 3 and certificate management
 - [Mini CSMS](https://smartedge-tech-dev.github.io/sme-ocpp-sim/mini-csms/) — the built-in CSMS on port 9000
@@ -112,6 +92,7 @@ Open <http://127.0.0.1:8082/>. The demo configuration connects three chargers to
 - [Scenarios](https://smartedge-tech-dev.github.io/sme-ocpp-sim/scenarios/) — scenario files, verdict, built-in examples, `scenario run`
 - [Certification pre-check](https://smartedge-tech-dev.github.io/sme-ocpp-sim/certification-precheck/) — the `cert/1.6` and `cert/2.0.1` suites (`scenario run --suite` or the web UI) against your CSMS (OCA test case IDs, own scenarios; not a certification)
 - [Traffic generator](https://smartedge-tech-dev.github.io/sme-ocpp-sim/traffic/) — seeded random sessions for standing load
+- [Trace & replay](https://smartedge-tech-dev.github.io/sme-ocpp-sim/trace-replay/) — record, analyze and replay a session against another CSMS
 - [MCP, health check and logs](https://smartedge-tech-dev.github.io/sme-ocpp-sim/mcp/) — drive the chargers from an AI assistant (`/mcp`), `/healthz`, `--log-format json`
 - [Development](https://smartedge-tech-dev.github.io/sme-ocpp-sim/development/)
 - [Changelog](CHANGELOG.md)
@@ -128,7 +109,7 @@ same web UI and conventions, so what you learn in one carries over to the others
 |---|---|---|
 | [SME BACnetSim](https://github.com/smartedge-tech-dev/sme-bacnet-sim) | BACnet/IP device simulator | [Docs](https://smartedge-tech-dev.github.io/sme-bacnet-sim/) |
 | [SME ModbusSim](https://github.com/smartedge-tech-dev/sme-modbus-sim) | Modbus TCP / RTU / UDP / TLS slave (server) simulator | [Docs](https://smartedge-tech-dev.github.io/sme-modbus-sim/) |
-| **SME OCPPSim** (this project) | OCPP 1.6J / 2.0.1 charging station (charge point) simulator | [Docs](https://smartedge-tech-dev.github.io/sme-ocpp-sim/) |
+| **SME OCPPSim** (this project) | OCPP 1.6J / 2.0.1 / 2.1 charging station (charge point) simulator | [Docs](https://smartedge-tech-dev.github.io/sme-ocpp-sim/) |
 
 All open-source tools from smart-edge: <https://smartedge-tech.com/open-source/>
 

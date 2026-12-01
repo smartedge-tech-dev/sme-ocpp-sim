@@ -137,7 +137,7 @@ payload，以及 `expect` / `expect_not` / `await_csms` 的 payload matcher）�
 
 ```json
 {"format": "ocppsim-verdict/1", "scenario": "plug-charge-unplug", "result": "pass", "error": null, "seed": 7,
- "started": "2026-11-28T17:12:16+09:00", "wall_s": 2.1, "sim_s": 7423.0, "tool_version": "0.5.0",
+ "started": "2026-11-28T17:12:16+09:00", "wall_s": 2.1, "sim_s": 7423.0, "tool_version": "0.5.1",
  "trace": null, "steps": [{"id": "4", "track": "session", "kind": "expect", "status": "pass",
  "t_wall": 0.02, "t_sim": 60.0, "message": "StartTransaction: seq 7, answer seq 8", "evidence": [7, 8]}]}
 ```

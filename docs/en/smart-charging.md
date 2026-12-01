@@ -2,7 +2,7 @@
 
 SME OCPPSim implements the OCPP 1.6 Smart Charging profile: SetChargingProfile, ClearChargingProfile,
 GetCompositeSchedule, and charging profiles carried by RemoteStartTransaction. OCPP 2.0.1 chargers follow the
-same model with the 2.0.1 rules, see [OCPP 2.0.1](#ocpp-201) below.
+same model with the 2.0.1 rules, see [OCPP 2.0.1](#ocpp-201) below. OCPP 2.1 charging stations use the same evaluator with the 2.1 additions (discharging, operation modes, per-phase and reactive setpoints, frequency response), see [Smart charging and V2X](messages.md#ocpp-21-smart-charging).
 
 ## One evaluator for the schedule and the power
 

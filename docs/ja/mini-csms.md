@@ -23,10 +23,10 @@ sme-ocpp-sim run -c configs/mini-csms-demo.yaml
 
 | 項目 | 動作 |
 |---|---|
-| バージョン | OCPP 1.6J と 2.0.1（サブプロトコル `ocpp1.6` / `ocpp2.0.1`）。`mini_csms.versions` で限定可能 |
+| バージョン | OCPP 1.6J・2.0.1・2.1（サブプロトコル `ocpp1.6` / `ocpp2.0.1` / `ocpp2.1`）。`mini_csms.versions` で限定可能 |
 | サブプロトコル | ステーションが提示した中で有効な最初のもの。該当がなければ `Sec-WebSocket-Protocol` なしでハンドシェイクを完了し、直ちに切断（コード 1002）。拒否はパネルに一覧表示 |
 | ステーション ID | URL パスの最後のセグメント: `ws://host:9000/<任意>/<ステーション ID>` |
-| セキュリティ | Profile 0（認証なし）または Profile 1（HTTP Basic 認証、`auth.basic: true`）。TLS サーバーはないため Profile 2 / 3 は非対応 |
+| セキュリティ | Profile 0（認証なし）、Profile 1（HTTP Basic 認証、`auth.basic: true`）。`mini_csms.tls` を設定すると `wss://` で Profile 2（TLS 上の Basic 認証）と Profile 3（クライアント証明書）にも対応（下記の TLS を参照） |
 | BootNotification | `boot.status`（`Accepted` / `Pending` / `Rejected`）と `boot.interval` |
 | 認可 | `authorize.default` と、タグごとの上書き `authorize.tags`（Authorize、StartTransaction、StopTransaction、TransactionEvent） |
 | トランザクション | 1.6 の StartTransaction には 1 つのカウンターから transactionId を払い出し、2.0.1 の TransactionEvent Started / Updated / Ended は transactionId で追跡 |
@@ -87,7 +87,7 @@ Docker ではポートも公開します（`-p 9000:9000`）。Profile 1 では�
 
 !!! warning "公開範囲"
     `host: "0.0.0.0"` かつ `auth.basic: false` では、ポートに届く誰もが任意のステーション ID で接続でき、応答を受け取れます
-    （起動時に警告をログ出力します）。Mini CSMS には TLS（プロファイル 2 / 3）もレート制限もありません。信頼できるネットワーク
+    （起動時に警告をログ出力します）。Mini CSMS にはレート制限がありません。信頼できるネットワーク
     でのみ使い、`127.0.0.1` 以外で待ち受けるときは Basic Auth を有効にしてください。固定の上限: 同時接続 500（超えるハンドシェイク
     は HTTP 503）、記憶するステーション 200（切断済みの古いものから忘れます）。Basic Auth の失敗は原因によらず同じ `401` と
     `WWW-Authenticate` です（原因はパネルの拒否一覧にだけ表示）。CSMS が送る秘密値（1.6 `AuthorizationKey`、2.0.1

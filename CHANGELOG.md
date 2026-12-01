@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-01
+
 ### Added
 
 - Clock-aligned meter values (OCPP 2.0.1 and 2.1): every MeterValues for evseId 0 and each idle EVSE is followed by a
@@ -42,7 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - AFRRSignal is `Rejected` `NoSignalWattCurve` when no LocalFrequency period with a `v2xSignalWattCurve` applies
   (it was always `Accepted`); a signal with a later timestamp stays pending until then and signals are cleared when the
-  applying signal-curve periods change (Q08.FR.10 / FR.11). GetCompositeSchedule: no `setpoint` for LocalFrequency, composite `limit_L2` / `limit_L3` not modelled (K08.FR.04 / FR.09). `SmartChargingCtrlr.SupportsEvseSleep` is now true.
+  applying signal-curve periods change (Q08.FR.10 / FR.11). GetCompositeSchedule: no `setpoint` for LocalFrequency. `SmartChargingCtrlr.SupportsEvseSleep` is now true.
+- Web UI Smart Charging chart: the actual power is drawn in blue (it was amber, close to the red composite limit).
+- Documentation: README and docs Features list, OCPP 2.1 and Mini CSMS TLS claims brought up to date.
 
 ## [0.5.0] - 2026-11-30
 

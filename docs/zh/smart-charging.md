@@ -1,7 +1,7 @@
 # Smart Charging
 
 SME OCPPSim 实现了 OCPP 1.6 的 Smart Charging：SetChargingProfile、ClearChargingProfile、GetCompositeSchedule，
-以及 RemoteStartTransaction 携带的充电 profile。
+以及 RemoteStartTransaction 携带的充电 profile。OCPP 2.0.1 充电桩按 2.0.1 规则使用同一模型（见下文 [OCPP 2.0.1](#ocpp-201)）；OCPP 2.1 充电桩也使用同一个计算函数，2.1 的新增内容（放电、operation mode、分相与无功 setpoint、频率响应）见 [智能充电与 V2X](messages.md#ocpp-21-smart-charging)。
 
 ## 计划与功率使用同一个计算函数
 

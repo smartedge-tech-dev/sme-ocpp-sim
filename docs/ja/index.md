@@ -1,6 +1,6 @@
 ---
-title: 無料の OCPP 充電器シミュレーター（OCPP 1.6J / 2.0.1、Web UI 付き）
-description: 無料・オープンソースの OCPP 充電器（チャージポイント）シミュレーター。OCPP 1.6J / 2.0.1 に対応し、Windows / Linux / Docker で動作します。実機の充電器なしで、Smart Charging を含む CSMS・EMS の試験ができます。
+title: 無料の OCPP 充電器シミュレーター（OCPP 1.6J / 2.0.1 / 2.1、Web UI 付き）
+description: 無料・オープンソースの OCPP 充電器（チャージポイント）シミュレーター。OCPP 1.6J / 2.0.1 / 2.1 に対応し、Windows / Linux / Docker で動作します。実機の充電器なしで、Smart Charging を含む CSMS・EMS の試験ができます。
 ---
 
 # SME OCPPSim
@@ -9,34 +9,18 @@ CSMS や EMS の試験に使える、ライブ Web UI 付きの無料・オー�
 AC 充電器を模擬し、仮想 EV の接続、トランザクションの開始・停止を行いながら、CSMS が送る Smart Charging
 プロファイルに充電電力が追従する様子を確認できます。
 
-- **OCPP 1.6J と OCPP 2.0.1。** 各充電器は CSMS へ接続しに行く WebSocket クライアント（サブプロトコル
-  `ocpp1.6` または `ocpp2.0.1`。充電器ごとに選べるので 1 プロセスで混在サイトも構成できます）です。Boot、
-  Heartbeat、StatusNotification、トランザクション（1.6 は StartTransaction / StopTransaction、2.0.1 は
-  TransactionEvent）、MeterValues を送信し、[OCPP メッセージ](messages.md) に挙げた CSMS からの要求に応答します。
-  OCPP 2.1（`ocpp2.1`）にも対応しています（[OCPP 2.1](messages.md#ocpp-21) を参照）。
-- **OCPP 2.0.1 の Device Model と外部制限値。** 最小限の標準変数とユーザー定義変数（YAML の `variables:`）に対する
-  GetVariables / SetVariables / GetBaseReport。Web UI では参照のみで表示します。EVSE またはステーション単位の
-  外部（EMS）制限値を NotifyChargingLimit / ClearedChargingLimit 付きで設定できます。
-- **電力の閉ループを持つ Smart Charging（1.6 と 2.0.1）。** SetChargingProfile / ClearChargingProfile / GetCompositeSchedule
-  に対応します。模擬電力に適用する制限値は GetCompositeSchedule に応答するのと同じ関数で計算されるため、
-  CSMS に報告する計画と MeterValues の値が食い違うことはありません。[Smart Charging](smart-charging.md) をご覧ください。
-- **EV と電力のモデル。** 電池容量、SoC、充電カーブ、相数、最小電流、ランプ、日本の 200 V 単相・三相デルタ
-  電源を扱います。状態は Charging / SuspendedEV / SuspendedEVSE の間を遷移します。
-- **多数の充電器。** 1 プロセスで 200 台以上。個別または一括で接続・切断できます。
-- **認証・予約・保守（1.6 と 2.0.1）。** ローカル認証リストと認証キャッシュ、ReserveNow / CancelReservation、
-  ステータス通知と故障注入付きのファームウェア更新・診断 / ログアップロードの模擬。
-  [OCPP メッセージ](messages.md) をご覧ください。
-- **セキュリティプロファイル 0 / 1 / 2 / 3。** `ws://`、HTTP Basic 認証、Basic 認証付きの `wss://`、
-  TLS クライアント証明書付きの `wss://` に対応し、証明書管理と SecurityEventNotification も扱います。
-  [セキュリティプロファイル](security-profiles.md) をご覧ください。
-- **内蔵 Mini CSMS。** 同じプロセスのポート 9000 で動くシンプルな OCPP 1.6J / 2.0.1 CSMS。外部 CSMS なしで試せ、
-  JSON エディターから任意の CALL を送れます。[Mini CSMS](mini-csms.md) をご覧ください。
-- **認証の事前チェック（プレチェック）。** OCPP 1.6 / 2.0.1 の OCA テストケースをシナリオとして CSMS に対して実行します。Web UI（シーケンス図、次の担当バナー、ステップ実行）またはコマンドラインから実行でき、CSMS 側の操作にはオペレーターフックを使えます。認証そのものではなく事前チェックです。[認証プレチェック](certification-precheck.md)を参照してください。
-- **Excel と充電器テンプレート。** 充電器一覧を Excel ブックでインポート / エクスポートし、テンプレートから
-  多数の充電器を一括追加できます。[Excel のインポート / エクスポートと充電器テンプレート](excel-templates.md) をご覧ください。
-- **フレームログ。** すべての OCPP フレームを充電器・アクション・方向で絞り込め、JSON Lines でエクスポートできます。
-- **YAML 設定。** ブラウザ上で充電器を編集し、ファイルへ保存できます。[設定](configuration.md) をご覧ください。
-- **英語、日本語、簡体字中国語** の UI と、ライト / ダークテーマに対応しています。
+## 機能
+
+- **OCPP 1.6J・2.0.1・2.1** を 1 プロセスで自由に混在。オフラインキュー付きトランザクション、Device Model と変数監視、ローカル認証、予約、模擬ファームウェア更新・ログアップロード。[OCPP メッセージ](messages.md) を参照。
+- **電力の閉ループを持つ Smart Charging**（1.6・2.0.1・2.1）。制限値は GetCompositeSchedule に応答するのと同じ関数で求めるため、計画と MeterValues が食い違いません。[Smart Charging](smart-charging.md) を参照。
+- **OCPP 2.1 の V2X と DER**。放電、operation mode、模擬系統周波数・電圧への周波数応答、相別・無効電力の setpoint、DER 制御、優先充電、料金（tariff）、定期イベントストリーム。[OCPP 2.1](messages.md#ocpp-21) を参照。
+- **EV と電力のモデル**。電池、SoC、充電カーブ、相数、ランプ、日本の 200 V 電源。1 プロセスで 200 台以上を動かせます。
+- **セキュリティプロファイル 0〜3**。`ws://`、HTTP Basic、`wss://`、TLS クライアント証明書に加え、証明書管理と 1.6 Security Whitepaper。[セキュリティプロファイル](security-profiles.md) を参照。
+- **内蔵 Mini CSMS**（ポート 9000）。同じプロセスで動く OCPP 1.6J / 2.0.1 / 2.1 の CSMS（`wss://` も可）で、任意の CALL を JSON エディターから送信できます。[Mini CSMS](mini-csms.md) を参照。
+- **シナリオとトラフィック**。高速なシミュレーション時計で動く YAML テストシナリオと JSON / JUnit の判定、シード付きトラフィック生成、故障・異常の注入。[シナリオ](scenarios.md) を参照。
+- **事前チェック（プレチェック。認証ではありません）**。`cert/1.6` と `cert/2.0.1` の OCA テストケースを CLI または Web UI のプレチェック画面から CSMS に対して実行。[プレチェック](certification-precheck.md) を参照。
+- **フレームログ・トレース・リプレイ**。全 OCPP フレームの絞り込みとエクスポート、バージョン付きトレース形式、`analyze` と別の CSMS への `replay`。[トレースとリプレイ](trace-replay.md) を参照。
+- **自動化と設定**。HTTP API と WebSocket、AI アシスタント向け MCP エンドポイント、Excel インポート / エクスポート、充電器テンプレート、ブラウザで編集できる YAML 設定。UI は英語・日本語・簡体字中国語、ライト / ダークテーマ。[HTTP API](http-api.md) と [Excel インポート / エクスポート](excel-templates.md) を参照。
 
 SME OCPPSim は無償の MIT ライセンスで、[smart-edge (智届科技)](https://smartedge-tech.com) が開発しています —
 カスタム開発も承っています。[商用サポートとカスタム開発](commercial-support.md) をご覧ください。
@@ -69,6 +53,6 @@ Web UI と操作体系は共通なので、1 つ覚えれば他のシミュレ�
 |---|---|---|
 | [SME BACnetSim](https://github.com/smartedge-tech-dev/sme-bacnet-sim) | BACnet/IP デバイスシミュレータ | [ドキュメント](https://smartedge-tech-dev.github.io/sme-bacnet-sim/ja/) |
 | [SME ModbusSim](https://github.com/smartedge-tech-dev/sme-modbus-sim) | Modbus TCP / RTU / UDP / TLS スレーブ（サーバー）シミュレーター | [ドキュメント](https://smartedge-tech-dev.github.io/sme-modbus-sim/ja/) |
-| **SME OCPPSim**（本プロジェクト） | OCPP 1.6J / 2.0.1 充電器シミュレーター | [ドキュメント](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/) |
+| **SME OCPPSim**（本プロジェクト） | OCPP 1.6J / 2.0.1 / 2.1 充電器シミュレーター | [ドキュメント](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/) |
 
 smart-edge のオープンソースツール一覧: <https://smartedge-tech.com/open-source/>
