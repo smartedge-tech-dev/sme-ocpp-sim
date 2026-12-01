@@ -176,6 +176,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `verify_tls` | `true` | `false` で証明書の検証を省略します（試験専用。警告をログに出力します） |
 | `require_subprotocol` | `true` | `false` にすると、CSMS が `ocpp1.6` / `ocpp2.0.1` サブプロトコルを返さなくても接続を続けます |
 | `basic_auth_user` | （充電器 ID） | Basic 認証のユーザー名。別の値は事前認証用（2.0.1 TC_A_02：CSMS が拒否すべき） |
+| `basic_auth_on_challenge` | `false` | セキュリティプロファイル 1 / 2：最初のハンドシェイクは Authorization ヘッダなしで送り、HTTP 401 を受けたときだけ直ちに Basic 認証で再試行（2.0.1 TC_A_01 の変形） |
 | `offered_subprotocols` | （自身のみ） | 提示する Sec-WebSocket-Protocol（順序どおり、1.6 TC_088：`[ocpp0.1]`）。CSMS は充電器自身のサブプロトコルを選ぶ必要があります |
 | `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`：GetInstalledCertificateIds が報告するハッシュ。シナリオ操作 `set_variable` の OCPPSim.CertificateHashAlgorithm で変更可 |
 | `unlock_result` | `Unlocked` | OCPP 1.6：UnlockConnector の応答 `Unlocked` / `UnlockFailed` / `NotSupported`。`NotSupported` 以外は実行中のトランザクションを先に停止します |
@@ -248,6 +249,10 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 | `maintenance.fail_install_verification` | `false` | セキュア更新（2.0.1、1.6 の SignedUpdateFirmware）のインストールが `Installing` の後 `InstallVerificationFailed` で終了。それ以外は `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | 実行中のファームウェア更新はキャンセルできない：終わるまで新しい (Signed)UpdateFirmware は置き換え（`AcceptedCanceled`）ではなく `Rejected`（1.6 の UpdateFirmware は無視） |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充電器が Local Controller として動作）：MD5 チェック / 公開が失敗 |
+| `maintenance.real_transfer` | `false` | HTTP(S) で実際に転送：(Signed)UpdateFirmware / PublishFirmware は `location` をダウンロード（署名付きファームウェアは署名証明書で検証、PublishFirmware は MD5 を照合）、GetLog / GetDiagnostics は生成したログを `remoteLocation` へアップロード。FTP / FTPS / SFTP は非対応：その試行は失敗（DownloadFailed / UploadFailure）。`false` = 模擬 |
+| `maintenance.transfer_timeout_s` | `30` | HTTP リクエスト 1 回のタイムアウト |
+| `maintenance.max_download_bytes` | `67108864` | これより大きいダウンロードは失敗（DownloadFailed） |
+| `maintenance.upload_method` | `PUT` | `PUT`（`remoteLocation` へ。`/` で終わるときはファイル名を付加）または `POST`（multipart/form-data のフィールド `file`） |
 
 ### variables（OCPP 2.0.1） { #variables }
 
@@ -269,7 +274,7 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 
 ステーション動作の設定（v0.4）。`variables:` またはシナリオ操作 `set_variable` で設定します（CSMS から見て ReadOnly でも可）：`TxCtrlr.TxStartPoint` / `TxStopPoint`（既定 `PowerPathClosed`。ParkingBayOccupancy、EVConnected、Authorized、DataSigned、PowerPathClosed、EnergyTransfer の任意のリスト）と `TxCtrlr.StopTxOnEVSideDisconnect`（既定 `true`。`false` ではケーブルを抜いてもトランザクションを継続）、`AlignedDataCtrlr.Interval`（ReadWrite、秒、既定 `0` = 無効。ステーション時計の UTC 0 時から数えた境界ごとに、evseId 0 と待機中の EVSE には MeterValues、トランザクション中の EVSE には `Updated` `MeterValueClock` を送信。context `Sample.Clock`、計測項目は `AlignedDataCtrlr.Measurands`）と `AlignedDataCtrlr.SendDuringIdle`（既定 `false`。`true` ではトランザクション中は送信しない）、`DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]`（既定 50。超える GetVariables / SetVariables は CALLERROR `OccurrenceConstraintViolation`、レポートはこの件数ごとに分割）。 DisplayMessageCtrlr（v0.4）: `Enabled`（既定 `true`。`false` で SetDisplayMessage は `Rejected`）、`SupportedFormats` / `SupportedPriorities` / `SupportedStates`（既定は全値。狭めると SetDisplayMessage は `NotSupportedMessageFormat` / `NotSupportedPriority` / `NotSupportedState` を返します）。`DisplayMessages` は設定済みメッセージ数（maxLimit 10）。 MonitoringCtrlr（v0.4）: `Enabled`（既定 `true`。`false` でモニターイベントを送らず、SetVariableMonitoring / SetMonitoringBase / SetMonitoringLevel は `Rejected`）、`ItemsPerMessage[SetVariableMonitoring|ClearVariableMonitoring]`（既定 50、ReadOnly）、`OfflineQueuingSeverity`（既定 `0`）、`ActiveMonitoringBase` / `ActiveMonitoringLevel`（CSMS が設定）、OCPP 2.1 の `MaxPeriodicEventStreams`（既定 `4`、ReadOnly。`0` = 周期イベントストリームなし）。`ChargingStation.Problem`（既定 `false`）を設定するとステーション故障とみなし、ハードワイヤードモニターが発火します。
 
-署名付き計量値のスタブ（v0.4、OCPP 2.0.1 / 2.1）：`meter.signed: true` で SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings（既定 true）が加わり、その読み値のすべての sampled value に `signedMeterValue` が付きます：`meter.signing_method`（既定 `OCPPSim-unsigned`）、`meter.encoding_method`（既定 `OCPPSim`）、`meter.public_key`（base64）と、読み値を書き直しただけの base64 `signedMeterData`。署名ではありません。TxStartPoint `DataSigned` は triggerReason `SignedDataReceived` で開始します。`OCPPSim.WriteOnlyProbe`（string、WriteOnly）は何も読まない無害な変数で、WriteOnly 値の監視用です（値は報告されません）。
+署名付き計量値（v0.6、実署名）：`meter.signed: true` で電力量レジスタの読み値（`Energy.*.Register`）を充電器ごとの EC P-256 鍵で OCMF + ECDSA-secp256r1-SHA256 署名します。鍵は `meter.signing_key_file`（PEM、なければ生成）、未指定なら `client_key_file` と同じ場所の `<id>-meter-key.pem`、どちらもなければ実行中のみメモリ上の鍵です。OCPP 2.0.1 / 2.1：SampledDataCtrlr / AlignedDataCtrlr.SignReadings（既定 true）と SampledDataCtrlr.PublicKeyWithSignedMeterValue（`Never` / `OncePerTransaction` / `EveryMeterValue`、既定 `EveryMeterValue`）が加わり、署名された値は `signedMeterValue` を持ちます（`signedMeterData` = OCMF テキストの base64、`publicKey` = DER SubjectPublicKeyInfo の base64。送らないとき 2.0.1 は空文字）。TxStartPoint `DataSigned` では `SignedDataReceived` で開始します。OCPP 1.6：MeterValues / StopTransaction `transactionData` に電力量レジスタごとに `format` SignedData の SampledValue を 1 つ追加し、`value` は OCMF テキストの 16 進表記です（OCPP 1.6 §7.47 ValueFormat：SignedData は hex。Security Whitepaper は署名付き計量値を扱いません）。StopTransaction `transactionData` の読み値の IS / ID も取引の ID タグから付けます。1.6 には公開鍵の項目がないため、充電器状態（`meter_public_key`、HTTP API / MCP）とログに出します。`meter.signing_method` / `encoding_method` / `public_key` は報告値の上書き（事前認証用）。値の検証は `sme_ocpp_sim.runtime.meter_signing.verify_ocmf()`。
 
 `variables` の各エントリは 1 つの変数を指します: `component`、任意の `component_instance`・`evse`・`connector`、
 `variable`、任意の `variable_instance`。

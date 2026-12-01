@@ -21,7 +21,7 @@ from sme_ocpp_sim.__main__ import main
 from sme_ocpp_sim.config import SimConfig
 from sme_ocpp_sim.engine import OcppEngine
 from sme_ocpp_sim.scenario import cert
-from sme_ocpp_sim.scenario.model import expand
+from sme_ocpp_sim.scenario.model import expand, load_text
 from sme_ocpp_sim.scenario.runner import ScenarioRunner
 
 REPO = Path(__file__).resolve().parents[1]
@@ -39,7 +39,9 @@ MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14
         "TC_B_31_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_C_40_CSMS": GROUPS,
         "TC_C_43_CSMS": GROUPS, "TC_C_47_CSMS": MASTER, "TC_C_48_CSMS": MASTER, "TC_C_49_CSMS": MASTER}
 #: Charger settings a case names in its description (beyond the defaults).
-CHARGER = {"TC_C_47_CSMS": {"connectors": 2}, "TC_C_49_CSMS": {"connectors": 2}}
+SIGNED_METER = {"meter": {"signed": True}}
+CHARGER = {"TC_C_47_CSMS": {"connectors": 2}, "TC_C_48_CSMS": {"connectors": 2}, "TC_C_49_CSMS": {"connectors": 2},
+           "TC_E_11_CSMS": SIGNED_METER, "TC_J_04_CSMS": SIGNED_METER, "TC_J_11_CSMS": SIGNED_METER}
 #: Items per GetVariables the driver sends in TC_B_08_CSMS (the station allows 4; 5 = a CSMS ignoring the limit).
 B08_SPLIT = 4
 #: Ids per ClearVariableMonitoring the driver sends in TC_N_18_CSMS (the station allows 2; 3 = a CSMS ignoring it).
@@ -511,13 +513,18 @@ def test_partial_security_case_runs_green_with_its_settings(tc, settings):
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
-def test_partial_c48_runs_green_on_a_one_connector_charger():
+def test_c48_fails_when_the_master_pass_stops_every_transaction():
+    """Without the station UI (a plain swipe: C16 without a UI stops both transactions) TC_C_48_CSMS fails."""
     case = next(c for c in CASES if c.id == "TC_C_48_CSMS")
-    assert case.status == "partial" and "one connector" in case.reason
-    sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, FAST, strict=False)
-    v = asyncio.run(_run_case(_free_port(), **MASTER)(sc))
-    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+    assert case.status == "covered" and "connectors: 2" in case.reason
+    text = (CERT / case.file).read_text(encoding="utf-8")
+    assert "- do: master_pass\n" in text
+    sc = load_text(text.replace("- do: master_pass\n", "- do: swipe\n"))
+    cert.apply_params(sc, {**FAST, "reply_within": "5s"}, strict=False)
+    port = _free_port()
+    cfg = _cfg(port, **MASTER)
+    cfg["chargers"][0]["connectors"] = 2
+    assert asyncio.run(_run_case(port, cfg=cfg)(sc))["result"] == "fail"
 
 
 def test_partial_b44_runs_green_when_the_csms_sends_the_slot_in_use():
@@ -568,25 +575,20 @@ def test_mini_csms_without_signing_makes_a_14_fail():
     assert v["result"] == "fail"
 
 
-# ------------------------------------------------------------------ v0.4 leftovers: signed meter stub, network slots
+# ------------------------------------------------------------------ v0.4 leftovers: signed meter values, network slots
 
 SIGNED = ["TC_E_11_CSMS", "TC_J_04_CSMS", "TC_J_11_CSMS"]
 
 
 @pytest.mark.parametrize("tc", SIGNED)
-def test_partial_signed_meter_case_runs_green_with_meter_signed(tc):
+def test_signed_meter_case_is_covered_with_meter_signed(tc):
+    """Covered since v0.6 (real OCMF signatures); the covered run above gives the charger meter.signed."""
     case = next(c for c in CASES if c.id == tc)
-    assert case.status == "partial" and "meter.signed" in case.reason and "stub" in case.reason
-    sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, FAST, strict=False)
-    port = _free_port()
-    cfg = _cfg(port)
-    cfg["chargers"][0]["meter"] = {"signed": True}
-    v = asyncio.run(_run_case(port, cfg=cfg)(sc))
-    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+    assert case.status == "covered" and "meter.signed" in case.reason and "stub" not in case.reason
+    assert CHARGER[tc] == SIGNED_METER
 
 
-def test_signed_meter_case_fails_without_the_stub():
+def test_signed_meter_case_fails_without_meter_signed():
     """Without meter.signed there is no SignReadings variable and no signedMeterValue: TC_J_11_CSMS does not pass."""
     sc = cert.scenario_of(next(c for c in CASES if c.id == "TC_J_11_CSMS"), CERT)
     cert.apply_params(sc, {**FAST, "reply_within": "5s"}, strict=False)

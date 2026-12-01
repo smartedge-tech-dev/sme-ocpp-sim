@@ -64,6 +64,7 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 | POST | `/api/chargers/{id}/plug` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/unplug` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/swipe` | `{"connector": 1, "id_tag": "04A1B2C3"}` — `id_tag` 必填 |
+| POST | `/api/chargers/{id}/master-pass` | `{"connector": 1, "id_tag": "MASTER1"}` — OCPP 2.0.1 / 2.1，带 UI 的 C16：主卡令牌（组 = AuthCtrlr.MasterPassGroupId）停止所选连接器的交易（无 `connector`：全部）；`status` 为 Stopped / Unavailable / Invalid |
 | POST | `/api/chargers/{id}/start` | `{"connector": 1, "id_tag": "04A1B2C3"}` — 插枪并刷卡；`id_tag` 默认为第一个配置的 tag（没有则 `400`）；connector 已有 transaction 或处于故障时为 `400` |
 | POST | `/api/chargers/{id}/stop` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/fault` | `{"connector": 1, "error_code": "OtherError"}`——该桩 `fault_codes` 之一（1.6 为 `ChargePointErrorCode`，2.0.1 为 `ReasonEnumType` 中的故障值，否则 `400`）；结束进行中的交易（1.6 原因为 `Other`，2.0.1 的 `stoppedReason` 为该故障码）并上报 `Faulted` |

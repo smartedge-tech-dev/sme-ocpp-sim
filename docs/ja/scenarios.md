@@ -69,6 +69,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 |---|---|---|
 | `plug` / `unplug` | `connector`（既定 1） | EV ケーブルを挿す / 抜く（抜くとトランザクション終了） |
 | `swipe` | `connector`、`id_tag` | ID タグを提示（開始または停止） |
+| `master_pass` | `connector`、`id_tag` | OCPP 2.0.1 / 2.1 の C16（UI あり）：マスターパス `id_tag` を提示し、`connector` の取引だけを停止（StopAuthorized / MasterPass）。トークンのグループは AuthCtrlr.MasterPassGroupId であること |
 | `start` | `connector`、`id_tag`（既定：充電器の最初のタグ） | `plug` + `swipe` |
 | `stop` | `connector` | トランザクションをローカルで停止 |
 | `fault` / `clear_fault` | `connector`、`error_code` | コネクター故障の発生 / 解除 |

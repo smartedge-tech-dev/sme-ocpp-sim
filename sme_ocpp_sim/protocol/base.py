@@ -223,6 +223,8 @@ class MaintAnswer(str, Enum):
     ACCEPTED = "Accepted"
     REJECTED = "Rejected"
     ACCEPTED_CANCELED = "AcceptedCanceled"
+    #: v0.6 (``maintenance.real_transfer``): the SignedUpdateFirmware signing certificate is invalid.
+    INVALID_CERTIFICATE = "InvalidCertificate"
 
 
 @dataclass(frozen=True)
@@ -302,6 +304,8 @@ class SecurityEventKind(str, Enum):
     DISCARDED_RENEWED_CLIENT_CERTIFICATE = "DiscardedRenewedClientCertificate"
     INVALID_TLS_VERSION = "InvalidTLSVersion"
     INVALID_FIRMWARE_SIGNATURE = "InvalidFirmwareSignature"
+    #: v0.6 L01.FR.02 / WP §4: the signing certificate of a signed firmware update is invalid.
+    INVALID_FIRMWARE_SIGNING_CERTIFICATE = "InvalidFirmwareSigningCertificate"
 
 
 @dataclass(frozen=True)

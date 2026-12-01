@@ -115,10 +115,13 @@ KEYS: Tuple[ConfigKeyDef, ...] = (
     # reconnects with it (v16.station); its default is the charger's ``password``. CpoName sets the O RDN of a
     # CSR (A02.FR.29). CertificateStoreMaxLength bounds InstallCertificate (M05.FR.03, runtime.security.CERT_MAX).
     # Not served (optional): CertificateSignedMaxChainSize, AllowCentralSystemTLSWildcards,
-    # AllowSecurityProfileDowngrade, CertSigningWaitMinimum, CertSigningRepeatTimes.
+    # AllowSecurityProfileDowngrade. CertSigningWaitMinimum / CertSigningRepeatTimes (v0.6, 0 = off): re-send the
+    # SignCertificate when no CertificateSigned came (v16.station).
     _k("AdditionalRootCertificateCheck", _BOOL, True, "false"),  # WP ed.4 §7.1
     _k("AuthorizationKey", KeyType.STR, False, "", write_only=True),  # WP ed.4 §7.2, write-only
     _k("CertificateStoreMaxLength", _INT, True, "20"),  # WP ed.4 §7.4
+    _k("CertSigningRepeatTimes", _INT, False, "0"),  # WP ed.4 §7, optional (v0.6)
+    _k("CertSigningWaitMinimum", _INT, False, "0"),  # WP ed.4 §7, optional, s (v0.6)
     _k("CpoName", KeyType.STR, False, ""),  # WP ed.4 §7.5
     # WP ed.4 §7.6 / A05: ChangeConfiguration raises it (v16.station checks the prerequisites and applies it at the
     # next Reset); the start value is derived from the connection (url scheme, password, client certificate).

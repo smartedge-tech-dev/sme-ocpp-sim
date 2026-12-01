@@ -175,7 +175,8 @@ class ChargerRuntime:
             csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password, ca_file=cfg.ca_file,
             verify_tls=cfg.verify_tls, require_subprotocol=cfg.require_subprotocol,
             client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file,
-            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols)
+            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols,
+            auth_on_challenge=cfg.basic_auth_on_challenge)
         #: Transport of every security profile this charger used (1.6 SecurityProfile upgrade, A05): ``do: connect``
         #: with ``security_profile`` reconnects with an older one.
         self._profile_transports: Dict[int, TransportConfig] = {}
@@ -922,6 +923,10 @@ class ChargerRuntime:
     async def swipe(self, connector: int, id_tag: str) -> d.AuthResult:
         """Present an id tag (see the station's ``swipe`` for the result values)."""
         return await self.station.swipe(connector, id_tag)
+
+    async def master_pass(self, connector: Optional[int], id_tag: str) -> d.AuthResult:
+        """C16 with a UI: stop the chosen connector's transaction (``None``: all) with a master pass token."""
+        return await self.station.master_pass(connector, id_tag)
 
     async def stop_tx(self, connector: int) -> bool:
         """Never waits for the CSMS."""

@@ -196,8 +196,9 @@ Interpretations (not defined by the spec)
   ``Downloaded``, ``ChecksumVerified``, ``Published`` with the location the station serves the file at
   (``http://<charger id>.local/firmware/<checksum>``; interpretation: one protocol, L03.FR.04). Failure
   injection: ``maintenance.fail_download`` -> ``DownloadFailed``, ``fail_checksum`` -> ``InvalidChecksum``,
-  ``fail_publish`` -> ``PublishFailed`` (L03.FR.06 - FR.08). Nothing is downloaded or checked; ``retries`` /
-  ``retryInterval`` are not modelled (one attempt). One file at a time: a new PublishFirmware replaces a publish
+  ``fail_publish`` -> ``PublishFailed`` (L03.FR.06 - FR.08). v0.6: ``retries`` / ``retryInterval`` as for
+  UpdateFirmware (``Downloading`` per attempt, ``DownloadFailed`` after the last); with ``maintenance.real_transfer``
+  the file is downloaded over HTTP(S) and its MD5 compared with ``checksum``, else nothing is downloaded. One file at a time: a new PublishFirmware replaces a publish
   in progress and the published file. UnpublishFirmware: ``DownloadOngoing`` while the publish has not ended
   (interpretation of L04.FR.04: the station's own download), ``Unpublished`` for the published file's checksum
   (L04.FR.01 / FR.02), else ``NoFirmware`` (L04.FR.03). TriggerMessage PublishFirmwareStatusNotification sends
@@ -295,8 +296,8 @@ Interpretations (not defined by the spec)
   (``NotSupported``). With security profile 3 the station then reconnects with the new certificate (A02.FR.08),
   falls back to the old one when that connection fails (A02.FR.28, DiscardedRenewedClientCertificate, A02.FR.29)
   and discards the old one once a boot is accepted (A02.FR.10); with profile 1 / 2 the certificate is only stored.
-  CertSigningWaitMinimum / CertSigningRepeatTimes (A02.FR.17 - FR.19, optional variables) are not modelled: an
-  unanswered CSR is not resent. InstallCertificate / DeleteCertificate / GetInstalledCertificateIds (M03 - M05)
+  CertSigningWaitMinimum / CertSigningRepeatTimes (A02.FR.17 - FR.19, v0.6, default 0 = off): an unanswered CSR
+  is resent with a new key, the wait doubling each time (see ``_sign_certificate``). InstallCertificate / DeleteCertificate / GetInstalledCertificateIds (M03 - M05)
   manage CSMSRootCertificate / ManufacturerRootCertificate / V2GRootCertificate / MORootCertificate entries;
   V2GCertificateChain is always ``NotFound``. SecurityEventNotification (A04): StartupOfTheDevice (the station is
   created), ResetOrReboot (a Reset or the firmware reboot), FirmwareUpdated (Installed), InvalidCsmsCertificate
@@ -383,6 +384,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import copy
 import functools
 import logging
@@ -398,6 +400,7 @@ from ...charging.power import PowerState
 from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary, union
 from ...rpc import CallError, wait_event
 from ...runtime.local_auth import AuthCache, ListUpdate, LocalAuthList, Reservation
+from ...runtime import meter_signing, transfer
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
 from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
@@ -635,7 +638,13 @@ class Station201(VersionStation):
         cfg = self.cfg = host.cfg
         self.ev, self.supply = host.ev, host.supply
         self._adapter = self.adapter_cls(strict=strict)
-        #: v0.4 signed meter value stub (``meter.signed``): also used for MeterValues outside a transaction.
+        #: Signed meter values (``meter.signed``, v0.6 real OCMF signatures): also used for MeterValues outside a
+        #: transaction. ``_key_sent``: transactions whose publicKey went out (OncePerTransaction).
+        self.meter_signer = meter_signing.signer_for(cfg) if cfg.meter.signed else None
+        self._key_sent: Dict[str, None] = {}
+        #: CSR re-sending (A02.FR.17 - FR.19, v0.6): the running re-send task and whether a CertificateSigned came.
+        self._csr_task: Optional[asyncio.Task] = None
+        self._csr_signed = False
         self._adapter.meter_signer = self._sign if cfg.meter.signed else None
         #: EVSEs by id, and the operator-API connector numbers (1 .. n through the EVSEs) -> (EVSE id, connector id).
         self.evses: Dict[int, _Evse] = {}
@@ -701,6 +710,7 @@ class Station201(VersionStation):
         #: Firmware update / log upload (M7).
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
+            verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
             send_firmware=self._send_firmware_status, send_log=self._send_log_status,
             busy=lambda: any(e.tx is not None for e in self.evses.values()),
             hold_changed=self._refresh_all,
@@ -960,6 +970,7 @@ class Station201(VersionStation):
             "connectors": [evse(i, self.evses[ev], c) for i, (ev, c) in self._cpoints.items()],
             **self.maint.snapshot(),
             "security": self.security.snapshot(),
+            "meter_public_key": self.meter_signer.public_key if self.meter_signer is not None else None,
         }
 
     def configuration(self) -> List[d.ConfigEntry]:
@@ -1416,10 +1427,11 @@ class Station201(VersionStation):
         only build it (its ``seqNo`` is taken) and return it."""
         now = self.host.clock()
         if readings is not None:
-            values = [meter_value(r.timestamp, r.samples, r.context, models=self.models, signer=self._adapter.meter_signer)
-                      for r in readings if r.samples] or None
+            values = [meter_value(r.timestamp, r.samples, r.context, models=self.models, signer=self._adapter.meter_signer,
+                                  tx_id=tx.tx_id) for r in readings if r.samples] or None
         else:
-            values = ([meter_value(now, samples, context.value, models=self.models, signer=self._adapter.meter_signer)]
+            values = ([meter_value(now, samples, context.value, models=self.models, signer=self._adapter.meter_signer,
+                                   tx_id=tx.tx_id)]
                       if samples and context else None)
         req = self.models.TransactionEventRequest(
             event_type=event, timestamp=now, trigger_reason=trigger, seq_no=tx.seq(),
@@ -2624,12 +2636,41 @@ class Station201(VersionStation):
 
     async def _sign_certificate(self) -> None:
         """A02.FR.02 / FR.03: a new key pair and its CSR in a SignCertificateRequest; Rejected drops the key (a
-        timeout or CALLERROR keeps it: the CSMS may still send the CertificateSigned)."""
+        timeout or CALLERROR keeps it: the CSMS may still send the CertificateSigned). v0.6 A02.FR.17 - FR.19:
+        with SecurityCtrlr.CertSigningWaitMinimum > 0, no accepted CertificateSigned within that many seconds
+        sends a new SignCertificateRequest, at most CertSigningRepeatTimes times, the wait doubling each time; a
+        Rejected answer ends the re-sending."""
+        self._csr_signed = False
+        if not await self._send_csr():
+            return
+        wait = self.dm.int_value(dm.CERT_SIGNING_WAIT_MINIMUM)
+        repeat = self.dm.int_value(dm.CERT_SIGNING_REPEAT_TIMES)
+        # A new SignCertificate cycle restarts the re-sending: the running task (of an earlier CSR) is cancelled.
+        # The task is a connection task, cancelled on disconnect: re-sending does not resume after a reconnect.
+        if self._csr_task is not None and not self._csr_task.done():
+            self._csr_task.cancel()
+        self._csr_task = None
+        if wait > 0 and repeat > 0:
+            self._csr_task = self.host.spawn(self._csr_resend(wait, repeat))
+
+    async def _send_csr(self) -> bool:
         csr = self.security.new_csr(self.cfg.serial or self.cfg.id, self.dm.value(dm.ORGANIZATION_NAME) or None)
         req = self.models.SignCertificateRequest(csr=csr, certificate_type=CertificateSigningUseEnumType.charging_station_certificate)
         res = await self.host.safe(self._adapter.send_sign_certificate(req), "SignCertificate")
         if res is not None and res.status is not GenericStatusEnumType.accepted:
             self.security.drop_csr(csr)
+            return False
+        return True
+
+    async def _csr_resend(self, wait: float, repeat: int) -> None:
+        for n in range(repeat):
+            await asyncio.sleep(wait * (2 ** n))
+            if self._csr_signed:
+                return
+            log.info("%s: no CertificateSigned after %ss, SignCertificate again (%d/%d)", self.cfg.id,
+                     wait * (2 ** n), n + 1, repeat)
+            if not await self._send_csr():
+                return
 
     def _certificate_signed(self, req: m.CertificateSignedRequest) -> m.CertificateSignedResponse:
         def rejected(code: str, why: str) -> m.CertificateSignedResponse:
@@ -2642,6 +2683,7 @@ class Station201(VersionStation):
         if st is not d.CertStatus.ACCEPTED:  # A02.FR.07
             self.security.record(SE.INVALID_CHARGING_STATION_CERTIFICATE, why, connected=self.host.connected)
             return rejected(REASON_INVALID_CERTIFICATE, why or "")
+        self._csr_signed = True  # A02.FR.17: no more re-sending
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, "new client certificate",
                              connected=self.host.connected)
         if self.cfg.client_cert_file is not None:  # profile 3: switch by reconnecting (A02.FR.08)
@@ -2712,9 +2754,19 @@ class Station201(VersionStation):
                                             status_info=self._info(REASON_INSTALLING if self.maint.installing
                                                                    else REASON_UNCANCELLABLE))
         fw = req.firmware
+        if self.cfg.maintenance.real_transfer and fw.signature is not None:  # L01.FR.02
+            why = transfer.check_signing_certificate(fw.signing_certificate,
+                                                     self.security.roots.get(d.CertUse.MANUFACTURER_ROOT) or [],
+                                                     self.host.clock())
+            if why is not None:
+                self.security.record(SE.INVALID_FIRMWARE_SIGNING_CERTIFICATE, why, connected=self.host.connected)
+                return self.models.UpdateFirmwareResponse(
+                    status=UpdateFirmwareStatusEnumType.invalid_certificate,
+                    status_info=self.models.StatusInfoType(reason_code="InvalidCertificate", additional_info=why))
         job = FirmwareJob(fw.location, _aware(fw.retrieve_date_time), install_at=_aware(fw.install_date_time),
                           retries=req.retries, retry_interval_s=req.retry_interval, request_id=req.request_id,
-                          signed=fw.signature is not None)
+                          signed=fw.signature is not None, signature=fw.signature,
+                          signing_certificate=fw.signing_certificate)
         canceled = self.maint.cancel_firmware()  # L02.FR.15
         self.host.after_reply(functools.partial(self.maint.start_firmware, job))
         return self.models.UpdateFirmwareResponse(status=UpdateFirmwareStatusEnumType.accepted_canceled if canceled
@@ -2744,7 +2796,8 @@ class Station201(VersionStation):
         if self._publishing():
             self._publish_task.cancel()
         self.published_firmware = None
-        job = {"location": req.location, "checksum": req.checksum, "request_id": req.request_id}
+        job = {"location": req.location, "checksum": req.checksum, "request_id": req.request_id,
+               "retries": req.retries, "retry_interval": req.retry_interval}
 
         def start() -> None:
             self._publish_task = self.host.spawn(self._run_publish(job))
@@ -2753,14 +2806,38 @@ class Station201(VersionStation):
         return self.models.PublishFirmwareResponse(status=GenericStatusEnumType.accepted)
 
     async def _run_publish(self, job: Dict[str, Any]) -> None:
+        """L03: Downloading (each attempt, ``retries`` / ``retryInterval`` as for UpdateFirmware) -> Downloaded ->
+        ChecksumVerified -> Published; DownloadFailed after the last failed attempt, InvalidChecksum, PublishFailed.
+        With ``maintenance.real_transfer`` the file is fetched over HTTP(S) and its MD5 compared with ``checksum``."""
         P, mc, rid = PublishFirmwareStatusEnumType, self.cfg.maintenance, job["request_id"]
-        await self._send_publish_status(P.downloading, rid)
-        await asyncio.sleep(mc.download_s)
-        if mc.fail_download:
+        attempts = 1 + max(0, job.get("retries") or 0)
+        interval = job.get("retry_interval")
+        interval = interval if interval is not None and interval >= 0 else mc.retry_interval_s
+        data: Optional[bytes] = None
+        for attempt in range(attempts):
+            await self._send_publish_status(P.downloading, rid)
+            if mc.real_transfer:
+                try:
+                    data = await transfer.download(job["location"], timeout_s=mc.transfer_timeout_s,
+                                                   max_bytes=mc.max_download_bytes, verify_tls=self.cfg.verify_tls,
+                                                   ca_file=self.cfg.ca_file)
+                    break
+                except transfer.TransferError as e:
+                    log.warning("%s: PublishFirmware download failed: %s", self.cfg.id, e)
+                    if e.kind == "unsupported":
+                        break
+            else:
+                await asyncio.sleep(mc.download_s)
+                if not mc.fail_download:
+                    break
+            if attempt + 1 < attempts:
+                await asyncio.sleep(interval)
+        if (data is None) if mc.real_transfer else mc.fail_download:
             await self._send_publish_status(P.download_failed, rid)
             return
         await self._send_publish_status(P.downloaded, rid)
-        if mc.fail_checksum:
+        bad = (hashlib.md5(data).hexdigest() != job["checksum"].lower()) if data is not None else mc.fail_checksum
+        if bad:
             await self._send_publish_status(P.invalid_checksum, rid)
             return
         await self._send_publish_status(P.checksum_verified, rid)
@@ -3147,6 +3224,28 @@ class Station201(VersionStation):
         else:  # E10: the transaction stays, the next plug resumes it
             self._tx_update(e, T.ev_communication_lost)
 
+    async def master_pass(self, connector: Optional[int], id_tag: str) -> A:
+        """C16 with a UI (v0.6): a master pass token is presented and the operator chooses the transaction of
+        ``connector`` (``None``: all of them, C16.FR.02) to stop, ``StopAuthorized`` / ``MasterPass``. ``Stopped``
+        when one was stopped, ``Unavailable`` when the chosen connector has none, ``Invalid`` when the token is not
+        accepted or not in AuthCtrlr.MasterPassGroupId (also when no MasterPassGroupId is set). An unknown
+        ``connector`` is ``Unavailable`` (nothing is asked of the CSMS)."""
+        if connector is not None and connector not in self._cpoints:
+            log.warning("%s: master pass on unknown connector %s (1..%d)", self.cfg.id, connector,
+                        self.connector_count)
+            return A.UNAVAILABLE
+        master = self.dm.value(dm.MASTER_PASS_GROUP_ID)
+        targets = [self._point(connector)[0]] if connector is not None else list(self.evses.values())
+        if not master:
+            return A.INVALID
+        pre = await self._authorize_info(id_tag)
+        if pre[0].status is not A.ACCEPTED or await self._group_of(id_tag, pre[0], pre[1]) != master:
+            return pre[0].status if pre[0].status is not A.ACCEPTED else A.INVALID
+        running = [x for x in targets if x.tx is not None]
+        for x in running:
+            self._ask_stop(x, T.stop_authorized, ReasonEnumType.master_pass, token=id_tag)
+        return A.STOPPED if running else A.UNAVAILABLE
+
     async def swipe(self, connector: int, id_tag: str) -> A:
         """Present an id token. ``Accepted`` = a transaction started (or the token waits for the cable),
         ``Stopped`` = it ended its own transaction; the authorization status when refused; ``Busy`` /
@@ -3298,22 +3397,46 @@ class Station201(VersionStation):
             raise ValueError(f"cache_token: {tag} is in the Local Authorization List (C13.FR.01: not cached)")
         self.cache.update(tag, d.IdTokenInfo(result), self.host.clock())
 
-    def _sign(self, ts: datetime, context: str, sv: Any) -> Any:
-        """The signed meter value **stub** of ``meter.signed`` (J01 / J02 / E01 DataSigned): a
-        ``signedMeterValue`` whose ``signedMeterData`` is base64 of a plain text restating the reading, for the
-        readings whose SampledDataCtrlr / AlignedDataCtrlr.SignReadings is true; ``None`` otherwise. It is not a
-        signature: the configured signing / encoding method and public key are reported as they are."""
+    def _sign(self, ts: datetime, context: str, sv: Any, tx_id: Optional[str] = None) -> Any:
+        """The ``signedMeterValue`` of ``meter.signed`` (J01 / J02 / E01 DataSigned, :mod:`.runtime.meter_signing`):
+        an OCMF reading signed with ECDSA-secp256r1-SHA256, for the energy register readings whose SampledDataCtrlr /
+        AlignedDataCtrlr.SignReadings is true; ``None`` otherwise. The publicKey follows
+        SampledDataCtrlr.PublicKeyWithSignedMeterValue: ``Never`` leaves it out (2.0.1: empty, the field is
+        required), ``OncePerTransaction`` sends it with the first signed value of each transaction (outside a
+        transaction: every time), ``EveryMeterValue`` always. OncePerTransaction details (simulator choices): the
+        key counts as sent when the value is *built* here, not when the message is delivered (a message lost or
+        refused later does not make the next one carry it again), and in a message with several signed
+        sampledValues (e.g. import and export registers) only the first one built carries it."""
         name = dm.ALIGNED_SIGN_READINGS if context == ReadingContextEnumType.sample_clock.value \
             else dm.SAMPLED_SIGN_READINGS
-        if not self.dm.bool_value(name):
+        signer = self.meter_signer
+        measurand = sv.measurand.value if sv.measurand is not None else None
+        if signer is None or not self.dm.bool_value(name) or not signer.signs(measurand):
             return None
+        unit = sv.unit_of_measure.unit if sv.unit_of_measure is not None else None
+        tx = self._tx_by_id(tx_id) if tx_id is not None else None
+        text = signer.ocmf(ts, context, measurand, float(sv.value), unit, tx_id=tx_id,
+                           id_token=tx.id_token if tx is not None else None)
         opts = self.cfg.meter
-        measurand = sv.measurand.value if sv.measurand is not None else "Energy.Active.Import.Register"
-        text = f"OCPPSim-unsigned;{self.cfg.id};{ts.isoformat()};{context};{measurand};{sv.value}"
+        mode = self.dm.value(dm.PUBLIC_KEY_WITH_SIGNED_METER_VALUE) or "EveryMeterValue"
+        send_key = mode == "EveryMeterValue" or (mode == "OncePerTransaction"
+                                                 and (tx_id is None or tx_id not in self._key_sent))
+        if send_key and tx_id is not None:
+            self._key_sent[tx_id] = None
+            while len(self._key_sent) > 64:  # only the running transactions matter
+                del self._key_sent[next(iter(self._key_sent))]
+        key = (opts.public_key or signer.public_key) if send_key else None
+        if key is None and self.models is m:
+            key = ""  # 2.0.1 SignedMeterValueType.publicKey is required
         return self.models.SignedMeterValueType(
             signed_meter_data=base64.b64encode(text.encode("utf-8")).decode("ascii"),
-            signing_method=opts.signing_method, encoding_method=opts.encoding_method, public_key=opts.public_key)
+            signing_method=opts.signing_method, encoding_method=opts.encoding_method, public_key=key)
 
+    def _tx_by_id(self, tx_id: str) -> Optional["_Tx"]:
+        for e in self.evses.values():
+            if e.tx is not None and e.tx.tx_id == tx_id:
+                return e.tx
+        return None
     # ------------------------------------------------------------ network configuration slots (B10, v0.4)
 
     def _apply_network_priority(self) -> None:

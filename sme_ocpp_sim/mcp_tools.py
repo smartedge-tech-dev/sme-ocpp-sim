@@ -152,6 +152,11 @@ def build_registry(app: Any) -> McpRegistry:
         "starts). Fails when the connector already has a transaction or is faulted.",
         "POST", "/api/chargers/{cid}/start", _obj({"connector": _CONNECTOR, "id_tag": _ID_TAG_DEFAULTED}),
         destructive=False)
+    add("master_pass_stop", "OCPP 2.0.1 / 2.1 C16 with a UI: present a master pass token (its group is "
+        "AuthCtrlr.MasterPassGroupId) and stop the chosen connector's transaction, or every transaction when no "
+        "connector is given (StopAuthorized / MasterPass).",
+        "POST", "/api/chargers/{cid}/master-pass", _obj({"connector": _CONNECTOR, "id_tag": _ID_TAG_REQUIRED}, ["id_tag"]),
+        destructive=False)
     add("stop_transaction", "Stop the connector's transaction locally (reason Local).",
         "POST", "/api/chargers/{cid}/stop", conn, destructive=False)
     add("data_transfer", "Send a DataTransfer CALL from the charger to the CSMS and return its answer "

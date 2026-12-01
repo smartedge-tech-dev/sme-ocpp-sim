@@ -359,6 +359,8 @@ RESERVATION_NON_EVSE_SPECIFIC = (RESERVATION, "NonEvseSpecific")
 BASIC_AUTH_PASSWORD = (SECURITY, "BasicAuthPassword")
 CERTIFICATE_ENTRIES = (SECURITY, "CertificateEntries")
 ORGANIZATION_NAME = (SECURITY, "OrganizationName")
+CERT_SIGNING_WAIT_MINIMUM = (SECURITY, "CertSigningWaitMinimum")
+CERT_SIGNING_REPEAT_TIMES = (SECURITY, "CertSigningRepeatTimes")
 #: CertificateEntries maxLimit: the CA certificate store capacity (``runtime.security.CERT_MAX``).
 CERTIFICATE_ENTRIES_MAX = 20
 INSTANCE_CHARGING_PROFILES = "ChargingProfiles"
@@ -405,6 +407,9 @@ WRITE_ONLY_PROBE = (OCPPSIM_COMPONENT, "WriteOnlyProbe")
 WRITE_ONLY_PROBE_MAX = 64
 SAMPLED_SIGN_READINGS = (SAMPLED_DATA, "SignReadings")
 ALIGNED_SIGN_READINGS = (ALIGNED_DATA, "SignReadings")
+#: v0.6 (J02.FR.05 / FR.06): when the publicKey goes with a signed meter value.
+PUBLIC_KEY_WITH_SIGNED_METER_VALUE = (SAMPLED_DATA, "PublicKeyWithSignedMeterValue")
+PUBLIC_KEY_MODES = ("Never", "OncePerTransaction", "EveryMeterValue")
 NETWORK_SLOTS = ("1", "2", "3")
 TARIFF_COST = "TariffCostCtrlr"
 INSTANCE_TARIFF = "Tariff"
@@ -968,7 +973,9 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
             variable_instance=INSTANCE_TX_EVENT),
         var(MESSAGE_ATTEMPT_INTERVAL, DT.integer, str(DEFAULT_MESSAGE_ATTEMPT_INTERVAL_S), unit="s", min_limit=0,
             variable_instance=INSTANCE_TX_EVENT),
-        ro((OCPP_COMM, "FileTransferProtocols"), DT.member_list, "", values_list=FILE_TRANSFER_PROTOCOLS),
+        ro((OCPP_COMM, "FileTransferProtocols"), DT.member_list,
+           "HTTP,HTTPS" if getattr(getattr(cfg, "maintenance", None), "real_transfer", False) else "",
+           values_list=FILE_TRANSFER_PROTOCOLS),
         var(NETWORK_CONFIGURATION_PRIORITY, DT.sequence_list, "1", values_list=NETWORK_SLOTS),
         ro((OCPP_COMM, "NetworkProfileConnectionAttempts"), DT.integer, "3"),
         ro((OCPP_COMM, "OfflineThreshold"), DT.integer, "60", unit="s"),
@@ -1002,6 +1009,9 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         ro(CERTIFICATE_ENTRIES, DT.integer, "0", max_limit=CERTIFICATE_ENTRIES_MAX,
            getter=(lambda: str(certificate_entries())) if certificate_entries is not None else None),
         var(ORGANIZATION_NAME, DT.string, cfg.vendor, max_limit=50),
+        # v0.6 A02.FR.17 - FR.19: re-send the SignCertificateRequest when no CertificateSigned came (0 = off)
+        var(CERT_SIGNING_WAIT_MINIMUM, DT.integer, "0", unit="s", min_limit=0),
+        var(CERT_SIGNING_REPEAT_TIMES, DT.integer, "0", min_limit=0),
         ro((SECURITY, "AdditionalRootCertificateCheck"), DT.boolean, "false"),
         var(BASIC_AUTH_PASSWORD, DT.string, cfg.password or "", mutability=MU.write_only,
             min_limit=PASSWORD_MIN, max_limit=PASSWORD_MAX),
@@ -1085,7 +1095,9 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
     out.append(var(WRITE_ONLY_PROBE, DT.string, "", mutability=MU.write_only, max_limit=WRITE_ONLY_PROBE_MAX))
     meter = getattr(cfg, "meter", None)
     if getattr(meter, "signed", False):  # v0.4 signed meter value stub (charger ``meter.signed``)
-        out += [var(SAMPLED_SIGN_READINGS, DT.boolean, "true"), var(ALIGNED_SIGN_READINGS, DT.boolean, "true")]
+        out += [var(SAMPLED_SIGN_READINGS, DT.boolean, "true"), var(ALIGNED_SIGN_READINGS, DT.boolean, "true"),
+                var(PUBLIC_KEY_WITH_SIGNED_METER_VALUE, DT.option_list, "EveryMeterValue",
+                    values_list=PUBLIC_KEY_MODES)]
     return out
 
 

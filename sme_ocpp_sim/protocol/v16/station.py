@@ -234,6 +234,7 @@ from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary
 from ...rpc import CallError, wait_event
 from ...rpc.transport import derived_security_profile
 from ...runtime.local_auth import AuthCache, LocalAuthList, Reservation
+from ...runtime import meter_signing, transfer
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
 from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
@@ -308,6 +309,8 @@ SEND_LIST_MAX_KEY = "SendLocalListMaxLength"
 RESERVE_ZERO_KEY = "ReserveConnectorZeroSupported"
 SECURITY_PROFILE_KEY = "SecurityProfile"
 CPO_NAME_KEY = "CpoName"
+CSR_WAIT_KEY = "CertSigningWaitMinimum"
+CSR_REPEAT_KEY = "CertSigningRepeatTimes"
 CERT_STORE_MAX_KEY = "CertificateStoreMaxLength"
 AUTH_KEY_KEY = "AuthorizationKey"
 #: AuthorizationKey length (WP ed.4 §7.2 / A00.FR.205: minimal 16 bytes, at most 40 hexadecimal digits).
@@ -417,6 +420,16 @@ class Station16(VersionStation):
         self.ev, self.supply = host.ev, host.supply
         self.profiles = ProfileStore(cfg.connectors)
         self._adapter = Adapter16(strict=strict)
+        #: CSR re-sending (v0.6): the running re-send task and whether a CertificateSigned came.
+        self._csr_task: Optional[asyncio.Task] = None
+        self._csr_signed = False
+        #: Signed meter values (``meter.signed``, v0.6): OCMF SampledValues with format SignedData.
+        self.meter_signer = meter_signing.signer_for(cfg) if cfg.meter.signed else None
+        #: tx id -> id tag of ended transactions, for the IS / ID of their signed readings sent later.
+        self._signed_tags: Dict[str, str] = {}
+        if self.meter_signer is not None:
+            self._adapter.meter_signer = self._sign
+            log.info("%s: meter public key %s", cfg.id, self.meter_signer.public_key)
         names = {k.name for k in self._adapter.config_keys}
         url = getattr(host, "csms_url", "") or ""
         profile = derived_security_profile(cfg.password, url, cfg.client_cert_file is not None)
@@ -447,6 +460,7 @@ class Station16(VersionStation):
         #: Firmware update / diagnostics upload (M7).
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
+            verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
             send_firmware=self._send_firmware,
             send_log=self._send_log,
             busy=lambda: any(c.tx is not None for c in self.conns.values()),
@@ -622,7 +636,34 @@ class Station16(VersionStation):
             "connectors": [conn(c) for c in self.conns.values()],
             **self.maint.snapshot(),
             "security": self.security.snapshot(),
+            "meter_public_key": self.meter_signer.public_key if self.meter_signer is not None else None,
         }
+
+    def _sign(self, ts: datetime, context: str, s: d.Sample, tx_id: Optional[str]) -> Optional[str]:
+        """The SignedData ``value`` of an energy register reading (``meter.signed``); ``None`` for other measurands.
+
+        Encoding: OCPP 1.6 §7.47 ValueFormat defines SignedData as "a signed binary data block, encoded as hex
+        data" (the 1.6 Security Whitepaper ed.4 does not cover signed meter values), so the value is the hex of the
+        UTF-8 OCMF text. ``IS`` / ``ID`` come from the transaction's id tag, also for the readings sent after the
+        connector's transaction was cleared (StopTransaction ``transactionData``, queued MeterValues):
+        :meth:`_remember_tag` captures it before."""
+        signer = self.meter_signer
+        if signer is None or not signer.signs(s.measurand):
+            return None
+        tag = None
+        if tx_id is not None:
+            tag = next((c.tx.id_tag for c in self.conns.values() if c.tx is not None and c.tx.tx_id == tx_id),
+                       None) or self._signed_tags.get(tx_id)
+        text = signer.ocmf(ts, context, s.measurand, s.value, s.unit, tx_id=tx_id, id_token=tag)
+        return text.encode("utf-8").hex()
+
+    def _remember_tag(self, tx: "_Tx") -> None:
+        """Keep the id tag of an ending transaction for its signed readings sent later (bounded)."""
+        if self.meter_signer is None or tx.tx_id is None or not tx.id_tag:
+            return
+        self._signed_tags[tx.tx_id] = tx.id_tag
+        while len(self._signed_tags) > 64:
+            del self._signed_tags[next(iter(self._signed_tags))]
 
     # ================================================================== configuration changes
 
@@ -1450,6 +1491,7 @@ class Station16(VersionStation):
         st = tx.ended
         assert st is not None and tx.tx_id is not None
         out: List[_OutMsg] = self._faults(c).flush()
+        self._remember_tag(tx)  # before the connector's tx is cleared: transactionData still carries IS / ID
         ev = d.TxEnded(c.id, tx.tx_id, st.meter_stop_wh, st.timestamp, st.reason, tx.stop_tag or tx.id_tag,
                        st.samples,
                        readings=st.readings)
@@ -1715,16 +1757,44 @@ class Station16(VersionStation):
 
     async def _sign_certificate(self) -> None:
         """A new key pair and its CSR in a SignCertificate; a Rejected answer drops the key (a timeout or
-        CALLERROR keeps it: the CSMS may still send the CertificateSigned)."""
+        CALLERROR keeps it: the CSMS may still send the CertificateSigned). v0.6 (WP ed.4 §7 CertSigningWaitMinimum /
+        CertSigningRepeatTimes, A02.FR.17 - FR.19): no accepted CertificateSigned within the wait sends a new
+        SignCertificate, at most RepeatTimes times, the wait doubling each time; Rejected ends the re-sending."""
+        self._csr_signed = False
+        if not await self._send_csr():
+            return
+        wait, repeat = self.store.get_int(CSR_WAIT_KEY), self.store.get_int(CSR_REPEAT_KEY)
+        # A new SignCertificate cycle restarts the re-sending: the running task (of an earlier CSR) is cancelled.
+        # The task is a connection task, cancelled on disconnect: re-sending does not resume after a reconnect.
+        if self._csr_task is not None and not self._csr_task.done():
+            self._csr_task.cancel()
+        self._csr_task = None
+        if wait > 0 and repeat > 0:
+            self._csr_task = self.host.spawn(self._csr_resend(wait, repeat))
+
+    async def _send_csr(self) -> bool:
         csr = self.security.new_csr(self.cfg.serial or self.cfg.id, self.store.value(CPO_NAME_KEY) or None)
         if await self.host.safe(self._adapter.send_sign_certificate(csr), "SignCertificate") is False:
             self.security.drop_csr(csr)
+            return False
+        return True
+
+    async def _csr_resend(self, wait: float, repeat: int) -> None:
+        for n in range(repeat):
+            await asyncio.sleep(wait * (2 ** n))
+            if self._csr_signed:
+                return
+            log.info("%s: no CertificateSigned after %ss, SignCertificate again (%d/%d)", self.cfg.id,
+                     wait * (2 ** n), n + 1, repeat)
+            if not await self._send_csr():
+                return
 
     def _certificate_signed(self, cmd: d.CertificateSigned) -> d.CertStatus:
         st, why = self.security.accept_signed(cmd.chain)
         if st is not d.CertStatus.ACCEPTED:
             self.security.record(SE.INVALID_CHARGING_STATION_CERTIFICATE, why, connected=self.host.connected)
             return st
+        self._csr_signed = True  # no more re-sending
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, "new client certificate",
                              connected=self.host.connected)
         if self.cfg.client_cert_file is not None:  # profile 3: switch by reconnecting (A02.FR.08)
@@ -1832,6 +1902,13 @@ class Station16(VersionStation):
         if self.maint.firmware_locked:
             log.info("%s: SignedUpdateFirmware rejected: the running firmware update cannot be cancelled", self.cfg.id)
             return d.MaintAnswer.REJECTED
+        if self.cfg.maintenance.real_transfer:  # WP ed.4 §4 / L01.FR.02: the signing certificate is checked first
+            why = transfer.check_signing_certificate(cmd.signing_certificate,
+                                                     self.security.roots.get(d.CertUse.MANUFACTURER_ROOT) or [],
+                                                     self.host.clock())
+            if why is not None:
+                self.security.record(SE.INVALID_FIRMWARE_SIGNING_CERTIFICATE, why, connected=self.host.connected)
+                return d.MaintAnswer.INVALID_CERTIFICATE
         job = FirmwareJob(cmd.location, cmd.retrieve_at, install_at=cmd.install_at, retries=cmd.retries,
                           retry_interval_s=cmd.retry_interval_s, request_id=cmd.request_id, signed=True,
                           signature=cmd.signature, signing_certificate=cmd.signing_certificate,

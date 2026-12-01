@@ -255,6 +255,21 @@ async def swipe(engine: OcppEngine, cid: str, connector: int = 1, id_tag: Option
 
 
 @_seq
+async def master_pass(engine: OcppEngine, cid: str, connector: Optional[int] = None,
+                      id_tag: Optional[str] = None) -> Dict[str, Any]:
+    """C16 with a UI (OCPP 2.0.1 / 2.1): present a master pass token and stop the chosen connector's transaction
+    (``connector`` None: every transaction). ``status``: Stopped / Unavailable (no transaction there) / Invalid
+    (not a master pass token) or the token's authorization status."""
+    rt = runtime(engine, cid) if connector is None else _ready(engine, cid, connector)
+    if id_tag is None:
+        raise OpError("invalid", "id_tag: required")
+    if rt.adapter.version == "1.6":
+        raise OpError("invalid", "master pass: OCPP 2.0.1 / 2.1 only")
+    status = await rt.master_pass(connector, id_tag)
+    return {"ok": True, "status": status.value}
+
+
+@_seq
 async def start(engine: OcppEngine, cid: str, connector: int = 1, id_tag: Optional[str] = None) -> Dict[str, Any]:
     """Plug in and present an id tag (default: the charger's first configured one).
 

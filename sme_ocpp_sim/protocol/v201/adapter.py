@@ -130,19 +130,19 @@ def sampled_values(samples: Sequence[d.Sample], context: str, models: Any = m) -
             for s in samples]
 
 
-#: ``(timestamp, context, sampled value) -> SignedMeterValueType or None``: the signed meter value stub of a station
-#: with ``meter.signed`` (see ``Station201._sign``).
-MeterSigner = Callable[[datetime, str, Any], Any]
+#: ``(timestamp, context, sampled value, transaction id) -> SignedMeterValueType or None``: the signed meter value of a
+#: station with ``meter.signed`` (see ``Station201._sign``).
+MeterSigner = Callable[[datetime, str, Any, Optional[str]], Any]
 
 
 def meter_value(ts: datetime, samples: Sequence[d.Sample], context: str, models: Any = m,
-                signer: Optional[MeterSigner] = None) -> m.MeterValueType:
+                signer: Optional[MeterSigner] = None, tx_id: Optional[str] = None) -> m.MeterValueType:
     """One ``MeterValueType``; ``samples`` must not be empty (``sampledValue`` has ``minItems`` 1). ``signer``
-    adds each value's ``signedMeterValue`` (when it returns one)."""
+    adds each value's ``signedMeterValue`` (when it returns one); ``tx_id``: the transaction it belongs to."""
     values = sampled_values(samples, context, models=models)
     if signer is not None:
         for sv in values:
-            sv.signed_meter_value = signer(ts, context, sv)
+            sv.signed_meter_value = signer(ts, context, sv, tx_id)
     return models.MeterValueType(timestamp=ts, sampled_value=values)
 
 

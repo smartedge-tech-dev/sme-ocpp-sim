@@ -10,6 +10,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Real signed meter values (#119): `meter.signed` now signs every energy register reading as OCMF with
+  ECDSA-secp256r1-SHA256 using the charger's own EC P-256 key (`meter.signing_key_file`, created when missing; else
+  `<id>-meter-key.pem` next to `client_key_file`; else an in-memory key). OCPP 2.0.1 / 2.1 `signedMeterValue`
+  (`encodingMethod` OCMF) with SampledDataCtrlr.PublicKeyWithSignedMeterValue (Never / OncePerTransaction /
+  EveryMeterValue); OCPP 1.6 an extra SampledValue with `format` SignedData. The public key is in the charger state
+  (`meter_public_key`); `runtime.meter_signing.verify_ocmf()` verifies a value.
+- Optional real firmware / log transfer (`maintenance.real_transfer`, default off): HTTP(S) download of
+  (Signed)UpdateFirmware / PublishFirmware, signature check against the signing certificate (InvalidSignature;
+  `InvalidCertificate` answer + InvalidFirmwareSigningCertificate event for an invalid certificate, chained to an
+  installed ManufacturerRootCertificate when there is one), PublishFirmware MD5 check, GetLog / GetDiagnostics upload
+  by HTTP PUT or POST; `transfer_timeout_s`, `max_download_bytes`, `upload_method`. FTP / SFTP are not supported (the
+  attempt fails: DownloadFailed / UploadFailure). OCPPCommCtrlr.FileTransferProtocols reports `HTTP,HTTPS` then.
+- PublishFirmware (2.0.1 L03) honours `retries` / `retryInterval` (Downloading per attempt, DownloadFailed after
+  the last).
+- CSR re-sending (A02.FR.17 - FR.19): SecurityCtrlr.CertSigningWaitMinimum / CertSigningRepeatTimes (1.6: the
+  configuration keys of the same name) send a new SignCertificate when no CertificateSigned was accepted, the wait
+  doubling each time.
+- C16 with a UI: `POST /api/chargers/{id}/master-pass`, MCP `master_pass_stop` and a Web UI button stop the chosen
+  transaction with a master pass token (2.0.1 / 2.1).
+- `basic_auth_on_challenge` (TC_A_01 variant): the first handshake goes without the Authorization header, Basic Auth
+  only after HTTP 401.
+- Example config `configs/security-demo.yaml`.
+- Scenario op `master_pass` (`connector`, `id_tag`): C16 with a UI in scenarios. Certification pre-check: TC_C_48_CSMS
+  (two EVSEs, only the selected transaction ends StopAuthorized / MasterPass) and TC_E_11/J_04/J_11_CSMS (real
+  signatures, `signingMethod` ECDSA-secp256r1-SHA256 / `encodingMethod` OCMF checked) are now covered (2.0.1: 213
+  covered, 27 partial, 11 not covered).
+
 - DC charging (model level L2, #117): charger / EVSE option `current_type` (`AC` / `DC`; an EVSE whose connectors are
   all `cCCS1` / `cCCS2` / `cG105` (CHAdeMO) / `cChaoJi` is DC by default). `ev_models` `max_dc_kw` now takes effect,
   with the new `max_dc_current_a`, `dc_curve` (SoC taper, CC/CV-like) and `battery_voltage_v` (rising with SoC). DC
@@ -92,6 +119,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   2.13.4); a charger without a configured connector type reports `Unknown`, so reports carry one more variable per
   connector. ReserveNow `connectorType` is still ignored on a charger with no configured connector type.
 - TriggerMessage StatusNotification naming a connector sends only that connector's status.
+
+### Fixed
+
+- Real transfer: redirects are followed at most 5 hops, every target is re-checked (only HTTP / HTTPS), https -> http
+  is refused and an http -> https hop is verified with the charger's `verify_tls` / `ca_file`; a download has a total
+  deadline (`transfer_timeout_s`) besides the socket timeout, is not copied after reading and the image is dropped
+  after the signature check.
+- Meter signing key: written atomically (an existing file made concurrently is loaded instead), a group / world
+  readable key file is warned about (POSIX), a corrupt or wrong-curve key file gives a clear error.
+- OCPP 1.6 SignedData: the value is the hex of the OCMF text (OCPP 1.6 §7.47 ValueFormat; the Security Whitepaper does
+  not cover signed meter values), and the StopTransaction `transactionData` readings keep IS / ID after the
+  connector's transaction is cleared.
+- CSR re-sending restarts with each new SignCertificate cycle; it does not resume after a reconnect.
+- `master_pass` with an unknown connector answers Unavailable instead of raising.
 
 ## [0.5.1] - 2026-12-01
 
@@ -255,7 +296,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and `cert/1.6` 64 covered, 13 partial, 0 not covered.
 - OCPP 2.0.1 / 2.1 signed meter value stub (v0.4): charger `meter.signed` (with `signing_method`,
   `encoding_method`, `public_key`) adds SampledDataCtrlr / AlignedDataCtrlr.SignReadings and a `signedMeterValue`
-  with dummy `signedMeterData` (not a real signature); TxStartPoint DataSigned then starts with
+  with dummy `signedMeterData` (not a real signature; real OCMF signatures since v0.6); TxStartPoint DataSigned then starts with
   `SignedDataReceived`. TC_E_11/J_04/J_11_CSMS are partial (they need `meter.signed`).
 - Scenario op `cache_token` (2.0.1 / 2.1): put a token into the Authorization Cache, as a tester pre-configures a
   station; TC_C_20_CSMS is covered. New Device Model variable `OCPPSim.WriteOnlyProbe` (WriteOnly, read by
@@ -304,7 +345,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the new scenario op `set_variable` (the station's own setting, also for ReadOnly variables). A transaction
   started before the cable ends after EVConnectionTimeOut (EVConnectTimeout / Timeout).
 - Certification pre-check: 12 more covered 2.0.1 cases (TC_E_02/08/09/10/12/16/17/19/22/26/39_CSMS,
-  TC_F_04_CSMS). TC_E_11_CSMS (DataSigned) stays not covered: signed meter values are not modelled.
+  TC_F_04_CSMS). TC_E_11_CSMS (DataSigned) is partial: it needs `meter.signed` (a stub until v0.6, real signatures since).
 - Certification pre-check, OCPP 2.0.1 security cases: 29 more scenarios for blocks A (security profiles, Basic auth
   password update, station certificate renewal), L (secure firmware answers) and M (install / list / delete
   certificates). TC_M_20_CSMS is partial (only SHA256 hashes); the Basic auth / TLS cases are partial because they

@@ -43,6 +43,7 @@ stdio だけに対応したクライアント（Claude Desktop など）は `npx
 | `plug_in` / `unplug` | `POST /api/chargers/{id}/plug` / `unplug` | EV ケーブル |
 | `authorize` | `POST /api/chargers/{id}/swipe` | ID タグの提示（開始 / 停止） |
 | `start_transaction` / `stop_transaction` | `POST /api/chargers/{id}/start` / `stop` | プラグ接続 + ID タグ / ローカル停止 |
+| `master_pass_stop` | `POST /api/chargers/{id}/master-pass` | C16：マスターパスで選んだ取引を停止 |
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | CSMS へ DataTransfer を送信 |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | コネクタの故障 |
 | `set_external_limit` | `POST /api/chargers/{id}/external-limit` | 外部充電制限（2.0.1 / 2.1） |

@@ -332,6 +332,17 @@ class MaintenanceConfig(StrictModel):
     #: OCPP 2.0.1 PublishFirmware (L03, the station as a Local Controller): the MD5 check / the publishing fails.
     fail_checksum: bool = False
     fail_publish: bool = False
+    #: v0.6: really transfer the files over HTTP(S) (``runtime.transfer``): UpdateFirmware / SignedUpdateFirmware /
+    #: PublishFirmware download from ``location`` (a signed firmware is verified against its signing certificate),
+    #: GetLog / GetDiagnostics upload a generated log to ``remoteLocation``. Other schemes (ftp://, sftp://) are not
+    #: supported: the attempt fails (DownloadFailed / UploadFailure). ``false`` = the simulated steps above.
+    real_transfer: bool = False
+    #: Timeout of one HTTP request (connect + transfer), seconds.
+    transfer_timeout_s: float = Field(30.0, gt=0, le=3600)
+    #: A download larger than this fails (DownloadFailed).
+    max_download_bytes: int = Field(64 * 1024 * 1024, ge=1)
+    #: HTTP method of a log upload.
+    upload_method: Literal["PUT", "POST"] = "PUT"
 
 
 class MeterOptions(StrictModel):
@@ -349,12 +360,18 @@ class MeterOptions(StrictModel):
     - ``tx_data_max_samples``: at most this many sampled and as many clock-aligned readings are kept for one
       transaction's StopTransaction ``transactionData`` / Ended ``meterValue`` (the oldest is dropped first, with
       one warning per transaction).
-    - ``signed`` (OCPP 2.0.1 / 2.1, v0.4): a signed meter value **stub**. The Device Model gets
-      SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings (default true) and every sampled value of a
-      reading whose SignReadings is true carries a ``signedMeterValue`` with ``signing_method``,
-      ``encoding_method``, ``public_key`` and a base64 ``signedMeterData`` that only restates the value (no real
-      signature: a CSMS that verifies signatures rejects it). TxStartPoint ``DataSigned`` then starts the
-      transaction with triggerReason ``SignedDataReceived`` (otherwise it acts as ``PowerPathClosed``).
+    - ``signed`` (v0.6: real signatures, :mod:`.runtime.meter_signing`): every energy register reading is signed
+      as OCMF with ECDSA-secp256r1-SHA256 by the charger's own EC P-256 key. OCPP 2.0.1 / 2.1: the Device Model gets
+      SampledDataCtrlr / AlignedDataCtrlr.SignReadings (default true) and SampledDataCtrlr.PublicKeyWithSignedMeterValue
+      (Never / OncePerTransaction / EveryMeterValue, default EveryMeterValue); such a value carries a
+      ``signedMeterValue``. TxStartPoint ``DataSigned`` then starts the transaction with triggerReason
+      ``SignedDataReceived`` (otherwise it acts as ``PowerPathClosed``). OCPP 1.6: each MeterValue (and
+      StopTransaction ``transactionData``) gets one more SampledValue per energy register with ``format``
+      SignedData and the hex of the OCMF text as its value (1.6 §7.47 ValueFormat).
+    - ``signing_key_file``: PEM file of the EC P-256 key (created when missing); ``None`` = next to
+      ``client_key_file`` as ``<id>-meter-key.pem``, or in memory for the run when there is none.
+    - ``signing_method`` / ``encoding_method`` / ``public_key``: reported as given (pre-check knobs: a wrong method or
+      key must make a verifying CSMS fail); ``public_key`` ``None`` = the signing key's (base64 DER).
     """
 
     begin_end_messages: bool = False
@@ -362,10 +379,10 @@ class MeterOptions(StrictModel):
     post_tx_delay_s: float = Field(0.0, ge=0)
     tx_data_max_samples: int = Field(1000, ge=1, le=10000)
     signed: bool = False
-    signing_method: str = Field("OCPPSim-unsigned", min_length=1, max_length=50)
-    encoding_method: str = Field("OCPPSim", min_length=1, max_length=50)
-    #: Base64 text; the default decodes to ``OCPPSim dummy public key``.
-    public_key: str = Field("T0NQUFNpbSBkdW1teSBwdWJsaWMga2V5", min_length=1, max_length=2500)
+    signing_key_file: Optional[QuotedStr] = None
+    signing_method: str = Field("ECDSA-secp256r1-SHA256", min_length=1, max_length=50)
+    encoding_method: str = Field("OCMF", min_length=1, max_length=50)
+    public_key: Optional[str] = Field(None, min_length=1, max_length=2500)
 
 
 class MeterImpairment(StrictModel):
@@ -573,6 +590,10 @@ class ChargerConfig(StrictModel):
     #: Basic Auth username (security profile 1 / 2); ``None`` = the charger id (the OCPP rule). Pre-certification
     #: knob: a CSMS must refuse any other username (2.0.1 TC_A_02).
     basic_auth_user: Optional[QuotedStr] = Field(None, min_length=1)
+    #: Security profile 1 / 2 (v0.6, 2.0.1 TC_A_01 variant): the first handshake of every connection goes without
+    #: the Authorization header; only when the CSMS answers HTTP 401 the charger retries at once with Basic Auth
+    #: (an HTTP client answering a challenge). ``false`` = send the credentials with the first handshake.
+    basic_auth_on_challenge: bool = False
     #: Sec-WebSocket-Protocol values the charger offers, in order; ``None`` = only its own (``ocpp1.6`` /
     #: ``ocpp2.0.1`` / ``ocpp2.1``). Pre-certification knob (1.6 TC_088): offer e.g. ``[ocpp0.1]`` and the CSMS
     #: must refuse; the CSMS must always select the charger's own subprotocol, else the connection fails.

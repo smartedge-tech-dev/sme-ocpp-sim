@@ -170,6 +170,7 @@ chargers:
 | `verify_tls` | `true` | `false` 跳过证书校验（仅限测试；日志中会输出警告） |
 | `require_subprotocol` | `true` | `false` 时即使 CSMS 未回显 `ocpp1.6` / `ocpp2.0.1` 子协议也保持连接 |
 | `basic_auth_user` | （充电桩 ID） | Basic 认证用户名；其它值是预检用开关（2.0.1 TC_A_02：CSMS 必须拒绝） |
+| `basic_auth_on_challenge` | `false` | 安全配置 1 / 2：首次握手不带 Authorization 头，只有收到 HTTP 401 时才立即带 Basic 认证重试（2.0.1 TC_A_01 变体） |
 | `offered_subprotocols` | （仅自身） | 按顺序提供的 Sec-WebSocket-Protocol（1.6 TC_088：`[ocpp0.1]`）；CSMS 仍须选择充电桩自身的子协议 |
 | `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`：GetInstalledCertificateIds 报告的哈希算法；场景操作 `set_variable` 的 OCPPSim.CertificateHashAlgorithm 可修改 |
 | `unlock_result` | `Unlocked` | OCPP 1.6：UnlockConnector 的应答 `Unlocked` / `UnlockFailed` / `NotSupported`；除 `NotSupported` 外先停止进行中的交易 |
@@ -240,6 +241,10 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 | `maintenance.fail_install_verification` | `false` | 安全更新（2.0.1、1.6 SignedUpdateFirmware）的安装在 `Installing` 之后以 `InstallVerificationFailed` 结束；其它情况为 `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | 进行中的固件更新不可取消：在其结束前，新的 (Signed)UpdateFirmware 被 `Rejected`（1.6 UpdateFirmware：忽略），而不是替换它（`AcceptedCanceled`） |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充电桩作为 Local Controller）：MD5 校验 / 发布失败 |
+| `maintenance.real_transfer` | `false` | 通过 HTTP(S) 真实传输：(Signed)UpdateFirmware / PublishFirmware 下载 `location`（签名固件用签名证书校验，PublishFirmware 校验 MD5），GetLog / GetDiagnostics 把生成的日志上传到 `remoteLocation`。不支持 FTP / FTPS / SFTP：该次尝试失败（DownloadFailed / UploadFailure）。`false` = 模拟 |
+| `maintenance.transfer_timeout_s` | `30` | 单次 HTTP 请求超时 |
+| `maintenance.max_download_bytes` | `67108864` | 超过此大小的下载失败（DownloadFailed） |
+| `maintenance.upload_method` | `PUT` | `PUT`（到 `remoteLocation`，以 `/` 结尾时附加文件名）或 `POST`（multipart/form-data 字段 `file`） |
 
 ### variables（OCPP 2.0.1） { #variables }
 
@@ -258,7 +263,7 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 
 充电桩行为设置（v0.4），通过 `variables:` 或场景操作 `set_variable` 设置（对 CSMS 为 ReadOnly 的也可以）：`TxCtrlr.TxStartPoint` / `TxStopPoint`（默认 `PowerPathClosed`；可为 ParkingBayOccupancy、EVConnected、Authorized、DataSigned、PowerPathClosed、EnergyTransfer 的任意列表）与 `TxCtrlr.StopTxOnEVSideDisconnect`（默认 `true`；`false` 时拔枪后交易继续）；`AlignedDataCtrlr.Interval`（ReadWrite，秒，默认 `0` = 关闭：在按充电桩时钟 UTC 零点起算的每个边界，为 evseId 0 与空闲 EVSE 发送 MeterValues，为交易中的 EVSE 发送 `Updated` `MeterValueClock`，context `Sample.Clock`，测量项取自 `AlignedDataCtrlr.Measurands`）与 `AlignedDataCtrlr.SendDuringIdle`（默认 `false`；`true` 时交易进行中不发送）；`DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]`（默认 50；超出的 GetVariables / SetVariables 以 CALLERROR `OccurrenceConstraintViolation` 应答，报告按此条数分段）。 DisplayMessageCtrlr（v0.4）：`Enabled`（默认 `true`；`false` 时 SetDisplayMessage 返回 `Rejected`）、`SupportedFormats` / `SupportedPriorities` / `SupportedStates`（默认全部取值；缩小后 SetDisplayMessage 返回 `NotSupportedMessageFormat` / `NotSupportedPriority` / `NotSupportedState`）；`DisplayMessages` 为已设置的消息数（maxLimit 10）。 MonitoringCtrlr（v0.4）：`Enabled`（默认 `true`；`false` 时不发送监控事件，SetVariableMonitoring / SetMonitoringBase / SetMonitoringLevel 返回 `Rejected`）、`ItemsPerMessage[SetVariableMonitoring|ClearVariableMonitoring]`（默认 50，ReadOnly）、`OfflineQueuingSeverity`（默认 `0`）、`ActiveMonitoringBase` / `ActiveMonitoringLevel`（由 CSMS 设置），OCPP 2.1 的 `MaxPeriodicEventStreams`（默认 `4`，ReadOnly；`0` = 无周期事件流）。设置 `ChargingStation.Problem`（默认 `false`）表示充电桩故障，触发硬接线监控。
 
-签名计量值桩实现（v0.4，OCPP 2.0.1 / 2.1）：`meter.signed: true` 会增加 SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings（默认 true），这类读数的每个 sampled value 带 `signedMeterValue`：`meter.signing_method`（默认 `OCPPSim-unsigned`）、`meter.encoding_method`（默认 `OCPPSim`）、`meter.public_key`（base64），以及只是复述读数的 base64 `signedMeterData`。这不是签名；TxStartPoint `DataSigned` 时以 triggerReason `SignedDataReceived` 开始。`OCPPSim.WriteOnlyProbe`（string，WriteOnly）是无读取方的无害变量，用于监控 WriteOnly 值（其值从不被报告）。
+签名计量值（v0.6，真实签名）：`meter.signed: true` 用每台充电桩自己的 EC P-256 密钥，以 OCMF + ECDSA-secp256r1-SHA256 对电能寄存器读数（`Energy.*.Register`）签名。密钥为 `meter.signing_key_file`（PEM，不存在时生成），未设置时为 `client_key_file` 同目录下的 `<id>-meter-key.pem`，都没有时为仅本次运行的内存密钥。OCPP 2.0.1 / 2.1：增加 SampledDataCtrlr / AlignedDataCtrlr.SignReadings（默认 true）和 SampledDataCtrlr.PublicKeyWithSignedMeterValue（`Never` / `OncePerTransaction` / `EveryMeterValue`，默认 `EveryMeterValue`）；签名值带 `signedMeterValue`（`signedMeterData` = OCMF 文本的 base64，`publicKey` = DER SubjectPublicKeyInfo 的 base64；不发送时 2.0.1 为空字符串）。TxStartPoint `DataSigned` 时以 `SignedDataReceived` 开始。OCPP 1.6：MeterValues / StopTransaction `transactionData` 中每个电能寄存器多一个 `format` 为 SignedData 的 SampledValue，`value` 为 OCMF 文本的十六进制表示（OCPP 1.6 §7.47 ValueFormat：SignedData 以 hex 编码；Security Whitepaper 不涉及签名计量值）；StopTransaction `transactionData` 读数的 IS / ID 也取自该交易的 id tag；1.6 没有公钥字段，公钥见充电桩状态（`meter_public_key`，HTTP API / MCP）和日志。`meter.signing_method` / `encoding_method` / `public_key` 覆盖上报值（预检用）。校验用 `sme_ocpp_sim.runtime.meter_signing.verify_ocmf()`。
 
 `variables` 的每一项指向一个变量：`component`、可选的 `component_instance`、`evse`、`connector`、`variable`、
 可选的 `variable_instance`。

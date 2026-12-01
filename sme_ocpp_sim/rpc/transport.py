@@ -79,6 +79,8 @@ class TransportConfig:
     #: Sec-WebSocket-Protocol values offered, in order; ``None`` = only :attr:`subprotocol`. The CSMS must still
     #: select :attr:`subprotocol` (the only one the station speaks), else the connection fails.
     offered_subprotocols: Optional[List[str]] = None
+    #: First handshake without the Authorization header, Basic Auth only after an HTTP 401 (v0.6).
+    auth_on_challenge: bool = False
 
     @property
     def url(self) -> str:
@@ -259,9 +261,22 @@ def classify_ssl(e: ssl.SSLError, cfg: TransportConfig) -> HandshakeError:
 
 
 async def open_connection(cfg: TransportConfig) -> ClientConnection:
-    """Open the WebSocket to ``cfg.url``; raise :class:`HandshakeError` on any failure."""
+    """Open the WebSocket to ``cfg.url``; raise :class:`HandshakeError` on any failure. With
+    ``cfg.auth_on_challenge`` the first handshake goes without the Authorization header and only an HTTP 401
+    answer makes it retry once with Basic Auth."""
+    if cfg.auth_on_challenge and cfg.password is not None:
+        try:
+            return await _open(cfg, with_auth=False)
+        except HandshakeError as e:
+            if e.kind != "unauthorized":
+                raise
+            log.info("%s: HTTP 401 without credentials, retrying with Basic Auth", cfg.charger_id)
+    return await _open(cfg, with_auth=True)
+
+
+async def _open(cfg: TransportConfig, *, with_auth: bool) -> ClientConnection:
     headers = {}
-    if cfg.password is not None:
+    if cfg.password is not None and with_auth:
         headers["Authorization"] = basic_auth_header(
             cfg.username if cfg.username is not None else cfg.charger_id, cfg.password)
     offered = list(cfg.offered_subprotocols) if cfg.offered_subprotocols else [cfg.subprotocol]

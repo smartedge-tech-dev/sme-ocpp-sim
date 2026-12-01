@@ -66,6 +66,7 @@ until: "+4h"                              # 可选的结束时刻（仿真时间
 |---|---|---|
 | `plug` / `unplug` | `connector`（默认 1） | 插 / 拔充电枪（拔枪结束交易） |
 | `swipe` | `connector`、`id_tag` | 出示 id tag（开始或停止） |
+| `master_pass` | `connector`、`id_tag` | OCPP 2.0.1 / 2.1 C16（有 UI）：出示主卡 `id_tag`，只停止 `connector` 的交易（StopAuthorized / MasterPass）；令牌的组须为 AuthCtrlr.MasterPassGroupId |
 | `start` | `connector`、`id_tag`（默认：充电桩的第一个） | `plug` + `swipe` |
 | `stop` | `connector` | 本地停止交易 |
 | `fault` / `clear_fault` | `connector`、`error_code` | 连接器故障 / 清除 |

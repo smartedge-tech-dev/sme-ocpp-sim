@@ -56,3 +56,7 @@ chargers:
     client_cert_file: "certs/cp-0001.pem"
     client_key_file: "certs/cp-0001.key"
 ```
+
+## チャレンジ時の Basic 認証（v0.6）
+
+`basic_auth_on_challenge: true`（プロファイル 1 / 2）では、充電器は毎回 Authorization ヘッダなしで接続し、CSMS が HTTP 401 を返したときだけ Basic 認証を送ります（チャレンジに応える HTTP クライアントと同じ、TC_A_01 の変形）。認証情報なしの最初のハンドシェイクを受け入れる CSMS はこの確認で不合格です。

@@ -181,6 +181,12 @@ class TagBody(ConnectorBody):
     id_tag: Optional[str] = Field(None, min_length=1, max_length=20)
 
 
+class MasterPassBody(BaseModel):
+    #: The connector whose transaction is stopped; ``None`` = every transaction (C16.FR.02).
+    connector: Optional[int] = Field(None, ge=1)
+    id_tag: str = Field(min_length=1, max_length=36)
+
+
 class FaultBody(ConnectorBody):
     error_code: FaultCode = "OtherError"
 
@@ -568,6 +574,10 @@ def _router(engine: OcppEngine) -> APIRouter:
     @r.post("/chargers/{cid}/swipe", summary="Present an id tag (start / stop like an RFID reader)")
     async def swipe(cid: str, body: TagBody = Body(default_factory=TagBody)):
         return await _act(ops.swipe(engine, cid, body.connector, body.id_tag))
+
+    @r.post("/chargers/{cid}/master-pass", summary="C16: stop the chosen transaction with a master pass token")
+    async def master_pass(cid: str, body: MasterPassBody = Body(...)):
+        return await _act(ops.master_pass(engine, cid, body.connector, body.id_tag))
 
     @r.post("/chargers/{cid}/start", summary="Plug in and present an id tag (default: the first configured)")
     async def start(cid: str, body: TagBody = Body(default_factory=TagBody)):

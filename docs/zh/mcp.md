@@ -38,6 +38,7 @@ Web UI 中的按钮相同。充电桩相关工具通过 `cid` 接收充电桩 ID
 | `plug_in` / `unplug` | `POST /api/chargers/{id}/plug` / `unplug` | EV 充电枪 |
 | `authorize` | `POST /api/chargers/{id}/swipe` | 出示 ID 标签（开始 / 停止） |
 | `start_transaction` / `stop_transaction` | `POST /api/chargers/{id}/start` / `stop` | 插枪 + ID 标签 / 本地停止 |
+| `master_pass_stop` | `POST /api/chargers/{id}/master-pass` | C16：用主卡停止所选交易 |
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | 向 CSMS 发送 DataTransfer |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | 连接器故障 |
 | `set_external_limit` | `POST /api/chargers/{id}/external-limit` | 外部充电限制（2.0.1 / 2.1） |

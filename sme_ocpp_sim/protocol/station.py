@@ -260,6 +260,11 @@ class VersionStation(ABC):
     async def swipe(self, connector: int, id_tag: str) -> AuthResult:
         raise NotImplementedError
 
+    async def master_pass(self, connector: Optional[int], id_tag: str) -> AuthResult:
+        """C16 with a UI (OCPP 2.0.1 / 2.1, v0.6): stop the chosen transaction (``None``: all) with a master pass
+        token. 1.6 has no master pass."""
+        raise NotImplementedError("master pass: OCPP 2.0.1 / 2.1 only")
+
     async def stop_tx(self, connector: int) -> bool:
         raise NotImplementedError
 

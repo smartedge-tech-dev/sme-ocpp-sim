@@ -1,7 +1,7 @@
 # OCPPSim pre-certification scenario for TC_J_04_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
 # it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
-# Needs the charger's meter.signed (AlignedDataCtrlr.SignReadings true): the signed meter values are a stub (dummy
-# signedMeterData, no real signature).
+# Needs the charger's meter.signed: true (AlignedDataCtrlr.SignReadings true; real OCMF signed meter values,
+# ECDSA-secp256r1-SHA256).
 format: ocppsim-scenario/1
 name: TC_J_04_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (meter_values): Clock-aligned values, signed. OCPPSim''s own steps, not an OCA
@@ -68,10 +68,8 @@ tracks:
           meterValue.0.sampledValue.0.context: Sample.Clock
           meterValue.0.sampledValue.0.signedMeterValue.signedMeterData:
             exists: true
-          meterValue.0.sampledValue.0.signedMeterValue.signingMethod:
-            exists: true
-          meterValue.0.sampledValue.0.signedMeterValue.encodingMethod:
-            exists: true
+          meterValue.0.sampledValue.0.signedMeterValue.signingMethod: ECDSA-secp256r1-SHA256
+          meterValue.0.sampledValue.0.signedMeterValue.encodingMethod: OCMF
           meterValue.0.sampledValue.0.signedMeterValue.publicKey:
             exists: true
       then:

@@ -374,6 +374,7 @@ class ScenarioRunner:
         calls = {
             "plug": lambda: ops.plug(eng, cid, s.connector), "unplug": lambda: ops.unplug(eng, cid, s.connector),
             "swipe": lambda: ops.swipe(eng, cid, s.connector, s.id_tag),
+            "master_pass": lambda: ops.master_pass(eng, cid, s.connector, s.id_tag),
             "start": lambda: ops.start(eng, cid, s.connector, s.id_tag),
             "stop": lambda: ops.stop(eng, cid, s.connector),
             "fault": lambda: ops.fault(eng, cid, s.connector, s.error_code or "OtherError"),

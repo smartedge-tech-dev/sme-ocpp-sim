@@ -452,6 +452,9 @@ function card(c, x) {
       btn("op.swipe", () => tagThen(id, conn, "swipe")),
       btn("op.start", () => tagThen(id, conn, "start"), { disabled: !!tx }),
       btn("op.stop", () => op(id, "stop", { connector: conn }), { disabled: !tx }),
+      // C16 with a UI (2.0.1 / 2.1): a master pass token stops this connector's transaction
+      tx && hasDeviceModel(c)
+        ? btn("op.master_pass", () => tagThen(id, conn, "master-pass")) : null,
       x.priority_charging != null && tx
         ? btn(x.priority_charging ? "op.priority_off" : "op.priority_on",
           () => op(id, "priority-charging", { connector: conn, on: !x.priority_charging }))
@@ -486,7 +489,8 @@ function ask(dlg) {
 }
 
 async function tagThen(id, conn, action) {
-  $("tagTitle").textContent = t(action === "swipe" ? "op.swipe.title" : "op.start.title", { id, n: conn });
+  const titles = { swipe: "op.swipe.title", start: "op.start.title", "master-pass": "op.master_pass.title" };
+  $("tagTitle").textContent = t(titles[action], { id, n: conn });
   const input = $("tagValue");
   input.value = input.value || "TAG-0001";
   checkTag();

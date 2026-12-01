@@ -43,6 +43,7 @@ id as `cid`; connector numbers start at 1.
 | `plug_in` / `unplug` | `POST /api/chargers/{id}/plug` / `unplug` | EV cable |
 | `authorize` | `POST /api/chargers/{id}/swipe` | Present an id tag (start / stop) |
 | `start_transaction` / `stop_transaction` | `POST /api/chargers/{id}/start` / `stop` | Plug in + id tag / local stop |
+| `master_pass_stop` | `POST /api/chargers/{id}/master-pass` | C16: stop the chosen transaction with a master pass token |
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | Send a DataTransfer to the CSMS |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | Connector fault |
 | `set_external_limit` | `POST /api/chargers/{id}/external-limit` | External charging limit (2.0.1 / 2.1) |
