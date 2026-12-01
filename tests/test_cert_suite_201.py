@@ -403,9 +403,12 @@ def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, **mini)
             runner.start()
             driver = asyncio.create_task(_drive(engine, runner) if drive else asyncio.sleep(0))
             try:
-                return await asyncio.wait_for(runner.wait(), 60)
+                v = await asyncio.wait_for(runner.wait(), 60)
             finally:
                 driver.cancel()
+            if v.get("result") != "pass":  # diagnostics for a flaky failure: the last frames of the run
+                v["_frames"] = [str(f)[:400] for f in list(engine.frame_log.since(0, limit=100000))[-40:]]
+            return v
         finally:
             await engine.stop()
     return run_case
@@ -423,7 +426,8 @@ def test_covered_201_case_runs_green_against_mini_csms(case):
     cfg = _cfg(port, **MINI.get(case.id, {}))
     cfg["chargers"][0].update(CHARGER.get(case.id, {}))
     v = asyncio.run(_run_case(port, cfg=cfg)(sc))
-    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+    assert v["result"] == "pass", json.dumps({"steps": [s for s in v["steps"] if s["status"] != "pass"],
+                                              "last_frames": v.get("_frames")}, indent=1, default=str)
 
 
 def test_suite_cli_runs_a_201_profile(tmp_path):
@@ -554,7 +558,8 @@ def test_partial_publish_firmware_case_runs_green_with_its_settings(tc, maintena
     cfg = _cfg(port)
     cfg["chargers"][0]["maintenance"].update(maintenance)
     v = asyncio.run(_run_case(port, cfg=cfg)(sc))
-    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+    assert v["result"] == "pass", json.dumps({"steps": [s for s in v["steps"] if s["status"] != "pass"],
+                                              "last_frames": v.get("_frames")}, indent=1, default=str)
 
 
 def test_l11_fails_when_the_running_update_can_be_cancelled():

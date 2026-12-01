@@ -1446,6 +1446,11 @@ class Station201(VersionStation):
             self._push(out)
         return out
 
+    def _new_vehicle(self, e: _Evse) -> Any:
+        """The EV (``charging.ev.Vehicle``) of a transaction starting on ``e``: the host's, by operator-API
+        connector number (2.1 replaces it for a battery swap slot)."""
+        return self.host.vehicle(self.connector_index(e.id, e.active))
+
     def _start_tx(self, e: _Evse, tag: Optional[str], trigger: TriggerReasonEnumType, *,
                   token_type: IdTokenEnumType = LOCAL_TOKEN_TYPE, remote_start_id: Optional[int] = None,
                   profile: Optional[Tuple[ChargingProfile, m.ChargingProfileType]] = None,
@@ -1461,7 +1466,7 @@ class Station201(VersionStation):
                         token_type=token_type, remote_start_id=remote_start_id, reservation_id=reservation_id,
                         authorized=tag is not None)
         # a fresh EV session (drawn from the pool for ev_model: pool), by operator-API connector number
-        e.vehicle = self.host.vehicle(self.connector_index(e.id, e.active))
+        e.vehicle = self._new_vehicle(e)
         e.pw = PowerState(soc_pct=e.vehicle.initial_soc_pct, energy_wh=e.meter_wh)
         e.last_mono = None
         if profile is not None:
@@ -1494,7 +1499,7 @@ class Station201(VersionStation):
         readings = tx.data.all(end) if tx.data is not None else [end]
         tx.data = None
         faults = self._faults(e)
-        late = (self._samples(e, self.dm.list_value(dm.TX_UPDATED_MEASURANDS))
+        late = (self._samples(e, self._updated_measurands(e))
                 if faults.cfg.end_after_stop else [])
         for out in faults.flush():  # periodic events held by impairments.meter.reorder_window go first
             self._push_held(out)
@@ -1545,7 +1550,7 @@ class Station201(VersionStation):
             if self.tx_updated_interval_s <= 0:
                 return  # switched off meanwhile (SetVariables)
             self._advance(e)
-            samples = self._samples(e, self.dm.list_value(dm.TX_UPDATED_MEASURANDS))
+            samples = self._samples(e, self._updated_measurands(e))
             if not samples:
                 continue  # TxUpdatedMeasurands is empty: nothing to report
             faults = self._faults(e)
@@ -2287,6 +2292,10 @@ class Station201(VersionStation):
             return None
         return [e]
 
+    def _updated_measurands(self, e: _Evse) -> Tuple[str, ...]:
+        """The measurands of an ``Updated`` TransactionEvent of ``e``: SampledDataCtrlr.TxUpdatedMeasurands."""
+        return self.dm.list_value(dm.TX_UPDATED_MEASURANDS)
+
     def _start_blocker(self, e: _Evse, token: Optional[str] = None, group: Optional[str] = None) -> Optional[str]:
         """Why a RequestStartTransaction (of ``token`` / ``group``) cannot use ``e`` now (``None`` = it can)."""
         if e.fault:
@@ -2982,7 +2991,7 @@ class Station201(VersionStation):
             tx.charging_state = self._charging_state(e)
             self._queue_event(e, tx, TransactionEventEnumType.updated, T.trigger,
                               self.models.TransactionType(transaction_id=tx.tx_id, charging_state=tx.charging_state),
-                              samples=self._samples(e, self.dm.list_value(dm.TX_UPDATED_MEASURANDS)),
+                              samples=self._samples(e, self._updated_measurands(e)),
                               context=ReadingContextEnumType.trigger)
 
     # ================================================================== Device Model (M4)

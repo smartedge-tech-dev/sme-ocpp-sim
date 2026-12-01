@@ -424,6 +424,8 @@ class TripGuard:
             rd = getattr(enter, "random_delay", None)
             self.extra_delay_s = rand.uniform(0.0, float(rd)) if rd and rand is not None else 0.0
             out.append(("trip", *trip))
+        elif self.tripped is not None and trip is not None:
+            self.ok_since = None  # a trip curve hit again while latched: the EnterService delay starts over
         elif self.tripped is not None and trip is None:
             inside = enter is None or (enter.low_voltage <= pct_v <= enter.high_voltage
                                        and enter.low_freq <= hz <= enter.high_freq)
@@ -563,7 +565,7 @@ class VRef:
     def x(self, params: Any, pct_v: float, t: float) -> float:
         ref = float(getattr(params, "v_ref", None) or 100.0)
         if params is None or not getattr(params, "autonomous_v_ref_enable", False):
-            self.value, self.t = None, None
+            self.reset()
             return pct_v - (ref - 100.0)
         tc = float(getattr(params, "autonomous_v_ref_time_constant", None) or 0.0)
         if self.value is None:
@@ -574,6 +576,10 @@ class VRef:
         self.t = t
         return pct_v - (self.value - 100.0)
 
+    def reset(self) -> None:
+        """No VoltVar control (with autonomous vRef) is active: the next one starts again from its ``vRef``."""
+        self.value, self.t = None, None
+
 
 @dataclass
 class DerLag:
@@ -581,11 +587,18 @@ class DerLag:
     step after ``responseTime`` s, then a rate limit (Gradients ``gradient``: the EVSE maximum in that many s)."""
     t: Optional[float] = None
     values: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    #: The dynamics of the last step: a control that ended returns to the profile with them.
+    response_s: Optional[float] = None
+    rate_w_s: Optional[float] = None
+
+    def settled(self) -> bool:
+        """No deviation from the profile is left."""
+        return all(abs(v) <= EPS_W for v in self.values)
 
     def step(self, t: float, target: Tuple[float, float, float], response_s: Optional[float],
              rate_w_s: Optional[float]) -> Tuple[float, float, float]:
         dt = 0.0 if self.t is None else max(0.0, t - self.t)
-        self.t = t
+        self.t, self.response_s, self.rate_w_s = t, response_s, rate_w_s
         a = 1.0 if not response_s else 1.0 - math.exp(-dt * _LN10 / float(response_s))
         out = []
         for cur, tgt in zip(self.values, target):

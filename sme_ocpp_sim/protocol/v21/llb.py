@@ -19,6 +19,10 @@ Simulator choices (Q09 defines the control rule on an upstream meter, not how a 
 - The total is shared: a positive total by demand with an equal split when short (an EVSE that can take less than its
   share gets its maximum, the rest is split among the others); a negative total equally among the EVSEs that can
   discharge, each capped at its minimum, the remainder redistributed among the others.
+- Approximations: the Load of a tick uses the EVSE powers of the previous power step (a real meter would see the
+  power while it changes), so the loop is a discrete one-tick integrator; and a share is not rounded to a minimum
+  charging current, so an EVSE can get a tiny setpoint (a few W) that a real EV would not follow (the EV model then
+  draws its own minimum or nothing, and the loop corrects it on the next tick).
 """
 
 from __future__ import annotations

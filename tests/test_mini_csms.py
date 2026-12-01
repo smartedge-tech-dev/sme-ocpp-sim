@@ -654,8 +654,25 @@ def test_call_to_disconnected_station_is_409():
         assert r.status_code == 409 and "not connected" in r.text
 
 
+def _listen_port() -> int:
+    """A free port below the ephemeral range (Windows 49152+, Linux 32768+) for a CSMS that is stopped and bound
+    again later: an ephemeral port (``_free_port``) can be handed out meanwhile as the local port of any outgoing
+    connection or another test's ``bind(0)`` under a parallel run, and then the re-bind on 0.0.0.0 fails."""
+    import random
+    rnd = random.Random()
+    for _ in range(200):
+        port = rnd.randrange(20000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("0.0.0.0", port))
+            except OSError:
+                continue
+            return port
+    return _free_port()
+
+
 def test_engine_csms_port_change_with_connected_stations(caplog):
-    p1, p2 = _free_port(), _free_port()
+    p1, p2 = _listen_port(), _listen_port()
 
     async def main():
         data = _demo_config(p1, "1.6").model_dump()

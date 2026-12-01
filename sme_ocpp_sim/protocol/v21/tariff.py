@@ -26,19 +26,24 @@ Cost (I12, v0.6 M6)
   exclTax with the stack-0 rates applied, then stack 1 on the result, etc. (rates of the same stack add up; ``tax``
   is a percentage).
 - Rounding: every dimension is rounded to the minor units of the currency (ISO 4217 exponent: JPY 0, KWD 3, most
-  others 2, :data:`MINOR_UNITS`; a well-formed code not in the table uses 2); ``total`` is the sum of the rounded
+  others 2, :data:`MINOR_UNITS`; a well-formed code not in the table uses 2), half up (``decimal.ROUND_HALF_UP`` on
+  the shortest decimal representation of the value, so 2.675 rounds to 2.68); ``total`` is the sum of the rounded
   dimensions.
 - maxCost (I12.FR.39 / FR.40): when the total excluding tax reaches ``maxCost.exclTax``, or the total including tax
   reaches ``maxCost.inclTax`` (without taxes the total excluding tax is compared), only the part of the increment up
   to the bound is added and the cost is frozen (``typeOfCost`` MaxCost); usage (totalUsage, chargingPeriods) keeps
-  counting.
+  counting. The reported total is clamped to the bound, so the rounding of the dimensions cannot exceed it.
 - minCost (I12.FR.38): only in the Ended event, when the total excluding tax is below ``minCost.exclTax`` or the
   total including tax below ``minCost.inclTax``, ``totalCost`` is replaced with one whose ``fixed`` and ``total`` are
-  minCost, ``typeOfCost`` MinCost. Started / Updated events, the Web UI amount and the E16 maxCost limit use the
-  calculated cost.
+  minCost, ``typeOfCost`` MinCost. A side minCost does not give is filled in: inclTax = exclTax with the fixedFee tax
+  rates (else the ratio of the calculated totals), exclTax = inclTax divided by the same factor; without any tax
+  the two are equal. Started / Updated events, the Web UI amount and the E16 maxCost limit use the calculated cost.
 - Failure (I12.FR.14): ``failureToCalculate`` / ``failureReason`` when the currency is not an ISO 4217 code, or when
-  the tariff has energy / time price lists of which no element applies at a step of the transaction (that time
-  cannot be priced). The station then sets TariffCostCtrlr.Problem (I12.FR.18 / FR.19).
+  a step of the transaction cannot be priced, per dimension: energy flowed and the tariff has an energy price list
+  without an applicable element, or the step is charging (idle) and the tariff has a chargingTime (idleTime) price
+  list without an applicable element. The station then sets TariffCostCtrlr.Problem (I12.FR.18 / FR.19).
+  :attr:`CostMeter.failure` stays in the cost details of the transaction; :attr:`CostMeter.failing` (what Problem
+  is computed from) is cleared when a new tariff replaces the one that failed.
 - chargingPeriods (I12.FR.04): a new period starts with the transaction and whenever the tariff or one of the
   selected energy / chargingTime / idleTime elements changes; it carries its ``tariffId`` and the dimensions
   ``Energy`` (Wh), ``ChargingTime`` and ``IdleTIme`` (s, spelled as in the 2.1 JSON schema) used in it.
@@ -54,6 +59,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import models as m
@@ -202,6 +208,12 @@ def select(prices: Optional[Any], u: Usage) -> Optional[int]:
     return next((i for i, p in enumerate(prices.prices) if applicable(p.conditions, u)), None)
 
 
+def round_half_up(value: float, decimals: int) -> float:
+    """``value`` rounded half up to ``decimals`` places, on its shortest decimal representation (``repr``), so a
+    binary float just below the half (2.675 -> 2.67499...) still rounds up (2.68)."""
+    return float(Decimal(repr(float(value))).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP))
+
+
 def with_tax(excl: float, rates: Optional[Sequence[Any]]) -> Optional[float]:
     """I12.FR.13: exclTax with the tax rates applied stack by stack; ``None`` without rates."""
     if not rates:
@@ -246,8 +258,11 @@ class CostMeter:
     frozen: bool = False
     #: I12.FR.14: why (part of) the cost cannot be calculated; ``None`` = it can.
     failure: Optional[str] = None
-    #: The station has set TariffCostCtrlr.Problem for :attr:`failure`.
+    #: The station has logged :attr:`failure`.
     failure_reported: bool = False
+    #: The tariff in force cannot be priced (TariffCostCtrlr.Problem is computed from it); unlike :attr:`failure`
+    #: (kept in the cost details) it is cleared when a new tariff replaces it.
+    failing: bool = False
     #: A price element has conditions / a current condition (only then the station evaluates them).
     conditional: bool = field(default=False, init=False)
     uses_current: bool = field(default=False, init=False)
@@ -259,8 +274,15 @@ class CostMeter:
         t = self.tariff
         self.conditional = t is not None and has_conditions(t)
         self.uses_current = needs_current(t)
-        if t is not None and minor_units(t.currency) is None and self.failure is None:
-            self.failure = f"unknown currency {t.currency!r} (not an ISO 4217 code)"
+        self.failing = False
+        if t is not None and minor_units(t.currency) is None:
+            self._fail(f"unknown currency {t.currency!r} (not an ISO 4217 code)")
+
+    def _fail(self, why: str) -> None:
+        """I12.FR.14: the cost cannot be calculated (the first reason is kept)."""
+        self.failing = True
+        if self.failure is None:
+            self.failure = why
 
     @property
     def decimals(self) -> int:
@@ -316,6 +338,7 @@ class CostMeter:
     def switch(self, tariff: m.TariffType) -> None:
         """A new tariff from now on (I11.FR.08); the next step starts a new charging period."""
         self.tariff = tariff
+        self.failure_reported = False
         self._tariff_set()
 
     def step(self, u: Usage, dt_s: float) -> None:
@@ -333,9 +356,14 @@ class CostMeter:
         if t is None:
             return
         ie, ic, ii = select(t.energy, u), select(t.charging_time, u), select(t.idle_time, u)
-        if ie is None and ic is None and ii is None and self.failure is None and (
-                (d_wh or dt_s) and any(getattr(t, k) is not None for k in ("energy", "charging_time", "idle_time"))):
-            self.failure = f"no applicable price element at {u.at.isoformat()}"  # I12.FR.14
+        # I12.FR.14, per dimension: only a quantity this step actually has to price can fail
+        unpriced = [name for name, ok in (("energy", d_wh <= 0 or t.energy is None or ie is not None),
+                                          ("chargingTime", not (charging and dt_s > 0) or t.charging_time is None
+                                           or ic is not None),
+                                          ("idleTime", charging or dt_s <= 0 or t.idle_time is None or ii is not None))
+                    if not ok]
+        if unpriced:
+            self._fail(f"no applicable {'/'.join(unpriced)} price element at {u.at.isoformat()}")
         key = (t.tariff_id, ie, ic, ii)
         if not self.periods or self.periods[-1].key != key:
             self.periods.append(Period(u.at, t.tariff_id, key))
@@ -356,16 +384,47 @@ class CostMeter:
     def _dims(self) -> Dict[str, Tuple[float, Optional[float]]]:
         """Every dimension's (exclTax, inclTax or ``None``), rounded to the currency's minor units."""
         n = self.decimals
-        return {dim: (round(e or 0.0, n), None if i is None else round(i, n)) for dim, (e, i) in self.sums.items()}
+        return {dim: (round_half_up(e or 0.0, n), None if i is None else round_half_up(i, n))
+                for dim, (e, i) in self.sums.items()}
 
     def total(self) -> Tuple[float, Optional[float], str]:
         """(total excluding tax, total including tax or ``None``, typeOfCost) by the local tariff: the sums of the
-        rounded dimensions; MaxCost once frozen (I12.FR.39). minCost is not applied here (see :meth:`details`)."""
+        rounded dimensions; MaxCost once frozen (I12.FR.39), clamped to the bound so the rounding of the dimensions
+        cannot exceed it. minCost is not applied here (see :meth:`details`).
+
+        Only the total is clamped: the per-dimension prices of costDetails (fixed / energy / chargingTime /
+        idleTime) stay the prices of what was consumed, so with typeOfCost ``MaxCost`` their sum may exceed the
+        total. Spreading the cap over them would invent a split the tariff does not define; ``MaxCost`` tells the
+        CSMS that the total is the bound, not the sum."""
         dims, n = self._dims(), self.decimals
-        excl = round(sum(e for e, _ in dims.values()), n)
+        excl = round_half_up(sum(e for e, _ in dims.values()), n)
         taxed = any(i is not None for _, i in dims.values())
-        incl = round(sum(e if i is None else i for e, i in dims.values()), n) if taxed else None
+        incl = round_half_up(sum(e if i is None else i for e, i in dims.values()), n) if taxed else None
+        bound = self.tariff.max_cost if self.tariff is not None else None
+        if self.frozen and bound is not None:
+            if bound.excl_tax is not None:
+                excl = min(excl, bound.excl_tax)
+            if bound.incl_tax is not None and incl is not None:
+                incl = min(incl, bound.incl_tax)
         return excl, incl, "MaxCost" if self.frozen else "NormalCost"
+
+    def _min_cost(self) -> Tuple[Optional[float], Optional[float]]:
+        """I12.FR.38: (exclTax, inclTax) of minCost, the side it does not give filled in by the tax factor: the
+        fixedFee tax rates, else the ratio of the calculated totals (no tax: both sides are equal)."""
+        assert self.tariff is not None and self.tariff.min_cost is not None
+        bound, n = self.tariff.min_cost, self.decimals
+        excl, incl = bound.excl_tax, bound.incl_tax
+        fixed = self.tariff.fixed_fee
+        factor = with_tax(1.0, fixed.tax_rates if fixed is not None else None)
+        if factor is None:
+            t_excl, t_incl, _ = self.total()
+            factor = t_incl / t_excl if t_incl is not None and t_excl > 0 else None
+        taxed = factor is not None or any(v[1] is not None for v in self.sums.values())
+        if excl is None and incl is not None:
+            excl = round_half_up(incl / factor, n) if factor else incl
+        elif incl is None and excl is not None and taxed:
+            incl = round_half_up(excl * factor, n) if factor else excl
+        return excl, incl
 
     def below_min(self) -> bool:
         """I12.FR.38: the total excluding tax is below minCost.exclTax or the total including tax below
@@ -397,8 +456,8 @@ class CostMeter:
         P = models.PriceType
         dims = {dim: P(excl_tax=e, incl_tax=i) for dim, (e, i) in self._dims().items()}
         if final and self.below_min():
-            bound = self.tariff.min_cost
-            kind, excl, incl = "MinCost", bound.excl_tax, bound.incl_tax
+            excl, incl = self._min_cost()
+            kind = "MinCost"
             dims = {"fixed": P(excl_tax=excl, incl_tax=incl)}
         charging_periods = None
         if periods and self.periods:

@@ -305,7 +305,12 @@ function renderDetail(fresh) {
   renderDisplay(c);
   const swap = c.battery_swap;
   $("dSwap").hidden = !swap;
-  if (swap) $("dSwap").textContent = `${t("op.swap")} (${swap.batteries})`;
+  if (swap) {
+    $("dSwap").textContent = `${t("op.swap")} (${swap.batteries})`;
+    // S04 slots: each slot's battery SoC (a check mark once it reached TargetSoc), "-" for an empty slot
+    $("dSwap").title = (swap.slots || []).map((s) =>
+      `#${s.evse_id} ${s.soc == null ? "-" : `${s.soc} %${s.ready ? " ✓" : ""}`}`).join("  ");
+  }
   $("dConnect").disabled = c.enabled !== false;
   $("dDisconnect").disabled = c.enabled === false;
   renderVersionParts(c);
@@ -453,10 +458,12 @@ function card(c, x) {
       x.resuming ? kv("detail.transaction", t("detail.resuming")) : null,
       kv("detail.soc", pct(x.soc_pct), "soc")),
     h("div", { class: "card-ops" },
-      btn("op.plug", () => op(id, "plug", { connector: conn }), { disabled: x.plugged || !!x.in_use_by }),
-      btn("op.unplug", () => op(id, "unplug", { connector: conn }), { disabled: !x.plugged }),
-      btn("op.swipe", () => tagThen(id, conn, "swipe")),
-      btn("op.start", () => tagThen(id, conn, "start"), { disabled: !!tx }),
+      // an OCPP 2.1 battery swap slot (battery_swap_slots) has no vehicle: its battery comes and goes by a swap
+      btn("op.plug", () => op(id, "plug", { connector: conn }),
+        { disabled: x.plugged || !!x.in_use_by || !!x.battery_slot }),
+      btn("op.unplug", () => op(id, "unplug", { connector: conn }), { disabled: !x.plugged || !!x.battery_slot }),
+      btn("op.swipe", () => tagThen(id, conn, "swipe"), { disabled: !!x.battery_slot }),
+      btn("op.start", () => tagThen(id, conn, "start"), { disabled: !!tx || !!x.battery_slot }),
       btn("op.stop", () => op(id, "stop", { connector: conn }), { disabled: !tx }),
       // C16 with a UI (2.0.1 / 2.1): a master pass token stops this connector's transaction
       tx && hasDeviceModel(c)

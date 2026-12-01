@@ -345,16 +345,54 @@ def test_failed_driver_tariff_sets_problem_and_follows_handle_failed_tariff():
     class E:
         id = 1
 
+    evse = st.evses[1]
     for how, expect in (("UseDefaultTariff", None), ("CentralCost", None), ("Deauthorize", None)):
         st.dm.put(("TariffCostCtrlr", "HandleFailedTariff"), how, "Tariff")
         st._adapter.driver_tariffs[("TAG", "ISO14443")] = bad
-        tx = Tx()
+        tx = evse.tx = Tx()  # Problem is computed from the running transactions
         assert st._start_tariff(E(), tx) is expect
         assert st.dm.value(("TariffCostCtrlr", "Problem")) == "true"
         assert tx.deauthorized == (how == "Deauthorize")
+        evse.tx = None
+        st._refresh_problem()  # the transaction ended: no problem is left (not sticky)
+        assert st.dm.value(("TariffCostCtrlr", "Problem")) == "false"
     st._adapter.driver_tariffs[("TAG", "ISO14443")] = good
     assert st._start_tariff(E(), Tx()).tariff_id == "D1"
-    assert st.dm.value(("TariffCostCtrlr", "Problem")) == "false"
+
+
+def test_processable_driver_tariff_clears_problem_and_keeps_local_cost(monkeypatch):
+    """I08.FR.35: a processable driver tariff arriving while Problem is true sets it false; without a Delta monitor
+    each change is a NotifyEvent Alerting / HardWiredNotification (FR.36 false, FR.37 true). No new transaction
+    loses its local cost calculation because of Problem."""
+    rt, st = _station()
+    events = []
+    monkeypatch.setattr(st, "_notify", lambda fn, name: events.append(fn.args[0].event_data[0]))
+    bad = _t(energy={"prices": [{"priceKwh": 1}] * 11})
+
+    class Tx:
+        id_token, token_type, deauthorized = "TAG", "ISO14443", False
+
+        def __init__(self, tx_id: str) -> None:
+            self.tx_id = tx_id
+
+    class E:
+        id = 1
+
+    st._adapter.driver_tariffs[("TAG", "ISO14443")] = bad
+    first = st.evses[1].tx = Tx("A")
+    assert st._start_tariff(E(), first) is None and st.dm.value(("TariffCostCtrlr", "Problem")) == "true"
+    assert [(x.trigger.value, x.event_notification_type.value, x.actual_value) for x in events] == [
+        ("Alerting", "HardWiredNotification", "true")]  # FR.37
+    st._adapter.driver_tariffs[("TAG", "ISO14443")] = _t(tariffId="D1")
+    second = Tx("B")
+    assert st._start_tariff(E(), second).tariff_id == "D1"  # local cost as usual
+    assert st.dm.value(("TariffCostCtrlr", "Problem")) == "false"  # FR.35
+    assert [x.actual_value for x in events] == ["true", "false"]  # FR.36
+    st._refresh_problem()  # the cleared problem of "A" does not come back
+    assert st.dm.value(("TariffCostCtrlr", "Problem")) == "false" and len(events) == 2
+    st._adapter.driver_tariffs[("TAG", "ISO14443")] = _t(tariffId="D2")
+    assert st._start_tariff(E(), Tx("C")).tariff_id == "D2"
+    assert st.dm.value(("TariffCostCtrlr", "Problem")) == "false" and len(events) == 2
 
 
 # ---------------------------------------------------------------------- closed loop
@@ -452,7 +490,55 @@ def test_cost_failure_unknown_currency_and_no_applicable_element():
     c = CostMeter(_t(energy={"prices": [{"priceKwh": 1.0, "conditions": {"minPower": 50000}}]}))
     c.step(Usage(at=T0, energy_wh=1000, power_w=7000), 60)
     d = c.details(1000)
-    assert d.failure_to_calculate is True and d.failure_reason.startswith("no applicable price element")
+    assert d.failure_to_calculate is True and d.failure_reason.startswith("no applicable energy price element")
+    assert c.failing
+    c.switch(_t(tariffId="T2", energy={"prices": [{"priceKwh": 1.0}]}))  # a processable tariff replaces it
+    assert not c.failing and c.failure is not None  # the cost details still say part could not be priced
+
+
+def test_cost_failure_is_per_dimension():
+    # an idle step with a conditional energy-only tariff prices nothing: no failure
+    c = CostMeter(_t(energy={"prices": [{"priceKwh": 1.0, "conditions": {"minPower": 50000}}]}))
+    c.step(Usage(at=T0, energy_wh=0, power_w=0), 60)
+    assert c.failure is None and not c.failing
+    # charging time priced, energy unpriced: energy flows -> failure
+    c = CostMeter(_t(energy={"prices": [{"priceKwh": 1.0, "conditions": {"minPower": 50000}}]},
+                     chargingTime={"prices": [{"priceMinute": 0.1}]}))
+    c.step(Usage(at=T0, energy_wh=500, power_w=7000), 60)
+    assert c.failing and "energy" in c.failure
+    # an idle step under an idle-time list without an applicable element fails; a charging step does not
+    c = CostMeter(_t(energy={"prices": [{"priceKwh": 1.0}]},
+                     idleTime={"prices": [{"priceMinute": 1.0, "conditions": {"minIdleTime": 3600}}]}))
+    c.step(Usage(at=T0, energy_wh=500, power_w=7000), 60)
+    assert c.failure is None
+    c.step(Usage(at=T0, energy_wh=500, power_w=0), 60)
+    assert c.failing and "idleTime" in c.failure
+
+
+def test_rounding_half_up_clamp_to_max_cost_and_min_cost_sides():
+    from sme_ocpp_sim.protocol.v21.tariff import round_half_up
+    assert round_half_up(2.675, 2) == 2.68 and round_half_up(0.5, 0) == 1.0 and round_half_up(-0.125, 2) == -0.13
+    c = CostMeter(_t(energy={"prices": [{"priceKwh": 1.0}]}))
+    c.step(Usage(at=T0, energy_wh=2675, power_w=7000), 60)  # 2.675 (Python's round() gives 2.67)
+    assert c.total()[0] == 2.68
+    # frozen: rounding of the dimensions cannot push the total past the bound
+    m = CostMeter(_t(energy={"prices": [{"priceKwh": 1.0}]}, chargingTime={"prices": [{"priceMinute": 0.0105}]},
+                     maxCost={"exclTax": 1.01}))
+    m.step(Usage(at=T0, energy_wh=1000, power_w=7000), 60)
+    m.step(Usage(at=T0, energy_wh=1000, power_w=7000), 60)
+    excl, _, kind = m.total()
+    assert kind == "MaxCost" and excl <= 1.01
+    # minCost exclTax only, taxed tariff: inclTax by the fixedFee tax rates
+    vat = [{"type": "VAT", "tax": 10.0}]
+    n = CostMeter(_t(fixedFee={"prices": [{"priceFixed": 1.0}], "taxRates": vat}, minCost={"exclTax": 5.0}))
+    n.begin(Usage(at=T0))
+    total = n.details(0, final=True).total_cost
+    assert total.type_of_cost.value == "MinCost" and (total.total.excl_tax, total.total.incl_tax) == (5.0, 5.5)
+    # minCost inclTax only: exclTax from the ratio of the calculated totals
+    q = CostMeter(_t(energy={"prices": [{"priceKwh": 10.0}], "taxRates": vat}, minCost={"inclTax": 22.0}))
+    q.step(Usage(at=T0, energy_wh=1000, power_w=7000), 60)
+    total = q.details(1000, final=True).total_cost
+    assert (total.total.excl_tax, total.total.incl_tax) == (20.0, 22.0)
 
 
 def test_set_problem_sends_notify_event_unless_a_delta_monitor_covers_it(monkeypatch):
@@ -585,3 +671,103 @@ def test_tariff_texts_in_snapshot_and_display(monkeypatch):
     assert st._tariff_texts(e) == ["Hello", "Cost on the receipt"]
     views = st._message_views()
     assert views[-1]["source"] == "tariff" and views[-1]["content"] == "Hello · Cost on the receipt"
+
+
+# ---------------------------------------------------------------------- v0.6 review fixes
+
+
+def test_trip_hit_again_while_latched_restarts_the_enter_service_delay():
+    g = der.TripGuard()
+    curves = {"HVMustTrip": _ctl("HVMustTrip", curve=HV_TRIP, unit="PctEffectiveV").curve}
+    enter = _ctl("EnterService", highVoltage=105, lowVoltage=95, highFreq=50.5, lowFreq=49.5, delay=10).enter_service
+    kw = {"hz": 50.0, "nominal_hz": 50.0, "enter": enter}
+    assert g.step(0.0, curves, pct_v=125.0, **kw) == [("trip", "HVMustTrip", "OverVoltage")]
+    assert g.step(4.0, curves, pct_v=100.0, **kw) == [] and g.ok_since == 4.0  # the delay runs
+    assert g.step(5.0, curves, pct_v=125.0, **kw) == [] and g.ok_since is None  # hit again: starts over
+    assert g.step(6.0, curves, pct_v=100.0, **kw) == []
+    assert g.step(14.5, curves, pct_v=100.0, **kw) == []  # 10 s after 4.0, but only 8.5 s after 6.0
+    assert g.step(16.0, curves, pct_v=100.0, **kw) == [("enter", "HVMustTrip", "OverVoltage")]
+
+
+def test_vref_resets_without_voltvar_and_der_lag_new_transaction_and_reactive_return():
+    from types import SimpleNamespace as NS
+
+    from sme_ocpp_sim.charging.power import PowerState
+    rt, st, now = _clocked()
+    st._vref.value, st._vref.t = 103.0, T0.timestamp()
+    curve = [{"x": 100, "y": 100}, {"x": 110, "y": 0}]
+    assert st.der.set(_ctl("VoltWatt", curve=curve, responseTime=10), T0)[0] == "Accepted"
+    st.set_voltage(st._config_voltage() * 1.05)
+    e = st.evses[1]
+    max_w = st._der_max_w(e)
+    now[0] += timedelta(seconds=30)
+    e.tx = NS(tx_id="X", deauthorized=False, meter_start_wh=0.0, started_at=now[0])
+    e.pw = PowerState(soc_pct=50.0, power_w=3000.0)
+    out = st._der_response(Setting(limit=None), e)
+    assert (st._vref.value, st._vref.t) == (None, None)  # no VoltVar control: the autonomous vRef starts over
+    assert out.limit == pytest.approx(max_w * 0.5)  # started under the control: at its target at once
+    st._der_lag.clear()
+    e.tx.started_at = T0 - timedelta(seconds=60)  # the control came during the transaction: it lags
+    assert st._der_response(Setting(limit=None), e).limit == pytest.approx(max_w)
+    # a reactive mode that ends lags back to the profile value (none here: 0 var)
+    st.der.entries.clear()
+    st._der_lag.clear()
+    vv = [{"x": 100, "y": 0}, {"x": 110, "y": 50}]
+    assert st.der.set(_ctl("VoltVar", curve=vv, unit="PctMaxVar", responseTime=10), now[0])[0] == "Accepted"
+    e.tx.started_at = now[0]
+    q = st._der_response(Setting(limit=None), e).reactive
+    assert q is not None and abs(q) > 1.0
+    st.der.entries.clear()
+    now[0] += timedelta(seconds=10)
+    back = st._der_response(Setting(limit=None), e).reactive
+    assert back is not None and abs(back) == pytest.approx(abs(q) * 0.1, rel=0.01)  # 90 % of the way back
+    now[0] += timedelta(seconds=200)
+    st._der_response(Setting(limit=None), e)
+    assert st._der_response(Setting(limit=None), e).reactive is None  # settled: the profile again
+
+
+def test_ev_discharge_channel_is_per_evse(monkeypatch):
+    from types import SimpleNamespace as NS
+    rt, st, now = _clocked()
+    monkeypatch.setattr(st, "_notify", lambda send, what: None)
+    monkeypatch.setattr(st, "_der_max_w", lambda e: 10000.0)
+    lmd = {"pctMaxDischargePower": 50, "powerMonitoringMustTrip": {
+        "priority": 1, "yUnit": "PctMaxW", "curveData": [{"x": 0, "y": 60}, {"x": 10, "y": 60}]}}
+    assert st.der.set(_ctl("LimitMaxDischarge", **lmd), T0)[0] == "Accepted"
+    for e in st.evses.values():  # EVSE 1 charges (no bidirectional transaction), EVSE 2 discharges a little
+        e.tx, e.pw = NS(tx_id=f"X{e.id}"), NS(power_w=3000.0 if e.id == 1 else -1000.0, soc_pct=50.0)
+    rt.channels["ev_discharge_w"] = 9000.0  # station-wide: only an EV that can discharge reads it
+    st._pm_tick()
+    now[0] += timedelta(seconds=1)
+    st._pm_tick()
+    assert st._pm_tripped == {2: "LimitMaxDischarge"}
+    rt.channels["ev_discharge_w.1"] = 9000.0  # EVSE 1's own external meter
+    st._pm_tick()
+    now[0] += timedelta(seconds=1)
+    st._pm_tick()
+    assert set(st._pm_tripped) == {1, 2}
+    SimConfig.model_validate({"chargers": [{"id": "A", "ocpp_version": "2.1", "behaviors": {
+        "ev_discharge_w.2": {"type": "expr", "expr": "1000"}}}], "csms_defaults": {"url": "ws://127.0.0.1:9"}})
+    with pytest.raises(ValueError, match="unknown channel"):
+        SimConfig.model_validate({"chargers": [{"id": "A", "behaviors": {
+            "grid_load_w.2": {"type": "expr", "expr": "1000"}}}], "csms_defaults": {"url": "ws://127.0.0.1:9"}})
+
+
+def test_reservation_time_pruned_texts_language_and_personal_message_consumed(monkeypatch):
+    from types import SimpleNamespace as NS
+    rt, st = _station()
+    res = {"id": 5, "expiryDateTime": "2026-12-01T13:00:00Z", "idToken": {"idToken": "A", "type": "Central"}}
+    assert _call(st, "ReserveNow", res)["status"] == "Accepted" and 5 in st._reserved_at
+    assert _call(st, "CancelReservation", {"reservationId": 5})["status"] == "Accepted"
+    assert 5 not in st._reserved_at  # I12.FR.07: a cancelled reservation is never used
+    e = st.evses[1]
+    e.tx = NS(tx_id="X")
+    st._costs["X"] = CostMeter(_t(description=[{"format": "UTF8", "language": "de", "content": "DE"},
+                                                {"format": "UTF8", "language": "en", "content": "EN"}]))
+    monkeypatch.setattr(st, "_tariffs_enabled", lambda: False)
+    assert st._tariff_texts(e) == ["EN"]  # the station language (en without DisplayMessageCtrlr.Language)
+    monkeypatch.setattr(st, "_station_language", lambda: "fr")
+    assert st._tariff_texts(e) == ["DE"]  # not there: the first one
+    st._adapter.personal_messages[("TAG", "ISO14443")] = m.MessageContentType(format="UTF8", content="Hi")
+    tx = NS(tx_id="Y", id_token="TAG", token_type="ISO14443", deauthorized=False)
+    assert st._start_tariff(e, tx) is None and ("TAG", "ISO14443") not in st._adapter.personal_messages

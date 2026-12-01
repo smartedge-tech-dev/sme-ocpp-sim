@@ -227,6 +227,7 @@ charger's `session.target_soc`):
 | `custom_triggers` | `[]` | OCPP 2.1 only: custom trigger names (1 - 50 characters, no comma, unique) that TriggerMessage `CustomTrigger` accepts; reported as CustomizationCtrlr.CustomTriggers. Each sends a DataTransfer with messageId = its name (see [Messages](messages.md#ocpp-21)). In the Excel sheet: the `extra` column |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 battery swap: seconds the driver takes to insert the returned battery / to take the offered one (station clock; BatterySwapCtrlr.Timeout[In] / [Out] apply, see [Messages](messages.md#ocpp-21)) |
 | `battery_recharge_s` | `3600` | OCPP 2.1 battery swap (S04): seconds a returned battery needs to recharge from 0 to 100 % SoC |
+| `battery_swap_slots` | `[]` | OCPP 2.1 only (S04): EVSE ids that are dedicated battery slots; each slot's battery charges in its own transaction and no vehicle uses the slot (see Messages, RequestBatterySwap). With slots, TxCtrlr.TxStartPoint / TxStopPoint are `EVConnected` for the whole station (S04.FR.08 / FR.09) and each slot EVSE has BatteryCartridge.Available / SoC (S04.FR.12). A single slot logs a warning: it can never swap. Empty = the swap uses any free EVSE and `battery_recharge_s` applies |
 | `template` | none | Charger template (built-in or user, see [Excel and templates](excel-templates.md)); the template fields this charger does not set come from it |
 | `params` | `{}` | Parameters of a user template with `{param}` placeholders |
 | `meter_sample_interval_s` | key default | Default `MeterValueSampleInterval` when `config_keys` does not set it; for 2.0.1 the initial `SampledDataCtrlr.TxUpdatedInterval` |
@@ -397,7 +398,7 @@ channels exist (anything else is a configuration error):
 | `available_power_w` | Power available to each EVSE: caps its `max_power_w` |
 | `ev_max_power_w` | Caps what the EV takes (charging and discharging) |
 | `grid_load_w` | OCPP 2.1 only: the building / external load at the upstream meter (W, positive = consumption) for LocalLoadBalancing; Load = this + the station's EVSEs (default 0) |
-| `ev_discharge_w` | OCPP 2.1 only: the EV's external meter, discharge power in W (positive), for PowerMonitoringMustTrip; default the EVSE's own discharge power |
+| `ev_discharge_w` | OCPP 2.1 only: the EV's external meter, discharge power in W (positive), for PowerMonitoringMustTrip; read only by an EVSE that discharges (power flowing out, or a discharging operation mode). `ev_discharge_w.<evseId>` (e.g. `ev_discharge_w.2`) is the meter of that EVSE's EV and applies to it alone. Default the EVSE's own discharge power |
 
 A manual `set_voltage` / `set_frequency` (Web UI, HTTP API, scenario) on a channel a behavior drives lasts only until the next tick: the behavior overrides it (the Web UI disables its grid voltage field then). A relative replay `file` is resolved against the config file's directory (the current directory for a charger without a config file); a missing file is a configuration error.
 

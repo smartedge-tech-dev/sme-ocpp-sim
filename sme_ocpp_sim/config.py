@@ -530,11 +530,20 @@ BEHAVIOR_CHANNELS = ("grid_voltage_v", "grid_frequency_hz", "available_power_w",
                      "ev_discharge_w")
 
 
+#: Channels that also exist per EVSE as ``<channel>.<evseId>`` (e.g. ``ev_discharge_w.2``: the EV on EVSE 2).
+PER_EVSE_CHANNELS = ("ev_discharge_w",)
+
+
+def _per_evse_channel(ch: str) -> bool:
+    base, _, evse = ch.partition(".")
+    return base in PER_EVSE_CHANNELS and evse.isdigit() and int(evse) >= 1
+
+
 def _behaviors(v: Dict[str, Any]) -> Dict[str, Any]:
     from sme_sim_common.behaviors import BEHAVIORS
 
     for ch, spec in v.items():
-        if ch not in BEHAVIOR_CHANNELS:
+        if ch not in BEHAVIOR_CHANNELS and not _per_evse_channel(ch):
             raise ValueError(f"behaviors: unknown channel {ch!r} (channels: {', '.join(BEHAVIOR_CHANNELS)})")
         if not isinstance(spec, dict) or not spec.get("type"):
             raise ValueError(f"behaviors.{ch}: a mapping with a 'type' ({', '.join(BEHAVIORS)})")
@@ -677,6 +686,11 @@ class ChargerConfig(StrictModel):
     battery_swap_in_delay_s: float = Field(0.0, ge=0)
     battery_swap_out_delay_s: float = Field(0.0, ge=0)
     battery_recharge_s: float = Field(3600.0, ge=0)
+    #: OCPP 2.1 battery swap (S04): EVSE ids that are battery slots. Each holds at most one battery, which charges
+    #: in its own transaction (BatterySwapCtrlr.IdToken / NoAuthorization); no vehicle charges there. Empty (the
+    #: default) = the S01 - S03 swap uses any free EVSE and a returned battery recharges on a timer
+    #: (``battery_recharge_s``).
+    battery_swap_slots: List[Annotated[int, Field(ge=1)]] = Field(default_factory=list)
     #: Charger template (:mod:`.templates_builtin`): the template fields this charger does not set come from it.
     template: Optional[Annotated[QuotedStr, Field(min_length=1)]] = None
     #: Template parameters (``{param}`` placeholders of a user template), overriding the template's defaults.
@@ -698,6 +712,10 @@ class ChargerConfig(StrictModel):
 
     @model_validator(mode="after")
     def _check_evses(self) -> "ChargerConfig":
+        slots = self.battery_swap_slots
+        if len(set(slots)) != len(slots) or any(s > self.evse_count for s in slots):
+            raise ValueError(f"charger {self.id!r}: battery_swap_slots must be distinct EVSE ids 1..{self.evse_count} "
+                             f"(got {slots})")
         if self.evses is None:
             return self
         if "connectors" in self.model_fields_set:
@@ -1080,6 +1098,8 @@ class SimConfig(StrictModel):
                              f"chargers (this one is {version}; 1.6 / 2.0.1 report StatusNotification only)")
         if c.custom_triggers and version != "2.1":
             raise ValueError(f"charger {c.id!r}: custom_triggers is for OCPP 2.1 chargers (this one is {version})")
+        if c.battery_swap_slots and version != "2.1":
+            raise ValueError(f"charger {c.id!r}: battery_swap_slots is for OCPP 2.1 chargers (this one is {version})")
         up, low = c.llb_upper_threshold_w, c.llb_lower_threshold_w
         if (up is not None or low is not None) and version != "2.1":
             raise ValueError(f"charger {c.id!r}: llb_upper_threshold_w / llb_lower_threshold_w are for OCPP 2.1 "
@@ -1119,6 +1139,13 @@ class SimConfig(StrictModel):
             check_charger(c)
         except ValueError as e:
             raise ValueError(f"charger {c.id!r}: {e}") from None
+
+    def slot_warnings(self) -> List[str]:
+        """Chargers with a single battery swap slot: a swap needs an empty slot for the returned battery and
+        another one holding a charged battery, so such a station can never swap (S03 / S04)."""
+        return [f"charger {c.id!r}: battery_swap_slots has a single slot ({c.battery_swap_slots[0]}): a swap needs "
+                "an empty slot and a charged battery in another one, so this station can never swap"
+                for c in self.chargers if len(c.battery_swap_slots) == 1]
 
     def soc_warnings(self) -> List[str]:
         """``ev_models`` entries whose initial SoC may reach their target (such a session starts SuspendedEV).
@@ -1173,9 +1200,10 @@ class SimConfig(StrictModel):
 
 
 def parse_text(text: str) -> SimConfig:
-    """Validate a YAML document; :meth:`SimConfig.soc_warnings` are logged as warnings."""
+    """Validate a YAML document; :meth:`SimConfig.soc_warnings` / :meth:`SimConfig.slot_warnings` are logged as
+    warnings."""
     cfg = SimConfig.model_validate(yaml.safe_load(text) or {})
-    for w in cfg.soc_warnings():
+    for w in (*cfg.soc_warnings(), *cfg.slot_warnings()):
         log.warning("%s", w)
     return cfg
 

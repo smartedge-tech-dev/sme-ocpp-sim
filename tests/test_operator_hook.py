@@ -97,7 +97,7 @@ def _script(tmp_path: Path) -> Path:
     return p
 
 
-async def _wait_for(cond, timeout: float = 20.0) -> None:
+async def _wait_for(cond, timeout: float = 90.0) -> None:
     t0 = time.monotonic()
     while not cond():
         assert time.monotonic() - t0 < timeout, "condition not met"
@@ -122,7 +122,7 @@ def _run(text: str, *, hook=None, drive=None) -> dict:
             runner.start()
             if drive is not None:
                 d = asyncio.create_task(drive(engine, runner))
-            return await asyncio.wait_for(runner.wait(), 60)
+            return await asyncio.wait_for(runner.wait(), 150)  # bounded by the scenario's own `within`s
         finally:
             if d is not None:
                 d.cancel()
@@ -224,8 +224,9 @@ def test_hook_exec_gets_the_event(tmp_path):
 def test_failing_hook_does_not_fail_the_step(tmp_path):
     events = tmp_path / "events.jsonl"
     hook = {"exec": [sys.executable, str(_script(tmp_path)), str(events), "fail"],
-            "url": f"http://127.0.0.1:{_free_port()}/nobody", "timeout_s": 20}
-    v = _run(_scenario(within="20s"), hook=hook,
+            "url": f"http://127.0.0.1:{_free_port()}/nobody", "timeout_s": 60}
+    # generous: a subprocess start and a refused connection (about 2 s on Windows) under a loaded parallel run
+    v = _run(_scenario(within="90s"), hook=hook,
              drive=_send("X", after=lambda r: len(next(iter(r._hook_notes.values()), [])) == 2))
     s = _step(v)
     assert s["status"] == "pass" and v["result"] == "pass", s
@@ -352,12 +353,19 @@ def test_skip_after_the_step_passed_is_ignored(tmp_path):
 
 def test_hook_timeout_kills_the_process(tmp_path):
     events = tmp_path / "events.jsonl"
-    hook = {"exec": [sys.executable, str(_script(tmp_path)), str(events), "hang"], "timeout_s": 1}
-    v = _run(_scenario(within="20s"), hook=hook,
+    # The timeout counts from the spawn: it must cover the interpreter start under a loaded parallel run, or the
+    # process is killed before it wrote its pid file (5 s; the step and the drive wait on conditions, not sleeps).
+    hook = {"exec": [sys.executable, str(_script(tmp_path)), str(events), "hang"], "timeout_s": 5}
+    v = _run(_scenario(within="60s"), hook=hook,
              drive=_send("X", after=lambda r: bool(r._hook_notes)))
     s = _step(v)
-    assert s["status"] == "pass" and "hook: exec: timed out after 1 s" in s["message"], s
-    assert not _alive(_pid(events))
+    assert s["status"] == "pass" and "hook: exec: timed out after 5 s" in s["message"], s
+    pid = _pid(events)
+    # killed: on Windows the venv launcher's child interpreter goes with the launcher's job object a moment later
+    t0 = time.monotonic()
+    while _alive(pid) and time.monotonic() - t0 < 15:
+        time.sleep(0.05)
+    assert not _alive(pid)
 
 
 def test_running_hook_is_cancelled_at_the_scenario_end(tmp_path):

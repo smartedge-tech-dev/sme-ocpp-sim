@@ -10,6 +10,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- OCPP 2.1 battery swap slot transactions (S04): the new charger key `battery_swap_slots` makes EVSEs dedicated
+  battery slots. Each battery charges in its slot's transaction (`Started` `CablePluggedIn` / `EVConnected` with
+  BatterySwapCtrlr.IdToken or `NoAuthorization`, `EnergyLimitReached` / `SuspendedEVSE` at MaxSoc, `Ended`
+  `EVCommunicationLost` / `EVDisconnected` on `BatteryOut`, restarted when the charger comes online or the slot is
+  operative again after a stop outside a swap; charging resumes when MaxSoc is raised above the battery); the swap
+  puts the returned battery into an empty slot and gives out one at TargetSoc. Periodic `Updated` events of a slot
+  carry `SoC` (S04.FR.04); BatteryCartridge.Available / SoC per slot EVSE (S04.FR.12); TxStartPoint / TxStopPoint
+  `EVConnected` (S04.FR.08 / FR.09); SetVariables rejects MaxSoc below TargetSoc (S04.FR.10). No vehicle uses a slot
+  (also not RequestStartTransaction without evseId). A single slot logs a config warning (it can never swap).
+  Snapshot (`battery_swap.slots`, `battery_slot` per connector), Web UI, Excel column and YAML write-back. Without
+  slots the swap behaves as before.
+- Per-EVSE `ev_discharge_w.<evseId>` behavior channel; the station-wide `ev_discharge_w` now applies only to an EVSE
+  that discharges, so one value cannot trip every EVSE.
+
+### Changed
+
+- TariffCostCtrlr.Problem is recomputed from the running transactions (unprocessable driver tariff or cost failure)
+  and returns to false when none is left or a driver tariff that can be processed arrives (I08.FR.35); without a
+  Delta monitor on it each change is a NotifyEvent Alerting / HardWiredNotification (I08.FR.36 / FR.37).
+- BatterySwapCtrlr.IdToken is at most 36 characters (an idToken).
+- Cost: the failure check is per dimension (no false failure on an idle step under an energy-only tariff); rounding
+  is ROUND_HALF_UP on the minor units; a frozen MaxCost total is clamped to the bound; minCost fills the missing
+  exclTax / inclTax side.
+- DER: a trip curve hit while latched restarts the EnterService delay; the autonomous vRef resets without a VoltVar
+  control; a transaction that starts under an active control starts at its target; an ended reactive mode lags
+  back to the profile value.
+- The tariff description shown follows the station language; personal messages are consumed even when tariffs are
+  off; the ReserveNow time is dropped on CancelReservation and expiry.
+
+### Fixed
+
+- Flaky tests under `pytest -n auto`: the Mini CSMS port-change test uses ports outside the ephemeral range, and the
+  operator hook tests use timeouts that cover a subprocess start under load and wait for the killed process.
+
 - Real signed meter values (#119): `meter.signed` now signs every energy register reading as OCMF with
   ECDSA-secp256r1-SHA256 using the charger's own EC P-256 key (`meter.signing_key_file`, created when missing; else
   `<id>-meter-key.pem` next to `client_key_file`; else an in-memory key). OCPP 2.0.1 / 2.1 `signedMeterValue`

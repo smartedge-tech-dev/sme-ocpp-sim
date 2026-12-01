@@ -86,6 +86,7 @@ CHARGERS = Sheet("chargers", [
     ("availability_report", "OCPP 2.1 only: status (default) / event / both"),
     ("llb_upper_threshold_w", "OCPP 2.1 only: LocalLoadBalancing UpperThreshold (W, station load)"),
     ("llb_lower_threshold_w", "OCPP 2.1 only: LocalLoadBalancing LowerThreshold (W, station load)"),
+    ("battery_swap_slots", "OCPP 2.1 only: battery swap slot EVSE ids, comma separated (S04; blank = none)"),
     ("id_tags", "Local id tags, comma separated"),
     ("ev_model", "EV plugged in (preset or ev_models id)"),
     ("initial_soc", "SoC at transaction start (%)"),
@@ -93,7 +94,8 @@ CHARGERS = Sheet("chargers", [
     ("extra", "Other fields as YAML flow mapping, e.g. {verify_tls: false}"),
 ], kinds={"connectors": "int", "connectors_per_evse": "int", "max_power_w": "number", "voltage_v": "number",
           "phases": "int",
-          "line_to_line": "bool", "id_tags": "list", "initial_soc": "number", "target_soc": "number"},
+          "line_to_line": "bool", "id_tags": "list", "battery_swap_slots": "list", "initial_soc": "number",
+          "target_soc": "number"},
     required=("id",), max_rows=CHARGERS_ROW_CAP)
 
 CONFIG_KEYS = Sheet("config_keys", [
