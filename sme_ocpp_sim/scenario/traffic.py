@@ -242,9 +242,14 @@ class Generator:
             return "offline"
         if rt.faulted(c) or rt.has_transaction(c):
             return "not available"
-        conn = next((x for x in rt.station.snapshot().get("connectors", []) if x.get("id") == c), {})
+        conns = rt.station.snapshot().get("connectors", [])
+        conn = next((x for x in conns if x.get("id") == c), {})
         if conn.get("in_use_by"):  # another connector of its EVSE is in use (evses tree)
             return "EVSE in use"
+        evse = conn.get("evse_id")   # 2.x only; 1.6 connectors have none
+        if evse is not None and any(x.get("evse_id") == evse and (cid, x.get("id")) in self.active
+                                    for x in conns if x.get("id") != c):
+            return "EVSE in use"     # a sibling connector's session was just started (same tick)
         return None if conn.get("status") == "Available" else f"status {conn.get('status')}"
 
     async def run_charger(self, cid: str) -> None:
@@ -354,6 +359,9 @@ class Generator:
         the charger has been rebuilt meanwhile (never touch the new runtime)."""
         if _runtime(self.engine, cid) is not rt:
             return
+        conn = next((x for x in rt.station.snapshot().get("connectors", []) if x.get("id") == c), {})
+        if conn.get("in_use_by"):
+            return   # the EVSE's transaction / cable belongs to a sibling connector: never touch it
 
         async def go() -> None:
             if rt.has_transaction(c):

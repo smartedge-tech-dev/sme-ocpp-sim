@@ -36,6 +36,12 @@ def _cfg(port: int) -> SimConfig:
     })
 
 
+def gen_stats_ok(eng) -> bool:
+    """No session failed or was aborted (a shared-EVSE race used to fail one and abort the other)."""
+    s = eng.traffic.runner.generators[0].stats
+    return s.failed == 0 and s.aborted == 0
+
+
 def _from_snapshot(rt):
     return [(c["id"], c["power_w"], c["soc_pct"]) for c in rt.station.snapshot()["connectors"]]
 
@@ -66,8 +72,9 @@ def test_connector_power_matches_snapshot_and_gc_freeze():
                 if {"A16", "B201", "C21"} <= charging and d21_checked:
                     break
                 await asyncio.sleep(0.05)
-            # slow CI runners: at least the single-EVSE chargers must have charged
-            assert {"A16", "B201", "C21"} <= charging
+            # the shared-EVSE charger must charge too (traffic must not start both connectors of one EVSE)
+            assert charging == {"A16", "B201", "C21", "D21"} and d21_checked
+            assert gen_stats_ok(eng)
             gen = eng.traffic.runner.generators[0]
             assert gen.power_w() == round(sum(p for rt in rts for _, p, _ in _from_snapshot(rt)), 1)
         finally:
