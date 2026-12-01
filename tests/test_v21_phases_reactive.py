@@ -230,3 +230,73 @@ def test_per_phase_reactive_and_droop_round_trip():
             await _with_charger(url, "2.1", body, **PHASE_CHARGER)
         await _with_csms(_cfg(), with_csms)
     asyncio.run(main())
+
+
+# ---------------------------------------------------------------------- review follow-ups
+
+
+def test_limit_at_soc_caps_every_phase():
+    store = _store((1, _wire([PHASED], tx="TX", schedule={"limitAtSoC": {"soc": 80, "limit": 1000}})))
+    s = setting_at(store, 1, NOW, transactions=TXS, number_phases=3, soc={1: 85.0})
+    assert s.phase_limit == (1000.0, 1000.0, 1000.0)  # K01.FR.100 also on _L2 / _L3
+    assert s.phase_setpoint == (1000.0, 1000.0, 1000.0) and s.limit == 3000.0 and s.setpoint == 3000.0
+    assert setting_at(store, 1, NOW, transactions=TXS, number_phases=3, soc={1: 79.0}).phase_limit == \
+        (3000.0, 1500.0, 3000.0)
+
+
+def test_local_generation_adds_to_per_phase_limits():
+    store = _store((1, _wire([PHASED], tx="TX")),
+                   (0, _wire([{"startPeriod": 0, "limit": 1500}], purpose="LocalGeneration", kind="Absolute",
+                             pid=3)))
+    s = setting_at(store, 1, NOW, transactions=TXS, number_phases=3)
+    assert s.phase_limit == (3500.0, 2000.0, 3500.0)  # K27: 1500 W spread over the 3 used phases
+    assert s.limit == 6000.0
+
+
+def test_external_reactive_only_profile_needs_a_reactive_mode():
+    def with_ext(tx_period):
+        store = _store((1, _wire([tx_period], tx="TX")))
+        ext, wire = charging_profile21(_wire([{"startPeriod": 0, "operationMode": "ExternalSetpoint",
+                                               "setpointReactive": 700}],
+                                             purpose="ChargingStationExternalConstraints", kind="Absolute", pid=9),
+                                       NOW)
+        store.install(1, ext, external=True, wire=wire)
+        return setting_at(store, 1, NOW, transactions=TXS)
+
+    s = with_ext({"startPeriod": 0, "limit": 7000})
+    assert s.reactive is None and s.operation_mode is MODE.charging_only
+    s = with_ext({"startPeriod": 0, "operationMode": "CentralFrequency", "setpoint": 1000})
+    assert s.reactive is None and s.operation_mode is MODE.central_frequency
+    s = with_ext({"startPeriod": 0, "operationMode": "CentralSetpoint", "setpoint": 1000})
+    assert s.reactive == 700.0 and s.setpoint == 1000.0
+
+
+def test_meter_phase_values_off_reports_no_phase_samples():
+    rt, st = _station21()
+    assert st.cfg.meter.phase_values == "off"
+    out = st._samples(st.evses[1], ["Power.Active.Import", "Current.Import", "Power.Reactive.Import",
+                                    "Power.Active.Export"])
+    assert out and all(x.phase is None for x in out)
+
+
+def test_der_response_on_an_amp_discharging_profile():
+    rt, st = _station21()
+    store = _store((1, _wire([{"startPeriod": 0, "operationMode": "CentralSetpoint", "setpoint": -5,
+                               "dischargeLimit": -6, "limit": 16}], tx="TX", schedule={"chargingRateUnit": "A"})))
+    s = setting_at(store, 1, NOW, transactions=TXS, number_phases=3, voltage=230.0)
+    assert s.setpoint == pytest.approx(-3450.0) and s.discharge_limit == pytest.approx(-4140.0)
+    assert st.der.set(_droop(), DER_NOW)[0] == "Accepted"
+    st.grid_frequency_hz = 49.8  # -(0.1 / 2.5) x 6000 W = -240 W
+    assert st._der_response(s).setpoint == pytest.approx(-3690.0)
+    st.grid_frequency_hz = 49.0  # -2160 W: held at the dischargeLimit
+    assert st._der_response(s).setpoint == pytest.approx(-4140.0)
+
+
+def test_freq_watt_pct_w_avail_caps_the_profile_limit():
+    rt, st = _station21()
+    curve = _freq_watt([(49.8, 0.0), (50.0, 100.0)], unit="PctWAvail")
+    assert st.der.set(curve, DER_NOW)[0] == "Accepted"
+    st.grid_frequency_hz = 49.9
+    assert st._der_response(Setting(limit=4000.0)).limit == pytest.approx(2000.0)  # 50 % of the limit
+    assert st._der_response(Setting(limit=9000.0)).limit == pytest.approx(3000.0)  # the limit capped at 6000 W
+    assert st._der_response(Setting()).limit == pytest.approx(3000.0)  # no limit: the maximum

@@ -219,6 +219,8 @@ DER control (R04 / R05):
     (not below 0) and a rise changes nothing. `responseTime` is not simulated.
   - FreqWatt: the curve (x = Hz, y = %) caps the power at y % of the EVSE maximum power (`PctMaxW`) or of the limit
     in force (`PctWAvail`, R04.FR.50); another yUnit is ignored. A negative value only lowers a setpoint.
+  - The EVSE maximum power above is the effective one: `max_power_w`, capped by the EV's maximum (`max_ac_w` /
+    `max_current_a` on the phases it uses) while one is connected, as the power model uses it.
   - Both active: droop first, then the FreqWatt cap; the result stays within the profile's limit / dischargeLimit.
 
   **Interpretation** (the specification states no precedence): a transaction in CentralFrequency or LocalFrequency
@@ -256,7 +258,7 @@ specification leaves to the implementation, and options that are not modelled, a
 | Kind Dynamic (K28) | One schedule with one period starting at 0, else `Rejected` `InvalidSchedule`. `dynUpdateTime` is set on receipt; with `duration` the profile is valid for `duration` seconds after the last update, then the next lower profile applies |
 | operationMode | Checked per purpose (K01.FR.111 - FR.116, reasonCode `InvalidOperationMode`). ChargingOnly charges within `limit`; CentralSetpoint, ExternalSetpoint and CentralFrequency follow `setpoint` (negative = discharge), capped to [`dischargeLimit`, `limit`]; CentralFrequency follows the CSMS `setpoint` because the CSMS measures the frequency (Q07); Idle draws 0 W; ExternalLimits and LocalLoadBalancing charge within the limits. LocalFrequency follows the simulated grid frequency (config `grid_frequency_hz`): setpoint = `v2xBaseline` + the `v2xFreqWattCurve` value at the frequency (linear interpolation between the points, held at the first / last point outside the curve; Q08.FR.06 / FR.07). The station acts on a new frequency only once it moved by `V2XChargingCtrlr.LocalFrequencyUpdateThreshold` (mHz, default 10, read-write) or more (Q08.FR.07). A LocalFrequency period with `limit` / `dischargeLimit` / `setpoint` / `setpointReactive` is `Rejected` `InvalidSchedule` (Q08.FR.04), one without `v2xBaseline` or with fewer than 2 curve points `Rejected` `NoFreqWattCurve` (Q08.FR.03), one whose unit is not W `Rejected` `InvalidSchedule` (Q08.FR.05). A `v2xFreqWattCurve` / `v2xSignalWattCurve` with a repeated x value (frequency / signal) or a non-finite value, or a non-finite `v2xBaseline`, is `Rejected` `InvalidSchedule` (the simulator's choice: such a curve is not a function). The result is capped by the other limits (e.g. ChargingStationMaxProfile) like any setpoint. A ChargingStationExternalConstraints setpoint (ExternalSetpoint) takes precedence (Q06.FR.21) over the transaction profile whatever its mode (the reported operationMode is then ExternalSetpoint, also over a CentralSetpoint / CentralFrequency / LocalFrequency period, not only ChargingOnly); with `SmartChargingCtrlr.SetpointPriority` = `CSMS` a TxProfile / TxDefaultProfile setpoint wins instead (Q06.FR.22); only Idle wins over both |
 | GetCompositeSchedule | Periods carry `operationMode` (omitted for ChargingOnly), `dischargeLimit` and `setpoint`; Idle periods have no values; LocalFrequency periods carry no `setpoint` (it follows the frequency); no `v2xBaseline`, curves or `evseSleep` appear in composite periods (K08.FR.04 merges `limit` / `dischargeLimit` / `setpoint` only) |
-| `limitAtSoC` | Caps limit and setpoint while the EV's SoC is at or above `soc` (the current SoC also for future periods) |
+| `limitAtSoC` | Caps limit and setpoint (also `limit_L2` / `_L3` and `setpoint_L2` / `_L3`) while the EV's SoC is at or above `soc` (the current SoC also for future periods) |
 | `maxOfflineDuration` | A profile is not valid after that many seconds offline; on reconnection the ones with `invalidAfterOfflineDuration` that expired are deleted, the others are valid again. A station that has never connected counts as online (no offline time runs before the first connection) |
 | Operation mode change | TransactionEvent `Updated` with triggerReason `OperationModeChanged` and `transactionInfo.operationMode` |
 | Discharge physics | Power is negative while discharging, down to 10 % SoC at most at the EV's charging maximum. Energy.Active.Import.Register and Energy.Active.Export.Register both only grow; once a transaction has discharged, the Export measurands are reported next to the Import ones. The Web UI shows the signed power, the exported energy and the operation mode |
@@ -278,7 +280,8 @@ Per-phase values and reactive power:
   other leading limits (totals) are spread evenly over the phases the EVSE uses. Per phase the lowest limit, the
   dischargeLimit closest to 0 and the setpoint capped by both apply. GetCompositeSchedule reports them (limit =
   L1, `limit_L2` / `limit_L3`, K08.FR.09; the same for dischargeLimit / setpoint / setpointReactive), each phase
-  capped at its share of the hardware maximum.
+  capped at its share of the hardware maximum (`max_power_w` / the EVSE's phases, whatever the period's
+  `numberPhases`).
 - The EVSE uses L1 .. L*n* (*n* = the lowest `numberPhases`, at most the phases of the EV and the supply), or with
   `numberPhases` 1 the `phaseToUse` phase (K01.FR.46). The simulated EV draws a balanced load: the total limit is
   *n* x the lowest per-phase limit of a used phase, the total setpoint the sum of the used phases' setpoints capped
@@ -286,7 +289,8 @@ Per-phase values and reactive power:
 - `setpointReactive` (positive = inductive) is followed at once in CentralSetpoint / ExternalSetpoint (also from an
   external ExternalSetpoint profile, Q06.FR.06; SetpointPriority decides between them as for the setpoint,
   Q06.FR.20 - FR.22), capped at +/- the hardware maximum, not by limit / dischargeLimit (V2X.04). Other modes do not
-  use it; Idle with `setpointReactive` stays `Rejected`. The composite reports it as `setpointReactive` (K08.FR.04).
+  use it, also not from an external profile (an ExternalSetpoint profile with only `setpointReactive` does not
+  apply over a ChargingOnly / CentralFrequency transaction); Idle with `setpointReactive` stays `Rejected`. The composite reports it as `setpointReactive` (K08.FR.04).
 - Meter values: Power.Reactive.Import / Power.Reactive.Export (var, inductive = import) when configured. With
   `meter.phase_values` Current.Import / Export, Power.Active.Import / Export and Power.Reactive.Import / Export are
   also reported per phase: on the used phases (`numberPhases`, `phaseToUse`), 0 on the others.

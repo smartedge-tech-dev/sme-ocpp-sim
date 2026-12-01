@@ -137,10 +137,9 @@ from . import der
 from . import models as m
 from .adapter import Adapter21
 from .composite import CompositeSchedule21, Grid, Setting, composite_schedule, setting_at
-from .profiles import (DYNAMIC, MODE, PRIORITY, ProfileStore21, UpdateRejected, charging_profile21,
-                       reject_reason_21)
 from .der import DerStore
-from .profiles import DISCHARGE_MODES
+from .profiles import (DISCHARGE_MODES, DYNAMIC, MODE, PRIORITY, ProfileStore21, UpdateRejected, charging_profile21,
+                       reject_reason_21)
 from .streams import DEFAULT_MAX_STREAMS, StreamStore
 from .tariff import (LIMIT_FIELDS, CostMeter, has_conditions, limits_of, reached, tariff_key, too_many_elements,
                      with_utc)
@@ -882,7 +881,17 @@ class Station21(Station201):
         s = self._setting(e)
         return 0.0 if s.operation_mode is MODE.idle else s.limit
 
-    def _der_response(self, s: Setting) -> Setting:
+    def _der_max_w(self, e: Optional[_Evse]) -> float:
+        """The maximum power the EVSE can transfer now: ``max_power_w``, capped by the EV's maximum (``max_ac_w`` /
+        ``max_current_a`` on the phases it uses), as the power model does; the base of the DER responses."""
+        hw = float(self.cfg.max_power_w)
+        if e is None or e.pw is None:
+            return hw
+        ev = self._ev(e)
+        n = self.supply.phases_used(ev)
+        return min(hw, ev.max_ac_w, ev.max_current_a * self.supply.phase_voltage_v() * n)
+
+    def _der_response(self, s: Setting, e: Optional[_Evse] = None) -> Setting:
         """The setting after the active DER FreqDroop / FreqWatt controls (:func:`.der.frequency_response`); not in
         CentralFrequency / LocalFrequency (the profile's frequency response has precedence) nor Idle."""
         if s.operation_mode in (MODE.idle, MODE.central_frequency, MODE.local_frequency):
@@ -893,13 +902,13 @@ class Station21(Station201):
             return s
         limit, setpoint = der.frequency_response(
             fw.request.curve if fw else None, fd.request.freq_droop if fd else None, hz=self.grid_frequency_hz,
-            nominal_hz=float(self.cfg.grid_frequency_hz), max_w=self.cfg.max_power_w, limit=s.limit,
+            nominal_hz=float(self.cfg.grid_frequency_hz), max_w=self._der_max_w(e), limit=s.limit,
             setpoint=s.setpoint, discharge_limit=s.discharge_limit,
             discharging=(s.operation_mode or MODE.charging_only) in DISCHARGE_MODES)
         return replace(s, limit=limit, setpoint=setpoint)
 
     def _step_power(self, e: _Evse, dt: float) -> None:
-        s = self._der_response(self._setting(e))
+        s = self._der_response(self._setting(e), e)
         setpoint = s.setpoint
         if setpoint is not None and setpoint < 0 and not self._bidirectional():
             setpoint = 0.0
@@ -1024,6 +1033,8 @@ class Station21(Station201):
         rep = self._report_phases(e, s)
         if s.phase_reactive is not None and s.reactive:
             share = [s.phase_reactive[k - 1] if k in rep else 0.0 for k in (1, 2, 3)]
+            # the per-phase values keep their proportions: scaled by the same factor as the capped total
+            # (1.0 unless the total exceeded the hardware maximum)
             scale = total / s.reactive
             return total, tuple(v * scale for v in share)  # type: ignore[return-value]
         return total, tuple(total / len(rep) if k in rep else 0.0 for k in (1, 2, 3))  # type: ignore[return-value]
@@ -1112,10 +1123,11 @@ class Station21(Station201):
                 return p
             n = p.number_phases or phases
             hw = max_w if sched.unit is W else convert(max_w, W, ChargingRateUnitEnumType.a, n, volts)
-            # with _L2 / _L3 values the plain values are phase L1: each phase gets its share of the maximum
+            # with _L2 / _L3 values the plain values are phase L1: each phase gets its share of the maximum,
+            # spread over the EVSE's phases (not the period's numberPhases: the hardware does not shrink)
             per_phase = any(v is not None for v in (*p.limit_l23, *p.discharge_limit_l23, *p.setpoint_l23,
                                                     *p.setpoint_reactive_l23))
-            hw_ = hw / n if per_phase and sched.unit is W else hw
+            hw_ = hw / max(1, phases) if per_phase and sched.unit is W else hw
 
             def sym(v: Optional[float]) -> Optional[float]:
                 return None if v is None else max(-hw_, min(v, hw_))

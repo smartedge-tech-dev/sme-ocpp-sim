@@ -217,6 +217,8 @@ DER 制御（R04 / R05）:
     `responseTime` はシミュレートしません。
   - FreqWatt: カーブ（x = Hz、y = %）で電力を EVSE 最大電力（`PctMaxW`）または有効な制限値（`PctWAvail`、R04.FR.50）の
     y % に制限します。他の yUnit は無視します。負の値は setpoint を下げるだけです。
+  - 上記の EVSE 最大電力は実効値です: `max_power_w` を、EV 接続中はその最大値（`max_ac_w` / 使用相での
+    `max_current_a`）で制限したもの（電力モデルと同じ）。
   - 両方有効なときはドループの後に FreqWatt の上限を適用し、結果はプロファイルの limit / dischargeLimit の範囲内です。
 
   **解釈**（仕様に優先規則がありません）: CentralFrequency / LocalFrequency のトランザクションは充電プロファイルに従い、
@@ -252,7 +254,7 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 | 種別 Dynamic（K28） | スケジュール 1 つ・開始 0 の期間 1 つのみ。それ以外は `Rejected` `InvalidSchedule`。`dynUpdateTime` は受信時に設定され、`duration` があれば最後の更新から `duration` 秒だけ有効で、その後は下位のプロファイルが適用されます |
 | operationMode | 目的ごとに検査します（K01.FR.111〜FR.116、reasonCode `InvalidOperationMode`）。ChargingOnly は `limit` 内で充電、CentralSetpoint・ExternalSetpoint・CentralFrequency は `setpoint`（負 = 放電）に従い [`dischargeLimit`, `limit`] に制限、CentralFrequency は CSMS が周波数を計測するため CSMS の `setpoint` に従います（Q07）。Idle は 0 W、ExternalLimits・LocalLoadBalancing は制限内で充電します。LocalFrequency はシミュレートした系統周波数（設定 `grid_frequency_hz`）に従います: setpoint = `v2xBaseline` + 周波数における `v2xFreqWattCurve` の値（点の間は線形補間、カーブの外側は最初／最後の点で一定。Q08.FR.06 / FR.07）。ステーションは周波数が `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`（mHz、既定 10、読み書き可）以上変化したときに初めて新しい周波数に対応します（Q08.FR.07）。LocalFrequency の期間に `limit` / `dischargeLimit` / `setpoint` / `setpointReactive` があると `Rejected` `InvalidSchedule`（Q08.FR.04）、`v2xBaseline` がない、またはカーブの点が 2 未満だと `Rejected` `NoFreqWattCurve`（Q08.FR.03）、単位が W でないと `Rejected` `InvalidSchedule`（Q08.FR.05）です。`v2xFreqWattCurve` / `v2xSignalWattCurve` に x 値（周波数／信号）の重複や有限でない値がある場合、または `v2xBaseline` が有限でない場合は `Rejected` `InvalidSchedule` です（シミュレーターの判断：そのようなカーブは関数にならないため）。結果は他の制限（ChargingStationMaxProfile など）で、通常の setpoint と同様に制限されます。ChargingStationExternalConstraints の setpoint（ExternalSetpoint）は、トランザクション側のモードに関わらず優先されます（Q06.FR.21。報告される operationMode は ExternalSetpoint になり、ChargingOnly だけでなく CentralSetpoint / CentralFrequency / LocalFrequency の期間に対しても同じです）。`SmartChargingCtrlr.SetpointPriority` が `CSMS` のときは TxProfile / TxDefaultProfile の setpoint が優先されます（Q06.FR.22）。Idle だけはどちらにも優先します |
 | GetCompositeSchedule | 期間に `operationMode`（ChargingOnly は省略）、`dischargeLimit`、`setpoint` を含めます。Idle の期間は値を持たず、LocalFrequency の期間は `setpoint` を持ちません（周波数に従うため）。`v2xBaseline`・カーブ・`evseSleep` は合成期間に含まれません（K08.FR.04 は `limit` / `dischargeLimit` / `setpoint` だけを合成） |
-| `limitAtSoC` | EV の SoC が `soc` 以上の間、制限値と setpoint を上限で抑えます（将来の期間にも現在の SoC を使用） |
+| `limitAtSoC` | EV の SoC が `soc` 以上の間、制限値と setpoint（`limit_L2` / `_L3`、`setpoint_L2` / `_L3` も）を上限で抑えます（将来の期間にも現在の SoC を使用） |
 | `maxOfflineDuration` | オフラインがその秒数を超えるとプロファイルは無効になります。再接続時、期限切れで `invalidAfterOfflineDuration` のものは削除し、それ以外は再び有効になります。一度も接続していないステーションはオンラインとみなします（初回接続前はオフライン時間が進みません） |
 | 動作モードの変化 | triggerReason `OperationModeChanged` と `transactionInfo.operationMode` を持つ TransactionEvent `Updated` |
 | 放電の物理モデル | 放電中の電力は負の値で、SoC 10 % まで、EV の充電上限と同じ値を上限に放電します。Energy.Active.Import.Register と Energy.Active.Export.Register はどちらも増加のみ。放電したトランザクションでは Export の測定値を Import の測定値と並べて報告します。Web UI は符号付きの電力、放電量、動作モードを表示します |
@@ -273,13 +275,15 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
   のみ。下記参照）を適用します。これらがあると無印の値は L1 相の値です（V2X.06、K01.FR.145）。他の有効な制限（合計）は
   EVSE が使う相に均等に配分します。相ごとに最小の limit、0 に最も近い dischargeLimit、その両方で制限した setpoint を
   適用します。GetCompositeSchedule はこれらを報告します（limit = L1、`limit_L2` / `limit_L3`、K08.FR.09。dischargeLimit /
-  setpoint / setpointReactive も同様）。各相はハードウェア最大値の持ち分で制限します。
+  setpoint / setpointReactive も同様）。各相はハードウェア最大値の持ち分（`max_power_w` / EVSE の相数。期間の `numberPhases`
+  には依存しません）で制限します。
 - EVSE は L1 .. L*n*（*n* = 最小の `numberPhases`、EV と電源の相数以下）を使い、`numberPhases` 1 のときは `phaseToUse`
   の相を使います（K01.FR.46）。シミュレーションの EV は平衡負荷です: 合計の制限値 = *n* x 使用相の最小の相制限値、合計の
   setpoint = 使用相の setpoint の和（その制限値で制限）。
 - `setpointReactive`（正 = 誘導性）は CentralSetpoint / ExternalSetpoint で即座に追従します（外部の ExternalSetpoint
   プロファイルからも。Q06.FR.06。どちらを使うかは setpoint と同じく SetpointPriority で決まります。Q06.FR.20〜FR.22）。
-  ハードウェア最大値の +/- で制限し、limit / dischargeLimit では制限しません（V2X.04）。他のモードでは使いません。
+  ハードウェア最大値の +/- で制限し、limit / dischargeLimit では制限しません（V2X.04）。他のモードでは外部プロファイルからも使いません（`setpointReactive`
+  だけの ExternalSetpoint プロファイルは ChargingOnly / CentralFrequency のトランザクションには適用しません）。
   `setpointReactive` を持つ Idle は引き続き `Rejected` です。合成スケジュールは `setpointReactive` として報告します（K08.FR.04）。
 - メーター値: 設定されていれば Power.Reactive.Import / Power.Reactive.Export（var、誘導性 = Import）。`meter.phase_values`
   を指定すると Current.Import / Export、Power.Active.Import / Export、Power.Reactive.Import / Export も相ごとに報告します:

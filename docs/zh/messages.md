@@ -202,6 +202,8 @@ DER 控制（R04 / R05）：
     setpoint 移动该量；没有 setpoint 时降低会压低限值（不低于 0），升高则不改变任何东西。不模拟 `responseTime`。
   - FreqWatt：曲线（x = Hz，y = %）把功率限制在 EVSE 最大功率（`PctMaxW`）或当前限值（`PctWAvail`，R04.FR.50）的
     y %；其他 yUnit 忽略。负值只会压低 setpoint。
+  - 上述 EVSE 最大功率为实际有效值：`max_power_w`，连接 EV 时再受 EV 最大值（`max_ac_w` / 所用相上的
+    `max_current_a`）限制（与功率模型相同）。
   - 两者都生效时先 droop 再 FreqWatt 上限；结果保持在 profile 的 limit / dischargeLimit 之内。
 
   **解释**（规范没有给出优先规则）：处于 CentralFrequency / LocalFrequency 的交易跟随其充电 profile，DER 频率控制不生效
@@ -235,7 +237,7 @@ DER 控制（R04 / R05）：
 | 类型 Dynamic（K28） | 只允许 1 个日程、1 个从 0 开始的时段，否则 `Rejected` `InvalidSchedule`。`dynUpdateTime` 在收到时设置；有 `duration` 时自最后一次更新起有效 `duration` 秒，之后改用更低一级的 profile |
 | operationMode | 按用途检查（K01.FR.111 - FR.116，reasonCode `InvalidOperationMode`）。ChargingOnly 在 `limit` 内充电；CentralSetpoint、ExternalSetpoint、CentralFrequency 跟随 `setpoint`（负值 = 放电），限制在 [`dischargeLimit`, `limit`]；CentralFrequency 跟随 CSMS 的 `setpoint`，因为频率由 CSMS 测量（Q07）；Idle 为 0 W；ExternalLimits、LocalLoadBalancing 在限值内充电。LocalFrequency 跟随模拟的电网频率（配置 `grid_frequency_hz`）：setpoint = `v2xBaseline` + 该频率处 `v2xFreqWattCurve` 的值（点之间线性插值，曲线之外保持首 / 末点的值；Q08.FR.06 / FR.07）。只有当频率变化达到 `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`（mHz，默认 10，可读写）及以上时，充电站才响应新频率（Q08.FR.07）。LocalFrequency 时段带 `limit` / `dischargeLimit` / `setpoint` / `setpointReactive` 时 `Rejected` `InvalidSchedule`（Q08.FR.04），没有 `v2xBaseline` 或曲线少于 2 个点时 `Rejected` `NoFreqWattCurve`（Q08.FR.03），单位不是 W 时 `Rejected` `InvalidSchedule`（Q08.FR.05）。`v2xFreqWattCurve` / `v2xSignalWattCurve` 的 x 值（频率 / 信号）重复或含非有限值，或 `v2xBaseline` 非有限时 `Rejected` `InvalidSchedule`（模拟器的选择：这样的曲线不是函数）。结果与其他 setpoint 一样受其他限值（如 ChargingStationMaxProfile）限制。ChargingStationExternalConstraints 的 setpoint（ExternalSetpoint）优先于交易侧 profile，与其模式无关（Q06.FR.21；此时报告的 operationMode 为 ExternalSetpoint，不仅对 ChargingOnly，对 CentralSetpoint / CentralFrequency / LocalFrequency 时段同样如此）；`SmartChargingCtrlr.SetpointPriority` 为 `CSMS` 时则改为 TxProfile / TxDefaultProfile 的 setpoint 优先（Q06.FR.22）；只有 Idle 优先于两者 |
 | GetCompositeSchedule | 时段包含 `operationMode`（ChargingOnly 时省略）、`dischargeLimit`、`setpoint`；Idle 时段不含数值；LocalFrequency 时段不含 `setpoint`（它跟随频率）；合成时段中没有 `v2xBaseline`、曲线和 `evseSleep`（K08.FR.04 只合并 `limit` / `dischargeLimit` / `setpoint`） |
-| `limitAtSoC` | EV 的 SoC 不低于 `soc` 时，限值和 setpoint 以该上限封顶（未来时段也用当前 SoC） |
+| `limitAtSoC` | EV 的 SoC 不低于 `soc` 时，限值和 setpoint（含 `limit_L2` / `_L3`、`setpoint_L2` / `_L3`）以该上限封顶（未来时段也用当前 SoC） |
 | `maxOfflineDuration` | 离线超过该秒数后 profile 失效；重连时，已过期且 `invalidAfterOfflineDuration` 为 true 的被删除，其余恢复有效。从未连接过的充电站视为在线（首次连接前不计离线时间） |
 | 运行模式变化 | 发送 TransactionEvent `Updated`，triggerReason `OperationModeChanged`，带 `transactionInfo.operationMode` |
 | 放电物理模型 | 放电时功率为负，最多放到 SoC 10 %，上限与 EV 的充电上限相同。Energy.Active.Import.Register 与 Energy.Active.Export.Register 都只增不减；交易放过电后，Export 测量值与 Import 测量值一起上报。Web UI 显示带符号的功率、放电电量和运行模式 |
@@ -255,12 +257,14 @@ DER 控制（R04 / R05）：
 - 应用 `limit_L2` / `limit_L3`、`dischargeLimit_L2` / `_L3`、`setpoint_L2` / `_L3` 与 `setpointReactive_L2` / `_L3`
   （仅限 TxProfile，见下）：有它们时不带后缀的值是 L1 相的值（V2X.06，K01.FR.145）。其他生效限值（总量）平均分摊到 EVSE
   使用的相。每相取最小的 limit、最接近 0 的 dischargeLimit，以及受两者限制的 setpoint。GetCompositeSchedule 上报它们
-  （limit = L1、`limit_L2` / `limit_L3`，K08.FR.09；dischargeLimit / setpoint / setpointReactive 同理），每相受其硬件最大值份额限制。
+  （limit = L1、`limit_L2` / `limit_L3`，K08.FR.09；dischargeLimit / setpoint / setpointReactive 同理），每相受其硬件最大值份额限制（`max_power_w` / EVSE 的相数，
+  与时段的 `numberPhases` 无关）。
 - EVSE 使用 L1 .. L*n*（*n* = 最小的 `numberPhases`，不超过 EV 与电源的相数），`numberPhases` 为 1 时使用 `phaseToUse`
   指定的相（K01.FR.46）。模拟 EV 是平衡负载：总限值 = *n* x 已用相中最小的相限值，总 setpoint = 已用相 setpoint 之和（受该限值限制）。
 - `setpointReactive`（正 = 感性）在 CentralSetpoint / ExternalSetpoint 下立即跟随（也可来自外部 ExternalSetpoint profile，
   Q06.FR.06；两者之间按 SetpointPriority 选择，同 setpoint，Q06.FR.20 - FR.22），受 +/- 硬件最大值限制，不受 limit /
-  dischargeLimit 限制（V2X.04）。其他模式不使用；带 `setpointReactive` 的 Idle 仍 `Rejected`。合成日程以 `setpointReactive`
+  dischargeLimit 限制（V2X.04）。其他模式不使用，外部 profile 的也不用（只有 `setpointReactive` 的 ExternalSetpoint profile
+  不作用于 ChargingOnly / CentralFrequency 交易）；带 `setpointReactive` 的 Idle 仍 `Rejected`。合成日程以 `setpointReactive`
   上报（K08.FR.04）。
 - 电表值：配置时上报 Power.Reactive.Import / Power.Reactive.Export（var，感性 = Import）。启用 `meter.phase_values` 时，
   Current.Import / Export、Power.Active.Import / Export 与 Power.Reactive.Import / Export 也按相上报：已用相（`numberPhases`、

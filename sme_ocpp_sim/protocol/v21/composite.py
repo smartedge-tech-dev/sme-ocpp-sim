@@ -96,7 +96,8 @@ class Setting:
     evse_sleep: bool = False  # an Idle transaction period with evseSleep (Q10.FR.03)
     #: ``id()`` of the LocalFrequency period with a v2xSignalWattCurve whose setpoint applies (Q08.FR.10 / FR.11).
     signal_curve: Optional[int] = None
-    #: Reactive power setpoint in var (W-equivalent), positive = inductive.
+    #: Reactive power setpoint in var, positive = inductive. An A-unit schedule's value is converted like a limit
+    #: (A x phase voltage x phases): the var equivalent of that current.
     reactive: Optional[float] = None
     #: Phases (1 = L1 .. 3 = L3) the EVSE uses.
     used_phases: Tuple[int, ...] = (1, 2, 3)
@@ -191,11 +192,15 @@ def _lead(ctx: _Ctx, profiles: Sequence[ChargingProfile], t: datetime, rel: date
 def _values(ctx: _Ctx, profile: ChargingProfile, p: SchedulePeriod, evse_id: int) -> _Values:
     phases = min(p.number_phases or DEFAULT_PHASES, ctx.phases)
     limit, setpoint = p.limit, getattr(p, "setpoint", None)
+    limit_l23 = getattr(p, "limit_l23", (None, None))
+    setpoint_l23 = getattr(p, "setpoint_l23", (None, None))
     cap = getattr(profile.schedule, "limit_at_soc", None)
     soc = ctx.soc.get(evse_id)
-    if cap is not None and soc is not None and soc >= cap[0]:  # K01.FR.100
+    if cap is not None and soc is not None and soc >= cap[0]:  # K01.FR.100 (every phase alike)
         limit = cap[1] if limit is None else min(limit, cap[1])
         setpoint = None if setpoint is None else min(setpoint, cap[1])
+        limit_l23 = tuple(None if v is None else min(v, cap[1]) for v in limit_l23)
+        setpoint_l23 = tuple(None if v is None else min(v, cap[1]) for v in setpoint_l23)
     unit = profile.schedule.unit
 
     def w(v: Optional[float], n: int = phases) -> Optional[float]:
@@ -209,8 +214,8 @@ def _values(ctx: _Ctx, profile: ChargingProfile, p: SchedulePeriod, evse_id: int
                 return None
             return tuple(w(v if v is not None else l1, 1) for v in (l1, *l23))
 
-        pp = (per_phase(limit, p.limit_l23), per_phase(p.discharge_limit, p.discharge_limit_l23),
-              per_phase(setpoint, p.setpoint_l23), per_phase(reactive, p.setpoint_reactive_l23))
+        pp = (per_phase(limit, limit_l23), per_phase(p.discharge_limit, p.discharge_limit_l23),
+              per_phase(setpoint, setpoint_l23), per_phase(reactive, p.setpoint_reactive_l23))
         return _Values(None, None, None, mode_of(p), phases, p, None, pp)
     return _Values(w(limit), w(getattr(p, "discharge_limit", None)), w(setpoint), mode_of(p), phases, p,
                    w(reactive))
@@ -302,7 +307,8 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
     # Q06.FR.21 / FR.22 (setpoint and setpointReactive alike)
     from_tx = ext_sp is None or (ctx.grid.csms_setpoint_priority and tx_sp is not None)
     setpoint = tx_sp if from_tx else ext_sp
-    ext_q = ext.reactive if ext is not None else None
+    # an external reactive setpoint only applies in a mode that uses setpointReactive (as the Tx one, Q06)
+    ext_q = ext.reactive if ext is not None and mode in _REACTIVE_MODES else None
     q_from_tx = ext_q is None or (ctx.grid.csms_setpoint_priority and tx_q is not None)
     reactive = tx_q if q_from_tx else ext_q
     ph_q = tx_pp_q if q_from_tx else None

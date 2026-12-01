@@ -39,6 +39,8 @@ Frequency response (simulator choices; Part 2 R defines the settings, not their 
 - FreqWatt: the curve (x = Hz, y = %, linear between the points, flat outside them) caps the signed power at
   y % of the EVSE maximum power (``PctMaxW``) or of the limit in force (``PctWAvail``, R04.FR.50); a curve with
   another yUnit is ignored. A negative cap only lowers a setpoint (no discharge without a setpoint).
+- The EVSE maximum power is the effective one (``max_power_w`` capped by the EV's maximum, as the power model uses
+  it; see ``Station21._der_max_w``).
 - Both active: droop first, then the FreqWatt cap. The result stays within the profile's limit / dischargeLimit,
   and >= 0 in a mode that may not discharge.
 """
