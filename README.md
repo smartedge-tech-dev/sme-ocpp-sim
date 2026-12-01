@@ -28,7 +28,7 @@ CSMS (SteVe, your own CSMS, an EMS...) sends.
 - **Scenarios and traffic**: YAML test scenarios on a fast sim clock with JSON / JUnit verdicts, a seeded traffic generator and fault / anomaly injection. See [Scenarios](https://smartedge-tech-dev.github.io/sme-ocpp-sim/scenarios/).
 - **Pre-certification checks** (not a certification): the OCA test cases of `cert/1.6` and `cert/2.0.1` run against your CSMS from the CLI or the web UI pre-check page. See [Pre-check](https://smartedge-tech-dev.github.io/sme-ocpp-sim/certification-precheck/).
 - **Frame log, trace and replay**: every OCPP frame with filters and export, a versioned trace format, `analyze` and `replay` against another CSMS. See [Trace & replay](https://smartedge-tech-dev.github.io/sme-ocpp-sim/trace-replay/).
-- **Automation and configuration**: HTTP API and WebSocket, an MCP endpoint for AI assistants, Excel import / export, charger templates and YAML configuration edited in the browser; English, Japanese and Chinese UI, light and dark theme. See [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/http-api/).
+- **Automation and configuration**: HTTP API and WebSocket, an MCP endpoint for AI assistants, Excel import / export, charger templates and YAML configuration edited in the browser; English, Japanese and Chinese UI, light and dark theme. See [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/http-api/) and [Excel import / export](https://smartedge-tech-dev.github.io/sme-ocpp-sim/excel-templates/).
 
 SME OCPPSim is free and MIT-licensed, developed by [smart-edge (智届科技)](https://smartedge-tech.com) —
 custom development is available, see [Commercial support & custom development](#commercial-support--custom-development).

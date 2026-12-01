@@ -28,7 +28,7 @@ Windows / Linux / Docker で動作します。数十〜数百台の AC 充電器
 - **シナリオとトラフィック**。高速なシミュレーション時計で動く YAML テストシナリオと JSON / JUnit の判定、シード付きトラフィック生成、故障・異常の注入。[シナリオ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/scenarios/) を参照。
 - **事前チェック（プレチェック。認証ではありません）**。`cert/1.6` と `cert/2.0.1` の OCA テストケースを CLI または Web UI のプレチェック画面から CSMS に対して実行。[プレチェック](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/certification-precheck/) を参照。
 - **フレームログ・トレース・リプレイ**。全 OCPP フレームの絞り込みとエクスポート、バージョン付きトレース形式、`analyze` と別の CSMS への `replay`。[トレースとリプレイ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/trace-replay/) を参照。
-- **自動化と設定**。HTTP API と WebSocket、AI アシスタント向け MCP エンドポイント、Excel インポート / エクスポート、充電器テンプレート、ブラウザで編集できる YAML 設定。UI は英語・日本語・簡体字中国語、ライト / ダークテーマ。[HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/http-api/) を参照。
+- **自動化と設定**。HTTP API と WebSocket、AI アシスタント向け MCP エンドポイント、Excel インポート / エクスポート、充電器テンプレート、ブラウザで編集できる YAML 設定。UI は英語・日本語・簡体字中国語、ライト / ダークテーマ。[HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/http-api/) と [Excel インポート / エクスポート](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/excel-templates/) を参照。
 
 SME OCPPSim は無償の MIT ライセンスで、[smart-edge (智届科技)](https://smartedge-tech.com) が開発しています —
 カスタム開発も承っています。[商用サポートとカスタム開発](#商用サポートとカスタム開発) をご覧ください。

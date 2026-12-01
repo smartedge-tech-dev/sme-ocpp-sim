@@ -405,10 +405,18 @@ async def main(parts: set) -> None:
     ids = list(versions)
     peer = CsmsPeer(hb_interval=10, registered={c for c, v in versions.items() if v == "1.6"})
     peer201 = CsmsPeer201(hb_interval=10, registered={c for c, v in versions.items() if v == "2.0.1"})
-    await peer.start()
     peer21 = CsmsPeer201(hb_interval=10, registered={c for c, v in versions.items() if v == "2.1"})
-    await start_peer201(peer201, "ocpp2.0.1")
-    await start_peer201(peer21, "ocpp2.1")
+    started = []
+    try:  # stop the peers already started if a later one fails
+        await peer.start()
+        started.append(peer)
+        await start_peer201(peer201, "ocpp2.0.1")
+        started.append(peer201)
+        await start_peer201(peer21, "ocpp2.1")
+    except BaseException:
+        for p in started:
+            await p.stop()
+        raise
     peers = {"1.6": peer, "2.0.1": peer201, "2.1": peer21}
     tmp = Path(tempfile.mkdtemp(prefix="sme-ocpp-sim-shots-"))
     site = CONFIG.read_text(encoding="utf-8").replace("__CSMS21_URL__", peer21.url).replace("__CSMS201_URL__", peer201.url).replace("__CSMS_URL__", peer.url)

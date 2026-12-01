@@ -20,7 +20,7 @@ charging power follows the Smart Charging profiles your CSMS sends.
 - **Scenarios and traffic**: YAML test scenarios on a fast sim clock with JSON / JUnit verdicts, a seeded traffic generator and fault / anomaly injection. See [Scenarios](scenarios.md).
 - **Pre-certification checks** (not a certification): the OCA test cases of `cert/1.6` and `cert/2.0.1` run against your CSMS from the CLI or the web UI pre-check page. See [Pre-check](certification-precheck.md).
 - **Frame log, trace and replay**: every OCPP frame with filters and export, a versioned trace format, `analyze` and `replay` against another CSMS. See [Trace & replay](trace-replay.md).
-- **Automation and configuration**: HTTP API and WebSocket, an MCP endpoint for AI assistants, Excel import / export, charger templates and YAML configuration edited in the browser; English, Japanese and Chinese UI, light and dark theme. See [HTTP API](http-api.md).
+- **Automation and configuration**: HTTP API and WebSocket, an MCP endpoint for AI assistants, Excel import / export, charger templates and YAML configuration edited in the browser; English, Japanese and Chinese UI, light and dark theme. See [HTTP API](http-api.md) and [Excel import / export](excel-templates.md).
 
 SME OCPPSim is free and MIT-licensed, developed by [smart-edge (智届科技)](https://smartedge-tech.com) —
 custom development is available, see [Commercial support & custom development](commercial-support.md).

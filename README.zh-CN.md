@@ -25,7 +25,7 @@
 - **场景与流量**：在加速模拟时钟上运行的 YAML 测试场景，输出 JSON / JUnit 判定；带种子的随机流量生成器与故障 / 异常注入。见 [场景](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/scenarios/)。
 - **预检（pre-certification，不是认证）**：把 `cert/1.6` 与 `cert/2.0.1` 的 OCA 测试用例从命令行或 Web UI 预检页面对你的 CSMS 运行。见 [预检](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/certification-precheck/)。
 - **帧日志、Trace 与回放**：记录每一个 OCPP 帧并可过滤、导出；带版本的 trace 格式，`analyze` 分析与对另一 CSMS 的 `replay` 回放。见 [Trace 与回放](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/trace-replay/)。
-- **自动化与配置**：HTTP API 与 WebSocket、面向 AI 助手的 MCP 端点、Excel 导入 / 导出、充电桩模板，以及可在浏览器中编辑的 YAML 配置；UI 支持英语、日语和简体中文，浅色 / 深色主题。见 [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/http-api/)。
+- **自动化与配置**：HTTP API 与 WebSocket、面向 AI 助手的 MCP 端点、Excel 导入 / 导出、充电桩模板，以及可在浏览器中编辑的 YAML 配置；UI 支持英语、日语和简体中文，浅色 / 深色主题。见 [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/http-api/) 和 [Excel 导入 / 导出](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/excel-templates/)。
 
 SME OCPPSim 免费且采用 MIT 许可证，由 [smart-edge (智届科技)](https://smartedge-tech.com) 开发——可提供定制开发，详见 [商业支持与定制开发](#商业支持与定制开发)。
 

@@ -20,7 +20,7 @@ AC 充電器を模擬し、仮想 EV の接続、トランザクションの開�
 - **シナリオとトラフィック**。高速なシミュレーション時計で動く YAML テストシナリオと JSON / JUnit の判定、シード付きトラフィック生成、故障・異常の注入。[シナリオ](scenarios.md) を参照。
 - **事前チェック（プレチェック。認証ではありません）**。`cert/1.6` と `cert/2.0.1` の OCA テストケースを CLI または Web UI のプレチェック画面から CSMS に対して実行。[プレチェック](certification-precheck.md) を参照。
 - **フレームログ・トレース・リプレイ**。全 OCPP フレームの絞り込みとエクスポート、バージョン付きトレース形式、`analyze` と別の CSMS への `replay`。[トレースとリプレイ](trace-replay.md) を参照。
-- **自動化と設定**。HTTP API と WebSocket、AI アシスタント向け MCP エンドポイント、Excel インポート / エクスポート、充電器テンプレート、ブラウザで編集できる YAML 設定。UI は英語・日本語・簡体字中国語、ライト / ダークテーマ。[HTTP API](http-api.md) を参照。
+- **自動化と設定**。HTTP API と WebSocket、AI アシスタント向け MCP エンドポイント、Excel インポート / エクスポート、充電器テンプレート、ブラウザで編集できる YAML 設定。UI は英語・日本語・簡体字中国語、ライト / ダークテーマ。[HTTP API](http-api.md) と [Excel インポート / エクスポート](excel-templates.md) を参照。
 
 SME OCPPSim は無償の MIT ライセンスで、[smart-edge (智届科技)](https://smartedge-tech.com) が開発しています —
 カスタム開発も承っています。[商用サポートとカスタム開発](commercial-support.md) をご覧ください。
