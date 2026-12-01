@@ -1,7 +1,8 @@
 """Make the README / documentation screenshots (dev only).
 
 Starts the dev CSMS peers ``tests/peers/ocpp16_peer.py`` and ``tests/peers/ocpp201_peer.py`` in-process
-(MobilityHouse ``ocpp``, a dev dependency), runs the simulator with the mixed 1.6 / 2.0.1 site
+(MobilityHouse ``ocpp``, a dev dependency; the 2.0.1 peer runs twice, once with subprotocol ``ocpp2.1``),
+runs the simulator with the mixed 1.6 / 2.0.1 / 2.1 site
 ``scripts/screenshots.yaml`` in a temporary directory on a free port of 127.0.0.1, starts a transaction on every
 charger, sends a TxDefaultProfile to the 2.0.1 station CP-0001 and sets an external (EMS) limit on it, and
 captures the web UI with Playwright in English, Japanese and Chinese (light) plus a dark overview. A second
@@ -41,6 +42,7 @@ import yaml  # noqa: E402
 from ocpp.v201 import call as call201  # noqa: E402
 
 from tests.peers.ocpp16_peer import CsmsPeer  # noqa: E402
+from tests.peers import ocpp201_peer  # noqa: E402
 from tests.peers.ocpp201_peer import CsmsPeer201  # noqa: E402
 
 OUT = ROOT / "docs" / "assets" / "screenshots"
@@ -388,16 +390,28 @@ def launch(tmp: Path, site: str, port: int, *extra: str):
     return proc, log
 
 
+async def start_peer201(peer: CsmsPeer201, subprotocol: str) -> None:
+    """Start a 2.0.1 dev peer that accepts ``subprotocol`` (the peer reads a module constant at start)."""
+    saved = ocpp201_peer.SUBPROTOCOL
+    ocpp201_peer.SUBPROTOCOL = subprotocol
+    try:
+        await peer.start()
+    finally:
+        ocpp201_peer.SUBPROTOCOL = saved
+
+
 async def main(parts: set) -> None:
     versions = charger_ids()
     ids = list(versions)
     peer = CsmsPeer(hb_interval=10, registered={c for c, v in versions.items() if v == "1.6"})
     peer201 = CsmsPeer201(hb_interval=10, registered={c for c, v in versions.items() if v == "2.0.1"})
     await peer.start()
-    await peer201.start()
-    peers = {"1.6": peer, "2.0.1": peer201}
+    peer21 = CsmsPeer201(hb_interval=10, registered={c for c, v in versions.items() if v == "2.1"})
+    await start_peer201(peer201, "ocpp2.0.1")
+    await start_peer201(peer21, "ocpp2.1")
+    peers = {"1.6": peer, "2.0.1": peer201, "2.1": peer21}
     tmp = Path(tempfile.mkdtemp(prefix="sme-ocpp-sim-shots-"))
-    site = CONFIG.read_text(encoding="utf-8").replace("__CSMS201_URL__", peer201.url).replace("__CSMS_URL__", peer.url)
+    site = CONFIG.read_text(encoding="utf-8").replace("__CSMS21_URL__", peer21.url).replace("__CSMS201_URL__", peer201.url).replace("__CSMS_URL__", peer.url)
     port, mini_port, csms_port = free_port(), free_port(), free_port()
     base, mini_base = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{mini_port}"
     proc, log = launch(tmp / "site", site, port)
@@ -446,6 +460,7 @@ async def main(parts: set) -> None:
             f.close()
         await peer.stop()
         await peer201.stop()
+        await peer21.stop()
         shutil.rmtree(tmp, ignore_errors=True)
     for p in sorted(OUT.rglob("*.*")):
         print(f"{p.relative_to(ROOT)}  {p.stat().st_size / 1024:.0f} KiB")

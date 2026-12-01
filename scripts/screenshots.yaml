@@ -1,8 +1,9 @@
 # Screenshot demo site for scripts/screenshots.py (dev only).
 #
-# A mixed site: CP-0001, CP-0002 and CP-0005 are OCPP 2.0.1 charging stations, the others OCPP 1.6J chargers.
-# __CSMS_URL__ / __CSMS201_URL__ are replaced by the script with the URLs of the in-process dev CSMS peers
-# (tests/peers/ocpp16_peer.py / tests/peers/ocpp201_peer.py).
+# A mixed site: CP-0001, CP-0002 and CP-0005 are OCPP 2.0.1 charging stations, CP-0009 an OCPP 2.1 charging
+# station, the others OCPP 1.6J chargers.
+# __CSMS_URL__ / __CSMS201_URL__ / __CSMS21_URL__ are replaced by the script with the URLs of the in-process dev CSMS
+# peers (tests/peers/ocpp16_peer.py / tests/peers/ocpp201_peer.py, the latter also with subprotocol ocpp2.1).
 # time_scale 60 makes power, energy and SoC move visibly while the screenshots are taken.
 
 simulation:
@@ -104,3 +105,16 @@ chargers:
     max_power_w: 6000
     id_tags: ["04A1B2CA"]
     config_keys: { HeartbeatInterval: 10, MeterValueSampleInterval: 5 }
+  - id: "CP-0009"
+    model: "SIM-AC11"
+    max_power_w: 11000
+    voltage_v: 200
+    phases: 3
+    line_to_line: true
+    id_tags: ["04A1B2CB"]
+    ocpp_version: "2.1"
+    csms_url: "__CSMS21_URL__"
+    meter_sample_interval_s: 5
+    variables:
+      - { component: OCPPCommCtrlr, variable: HeartbeatInterval, value: 10 }
+    session: { ev_model: "suv-90kwh", initial_soc: 30, target_soc: 100 }
