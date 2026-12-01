@@ -85,6 +85,10 @@ class Adapter21(Adapter201):
         return await self._send("PullDynamicScheduleUpdate",
                                 self.models.PullDynamicScheduleUpdateRequest(charging_profile_id=profile_id))
 
+    async def send_battery_swap(self, req: m.BatterySwapRequest) -> Any:
+        """CS -> CSMS BatterySwap (S03.FR.01 / FR.03)."""
+        return await self._send("BatterySwap", req)
+
     async def send_notify_priority_charging(self, transaction_id: str, activated: bool) -> Any:
         """CS -> CSMS NotifyPriorityCharging (K21.FR.05 / FR.08, K22)."""
         return await self._send("NotifyPriorityCharging", self.models.NotifyPriorityChargingRequest(

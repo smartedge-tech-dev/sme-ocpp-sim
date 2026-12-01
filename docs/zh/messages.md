@@ -172,7 +172,7 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | Reset | 支持 | `Immediate` / `OnIdle`（交易进行中为 `Scheduled`）；之后的 BootNotification 的 reason 为 `RemoteReset`。EVSE 级复位 `Rejected` |
 | SendLocalList | 支持 | Full / Differential。`versionNumber` 必须大于 0（否则 CALLERROR `PropertyConstraintViolation`）；Differential 必须提高版本号（`VersionMismatch`）。条目数超过 `LocalAuthListCtrlr.ItemsPerMessage`、令牌重复、Full 的条目没有 `idTokenInfo` → `Failed`；`LocalAuthListCtrlr.Enabled` 为 false 时也应答 `Failed` |
 | SetChargingProfile | 支持 | ChargingStationMaxProfile（仅 EVSE 0）、TxDefaultProfile、TxProfile；来自 CSMS 的 ChargingStationExternalConstraints `Rejected`（`UnsupportedPurpose`）。只能有一个 `chargingSchedule`。见 [Smart Charging](smart-charging.md#ocpp-201) |
-| SetDisplayMessage | 支持 | 仅保存（不渲染；见充电桩状态的 `display_messages`）：DisplayMessageCtrlr.Enabled 为 false、带 `display` 组件或超过 10 条时 `Rejected`；不在 DisplayMessageCtrlr Supported* 列表中的值返回 NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat；不在进行中的交易返回 UnknownTransaction。已知 id 被替换，新的 AlwaysFront 替换其他 AlwaysFront；交易结束时删除其消息，超过 `endDateTime` 的消息被删除 |
+| SetDisplayMessage | 支持 | 保存并显示在 Web UI 充电桩详情中：开始时间已过且 `state`（若有）符合当前状态（Charging、Faulted、Idle、Unavailable；2.1 另有 Suspended、Discharging）的消息，按 AlwaysFront、InFront、NormalCycle 顺序显示（第一条在最前）；充电桩状态的 `display_messages` 列出全部消息并带 `shown` / `active`：DisplayMessageCtrlr.Enabled 为 false、带 `display` 组件或超过 10 条时 `Rejected`；不在 DisplayMessageCtrlr Supported* 列表中的值返回 NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat；不在进行中的交易返回 UnknownTransaction。已知 id 被替换，新的 AlwaysFront 替换其他 AlwaysFront；交易结束时删除其消息，超过 `endDateTime` 的消息被删除 |
 | SetMonitoringBase | 支持 | All / FactoryDefault / HardWiredOnly（后两者删除自定义监控，HardWiredOnly 停用预配置监控）；`MonitoringCtrlr.Enabled` 为 false 时 `Rejected` |
 | SetMonitoringLevel | 支持 | 严重度 0-9 为 `Accepted`（严重度数值更大的监控不发送事件），否则 `Rejected`；`MonitoringCtrlr.Enabled` 为 false 时 `Rejected` |
 | SetNetworkProfile | 支持 | 槽位 1-3（`NetworkConfigurationPriority` 的 valuesList）。无效槽位 / URL / 低于当前的 securityProfile 为 `Rejected`；当前连接所用槽位为 `Failed`；否则保存并 `Accepted`。站点不会切换到已保存的配置 |
@@ -191,28 +191,39 @@ OCPP 2.1 通过 `ocpp_version: "2.1"`（子协议 `ocpp2.1`）使用。2.1 充�
 - **帧格式。** OCPP-J 2.1 新增 SEND（`[6, ...]`，单向，不应答）和 CALLRESULTERROR（`[5, ...]`，对端认为
   CALLRESULT 无效），两者均可收发。2.1 下 MessageTypeId 未知的帧会被忽略（不回复 CALLERROR）。
 - **放宽的字段。** 生成的 2.1 模型增加了可选字段并放宽了部分 2.0.1 字段，2.0.1 的负载仍然有效。模型会强制校验结构、必填字段、枚举以及字符串/数组的长度限制，但不校验数值范围和正则（与 2.0.1 同样宽松）；出站帧在测试中会按官方 2.1 schema 校验。
-- **Reset。** `ImmediateAndResume` 会被接受并按 `Immediate` 处理，重启后恢复交易的过程不做模拟。
-- **TriggerMessage。** `CustomTrigger` 返回 `NotImplemented`。
+- **Reset `ImmediateAndResume`（B13）。** TxCtrlr.TxResumptionTimeout 为 0（默认）时 `Rejected`（B13.FR.01）。
+  无交易时等同 `Immediate`。有交易时 `Accepted`：每个交易发送 `Updated`（`ResetCommand`），停止送电，不结束交易地重启，
+  启动后每个交易发送 `Updated`（`TxResumed`）（transactionId 不变，seqNo 连续）。指定 `evseId` 时只复位该 EVSE
+  （不重启），1 秒后恢复其交易。
+- **断电后恢复（E17）。** 场景动作 `power_loss` 也适用于 2.1 充电桩。TxResumptionTimeout > 0 时保留交易（模拟器内存视作
+  非易失存储），断电时长（站点时钟，从断电到启动被接受）不超过超时则重启后以 `TxResumed` 恢复，超过则以
+  `AbnormalCondition` / `PowerLoss` 结束（E17.FR.21）。为 0 时立即以同样原因结束。TxCtrlr.TxAllowEnergyTransferResumption
+  为 true（默认）时以原充电状态恢复；为 false 时原为 Charging 的交易以 `SuspendedEVSE` 恢复，直到结束都保持 0 W。
+  EV 已拔出则以 `Idle` 恢复。以 `Charging` 恢复的交易在恢复供能前随机等待 0 ..
+  TxCtrlr.EnergyTransferResumptionRandomRange 秒（默认 0；充电站时钟，随机数种子为 `impairments.seed`、充电桩与交易，
+  E17.FR.18）。普通 Reset（Immediate / OnIdle）即使在断电或 EVSE 级 ImmediateAndResume 之后，也与 2.0.1 一样结束交易。
+- **TriggerMessage `CustomTrigger`（F06.FR.18 / FR.19）。** 充电桩设置 `custom_triggers` 列出自定义触发器
+  （CustomizationCtrlr.CustomTriggers，只读）。列出的名称 `Accepted` 并发送 DataTransfer（vendorId = 充电桩 `vendor`，
+  messageId = 触发器名，data = `{"customTrigger": ..., "evseId": ...}`）；其他名称返回 `NotImplemented`。
 
 CSMS 到充电站的新消息：
 
 | 消息 | 状态 | 行为 |
 |---|---|---|
 | AFRRSignal | 智能充电 | 当没有带 `v2xSignalWattCurve` 的 LocalFrequency 时段适用时，`Rejected` `NoSignalWattCurve`（占优的外部 setpoint 视为不适用；Q08.FR.11）；否则 `Accepted`。时间戳已过的信号为当前信号，其 `v2xSignalWattCurve` 值叠加到 LocalFrequency 的 setpoint 上（Q08.FR.10）；时间戳在未来的信号为待生效：在此之前当前信号继续有效，到时间戳时取代当前信号（定时器会立即重新计算功率）。更新的待生效信号取代较旧的待生效信号。当适用的 LocalFrequency 信号曲线时段集合发生变化时，当前信号和待生效信号都会被清除：时段结束、profile 被替换或更新（包括 UpdateDynamicSchedule）、外部 setpoint 接管，或交易结束 |
-| NotifyAllowedEnergyTransfer | 存储并应答 | 按交易存储，`Accepted`；交易未知则 `Rejected` |
+| NotifyAllowedEnergyTransfer | 支持 | 进行中的交易 `Accepted`（否则 `Rejected` `TxNotFound`）；列表按交易保存并实际生效：不含双向模式（`AC_BPT`、`DC_BPT` 等）时该交易不放电（负 setpoint 按 0 处理），针对该交易的双向 operationMode 配置文件 `Rejected` `InvalidOperationMode`。不模拟 ISO 15118 重新协商；AC 相数模式不改变所用相 |
 | SetDefaultTariff、GetTariffs、ClearTariffs、ChangeTransactionTariff | 支持 | 见 [交易限额、资费与可用性](#ocpp-21-m3) |
 | SetDERControl、GetDERControl、ClearDERControl | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
 | UpdateDynamicSchedule、UsePriorityCharging | 支持 | 见 [智能充电与 V2X](#ocpp-21-smart-charging) |
 | GetPeriodicEventStream、AdjustPeriodicEventStream | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
-| RequestBatterySwap、NotifyWebPaymentStarted | 不支持 | CALLERROR `NotImplemented` |
-
-“存储并应答”指请求保存在内存中并返回符合 schema 的应答，不会据此执行任何动作。
+| RequestBatterySwap | 支持 | 无已充满电池时 `Rejected` `NoBatteryAvailable`，否则 `Accepted`，并立即以 CSMS 的 `requestId` 换电：BatterySwap `BatteryIn`（空电池放入槽位）和 `BatteryOut`（取出满电电池），各自之后发送该槽位的 NotifyEvent `Connector.AvailabilityState`（`Occupied` / `Available`）。槽位为第一个无交易、可用且未被其他换电占用的 EVSE；没有空闲槽位时返回 `Rejected` `NoSlotAvailable`（模拟器自定义 reasonCode）。启动时每个 EVSE 有 1 块满电电池，`Accepted` 时立即预留电池与槽位（并发请求得到 `NoBatteryAvailable` 或另一个槽位）。换电进行中的槽位视为不可用，不会在其上开始交易（RequestStartTransaction / Authorize 返回 Unavailable）。换电未能开始的预留（应答未能发出导致会话结束，或充电桩先停止）会归还电池；充电桩停止时，在 `BatteryOut` 之前中断的换电也归还电池，充电中的电池计为已充满。充电中状态包含在保存状态（预检基线）中，恢复后从 `ready_at` 继续。驾驶员在充电桩设置 `battery_swap_in_delay_s` / `battery_swap_out_delay_s`（默认 0 = 立即；本地换电可逐次指定 `in_delay_s` / `out_delay_s`）之后操作。未在 BatterySwapCtrlr.Timeout[In]（默认 60 秒，0 = 不限）内放入则不发消息、中止换电并归还电池（S01.FR.02 / S02.FR.05）；未在 Timeout[Out] 内取走提供的电池则以该电池发送 BatterySwap `BatteryOutTimeout`，槽位恢复 `Available`（S03.FR.06）。S04：归还的电池从其 SoC 充到 BatterySwapCtrlr.TargetSoc（默认 100），用时 `battery_recharge_s` x (TargetSoc - SoC) / 100 秒，之后重新计为满电；槽位的 S04 充电交易（带 SoC 的 TransactionEvent）不模拟。快照 `battery_swap` 显示电池数、充电中的电池和最近一次换电（BatterySwap 消息、失败 / 离线未发的消息与结果）。本地换电（S01：先认证令牌）可从 Web UI（换电按钮）、REST `POST /api/chargers/{id}/battery-swap` 或 MCP `battery_swap` 发起 |
+| NotifyWebPaymentStarted | 支持 | 返回空应答（C25.FR.27）。之后 `timeout` 秒内，或直到收到发给该 EVSE（或无 evseId）的 RequestStartTransaction 为止，该 EVSE 拒绝本地出示的令牌（`Busy`，C25.FR.22）；Web UI 的连接器卡片显示截止时间 |
 
 12 条新的充电站到 CSMS 消息（BatterySwap、ClosePeriodicEventStream、GetCertificateChainStatus、NotifyDERAlarm、
 NotifyDERStartStop、NotifyPeriodicEventStream（SEND）、NotifyPriorityCharging、NotifySettlement、
 OpenPeriodicEventStream、PullDynamicScheduleUpdate、ReportDERControl、VatNumberValidation）充电站不会主动发送
 （例外：ReportDERControl、NotifyDERStartStop、NotifyDERAlarm、周期事件流消息，以及 PullDynamicScheduleUpdate 和
-NotifyPriorityCharging，见下文）。Mini CSMS 对它们做最简应答（OpenPeriodicEventStream 回 `Accepted`；
+NotifyPriorityCharging、BatterySwap，见上文 / 下文）。Mini CSMS 对它们做最简应答（OpenPeriodicEventStream 回 `Accepted`；
 NotifyPeriodicEventStream 是 SEND，不应答）。
 
 ### DER 控制与周期事件流（2.1-M4） { #ocpp-21-der }
@@ -320,6 +331,21 @@ DER 控制（R04 / R05）：
   Current.Import / Export、Power.Active.Import / Export 与 Power.Reactive.Import / Export 也按相上报：已用相（`numberPhases`、
   `phaseToUse`）有值，其他相为 0。
 
+- `randomizedDelay`（K01.FR.92 - FR.97）：TxProfile / TxDefaultProfile 中除第一个（startPeriod 0）外的每个时段，开始时间
+  随机推迟 0 .. randomizedDelay 秒；startSchedule 与 duration 不变。其他用途 `Rejected` `InvalidSchedule`（K01.FR.95）。
+  **解释：** 配置文件按 CSMS 的时段原样安装，延迟在求值时按（配置文件, 交易）
+  只抽取一次，因此功率、Web UI 合成时间表与 GetCompositeSchedule 一致：TxDefaultProfile 每个新交易重新抽取，交易中
+  设置（或重新设置）的 TxProfile / TxDefaultProfile 也重新抽取（K01.FR.93）。随机数种子为 `impairments.seed`、充电桩 ID、
+  交易、配置文件 ID、设置次数与时间表 ID：可复现。延迟后的开始时间不早于下一时段延迟后的开始时间、或不早于时间表结束的
+  时段被跳过，由前一时段继续（K01.FR.97）。GetChargingProfiles 返回 CSMS 的原值。
+- `useLocalTime`（K01.FR.90）：`startSchedule` 按充电桩本地时间解读，本地时间由 Device Model 变量 ClockCtrlr.TimeZone
+  设置（IANA 名如 `Asia/Tokyo`，或偏移如 `+09:00`；空 = UTC），忽略值本身的偏移 / `Z`。保留（安装时的）时区与本地
+  开始时间，时间表按本地时间执行（K01.FR.91）：每个时段在本地时间 startSchedule + startPeriod 开始，Recurring Daily /
+  Weekly 在同一本地时间重复，因此夏令时切换会跳过（春）或推移（秋）部分时段，功率与合成时间表一致。每个本地时间单独换算：重复的时段（秋）只执行第一次；不存在的时段（春）对应到切换时刻，因此在其中开始的时段长度为 0（从该时刻起下一时段生效），落在其中的起点或结束同理，开始时间不会递减。SetVariables 对不是
+  系统已知 IANA 名（Windows 需依赖包 `tzdata`）、`±HH:MM` 偏移或空值的 TimeZone 返回 `Rejected`。
+  SmartChargingCtrlr.SupportsRandomizedDelay 与
+  SupportsLocalTime 为 true。
+
 **解释**（规范未说明）：只给出 `_L2` / `_L3` 其中之一时，缺的那个取 L1 的值。1 相 EVSE 或 `numberPhases` 为 1 时只有已用相
 （L1 或 `phaseToUse`）生效；其他相的 `_L2` / `_L3` 不改变功率，但仍在合成日程中上报。超出电源相数的 `phaseToUse` 把负载放在 L1。
 
@@ -329,7 +355,6 @@ DER 控制（R04 / R05）：
 - DER 控制的 `responseTime`
 - FreqDroop / FreqWatt / VoltWatt / VoltVar 以外的 DER 控制（只存储与上报：没有功率因数 / 脱扣模型）、
   DER 控制接管时自动发送 NotifyDERAlarm、曲线的 `hysteresis` / `vRef`
-- 随机延迟与本地时间（`Rejected`）
 - ISO 15118-20 重新协商
 
 ### 交易限额、资费与可用性（2.1-M3） { #ocpp-21-m3 }
@@ -345,12 +370,11 @@ DER 控制（R04 / R05）：
 | RequestStartTransaction 的 profile | 先按 2.1 规则转换和检查（setpoint、operationMode、Dynamic，与 SetChargingProfile 相同），再按 2.0.1 的 RequestStart 规则检查 |
 | `limit_L2` / `limit_L3` | 在 TxProfile 以外（K01.FR.143 / FR.144），或在没有 `limit` 的时段中（K01.FR.145 / FR.146）回 `Rejected` `PhaseConflict` |
 
-未建模：E17（重启后恢复交易）、资费条件与按时间计价、税、运行中费用更新、TariffCostCtrlr.Problem / HandleFailedTariff
+未建模：资费条件与按时间计价、税、运行中费用更新、TariffCostCtrlr.Problem / HandleFailedTariff
 （无法处理的司机资费被忽略，改用默认资费）、资费与费用的显示消息。
 
 ## 尚不支持
 
 | 功能 | 状态 |
 |---|---|
-| OCPP 2.1：换电、Web 支付 | 不支持（CALLERROR `NotImplemented`），见 [OCPP 2.1](#ocpp-21) |
 | ISO 15118 / Plug & Charge | 不支持（付费标准） |

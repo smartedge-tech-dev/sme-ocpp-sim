@@ -212,6 +212,9 @@ chargers:
 | `impairments.meter.voltage_noise_v` | `0` | 给每个上报的 Voltage 加均匀分布 ± 噪声（V） |
 | `impairments.response_delay_ms` | `{}` | CSMS → 充电桩的 action 名 → ms：只把对该 CALL 的应答（CALLRESULT 或 CALLERROR）延迟这么久，其它帧不受影响。超过 CSMS 超时即「慢响应」。未知 action 与 `block` 一样返回 `400` |
 | `availability_report` | `status` | 仅 OCPP 2.1（1.6 / 2.0.1 上设为 `status` 以外会报错）：连接器状态变化的上报方式：`status`（StatusNotification）、`event`（NotifyEvent `Connector.AvailabilityState`）或 `both`（G01） |
+| `custom_triggers` | `[]` | 仅 OCPP 2.1：TriggerMessage `CustomTrigger` 接受的自定义触发器名（1 - 50 字符，不含逗号，不重复），作为 CustomizationCtrlr.CustomTriggers 上报；每个发送 messageId = 该名称的 DataTransfer（见 [消息](messages.md#ocpp-21)）。Excel 中用 `extra` 列 |
+| `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 换电：驾驶员放入归还电池 / 取走提供电池所需秒数（充电站时钟；适用 BatterySwapCtrlr.Timeout[In] / [Out]，见[消息](messages.md#ocpp-21)） |
+| `battery_recharge_s` | `3600` | OCPP 2.1 换电（S04）：归还电池从 SoC 0 充到 100 % 所需秒数 |
 | `template` | 无 | 充电桩模板（内置或用户模板，见 [Excel 与模板](excel-templates.md)）；本充电桩未设置的模板字段取模板的值 |
 | `params` | `{}` | 含 `{param}` 占位符的用户模板的参数 |
 | `meter_sample_interval_s` | 键的默认值 | `config_keys` 未设置时 `MeterValueSampleInterval` 的默认值；2.0.1 为 `SampledDataCtrlr.TxUpdatedInterval` 的初始值 |
@@ -353,7 +356,7 @@ Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生�
 
 **behaviors。** 与 SME BACnet Sim / Modbus Sim 相同的语法（`sme_sim_common.behaviors`：`sine`、`random`、`random_walk`、
 `expr`、`follow`、`ramp`、`counter`、`pulse`、`replay`（CSV 路径相对于配置文件）），每个 `tick_seconds` 按模拟时钟步进
-（`t` = 引擎启动以来的模拟秒数、`dt`、`hour` = 模拟时钟（UTC）的一天中时刻 0–24；各通道当前值也可作为名字引用；`pv` 返回 None）。只有以下通道（其他通道为配置错误）：
+（`t` = 引擎启动以来的模拟秒数、`dt`、`hour` = 模拟时钟（UTC；设置了 ClockCtrlr.TimeZone 的 OCPP 2.1 充电桩为该本地时间）的一天中时刻 0–24；各通道当前值也可作为名字引用；`pv` 返回 None）。只有以下通道（其他通道为配置错误）：
 
 | 通道 | 作用 |
 |---|---|

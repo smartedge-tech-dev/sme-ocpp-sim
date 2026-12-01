@@ -2,15 +2,58 @@
 
 All 2.0.1 behaviour is inherited unchanged (2.1 = 2.0.1 + optional fields + new messages, Part 0 Ch.1). On top:
 
-- Reset ``ImmediateAndResume`` (B13) is accepted and handled as ``Immediate``; resuming the transactions after the
-  reboot is not simulated (E17).
-- TriggerMessage ``CustomTrigger`` answers ``NotImplemented`` (no custom triggers are declared).
-- Store-and-ack 2.1 messages (tier (c) of the 2.1 delta): the request is kept in memory and answered schema-valid.
-  Nothing acts on it yet (no local cost calculation, no DER behaviour, no frequency response):
+Messages and control (v0.6 M5):
 
-  - AFRRSignal -> ``Accepted`` (the last signal is kept).
-  - NotifyAllowedEnergyTransfer -> ``Accepted`` for an ongoing transaction, else ``Rejected`` (kept per
-    transaction).
+- Reset ``ImmediateAndResume`` (B13): ``Rejected`` while TxCtrlr.TxResumptionTimeout is 0 (the default,
+  B13.FR.01). Without a transaction it acts as ``Immediate`` (B13.FR.02). With transactions: ``Accepted``, an
+  ``Updated`` ``ResetCommand`` event per transaction (B13.FR.04), the energy transfer stops, the station reboots
+  without ending them and, after the boot, sends ``Updated`` ``TxResumed`` per transaction (B13.FR.23, whatever
+  the reboot took). An ``evseId`` resets that EVSE only (no reboot) and resumes its transaction after
+  :data:`EVSE_RESET_S` (B13.FR.10 - FR.12).
+- E17 (resume after a forced reboot): ``runtime.power_loss`` is simulated. With TxResumptionTimeout > 0 the
+  transactions are kept (the simulator's memory stands for the persistent memory, E17.FR.01); after the reboot
+  each is resumed with ``TxResumed`` when the outage (station clock, from the power loss to the accepted boot) was
+  not longer than the timeout (E17.FR.10 / FR.14), else ended ``AbnormalCondition`` / ``PowerLoss`` (E17.FR.21).
+  With TxResumptionTimeout 0 they end at once with the same reason. A resumed transaction keeps its charging state
+  (TxCtrlr.TxAllowEnergyTransferResumption true, the default, E17.FR.11 / B13.FR.24); with it false a transaction
+  that was Charging resumes ``SuspendedEVSE`` and is held at 0 W until it ends (E17.FR.12 / B13.FR.25). An unplugged
+  EV resumes ``Idle`` (E17.FR.16). A transaction resumed ``Charging`` waits a random 0 ..
+  TxCtrlr.EnergyTransferResumptionRandomRange seconds (station clock, ``random.Random`` seeded by impairments.seed,
+  the charger and the transaction) before the energy transfer starts again (E17.FR.18). A plain Reset (Immediate /
+  OnIdle) ends the transactions as in 2.0.1, also after a power loss or an EVSE ImmediateAndResume.
+- TriggerMessage ``CustomTrigger`` (F06.FR.18 / FR.19): the names in ``custom_triggers`` of the charger config are
+  CustomizationCtrlr.CustomTriggers (ReadOnly); one of them is ``Accepted`` and sends a DataTransfer (vendorId =
+  the charger ``vendor``, messageId = the trigger name, data = JSON ``{"customTrigger", "evseId"}``); any other
+  name is ``NotImplemented``.
+- Battery swap (S01 - S04): RequestBatterySwap is ``Rejected`` ``NoBatteryAvailable`` without a charged battery
+  (S02.FR.04), else ``Accepted``, a battery is reserved at once (a concurrent request sees it gone) and the swap
+  runs with the CSMS ``requestId`` (S02.FR.02); the local swap (:meth:`Station21.battery_swap`) authorizes the token
+  first (S01) and uses its own request ids. A swap sends BatterySwap ``BatteryIn`` (an empty battery into the slot)
+  and ``BatteryOut`` (a charged one), each with a NotifyEvent Connector.AvailabilityState of the slot (``Occupied`` /
+  ``Available``, S03.FR.02 / FR.04). The slot is the first operative EVSE without a transaction and not busy with
+  another swap, reserved with the battery (none free: ``Rejected`` ``NoSlotAvailable``, a simulator reasonCode).
+  While busy the slot counts as inoperative (:meth:`Station21._operative`), so no transaction starts there. A
+  reservation whose swap never starts (the session ended before the answer's follow-up, or close()) gives its
+  battery back; close() also returns the battery of a swap cut off before BatteryOut and counts a recharging
+  battery as charged. The recharges are saved / restored with the state and resume. The driver acts after
+  ``battery_swap_in_delay_s`` / ``battery_swap_out_delay_s`` (charger config, or per local swap; default 0 = at
+  once). Not inserting within BatterySwapCtrlr.Timeout[In] aborts the swap (S01.FR.02 / S02.FR.05: no message,
+  the battery is free again); not removing the offered battery within Timeout[Out] sends BatterySwap
+  ``BatteryOutTimeout`` with the offered battery (S03.FR.06) and the slot is ``Available`` again (0 = no timeout).
+  :attr:`Station21.swap_batteries` counts the charged batteries (default: one per EVSE). S04: a returned battery
+  recharges from its SoC to BatterySwapCtrlr.TargetSoc in ``battery_recharge_s`` x (TargetSoc - SoC) / 100 seconds
+  (station clock) and then counts as charged again. The S04 charging transactions of the slots (TransactionEvent
+  with the SoC) are not simulated. ``last_swap`` records each swap, the BatterySwap messages that failed or were not
+  sent (offline) and the result.
+- NotifyWebPaymentStarted (C25.FR.21 / FR.22 / FR.27): answered empty; the EVSE then refuses a locally presented
+  token (``Busy``) for ``timeout`` seconds (station clock) or until a RequestStartTransaction for it (or without
+  evseId) arrives. The snapshot shows ``web_payment_until`` per connector.
+- NotifyAllowedEnergyTransfer (Q02.FR.05 / FR.06): ``Accepted`` for an ongoing transaction, else ``Rejected``
+  ``TxNotFound``; the list is kept per transaction and is effective: without a bidirectional mode (``*_BPT*``)
+  the transaction does not discharge (a negative setpoint is applied as 0) and a profile for it with a
+  bidirectional operationMode is ``Rejected`` (K01.FR.116). The ISO 15118 renegotiation is not simulated; the AC
+  phase modes do not change the phases used.
+- AFRRSignal: see below.
 
 DER control and periodic event streams (2.1-M4; rules in :mod:`.der` / :mod:`.streams`):
 
@@ -123,8 +166,11 @@ import copy
 import functools
 import logging
 from dataclasses import replace
-from datetime import datetime, timedelta
+import json
+import random
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from zoneinfo import ZoneInfo
 
 from ...charging import power
 from ...charging.ev import dc_max_power_w, effective_phases, phase_shares
@@ -132,12 +178,14 @@ from ...rpc import CallError
 from .. import base as d
 from ..station import StationHost
 from ..v201 import device_model as dm
-from ..v201.adapter import connector_status
+from ..base import AuthResult as A
+from ..v201.adapter import LOCAL_TOKEN_TYPE, connector_status
 from ..v201.composite import convert
-from ..v201.enums import (ChargingProfileStatusEnumType, ChargingRateUnitEnumType, GenericStatusEnumType,
-                          ReasonEnumType, TransactionEventEnumType, TriggerReasonEnumType)
+from ..v201.enums import (ChargingProfileStatusEnumType, ChargingRateUnitEnumType, ChargingStateEnumType,
+                          GenericStatusEnumType, ReasonEnumType, ResetStatusEnumType, TransactionEventEnumType,
+                          TriggerMessageStatusEnumType, TriggerReasonEnumType)
 from ..v201.profiles import REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT
-from ..v201.station import (CURRENT, CURRENT_DECIMALS, ENERGY, LOCATION, POWER, POWER_DECIMALS,
+from ..v201.station import (CURRENT, CURRENT_DECIMALS, ENERGY, EVSE_RESET_S, LOCATION, POWER, POWER_DECIMALS,
                             REASON_INVALID_DURATION, REASON_UNKNOWN_EVSE, VOLTAGE, Station201, _Evse, _Out, _Tx)
 from . import der
 from . import models as m
@@ -205,6 +253,64 @@ _DER_GET = {
 #: Most controls per ReportDERControl (each of its lists holds at most 24).
 DER_REPORT_MAX = 24
 MAX_STREAMS = (dm.MONITORING, "MaxPeriodicEventStreams")
+# v0.6 M5
+TX_RESUMPTION_TIMEOUT = (dm.TX, "TxResumptionTimeout")
+TX_ALLOW_RESUMPTION = (dm.TX, "TxAllowEnergyTransferResumption")
+CUSTOM_TRIGGERS = ("CustomizationCtrlr", "CustomTriggers")
+CLOCK_TIME_ZONE = ("ClockCtrlr", "TimeZone")
+TX_RESUME_RANDOM = (dm.TX, "EnergyTransferResumptionRandomRange")
+SWAP_CTRLR = "BatterySwapCtrlr"
+SWAP_TIMEOUT = (SWAP_CTRLR, "Timeout")  # instances In / Out (BatterySwapInTimeout / BatterySwapOutTimeout)
+SWAP_TARGET_SOC = (SWAP_CTRLR, "TargetSoc")
+SWAP_MAX_SOC = (SWAP_CTRLR, "MaxSoc")
+REASON_IN_TIMEOUT = "BatterySwapInTimeout"
+#: Longest real-time step of the waits on the station clock (s): a wait sleeps min(left, SIM_POLL_S), so a clock
+#: jump applies within it and a long wait costs one wake-up per SIM_POLL_S.
+SIM_POLL_S = 30.0
+IMMEDIATE_AND_RESUME = "ImmediateAndResume"
+CUSTOM_TRIGGER = "CustomTrigger"
+REASON_NO_RESUMPTION = "NoTxResumption"
+REASON_NO_BATTERY = "NoBatteryAvailable"
+#: Every slot is in a transaction, inoperative or busy with another swap (not a spec reasonCode).
+REASON_NO_SLOT = "NoSlotAvailable"
+REASON_UNKNOWN_EVSE_RESET = "UnknownEvse"
+T = TriggerReasonEnumType
+
+
+def _parse_time_zone(name: str) -> Tuple[bool, Optional[tzinfo]]:
+    """(valid, tzinfo) of a ClockCtrlr.TimeZone value: empty (UTC), an IANA name ZoneInfo resolves or ±HH:MM."""
+    name = (name or "").strip()
+    if not name:
+        return True, None
+    if name[0] in "+-":
+        if len(name) != 6 or name[3] != ":" or not (name[1:3] + name[4:6]).isdigit():
+            return False, None
+        hours, minutes = int(name[1:3]), int(name[4:6])
+        if hours > 14 or minutes > 59:
+            return False, None
+        return True, timezone((-1 if name[0] == "-" else 1) * timedelta(hours=hours, minutes=minutes))
+    try:
+        return True, ZoneInfo(name)
+    except (ValueError, OSError, LookupError):
+        return False, None
+
+
+def valid_time_zone(name: Optional[str]) -> bool:
+    """A value SetVariables accepts for ClockCtrlr.TimeZone."""
+    return _parse_time_zone(name or "")[0]
+
+
+_warned_zones: Set[str] = set()
+
+
+def time_zone(name: str) -> Optional[tzinfo]:
+    """ClockCtrlr.TimeZone as a tzinfo: an IANA name (``Asia/Tokyo``) or a fixed offset (``+09:00``); ``None``
+    (= UTC) when empty or unknown (logged once per value)."""
+    ok, tz = _parse_time_zone(name)
+    if not ok and name not in _warned_zones:
+        _warned_zones.add(name)
+        log.warning("ClockCtrlr.TimeZone %r is unknown: UTC is used", name)
+    return tz
 
 
 class Station21(Station201):
@@ -249,6 +355,34 @@ class Station21(Station201):
         self._freq_applied: float = self.grid_frequency_hz
         #: Grid voltage (R04 VoltWatt / VoltVar), in the terms of ``voltage_v`` (its nominal).
         self.grid_voltage_v: float = self._config_voltage()
+        #: B13 / E17: EVSE id -> chargingState before the reboot / EVSE reset, until the transaction is resumed
+        #: (held at 0 W meanwhile); the resumed transactions held at 0 W (TxAllowEnergyTransferResumption false).
+        self._resume: Dict[int, ChargingStateEnumType] = {}
+        self._resume_hold: Set[str] = set()
+        #: The next reboot resumes the held transactions: set by a station ImmediateAndResume and by a power loss
+        #: (TxResumptionTimeout > 0) only; a plain Reset ends them.
+        self._resume_on_reboot = False
+        #: E17.FR.18: transactionId -> end of the random resumption delay (held at 0 W until then), its timer.
+        self._resume_delay: Dict[str, datetime] = {}
+        self._resume_timers: Dict[str, asyncio.TimerHandle] = {}
+        self._tasks: Set[asyncio.Task] = set()  # battery swaps and recharges in progress
+        self._outage_at: Optional[datetime] = None  # power loss time (E17), None after a Reset
+        #: C25: EVSE id -> end of the web payment lock (NotifyWebPaymentStarted timeout).
+        self.web_payment: Dict[int, datetime] = {}
+        #: S01 - S03: charged batteries ready for a swap, the local swap request ids, the last swap.
+        self.swap_batteries: int = self.cfg.evse_count
+        self._swap_seq = 0
+        self.last_swap: Optional[Dict[str, Any]] = None
+        #: S04: the returned batteries being recharged ({"soc", "ready_at"}).
+        self.recharging: List[Dict[str, Any]] = []
+        self._recharge_tasks: Dict[int, asyncio.Task] = {}  # by id() of the recharging entry
+        #: Slots busy with a swap (reserved or running), the reservations not started yet (id -> slot) and the
+        #: running swaps by slot ("out": the driver took the charged battery).
+        self._swap_slots: Set[int] = set()
+        self._swap_reserved: Dict[int, int] = {}
+        self._reservation_seq = 0
+        self._in_swap: Dict[int, Dict[str, bool]] = {}
+        self.profiles.delay_seed = f"{self.cfg.impairments.seed}:{self.cfg.id}"  # randomizedDelay (K01.FR.93)
         for name in _MEASURAND_LISTS:  # the export measurands are valid values in 2.1
             var = self.dm.lookup(*name)
             if var is not None and var.values_list is not None:
@@ -269,6 +403,8 @@ class Station21(Station201):
             mm.AdjustPeriodicEventStreamRequest: self._adjust_periodic_event_stream,
             mm.UpdateDynamicScheduleRequest: self._update_dynamic_schedule,
             mm.UsePriorityChargingRequest: self._use_priority_charging,
+            mm.RequestBatterySwapRequest: self._request_battery_swap,
+            mm.NotifyWebPaymentStartedRequest: self._notify_web_payment_started,
         })
 
     def _tx_ids(self) -> set:
@@ -408,7 +544,447 @@ class Station21(Station201):
         if req.transaction_id not in self._tx_ids():
             return self.models.NotifyAllowedEnergyTransferResponse(status="Rejected", status_info=self._info("TxNotFound"))
         self.allowed_energy_transfer[req.transaction_id] = [getattr(x, "value", x) for x in req.allowed_energy_transfer]
+        self.host.after_reply(self.tick)  # a lost bidirectional mode stops a discharge at once
         return self.models.NotifyAllowedEnergyTransferResponse(status="Accepted")
+
+    def _tx_bidirectional(self, tx_id: Optional[str]) -> bool:
+        """V2X is enabled and the transaction's allowedEnergyTransfer (if the CSMS sent one) has a bidirectional
+        mode (Q02.FR.05)."""
+        if not self._bidirectional():
+            return False
+        allowed = self.allowed_energy_transfer.get(tx_id or "")
+        return allowed is None or any("BPT" in x for x in allowed)
+
+    # ------------------------------------------------------------------ B13 / E17 resuming transactions
+
+    def _resumption_timeout(self) -> int:
+        return self.dm.int_value(TX_RESUMPTION_TIMEOUT)
+
+    def _reset(self, req: m.ResetRequest) -> m.ResetResponse:
+        if getattr(req.type, "value", req.type) != IMMEDIATE_AND_RESUME:
+            if req.evse_id is None:
+                self._resume_on_reboot = False  # a plain station Reset ends the transactions
+            return super()._reset(req)
+        R = self.models.ResetResponse
+        if self._resumption_timeout() <= 0:  # B13.FR.01
+            return R(status=ResetStatusEnumType.rejected, status_info=self._info(REASON_NO_RESUMPTION))
+        if req.evse_id is not None:
+            e = self.evses.get(req.evse_id)
+            if e is None:
+                return R(status=ResetStatusEnumType.rejected, status_info=self._info(REASON_UNKNOWN_EVSE_RESET))
+            self.host.after_reply(functools.partial(self._reset_evse_and_resume, e))  # B13.FR.10 - FR.12
+            return R(status=ResetStatusEnumType.accepted)
+        self._reset_scheduled = False
+        self._resume_on_reboot = True
+        self.host.after_reply(self._prepare_resume)  # B13.FR.03 / FR.04
+        self.host.after_reply(self._do_reset)
+        return R(status=ResetStatusEnumType.accepted)
+
+    def _hold_for_resume(self, e: _Evse) -> None:
+        """Remember e's charging state and report the reset (B13.FR.04); the energy transfer stops (FR.10 / FR.20)."""
+        tx = e.tx
+        assert tx is not None
+        if e.id in self._resume:
+            return  # already held (an EVSE reset or a power loss): keep the first state, report once
+        self._advance(e)
+        state = self._charging_state(e)
+        self._resume.setdefault(e.id, state)
+        self._queue_event(e, tx, TransactionEventEnumType.updated, T.reset_command,
+                          self.models.TransactionType(transaction_id=tx.tx_id, charging_state=state))
+
+    def _prepare_resume(self) -> None:
+        self._outage_at = None  # B13.FR.23: resumed whatever the reboot took
+        for e in self.evses.values():
+            if e.tx is not None:
+                self._hold_for_resume(e)
+
+    def _reset_evse_and_resume(self, e: _Evse) -> None:
+        if e.tx is None:  # B11 for that EVSE
+            self._reset_evse(e)
+            return
+        self._hold_for_resume(e)
+        tx_id = e.tx.tx_id
+        if e.reset_timer is not None:
+            e.reset_timer.cancel()  # a second Reset during the window restarts it
+
+        def done() -> None:
+            e.reset_timer = None
+            if e.id in self._resume and e.tx is not None and e.tx.tx_id == tx_id:
+                self._resume_one(e, self._resume.pop(e.id))
+            else:
+                self._resume.pop(e.id, None)
+
+        e.reset_timer = asyncio.get_running_loop().call_later(EVSE_RESET_S, done)
+
+    def _end_all_for_reset(self) -> None:
+        if not self._resume_on_reboot:
+            self._resume.clear()  # stale holds (EVSE reset, power loss) end with the transactions
+            super()._end_all_for_reset()
+            return
+        for e in self.evses.values():  # ImmediateAndResume: the transactions survive the reboot
+            if e.tx is None:
+                self._clear_pending(e)
+            elif e.id not in self._resume:
+                self._end_tx(e, T.reset_command, ReasonEnumType.immediate_reset)
+
+    def _resume_one(self, e: _Evse, before: ChargingStateEnumType) -> None:
+        """Resume e's transaction (B13.FR.12 - FR.14 / FR.23 - FR.25, E17.FR.11 - FR.16): ``Updated``
+        ``TxResumed`` with its charging state."""
+        tx = e.tx
+        assert tx is not None
+        if not e.plugged:
+            state = ChargingStateEnumType.idle  # E17.FR.16 (the TxStopPoint ended it already otherwise)
+        elif before is ChargingStateEnumType.charging and not self.dm.bool_value(TX_ALLOW_RESUMPTION):
+            state = ChargingStateEnumType.suspended_evse  # E17.FR.12 / B13.FR.14 / FR.25
+            self._resume_hold.add(tx.tx_id)
+        else:
+            state = before
+        self._advance(e)
+        tx.charging_state = state
+        self._queue_event(e, tx, TransactionEventEnumType.updated, self.models.TriggerReasonEnumTypeExt21.tx_resumed,
+                          self.models.TransactionType(transaction_id=tx.tx_id, charging_state=state))
+        if state is ChargingStateEnumType.charging:
+            self._delay_resumption(tx.tx_id)
+        self._refresh(e)
+
+    def _delay_resumption(self, tx_id: str) -> None:
+        """E17.FR.18: hold the energy transfer for a random 0 .. EnergyTransferResumptionRandomRange seconds."""
+        span = self.dm.int_value(TX_RESUME_RANDOM)
+        if span <= 0:
+            return
+        delay = random.Random(f"{self.cfg.impairments.seed}:{self.cfg.id}:{tx_id}").randint(0, span)
+        if delay > 0:
+            self._resume_delay[tx_id] = self.host.clock() + timedelta(seconds=delay)
+            self._release_resumption(tx_id)
+
+    def _release_resumption(self, tx_id: str) -> None:
+        """Timer of :meth:`_delay_resumption`, re-armed in steps of min(left, SIM_POLL_S) real seconds (the station
+        clock runs at wall-clock speed) until the station clock passes the end."""
+        self._resume_timers.pop(tx_id, None)
+        until = self._resume_delay.get(tx_id)
+        if until is None:
+            return
+        left = (until - self.host.clock()).total_seconds()
+        if left > 0:
+            self._resume_timers[tx_id] = asyncio.get_running_loop().call_later(min(left, SIM_POLL_S),
+                                                                               self._release_resumption, tx_id)
+            return
+        self.settle()
+        del self._resume_delay[tx_id]
+        self.tick()
+
+    def _cancel_resumption(self, tx_id: str) -> None:
+        self._resume_delay.pop(tx_id, None)
+        timer = self._resume_timers.pop(tx_id, None)
+        if timer is not None:
+            timer.cancel()
+
+    def _resume_transactions(self) -> None:
+        """After the boot: resume (E17.FR.10, B13.FR.23) or end (E17.FR.20 / FR.21) the held transactions."""
+        pending, self._resume = self._resume, {}
+        self._resume_on_reboot = False
+        outage, self._outage_at = self._outage_at, None
+        late = outage is not None and (self.host.clock() - outage).total_seconds() > self._resumption_timeout()
+        for eid, before in pending.items():
+            e = self.evses[eid]
+            if e.tx is None:
+                continue
+            if late:
+                self._end_tx(e, T.abnormal_condition, ReasonEnumType.power_loss)
+            else:
+                self._resume_one(e, before)
+
+    supports_power_loss = True
+
+    def power_loss(self) -> None:
+        """E17 (``runtime.power_loss``; called while offline, before the reboot): with TxResumptionTimeout > 0 the
+        transactions are kept for :meth:`_resume_transactions`, else they end ``AbnormalCondition`` /
+        ``PowerLoss``; waiting tokens are forgotten."""
+        keep = self._resumption_timeout() > 0
+        for e in self.evses.values():
+            self._clear_pending(e)
+            if e.tx is not None:
+                if keep:
+                    self._advance(e)
+                    self._resume.setdefault(e.id, self._charging_state(e))
+                else:
+                    self._end_tx(e, T.abnormal_condition, ReasonEnumType.power_loss)
+            self._refresh(e)
+        if keep and self._resume:
+            self._outage_at = self.host.clock()
+            self._resume_on_reboot = True
+
+    # ------------------------------------------------------------------ F06 CustomTrigger
+
+    def _trigger(self, req: m.TriggerMessageRequest) -> m.TriggerMessageResponse:
+        if getattr(req.requested_message, "value", req.requested_message) != CUSTOM_TRIGGER:
+            return super()._trigger(req)
+        R = self.models.TriggerMessageResponse
+        name = req.custom_trigger
+        if not name or name not in self.dm.list_value(CUSTOM_TRIGGERS):  # F06.FR.19
+            return R(status=TriggerMessageStatusEnumType.not_implemented)
+        targets = self._addressed(req.evse)
+        if targets is None:
+            return R(status=TriggerMessageStatusEnumType.rejected, status_info=self._info(REASON_UNKNOWN_EVSE))
+        if self.host.registration not in (d.BootStatus.ACCEPTED.value, d.BootStatus.PENDING.value):
+            return R(status=TriggerMessageStatusEnumType.rejected)
+        evse = req.evse.id if req.evse is not None else None
+        self.host.after_reply(functools.partial(self._send_custom_trigger, name, evse))  # F06.FR.18
+        return R(status=TriggerMessageStatusEnumType.accepted)
+
+    async def _send_custom_trigger(self, name: str, evse_id: Optional[int]) -> None:
+        data = json.dumps({"customTrigger": name, "evseId": evse_id}, separators=(",", ":"))
+        await self.host.safe(self._adapter.send_data_transfer(d.DataTransfer(self.cfg.vendor, name, data)),
+                             "DataTransfer")
+
+    # ------------------------------------------------------------------ C25 web payment
+
+    def _notify_web_payment_started(self, req: m.NotifyWebPaymentStartedRequest
+                                    ) -> m.NotifyWebPaymentStartedResponse:
+        if req.evse_id in self.evses and req.timeout > 0:  # C25.FR.22
+            self.web_payment[req.evse_id] = self.host.clock() + timedelta(seconds=req.timeout)
+        return self.models.NotifyWebPaymentStartedResponse()  # C25.FR.27
+
+    def _web_payment_until(self, e: _Evse) -> Optional[datetime]:
+        until = self.web_payment.get(e.id)
+        if until is not None and self.host.clock() >= until:
+            del self.web_payment[e.id]  # C25.FR.21: free for local transactions again
+            return None
+        return until
+
+    async def swipe(self, connector: int, id_tag: str) -> A:
+        e, _ = self._point(connector)
+        if e.tx is None and self._web_payment_until(e) is not None:
+            return A.BUSY  # C25.FR.22: waiting for the web payment
+        return await super().swipe(connector, id_tag)
+
+    def _request_start(self, req: Any) -> Any:
+        res = super()._request_start(req)
+        if getattr(res.status, "value", res.status) == "Accepted":
+            for i in ([req.evse_id] if req.evse_id else list(self.web_payment)):
+                self.web_payment.pop(i, None)  # C25.FR.22: the payment's RequestStartTransaction ends the lock
+        return res
+
+    # ------------------------------------------------------------------ S01 - S03 battery swap
+
+    def _operative(self, e: _Evse) -> bool:
+        """2.0.1 availability, and not a slot busy with a battery swap: every transaction start path checks this,
+        so no transaction starts on such a slot (RequestStartTransaction / an authorization answer Unavailable)."""
+        return e.id not in self._swap_slots and super()._operative(e)
+
+    def _free_swap_slot(self) -> Optional[int]:
+        """A slot (EVSE) for a swap: operative, no transaction, not busy with another swap; ``None`` if none."""
+        return next((e.id for e in self.evses.values() if e.tx is None and self._operative(e)), None)
+
+    def _reserve_swap(self) -> Tuple[Optional[int], Optional[str]]:
+        """Reserve a charged battery and a free slot at once (a concurrent swap sees both gone): the reservation
+        id, or the reasonCode why there is none. :meth:`_start_swap` consumes it, :meth:`_release_reservations`
+        gives back the ones never started."""
+        if self.swap_batteries <= 0:
+            return None, REASON_NO_BATTERY  # S02.FR.04 / S03.FR.05
+        slot = self._free_swap_slot()
+        if slot is None:
+            return None, REASON_NO_SLOT
+        self.swap_batteries -= 1
+        self._swap_slots.add(slot)
+        self._reservation_seq += 1
+        self._swap_reserved[self._reservation_seq] = slot
+        return self._reservation_seq, None
+
+    def _release_reservations(self) -> None:
+        """Give back the reservations whose swap never started: the answer's follow-up is dropped with the session
+        (the reply could not be sent) or the station closed first."""
+        for slot in self._swap_reserved.values():
+            self.swap_batteries += 1
+            self._swap_slots.discard(slot)
+        self._swap_reserved.clear()
+
+    def _request_battery_swap(self, req: m.RequestBatterySwapRequest) -> m.RequestBatterySwapResponse:
+        R = self.models.RequestBatterySwapResponse
+        res, reason = self._reserve_swap()
+        if res is None:
+            return R(status=GenericStatusEnumType.rejected, status_info=self._info(reason))
+        self.host.after_reply(functools.partial(self._start_swap, res, req.id_token, req.request_id))  # S02.FR.01/02
+        return R(status=GenericStatusEnumType.accepted)
+
+    def _start_swap(self, res: int, token: Any, request_id: int, in_delay: Optional[float] = None,
+                    out_delay: Optional[float] = None) -> "Optional[asyncio.Task[str]]":
+        slot = self._swap_reserved.pop(res, None)
+        if slot is None:
+            return None  # released meanwhile (_release_reservations)
+        return self._track(self._swap(token, request_id, slot, in_delay, out_delay))
+
+    def _track(self, coro: Any) -> "asyncio.Task[Any]":
+        task = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def _sim_sleep(self, seconds: float) -> None:
+        """Wait ``seconds`` on the station clock, in chunks of at most SIM_POLL_S real seconds scaled by the clock
+        speed measured over the previous chunk (the station clock normally runs at wall-clock speed), so a clock
+        jump or speed change applies within one chunk."""
+        loop = asyncio.get_running_loop()
+        until = self.host.clock() + timedelta(seconds=seconds)
+        rate = 1.0
+        while (left := (until - self.host.clock()).total_seconds()) > 0:
+            t0, c0 = loop.time(), self.host.clock()
+            await asyncio.sleep(min(left / rate, SIM_POLL_S))
+            real = loop.time() - t0
+            if real > 0:
+                rate = max(1.0, (self.host.clock() - c0).total_seconds() / real)
+
+    async def battery_swap(self, id_token: str, *, in_delay_s: Optional[float] = None,
+                           out_delay_s: Optional[float] = None) -> str:
+        """Local battery swap (S01 then S03): ``Accepted`` when the swap ran (or, with a driver delay, started),
+        ``NoBatteryAvailable`` (S03.FR.05), ``NoSlotAvailable``, a timeout result or the authorization status
+        otherwise. The delays default to ``battery_swap_in_delay_s`` / ``battery_swap_out_delay_s`` of the charger
+        config when ``None`` (an explicit 0 overrides it)."""
+        if self.swap_batteries <= 0:
+            return REASON_NO_BATTERY
+        if self._free_swap_slot() is None:
+            return REASON_NO_SLOT
+        info, _ = await self._authorize_info(id_token)
+        if info.status is not A.ACCEPTED:
+            return info.status.value
+        res, reason = self._reserve_swap()  # again: a concurrent swap may have taken the battery / slot meanwhile
+        if res is None:
+            return reason or REASON_NO_BATTERY
+        self._swap_seq += 1
+        token = self.models.IdTokenType(id_token=id_token, type=LOCAL_TOKEN_TYPE)
+        task = self._start_swap(res, token, self._swap_seq, in_delay_s, out_delay_s)
+        assert task is not None
+        in_delay = self.cfg.battery_swap_in_delay_s if in_delay_s is None else in_delay_s
+        out_delay = self.cfg.battery_swap_out_delay_s if out_delay_s is None else out_delay_s
+        if in_delay or out_delay:
+            return "Accepted"  # the driver takes a while: the swap goes on in the background
+        return await task
+
+    def _slot_event(self, slot: int, value: str) -> m.NotifyEventRequest:
+        mm = self.models
+        self._event_id += 1
+        at = self.host.clock()
+        return mm.NotifyEventRequest(generated_at=at, seq_no=0, event_data=[mm.EventDataType(
+            event_id=self._event_id, timestamp=at, trigger="Delta", actual_value=value,
+            event_notification_type="HardWiredNotification",
+            component=mm.ComponentType(name="Connector", evse=mm.EVSEType(id=slot, connector_id=1)),
+            variable=mm.VariableType(name="AvailabilityState"))])
+
+    async def _swap_step(self, kind: Any, battery: Any, token: Any, request_id: int, slot: int,
+                         availability: str) -> None:
+        req = self.models.BatterySwapRequest(battery_data=[battery], event_type=kind, id_token=token,
+                                             request_id=request_id)
+        assert self.last_swap is not None
+        if await self.host.safe(self._adapter.send_battery_swap(req), "BatterySwap") is None:
+            self.last_swap["failed"].append(kind.value)  # offline or failed: the swap itself goes on
+        else:
+            self.last_swap["events"].append(kind.value)
+        await self.host.safe(self._adapter.send_notify_event(self._slot_event(slot, availability)),
+                             "NotifyEvent")  # S03.FR.02 / FR.04
+
+    def _end_swap(self, slot: int) -> None:
+        """Free the slot of a swap that ended (or is cut off by close()); the reserved battery goes back unless the
+        driver took it (BatteryOut). Idempotent."""
+        state = self._in_swap.pop(slot, None)
+        if state is None:
+            return
+        self._swap_slots.discard(slot)
+        if not state["out"]:
+            self.swap_batteries += 1
+
+    async def _swap(self, token: Any, request_id: int, slot: int, in_delay: Optional[float] = None,
+                    out_delay: Optional[float] = None) -> str:
+        """S03 on the reserved ``slot`` with the reserved battery (given back when the driver takes none)."""
+        in_delay = self.cfg.battery_swap_in_delay_s if in_delay is None else in_delay
+        out_delay = self.cfg.battery_swap_out_delay_s if out_delay is None else out_delay
+        state = self._in_swap[slot] = {"out": False}
+        B = self.models.BatteryDataType
+        ev = self.models.BatterySwapEventEnumType
+        empty = B(evse_id=slot, serial_number=f"{self.cfg.id}-{request_id}-in"[-50:], so_c=10.0, so_h=95.0)
+        charged = B(evse_id=slot, serial_number=f"{self.cfg.id}-{request_id}-out"[-50:], so_c=100.0, so_h=98.0)
+        swap: Dict[str, Any] = {"request_id": request_id, "id_token": token.id_token, "slot": slot, "events": [],
+                                "failed": [], "result": None}
+        self.last_swap = swap
+        try:
+            in_timeout = self.dm.int_value(SWAP_TIMEOUT, "In")
+            if in_delay > 0:
+                if 0 < in_timeout <= in_delay:  # S01.FR.02 / S02.FR.05: the authorization ends, no message
+                    await self._sim_sleep(in_timeout)
+                    swap["result"] = REASON_IN_TIMEOUT
+                    return REASON_IN_TIMEOUT
+                await self._sim_sleep(in_delay)
+            await self._swap_step(ev.battery_in, empty, token, request_id, slot, "Occupied")
+            self._recharge(float(empty.so_c))  # S04
+            out_timeout = self.dm.int_value(SWAP_TIMEOUT, "Out")
+            if out_delay > 0:
+                if 0 < out_timeout <= out_delay:  # S03.FR.06: the offered battery stays in the station
+                    await self._sim_sleep(out_timeout)
+                    await self._swap_step(ev.battery_out_timeout, charged, token, request_id, slot, "Available")
+                    swap["result"] = ev.battery_out_timeout.value
+                    return ev.battery_out_timeout.value
+                await self._sim_sleep(out_delay)
+            state["out"] = True  # the driver took the charged battery; the message reports it
+            await self._swap_step(ev.battery_out, charged, token, request_id, slot, "Available")
+            swap["result"] = "Accepted"
+            return "Accepted"
+        finally:
+            if self._in_swap.get(slot) is state:
+                self._end_swap(slot)
+            if swap["result"] is None:
+                swap["result"] = "Cancelled"
+
+    def _recharge(self, soc: float) -> None:
+        """S04: the returned battery counts as charged again once it reached BatterySwapCtrlr.TargetSoc."""
+        target = max(soc, float(self.dm.int_value(SWAP_TARGET_SOC)))
+        seconds = max(0.0, (target - soc) / 100.0 * float(self.cfg.battery_recharge_s))
+        item = {"soc": soc, "ready_at": (self.host.clock() + timedelta(seconds=seconds)).isoformat()}
+        self.recharging.append(item)
+        self._arm_recharge(item)
+
+    def _arm_recharge(self, item: Dict[str, Any]) -> None:
+        """Run the recharge timer of ``item`` (a :attr:`recharging` entry) until its ``ready_at``."""
+        async def run() -> None:
+            left = (datetime.fromisoformat(item["ready_at"]) - self.host.clock()).total_seconds()
+            await self._sim_sleep(max(0.0, left))
+            self._recharge_tasks.pop(id(item), None)
+            if any(x is item for x in self.recharging):
+                self.recharging = [x for x in self.recharging if x is not item]
+                self.swap_batteries += 1
+
+        self._recharge_tasks[id(item)] = self._track(run())
+
+    def _resume_recharges(self) -> None:
+        """Re-arm the timers of :attr:`recharging` entries without one (restored state); needs a running loop."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # no loop yet: :meth:`on_online` re-arms them
+        for item in self.recharging:
+            if id(item) not in self._recharge_tasks:
+                self._arm_recharge(item)
+
+    def _stop_recharges(self) -> None:
+        for task in self._recharge_tasks.values():
+            task.cancel()
+        self._recharge_tasks.clear()
+
+    def close(self) -> None:
+        """The station stops: the 2.0.1 timers (EVSE reset included) and every swap task go. Battery count: a
+        reservation not yet started and a swap cut off before BatteryOut give their battery back, and a battery
+        still recharging counts as charged (it is not lost), so the batteries stay as many as before."""
+        super().close()
+        self._release_reservations()
+        for slot in list(self._in_swap):
+            self._end_swap(slot)
+        self._stop_recharges()
+        self.swap_batteries += len(self.recharging)
+        self.recharging = []
+        for task in list(self._tasks):
+            task.cancel()
+        for tx_id in list(self._resume_timers):
+            timer = self._resume_timers.pop(tx_id)
+            timer.cancel()
+        self._resume_delay.clear()
 
     # ------------------------------------------------------------------ I07 - I11 tariffs
 
@@ -909,6 +1485,20 @@ class Station21(Station201):
             var((TARIFF, "TotalCostFallbackMessage"), dm.DT.string, "", variable_instance="en", max_limit=255),
             # N11 (2.1-M4)
             var(MAX_STREAMS, dm.DT.integer, str(DEFAULT_MAX_STREAMS), min_limit=0, **ro),
+            # v0.6 M5: B13 / E17, F06 CustomTrigger, K01 useLocalTime / randomizedDelay
+            var(TX_RESUMPTION_TIMEOUT, dm.DT.integer, "0", min_limit=0),
+            var(TX_ALLOW_RESUMPTION, dm.DT.boolean, "true"),
+            var(CUSTOM_TRIGGERS, dm.DT.member_list, ",".join(cfg.custom_triggers),
+                values_list=tuple(cfg.custom_triggers) or None, derived=True, **ro),
+            var(CLOCK_TIME_ZONE, dm.DT.string, "", max_limit=50),
+            var(TX_RESUME_RANDOM, dm.DT.integer, "0", min_limit=0),  # E17.FR.18
+            # S01 - S04 battery swap
+            var(SWAP_TIMEOUT, dm.DT.integer, "60", variable_instance="In", min_limit=0),
+            var(SWAP_TIMEOUT, dm.DT.integer, "60", variable_instance="Out", min_limit=0),
+            var(SWAP_TARGET_SOC, dm.DT.integer, "100", min_limit=0, max_limit=100),
+            var(SWAP_MAX_SOC, dm.DT.integer, "100", min_limit=0, max_limit=100),
+            var((dm.SMART_CHARGING, "SupportsRandomizedDelay"), dm.DT.boolean, "true", derived=True, **ro),
+            var((dm.SMART_CHARGING, "SupportsLocalTime"), dm.DT.boolean, "true", derived=True, **ro),
         ]
 
     def _bidirectional(self) -> bool:
@@ -916,12 +1506,24 @@ class Station21(Station201):
 
     # ------------------------------------------------------------------ K01 / Q: profiles, setting, physics
 
+    def _display_states(self) -> set:
+        """The 2.0.1 states plus Discharging (an EVSE feeds back) and Suspended (a transaction does not transfer)."""
+        states = super()._display_states()
+        for e in self.evses.values():
+            if e.tx is not None and e.pw is not None:
+                if e.pw.power_w < 0:
+                    states.add("Discharging")
+                elif e.pw.power_w == 0 and e.plugged:
+                    states.add("Suspended")
+        return states
+
     def _socs(self) -> Dict[int, float]:
         return {e.id: e.pw.soc_pct for e in self.evses.values() if e.pw is not None}
 
     def _setting(self, e: _Evse) -> Setting:
-        if e.tx is not None and (e.tx.deauthorized or e.tx.tx_id in self._limit_reached):
-            return Setting(limit=0.0)  # E05.FR.02 / E16.FR.05
+        if e.tx is not None and (e.tx.deauthorized or e.tx.tx_id in self._limit_reached or e.id in self._resume
+                                 or e.tx.tx_id in self._resume_hold or e.tx.tx_id in self._resume_delay):
+            return Setting(limit=0.0)  # E05.FR.02 / E16.FR.05 / B13.FR.10 / FR.20 / E17.FR.12 / FR.18
         phases, volts = self._basis(e)
         shares: Dict[int, Tuple[float, ...]] = {}
         if e.pw is not None and not self._sup(e).dc:  # unbalanced EV: every limit applies per phase
@@ -991,7 +1593,7 @@ class Station21(Station201):
     def _step_power(self, e: _Evse, dt: float) -> None:
         s = self._der_response(self._setting(e), e)
         setpoint = s.setpoint
-        if setpoint is not None and setpoint < 0 and not self._bidirectional():
+        if setpoint is not None and setpoint < 0 and not self._tx_bidirectional(e.tx.tx_id if e.tx else None):
             setpoint = 0.0
         if setpoint is None:
             e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, **self._hw(e))
@@ -1026,12 +1628,15 @@ class Station21(Station201):
         super()._end_tx(e, *args, **kw)
         self.priority.pop(e.id, None)
         self._modes.pop(e.id, None)
+        self._resume.pop(e.id, None)
         self._afrr_tick()  # the transaction's signal-curve period no longer applies
         if tx is not None:
             for store in (self.tx_tariffs, self.tx_limits, self._local_limits, self._csms_limits, self._limit_reached,
                       self._tx_time, self._costs,
                           self._tx_info_once, self.allowed_energy_transfer):
                 store.pop(tx.tx_id, None)  # type: ignore[attr-defined]
+            self._resume_hold.discard(tx.tx_id)
+            self._cancel_resumption(tx.tx_id)
 
     def _queue_event(self, e: _Evse, tx: _Tx, event: TransactionEventEnumType, trigger: Any, info: Any,
                      **kw: Any) -> Any:
@@ -1064,7 +1669,7 @@ class Station21(Station201):
         wire = req.charging_profile
         if wire is None:
             return None, None, None
-        profile, wire = charging_profile21(wire, self.host.clock())
+        profile, wire = charging_profile21(wire, self.host.clock(), tz=self._tz())
         reason = reject_reason_21(profile, modes=self.dm.list_value(V2X_OPERATION_MODES),
                                   purposes=self.dm.list_value(SC_ADDITIONAL_PURPOSES),
                                   bidirectional=self._bidirectional())
@@ -1177,10 +1782,16 @@ class Station21(Station201):
 
     def _set_charging_profile(self, req: m.SetChargingProfileRequest) -> m.SetChargingProfileResponse:
         self.settle()
-        profile, wire = charging_profile21(req.charging_profile, self.host.clock())
+        e = self.evses.get(req.evse_id)
+        running = e.tx.tx_id if e is not None and e.tx is not None else None
+        purpose = getattr(req.charging_profile.charging_profile_purpose, "value",
+                          req.charging_profile.charging_profile_purpose)
+        # K01.FR.116: only a TxProfile is for the running transaction (a TxDefaultProfile is never blocked by it)
+        tx_id = req.charging_profile.transaction_id or (running if purpose == "TxProfile" else None)
+        profile, wire = charging_profile21(req.charging_profile, self.host.clock(), tz=self._tz())
         reason = reject_reason_21(profile, modes=self.dm.list_value(V2X_OPERATION_MODES),
                                   purposes=self.dm.list_value(SC_ADDITIONAL_PURPOSES),
-                                  bidirectional=self._bidirectional())
+                                  bidirectional=self._tx_bidirectional(tx_id))
         if reason is None:
             reason = self._install(req.evse_id, profile, wire)
         if reason is not None:
@@ -1189,6 +1800,34 @@ class Station21(Station201):
         self._pull_due.pop(profile.profile_id, None)
         self.host.after_reply(self.tick)
         return self.models.SetChargingProfileResponse(status=ChargingProfileStatusEnumType.accepted)
+
+    def _tz(self) -> Optional[tzinfo]:
+        """The charger's local time (ClockCtrlr.TimeZone) for ``useLocalTime`` (K01.FR.90)."""
+        return time_zone(self.dm.value(CLOCK_TIME_ZONE))
+
+    def local_tz(self) -> Optional[tzinfo]:
+        """The charger's local time zone (ClockCtrlr.TimeZone; ``None`` = not set / UTC), e.g. for the behaviors'
+        ``hour``."""
+        return self._tz()
+
+    def _set_variables(self, req: m.SetVariablesRequest) -> m.SetVariablesResponse:
+        self._check_items(len(req.set_variable_data), dm.INSTANCE_SET_VARIABLES)
+        return self.models.SetVariablesResponse(set_variable_result=[self._set_variable21(x)
+                                                                     for x in req.set_variable_data])
+
+    def _set_variable21(self, item: m.SetVariableDataType) -> m.SetVariableResultType:
+        """ClockCtrlr.TimeZone takes an IANA name ZoneInfo resolves, a ±HH:MM offset or "" only."""
+        if ((item.component.name, item.variable.name) == CLOCK_TIME_ZONE and item.component.instance is None
+                and item.variable.instance is None
+                and getattr(item.attribute_type, "value", item.attribute_type) in (None, "Actual")
+                and not valid_time_zone(item.attribute_value)):
+            mm = self.models
+            return mm.SetVariableResultType(
+                attribute_status="Rejected", attribute_type=item.attribute_type,
+                attribute_status_info=mm.StatusInfoType(reason_code="InvalidValue",
+                                                        additional_info="not an IANA time zone or ±HH:MM offset"),
+                component=item.component, variable=item.variable)
+        return self.dm.set(item)
 
     # ------------------------------------------------------------------ K08 composite schedule (2.1 fields)
 
@@ -1372,6 +2011,7 @@ class Station21(Station201):
         super().on_session_ended()
         self._pulling.clear()  # the session tasks (and so the in-flight pulls) are cancelled
         self.profiles.go_offline(self.host.clock())
+        self._release_reservations()  # the answers' follow-ups are dropped with the session
         if self.streams.streams:  # streams live for one session: the monitors report by NotifyEvent again
             log.info("%s: periodic event streams %s dropped with the session (%d buffered values)", self.cfg.id,
                      ",".join(map(str, self.streams.streams)),
@@ -1380,16 +2020,20 @@ class Station21(Station201):
 
     async def on_online(self) -> None:
         dropped = self.profiles.go_online(self.host.clock())
+        self._resume_recharges()
         if dropped:
             log.info("%s: charging profiles %s dropped (invalidAfterOfflineDuration)", self.cfg.id,
                      ",".join(map(str, dropped)))
         await super().on_online()
+        if self._resume_on_reboot:
+            self._resume_transactions()
 
     def _save_more(self) -> Dict[str, Any]:
         return {"der": copy.deepcopy(vars(self.der)), "streams": copy.deepcopy(vars(self.streams)),
                 "default_tariffs": {k: list(v) for k, v in self.default_tariffs.items()},
                 "allowed_energy_transfer": {k: list(v) for k, v in self.allowed_energy_transfer.items()},
-                "afrr_signal": self.afrr_signal}
+                "afrr_signal": self.afrr_signal,
+                "battery_swap": {"batteries": self.swap_batteries, "recharging": copy.deepcopy(self.recharging)}}
 
     def _restore_more(self, state: Any) -> None:
         # deep copies: DER entries and streams change in place; the streams go back together with the monitors
@@ -1400,12 +2044,20 @@ class Station21(Station201):
         self.default_tariffs = {k: list(v) for k, v in state["default_tariffs"].items()}
         self.allowed_energy_transfer = {k: list(v) for k, v in state["allowed_energy_transfer"].items()}
         self.afrr_signal = state["afrr_signal"]
+        swap = state.get("battery_swap")
+        if swap is not None:  # S04: the recharges go on from their saved ready_at
+            self._stop_recharges()
+            self.swap_batteries = swap["batteries"]
+            self.recharging = copy.deepcopy(swap["recharging"])
+            self._resume_recharges()
 
     def snapshot(self) -> Dict[str, Any]:
         snap = super().snapshot()
         snap["grid_frequency_hz"] = self.grid_frequency_hz
         snap["grid_voltage_v"] = self.grid_voltage_v
         snap["applied_frequency_hz"] = self._freq_applied
+        snap["battery_swap"] = {"batteries": self.swap_batteries, "last": copy.deepcopy(self.last_swap),
+                                "recharging": copy.deepcopy(self.recharging)}
         for c in snap["connectors"]:
             if c.get("in_use_by"):  # another connector of its EVSE is in use: no session values
                 continue
@@ -1413,6 +2065,11 @@ class Station21(Station201):
             c["energy_export_wh"] = round(e.pw.energy_export_wh, 3) if e.pw is not None else 0.0
             c["operation_mode"] = (self._modes.get(e.id) or MODE.charging_only).value if e.tx is not None else None
             c["priority_charging"] = e.id in self.priority
+            until = self._web_payment_until(e)
+            c["web_payment_until"] = until.isoformat() if until is not None else None
+            c["allowed_energy_transfer"] = (list(self.allowed_energy_transfer.get(e.tx.tx_id, ())) or None
+                                            if e.tx is not None else None)
+            c["resuming"] = e.id in self._resume
             c["evse_sleep"] = e.tx is not None and self._setting(e).evse_sleep
             tx = e.tx
             cost = self._costs.get(tx.tx_id) if tx is not None else None

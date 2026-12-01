@@ -218,6 +218,9 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `impairments.meter.voltage_noise_v` | `0` | 報告する Voltage すべてに一様分布 ± のノイズ（V）を加える |
 | `impairments.response_delay_ms` | `{}` | CSMS → 充電器のアクション名 → ms：その CALL への応答（CALLRESULT / CALLERROR）だけをその時間保留する（他のフレームは遅らせない）。CSMS のタイムアウトより長ければ「遅い充電器」。未知のアクションは `block` と同じく `400` |
 | `availability_report` | `status` | OCPP 2.1 のみ（1.6 / 2.0.1 で `status` 以外はエラー）: コネクタ状態の変化の報告方法。`status`（StatusNotification）、`event`（NotifyEvent `Connector.AvailabilityState`）、`both`（G01） |
+| `custom_triggers` | `[]` | OCPP 2.1 のみ: TriggerMessage `CustomTrigger` で受け付けるカスタムトリガー名（1〜50 文字、カンマなし、重複なし）。CustomizationCtrlr.CustomTriggers として報告し、それぞれ messageId = その名前の DataTransfer を送ります（[メッセージ](messages.md#ocpp-21) を参照）。Excel では `extra` 列 |
+| `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 のバッテリー交換: ドライバーが返却バッテリーを挿入する／差し出されたバッテリーを取り出すまでの秒数（ステーション時計。BatterySwapCtrlr.Timeout[In] / [Out] が適用されます。[メッセージ](messages.md#ocpp-21) 参照） |
+| `battery_recharge_s` | `3600` | OCPP 2.1 のバッテリー交換（S04）: 返却バッテリーを SoC 0 から 100 % まで再充電する秒数 |
 | `template` | なし | 充電器テンプレート（組み込みまたはユーザー。[Excel とテンプレート](excel-templates.md) 参照）。この充電器が設定していないテンプレート項目はテンプレートの値 |
 | `params` | `{}` | `{param}` プレースホルダを持つユーザーテンプレートのパラメータ |
 | `meter_sample_interval_s` | キーの既定値 | `config_keys` で指定していない場合の `MeterValueSampleInterval` の既定値。2.0.1 では `SampledDataCtrlr.TxUpdatedInterval` の初期値 |
@@ -366,7 +369,7 @@ OCPP 2.1 は相ごとの制限（`limit_L2` / `limit_L3`）を相ごとに適用
 
 **behaviors。** SME BACnet Sim / Modbus Sim と同じ構文（`sme_sim_common.behaviors`: `sine`, `random`, `random_walk`,
 `expr`, `follow`, `ramp`, `counter`, `pulse`, `replay`（CSV は設定ファイルからの相対パス））で、`tick_seconds` ごとに
-シミュレーション時刻で更新されます（`t` = エンジン開始からのシミュレーション秒、`dt`、`hour` = シミュレーション時刻（UTC）の時刻 0〜24。各チャネルの値も名前として使えます。`pv` は None）。チャネルは次のみ
+シミュレーション時刻で更新されます（`t` = エンジン開始からのシミュレーション秒、`dt`、`hour` = シミュレーション時刻（UTC。ClockCtrlr.TimeZone を設定した OCPP 2.1 充電器ではそのローカル時刻）の時刻 0〜24。各チャネルの値も名前として使えます。`pv` は None）。チャネルは次のみ
 （それ以外は設定エラー）:
 
 | チャネル | 効果 |

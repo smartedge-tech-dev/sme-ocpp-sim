@@ -222,6 +222,9 @@ charger's `session.target_soc`):
 | `impairments.meter.voltage_noise_v` | `0` | Uniform ± noise (V) on every reported Voltage |
 | `impairments.response_delay_ms` | `{}` | CSMS → charger action → ms: the answer (CALLRESULT or CALLERROR) to that CALL is held that long; other frames are not delayed. Longer than the CSMS's timeout = a slow charger. Unknown actions → `400` like `block` |
 | `availability_report` | `status` | OCPP 2.1 only (rejected for 1.6 / 2.0.1 unless `status`): how a connector status change is reported: `status` (StatusNotification), `event` (NotifyEvent `Connector.AvailabilityState`) or `both` (G01) |
+| `custom_triggers` | `[]` | OCPP 2.1 only: custom trigger names (1 - 50 characters, no comma, unique) that TriggerMessage `CustomTrigger` accepts; reported as CustomizationCtrlr.CustomTriggers. Each sends a DataTransfer with messageId = its name (see [Messages](messages.md#ocpp-21)). In the Excel sheet: the `extra` column |
+| `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 battery swap: seconds the driver takes to insert the returned battery / to take the offered one (station clock; BatterySwapCtrlr.Timeout[In] / [Out] apply, see [Messages](messages.md#ocpp-21)) |
+| `battery_recharge_s` | `3600` | OCPP 2.1 battery swap (S04): seconds a returned battery needs to recharge from 0 to 100 % SoC |
 | `template` | none | Charger template (built-in or user, see [Excel and templates](excel-templates.md)); the template fields this charger does not set come from it |
 | `params` | `{}` | Parameters of a user template with `{param}` placeholders |
 | `meter_sample_interval_s` | key default | Default `MeterValueSampleInterval` when `config_keys` does not set it; for 2.0.1 the initial `SampledDataCtrlr.TxUpdatedInterval` |
@@ -378,7 +381,7 @@ lowest per-phase limit / that phase's share of the current; a total in W stays t
 
 **behaviors.** The same syntax as SME BACnet Sim / Modbus Sim (`sme_sim_common.behaviors`: `sine`, `random`,
 `random_walk`, `expr`, `follow`, `ramp`, `counter`, `pulse`, `replay` with a CSV relative to the config file), stepped
-every `tick_seconds` on the simulated clock (`t` = simulated seconds since the engine started, `dt`, `hour` = time of day 0–24 of the simulated clock in UTC; the channels' own values are names too; `pv` gives None). Only these
+every `tick_seconds` on the simulated clock (`t` = simulated seconds since the engine started, `dt`, `hour` = time of day 0–24 of the simulated clock in UTC, for an OCPP 2.1 charger with ClockCtrlr.TimeZone set in that local time; the channels' own values are names too; `pv` gives None). Only these
 channels exist (anything else is a configuration error):
 
 | Channel | Effect |

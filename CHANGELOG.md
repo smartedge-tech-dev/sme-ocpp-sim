@@ -24,10 +24,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `grid_voltage_v`, `grid_frequency_hz` (2.1 only), `available_power_w` (caps each EVSE's `max_power_w`) and
   `ev_max_power_w`, stepped every tick on the simulated clock; unknown channels / behavior types are configuration
   errors. Excel: `chargers.current_type` and `ev_models.max_dc_kw` columns (the other new keys in `extra`). Example:
-  `configs/power-demo.yaml`.
+  `configs/power-demo.yaml`. The behaviors' `hour` is UTC, or the charger's local time when an OCPP 2.1
+  charger has ClockCtrlr.TimeZone set.
 - OCPP 2.1 per-phase meter values of an EVSE with its own `phases` in the `evses` tree now use that EVSE's phase
   count (they used the charger's).
-
+- OCPP 2.1 Reset `ImmediateAndResume` (B13) and E17: with TxCtrlr.TxResumptionTimeout > 0 (new, default 0 =
+  `Rejected`) the transactions survive the reboot (`ResetCommand`, then `TxResumed` after the boot); `power_loss`
+  now works for 2.1 chargers and resumes the transactions within the timeout, else ends them `PowerLoss`.
+  TxCtrlr.TxAllowEnergyTransferResumption (default true) decides whether a resumed transaction may charge;
+  TxCtrlr.EnergyTransferResumptionRandomRange (default 0) delays the energy of a resumed `Charging` transaction by a
+  seeded random 0 .. range s (E17.FR.18). A plain Immediate / OnIdle Reset still ends the transactions.
+- OCPP 2.1 TriggerMessage `CustomTrigger`: charger option `custom_triggers` (CustomizationCtrlr.CustomTriggers);
+  a declared trigger sends a DataTransfer.
+- OCPP 2.1 RequestBatterySwap / BatterySwap (S01 - S04): simulated swaps with a battery count, reserved when
+  accepted; local swap from the Web UI, REST `POST /api/chargers/{id}/battery-swap` and MCP `battery_swap`. Driver
+  delays (charger options `battery_swap_in_delay_s` / `battery_swap_out_delay_s`, or `in_delay_s` / `out_delay_s` per
+  local swap) with BatterySwapCtrlr.Timeout[In] / [Out] (abort / `BatteryOutTimeout`); returned batteries recharge to
+  BatterySwapCtrlr.TargetSoc (`battery_recharge_s`) and count as charged again.
+- OCPP 2.1 NotifyWebPaymentStarted (C25): the EVSE refuses local tokens until the timeout or the
+  RequestStartTransaction of the payment.
+- OCPP 2.1 `randomizedDelay` (seeded, reproducible; drawn per profile and transaction, shown in the composite
+  schedule; a period overtaken by the next one is skipped, K01.FR.97) and `useLocalTime` (ClockCtrlr.TimeZone, validated
+  on SetVariables; the schedule follows daylight saving, K01.FR.91) in charging profiles, instead of `Rejected`.
+  New dependency `tzdata` on Windows.
+- OCPP 2.1 NotifyAllowedEnergyTransfer is effective: without a bidirectional mode the transaction does not discharge.
+- SetDisplayMessage messages are shown in the Web UI charger detail (priority order, state filter); the snapshot's
+  `display_messages` gain `active` and are sorted in display order.
 - OCPP 1.6 UnlockConnector: the answer is the new charger option `unlock_result` (`Unlocked` / `UnlockFailed` /
   `NotSupported`); Unlocked / UnlockFailed stop a running transaction first, NotSupported leaves it running. An
   unknown `connectorId` is answered `NotSupported` (errata 3.87) instead of a CALLERROR.

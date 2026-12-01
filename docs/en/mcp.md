@@ -49,6 +49,7 @@ id as `cid`; connector numbers start at 1.
 | `set_frequency` | `POST /api/grid/frequency` | Simulated grid frequency (`hz`, optional: omit or null = back to the config value; optional `charger`; OCPP 2.1; 409 when no OCPP 2.1 charger is affected) |
 | `set_voltage` | `POST /api/grid/voltage` | Simulated grid voltage (`v`, optional: omit or null = back to the config value; optional `charger`; OCPP 2.1 DER VoltWatt / VoltVar; 409 when no OCPP 2.1 charger is affected) |
 | `set_priority_charging` | `POST /api/chargers/{id}/priority-charging` | Local priority charging on / off (`cid`, `connector`, `on`; OCPP 2.1) |
+| `battery_swap` | `POST /api/chargers/{id}/battery-swap` | Local battery swap (`cid`, `id_tag`, `batteries`, `in_delay_s`, `out_delay_s`; OCPP 2.1) |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | Command blocking, latency, periodic drops, remote start / meter value / slow response anomalies |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | Drop the connection now |
 | `send_frame` | `POST /api/chargers/{id}/send` | Inject a CALL or a raw frame (expert use) |

@@ -66,7 +66,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any, Collection, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Collection, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from ..v201.composite import (DEFAULT_PHASES, DEFAULT_VOLTAGE, EXTERNAL, ActiveTransaction, _boundaries, _Context,
                               _period_at, convert)
@@ -188,7 +188,8 @@ def _lead(ctx: _Ctx, profiles: Sequence[ChargingProfile], t: datetime, rel: date
     for profile in profiles:
         if not store.valid_offline(profile, t):
             continue
-        period = _period_at(profile, t, rel)
+        tx = ctx.transactions.get(evse_id)
+        period = _period_at(store.effective(profile, tx.transaction_id if tx else None, t), t, rel)  # K01.FR.91 / 93
         if period is not None:
             return _values(ctx, profile, period, evse_id)
     return None
@@ -408,6 +409,44 @@ def _setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
     return Setting(limit=_min(limits), phases=phases)
 
 
+def _effective_boundaries(store: ProfileStore21, profile: ChargingProfile, tx_ids: Collection[Optional[str]],
+                          rel_origins: Sequence[datetime], start: datetime, end: datetime) -> Iterator[datetime]:
+    """The boundaries of ``profile`` as executed (:meth:`ProfileStore21.effective`): per transaction for the
+    randomizedDelay draws, per local occurrence for a Recurring ``useLocalTime`` profile (K01.FR.91)."""
+    local = getattr(profile.schedule, "local_tz", None) is not None and profile.recurrency_kind is not None
+    for tx_id in tx_ids:
+        t = start
+        while True:
+            eff = store.effective(profile, tx_id, t)
+            yield from _boundaries(eff, rel_origins, start, end)
+            if not local:
+                break
+            # the next local occurrence: one recurrence later, 2 h past its start (a DST change moves it by 1 h)
+            daily = getattr(profile.recurrency_kind, "value", profile.recurrency_kind) == "Daily"
+            t = eff.schedule.start_schedule + (_DAY if daily else 7 * _DAY) + timedelta(hours=2)
+            if t >= end + timedelta(hours=2):
+                break
+
+
+_DAY = timedelta(days=1)
+
+
+def _draw_tx_ids(store: ProfileStore21, profile: ChargingProfile, evse_id: int,
+                 transactions: Mapping[int, ActiveTransaction]) -> Tuple[Optional[str], ...]:
+    """The transactions whose randomizedDelay draw of ``profile`` the composite can execute (no draw is made
+    for any other): none without a delay (the draw does not depend on it), the profile's own transactionId, else
+    the transaction on the EVSE it applies to (``evse_id``: its own, or the composite's for a station-wide
+    profile; ``None`` when that EVSE has none), and for a station-wide composite each running one."""
+    if not store.has_delay(profile):
+        return (None,)
+    if profile.transaction_id is not None:
+        return (profile.transaction_id,)
+    if evse_id:
+        tx = transactions.get(evse_id)
+        return (tx.transaction_id if tx is not None else None,)
+    return (None, *(tx.transaction_id for tx in transactions.values()))
+
+
 def _ctx(store: ProfileStore21, start: datetime, transactions: Optional[Mapping[int, ActiveTransaction]],
          number_phases: int, voltage: float, priority: Collection[int],
          soc: Optional[Mapping[int, float]], grid: Optional[Grid] = None) -> _Ctx:
@@ -447,7 +486,8 @@ def composite_schedule(store: ProfileStore21, evse_id: int, start: datetime, dur
     rel_origins = [start, *(tx.start for tx in ctx.transactions.values())]
     offsets = {0}
     for ip in store.profiles():
-        for b in _boundaries(ip.profile, rel_origins, start, end):
+        tx_ids = _draw_tx_ids(store, ip.profile, ip.evse_id or evse_id, ctx.transactions)
+        for b in _effective_boundaries(store, ip.profile, tx_ids, rel_origins, start, end):
             if start < b < end:
                 offsets.add(math.ceil((b - start).total_seconds()))
     periods: List[CompositePeriod21] = []

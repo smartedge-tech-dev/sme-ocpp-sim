@@ -44,6 +44,7 @@ Web UI 中的按钮相同。充电桩相关工具通过 `cid` 接收充电桩 ID
 | `set_frequency` | `POST /api/grid/frequency` | 模拟电网频率（`hz` 可选：省略或 null = 恢复为配置值；可选 `charger`；OCPP 2.1；没有受影响的 OCPP 2.1 充电桩时返回 409） |
 | `set_voltage` | `POST /api/grid/voltage` | 模拟电网电压（`v` 可选：省略或 null = 恢复为配置值；可选 `charger`；OCPP 2.1 DER VoltWatt / VoltVar；没有受影响的 OCPP 2.1 充电桩时返回 409） |
 | `set_priority_charging` | `POST /api/chargers/{id}/priority-charging` | 本地优先充电开 / 关（`cid`、`connector`、`on`；OCPP 2.1） |
+| `battery_swap` | `POST /api/chargers/{id}/battery-swap` | 本地换电（`cid`、`id_tag`、`batteries`、`in_delay_s`、`out_delay_s`；OCPP 2.1） |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | 命令屏蔽、延迟、周期断线、远程启动 / 计量值 / 慢响应异常 |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | 立即断开连接 |
 | `send_frame` | `POST /api/chargers/{id}/send` | 注入 CALL 或原始帧（专家用途） |

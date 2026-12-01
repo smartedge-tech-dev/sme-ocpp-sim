@@ -657,7 +657,12 @@ class ChargerRuntime:
             t = (self._behavior_t or 0.0) + sim_dt_s
             dt, now = sim_dt_s, self._clock()
         self._behavior_t = t
-        # hour: time of day (0-24) of the simulated clock in UTC, as ``hour`` in SME Modbus Sim (there: local time);
+        local_tz = getattr(self.station, "local_tz", None)  # OCPP 2.1: ClockCtrlr.TimeZone when set
+        tz = local_tz() if local_tz is not None else None
+        if tz is not None:
+            now = now.astimezone(tz)
+        # hour: time of day (0-24) of the simulated clock in the charger's local time (2.1 ClockCtrlr.TimeZone),
+        # else in UTC, as ``hour`` in SME Modbus Sim (there: local time);
         # pv(device, point) has no counterpart here (a charger has no peer points): it always gives None.
         names: Dict[str, Any] = {"t": t, "dt": dt, "hour": now.hour + now.minute / 60 + now.second / 3600,
                                  "pv": lambda *_: None, **self.channels}

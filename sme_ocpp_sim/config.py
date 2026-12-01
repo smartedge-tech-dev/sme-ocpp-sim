@@ -641,6 +641,16 @@ class ChargerConfig(StrictModel):
     #: OCPP 2.1 only (G01): how a connector status change is reported - StatusNotification (default, as 0.3.1),
     #: NotifyEvent (Connector.AvailabilityState) or both. Rejected for 1.6 / 2.0.1 chargers unless ``status``.
     availability_report: Literal["status", "event", "both"] = "status"
+    #: OCPP 2.1 only (F06.FR.18): the custom triggers TriggerMessage ``CustomTrigger`` accepts, reported as
+    #: CustomizationCtrlr.CustomTriggers; each sends a DataTransfer with messageId = its name.
+    custom_triggers: List[Annotated[QuotedStr, Field(min_length=1, max_length=50, pattern=r"^[^,]+$")]] = Field(
+        default_factory=list)
+    #: OCPP 2.1 battery swap (S01 - S04): how long the driver takes to insert the returned battery / to take the
+    #: offered one (s, station clock; 0 = at once; BatterySwapCtrlr.Timeout[In] / [Out] apply), and the time a
+    #: returned battery needs to recharge from 0 to 100 % SoC (S04).
+    battery_swap_in_delay_s: float = Field(0.0, ge=0)
+    battery_swap_out_delay_s: float = Field(0.0, ge=0)
+    battery_recharge_s: float = Field(3600.0, ge=0)
     #: Charger template (:mod:`.templates_builtin`): the template fields this charger does not set come from it.
     template: Optional[Annotated[QuotedStr, Field(min_length=1)]] = None
     #: Template parameters (``{param}`` placeholders of a user template), overriding the template's defaults.
@@ -762,6 +772,13 @@ class ChargerConfig(StrictModel):
     def _unique_tags(cls, v: List[str]) -> List[str]:
         if len(set(v)) != len(v):
             raise ValueError("duplicate id_tags")
+        return v
+
+    @field_validator("custom_triggers")
+    @classmethod
+    def _unique_triggers(cls, v: List[str]) -> List[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("duplicate custom_triggers")
         return v
 
 
@@ -1035,6 +1052,8 @@ class SimConfig(StrictModel):
         if c.availability_report != "status" and version != "2.1":
             raise ValueError(f"charger {c.id!r}: availability_report {c.availability_report!r} is for OCPP 2.1 "
                              f"chargers (this one is {version}; 1.6 / 2.0.1 report StatusNotification only)")
+        if c.custom_triggers and version != "2.1":
+            raise ValueError(f"charger {c.id!r}: custom_triggers is for OCPP 2.1 chargers (this one is {version})")
 
     def _check_evse_tree(self, c: ChargerConfig) -> None:
         version = c.ocpp_version or self.csms_defaults.ocpp_version

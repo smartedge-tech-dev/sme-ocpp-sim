@@ -193,6 +193,21 @@ def build_registry(app: Any) -> McpRegistry:
                                               "description": "true = start, false = end"}}),
         destructive=False)
 
+    add("battery_swap", "OCPP 2.1 only: swap a battery at the station as a driver would (S01 / S03): the id_tag "
+        "is authorized, then BatterySwap BatteryIn / BatteryOut are sent. batteries sets the number of charged "
+        "batteries first (each swap uses one; none left = NoBatteryAvailable).", "POST",
+        "/api/chargers/{cid}/battery-swap",
+        _obj({"id_tag": {"type": "string", "minLength": 1, "maxLength": 255, "description": "Driver token"},
+              "batteries": {"type": "integer", "minimum": 0, "maximum": 1000,
+                            "description": "Charged batteries ready for a swap"},
+              "in_delay_s": {"type": "number", "minimum": 0, "maximum": 86400,
+                             "description": "Seconds the driver takes to insert the returned battery "
+                                            "(BatterySwapCtrlr.Timeout[In] applies)"},
+              "out_delay_s": {"type": "number", "minimum": 0, "maximum": 86400,
+                              "description": "Seconds the driver takes to remove the offered battery "
+                                             "(Timeout[Out] applies: BatteryOutTimeout)"}}),
+        destructive=False)
+
     # ---- fault injection (expert)
     add("set_impairments", "Replace a charger's impairments block (applied live, no reconnect): block (CSMS -> "
         "charger action -> NotImplemented / NotSupported / NoReply), latency_ms / jitter_ms / direction / seed, "

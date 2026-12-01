@@ -24,6 +24,8 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn[standard]",
   "pydantic>=2",
+  # IANA time zones for ClockCtrlr.TimeZone (zoneinfo has no system database on Windows).
+  "tzdata; sys_platform == 'win32'",
   "pyyaml",
   # OCPP-J transport (WebSocket client); the RPC layer and message models are written in-house.
   "websockets>=17,<18",

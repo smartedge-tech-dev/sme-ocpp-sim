@@ -20,8 +20,23 @@ Rules (OCPP 2.1 Part 2 K01 / K28 / Q, simplest compliant subset)
 - ``InvalidSchedule``: a ChargingOnly period without ``limit`` (Q "limits and setpoints per operation mode"), an
   Idle period with any limit / dischargeLimit / setpoint / setpointReactive (Q10.FR.02), a LocalFrequency period
   with any of them (Q08.FR.04) or not in W (Q08.FR.05), ``evseSleep`` outside Idle (K01.FR.126), a
-  positive ``dischargeLimit``, a setpoint outside [dischargeLimit, limit] (V2X.05), ``useLocalTime`` or
-  ``randomizedDelay`` > 0 (K01.FR.123 / FR.124: not supported).
+  positive ``dischargeLimit``, a setpoint outside [dischargeLimit, limit] (V2X.05), ``randomizedDelay`` > 0
+  outside a TxProfile / TxDefaultProfile (K01.FR.95).
+- ``useLocalTime`` (K01.FR.90 / FR.91): ``startSchedule`` is read as an unqualified local time of the charger
+  (ClockCtrlr.TimeZone at installation; its offset / ``Z`` is ignored). The zone and the wall-clock start are kept
+  and the schedule is evaluated in local time (:meth:`ProfileStore21.effective`): every period starts at the local
+  wall-clock time startSchedule + startPeriod, a Recurring Daily / Weekly profile rolls over at the same local time,
+  so a daylight-saving change skips (spring) or repeats (autumn) part of the schedule. ``start_schedule`` holds the
+  UTC start of the first occurrence (validation and ordering).
+- ``randomizedDelay`` (K01.FR.92 - FR.94 / FR.97): every period but the first (startPeriod 0) starts a random 0 ..
+  randomizedDelay seconds later; startSchedule and duration are unchanged. The installed profile keeps the CSMS
+  periods; the delays are drawn lazily per (profile, transaction) by :meth:`ProfileStore21.effective`, which the
+  power model, the composite schedule and GetCompositeSchedule all use: a new transaction draws again for a
+  TxDefaultProfile, and a TxProfile / TxDefaultProfile set during a transaction is drawn again (K01.FR.93). The draws
+  come from ``random.Random`` seeded by ``delay_seed`` (impairments.seed and the charger), the transaction, the
+  profile, its installation count and the schedule id: reproducible. A period whose delayed start is at or after the
+  delayed start of the next one, or at or after the end of the schedule, is skipped and the previous period goes on
+  (K01.FR.97). The stored wire profile (GetChargingProfiles) keeps the CSMS values.
 - ``PhaseConflict``: limit / dischargeLimit / setpoint _L2 / _L3 fields outside a TxProfile (K01.FR.143 / FR.144,
   V2X.09 / V2X.10), and limit_L2 / limit_L3 in a period without ``limit`` (K01.FR.145 / FR.146). Checked before the
   other period rules. K01.FR.142 (no L2 / L3 values the EV did not report) is not checked: no
@@ -36,20 +51,21 @@ Rules (OCPP 2.1 Part 2 K01 / K28 / Q, simplest compliant subset)
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
-from typing import Any, Collection, Optional, Sequence, Tuple
+from datetime import datetime, timedelta, timezone, tzinfo
+from typing import Any, Collection, Dict, Optional, Sequence, Tuple
 
 from ..v201.adapter import charging_schedule as charging_schedule201
-from ..v201.profiles import (REASON_INVALID, REASON_UNSUPPORTED_PURPOSE, ChargingProfile, ChargingProfilePurpose,
-                             ChargingRateUnit,
-                             ChargingSchedule, InstalledProfile, ProfileStore, SchedulePeriod)
+from ..v201.profiles import (REASON_INVALID, REASON_UNSUPPORTED_PURPOSE, ChargingProfile, ChargingProfileKind,
+                             ChargingProfilePurpose, ChargingRateUnit, ChargingSchedule, InstalledProfile, Limits,
+                             ProfileStatus, ProfileStore, RecurrencyKind, SchedulePeriod)
 from . import models as m
 
 __all__ = ["BIDIRECTIONAL_MODES", "DISCHARGE_MODES", "DYNAMIC", "LOCAL_GENERATION", "MODE", "PRIORITY",
            "REASON_INVALID_OPERATION_MODE", "REASON_INVALID_SCHEDULE", "REASON_PHASE_CONFLICT", "ChargingProfile21",
            "ChargingSchedule21", "ProfileStore21", "SchedulePeriod21", "UpdateRejected", "charging_profile21", "mode_of",
-           "reject_reason_21"]
+           "local_view", "randomized_periods", "reject_reason_21"]
 
 MODE = m.OperationModeEnumType
 PRIORITY = m.ChargingProfilePurposeEnumTypeExt21.priority_charging
@@ -108,6 +124,9 @@ class ChargingSchedule21(ChargingSchedule):
     limit_at_soc: Optional[Tuple[int, float]] = None  # (soc, limit in the schedule unit), K01.FR.100
     use_local_time: bool = False
     randomized_delay: int = 0
+    #: useLocalTime (K01.FR.91): the wall-clock startSchedule (naive) and the charger's zone at installation.
+    local_start: Optional[datetime] = None
+    local_tz: Optional[tzinfo] = None
 
 
 @dataclass(frozen=True)
@@ -141,23 +160,129 @@ def _period(p: m.ChargingSchedulePeriodType) -> SchedulePeriod21:
                             signal_watt=tuple((float(x.signal), x.power) for x in p.v2x_signal_watt_curve or ()))
 
 
-def _schedule(s: m.ChargingScheduleType, start: Optional[datetime]) -> ChargingSchedule21:
+#: Purposes that may carry a randomizedDelay from the CSMS (K01.FR.95).
+RANDOMIZED_PURPOSES = ("TxProfile", "TxDefaultProfile")
+
+
+def local_start(s: m.ChargingScheduleType, tz: Optional[tzinfo]) -> Optional[datetime]:
+    """K01.FR.90: ``startSchedule`` of a ``useLocalTime`` schedule as an unqualified local time in ``tz`` (``None``
+    = UTC), its own offset / ``Z`` ignored; the aware UTC time, or ``None`` when it does not apply."""
+    if not s.use_local_time or s.start_schedule is None:
+        return None
+    return s.start_schedule.replace(tzinfo=None).replace(tzinfo=tz or timezone.utc).astimezone(timezone.utc)
+
+
+def randomized_periods(periods: Tuple[SchedulePeriod, ...], delay: int, rng: random.Random,
+                       duration: Optional[int] = None) -> Tuple[SchedulePeriod, ...]:
+    """K01.FR.92 / FR.94: every period but a first one at startPeriod 0 is postponed by 0 .. ``delay`` seconds;
+    K01.FR.97: a period whose delayed start is at or after the delayed start of the next one, or at or after the
+    schedule ``duration``, is skipped (the previous period goes on)."""
+    if delay <= 0:
+        return periods
+    starts = [p.start_period if i == 0 and p.start_period == 0 else p.start_period + rng.randint(0, delay)
+              for i, p in enumerate(periods)]
+    out = []
+    for i, (p, start) in enumerate(zip(periods, starts)):
+        if (i + 1 < len(starts) and start >= starts[i + 1]) or (duration is not None and start >= duration):
+            continue
+        out.append(replace(p, start_period=start))
+    return tuple(out)
+
+
+_RECURRENCE = {RecurrencyKind.daily: timedelta(days=1), RecurrencyKind.weekly: timedelta(weeks=1)}
+
+
+def _wall_to_utc(wall: datetime, tz: tzinfo) -> datetime:
+    """``wall`` (naive, in ``tz``) as an aware UTC time: a repeated wall time (autumn) at its first instance, a
+    skipped one (spring gap) at the transition instant, i.e. where the gap's wall-clock hour would have begun."""
+    first = wall.replace(tzinfo=tz, fold=0).astimezone(timezone.utc)
+    if first.astimezone(tz).replace(tzinfo=None) == wall:
+        return first
+    # In the gap: fold=0 reads it with the offset before the change, fold=1 with the one after; the change lies
+    # between the two readings. Bisect to the second (time zone changes are on whole seconds).
+    other = wall.replace(tzinfo=tz, fold=1).astimezone(timezone.utc)
+    base = min(first, other)
+    after = max(first, other).astimezone(tz).utcoffset()
+    lo, hi = 0, math.ceil(abs((first - other).total_seconds()))
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if (base + timedelta(seconds=mid)).astimezone(tz).utcoffset() == after:
+            hi = mid
+        else:
+            lo = mid
+    return base + timedelta(seconds=hi)
+
+
+#: :func:`local_view` results by (profile identity, local origin, time zone) -> (profile, view); the profile is
+#: kept to tell a reused ``id`` apart. Bounded: emptied when it grows past :data:`_LOCAL_VIEWS_MAX`.
+_LOCAL_VIEWS: Dict[Tuple[int, datetime, tzinfo], Tuple[ChargingProfile, ChargingProfile]] = {}
+_LOCAL_VIEWS_MAX = 4096
+
+
+def local_view(profile: ChargingProfile, t: datetime) -> ChargingProfile:
+    """K01.FR.91: the occurrence of a ``useLocalTime`` profile in force at ``t`` as an Absolute profile in UTC, the
+    period starts and the duration laid out in local wall-clock time; other profiles unchanged.
+
+    Each wall time (the origin, every period start, the end) is converted on its own: a repeated local hour
+    (autumn) is run once, at its first instance, so the period that follows is an hour longer; a skipped one
+    (spring) maps to the transition instant, so a period that starts inside the gap starts with the next period at
+    that instant (zero length; the later period is in force) and the period before it ends there. The starts are
+    then made non-decreasing, and so is the end. Memoized per (profile, local origin, time zone)."""
+    s = profile.schedule
+    tz, wall0 = getattr(s, "local_tz", None), getattr(s, "local_start", None)
+    if tz is None or wall0 is None:
+        return profile
+    duration = timedelta(seconds=s.duration) if s.duration is not None else None
+    origin_w, span = wall0, duration
+    if profile.kind is ChargingProfileKind.recurring and profile.recurrency_kind in _RECURRENCE:
+        period = _RECURRENCE[profile.recurrency_kind]
+        local_t = t.astimezone(tz).replace(tzinfo=None)
+        origin_w = wall0 + ((local_t - wall0) // period) * period
+        span = min(duration, period) if duration is not None else period
+    key = (id(profile), origin_w, tz)
+    hit = _LOCAL_VIEWS.get(key)
+    if hit is not None and hit[0] is profile:
+        return hit[1]
+    origin = _wall_to_utc(origin_w, tz)
+    starts, last = [], 0
+    for p in s.periods:
+        last = max(last, int((_wall_to_utc(origin_w + timedelta(seconds=p.start_period), tz)
+                              - origin).total_seconds()))
+        starts.append(last)
+    periods = tuple(p if p.start_period == x else replace(p, start_period=x) for p, x in zip(s.periods, starts))
+    dur = max(0, int((_wall_to_utc(origin_w + span, tz) - origin).total_seconds())) if span is not None else None
+    view = replace(profile, kind=ChargingProfileKind.absolute, recurrency_kind=None,
+                   schedule=replace(s, start_schedule=origin, periods=periods, duration=dur))
+    if len(_LOCAL_VIEWS) >= _LOCAL_VIEWS_MAX:
+        _LOCAL_VIEWS.clear()
+    _LOCAL_VIEWS[key] = (profile, view)
+    return view
+
+
+def _schedule(s: m.ChargingScheduleType, start: Optional[datetime], *,
+              tz: Optional[tzinfo] = None) -> ChargingSchedule21:
     base = charging_schedule201(s)
     cap = (s.limit_at_so_c.soc, s.limit_at_so_c.limit) if s.limit_at_so_c is not None else None
-    return ChargingSchedule21(id=base.id, unit=base.unit, periods=tuple(_period(p) for p in s.charging_schedule_period),
-                              duration=base.duration, start_schedule=start or base.start_schedule,
+    periods = tuple(_period(p) for p in s.charging_schedule_period)
+    local = local_start(s, tz) if start is None else None
+    wall = s.start_schedule.replace(tzinfo=None) if local is not None else None
+    return ChargingSchedule21(id=base.id, unit=base.unit, periods=periods,
+                              duration=base.duration, start_schedule=start or local or base.start_schedule,
                               min_charging_rate=base.min_charging_rate, limit_at_soc=cap,
-                              use_local_time=bool(s.use_local_time), randomized_delay=s.randomized_delay or 0)
+                              use_local_time=bool(s.use_local_time), randomized_delay=s.randomized_delay or 0,
+                              local_start=wall, local_tz=(tz or timezone.utc) if wall is not None else None)
 
 
-def charging_profile21(wire: m.ChargingProfileType, now: datetime) -> Tuple[ChargingProfile21, m.ChargingProfileType]:
+def charging_profile21(wire: m.ChargingProfileType, now: datetime, *,
+                       tz: Optional[tzinfo] = None) -> Tuple[ChargingProfile21, m.ChargingProfileType]:
     """The domain profile of a 2.1 ``ChargingProfileType`` and the wire model to keep (a Dynamic profile gets its
-    ``dynUpdateTime``, K28.FR.05)."""
+    ``dynUpdateTime``, K28.FR.05). ``tz``: the charger's local time zone (``useLocalTime``). The periods are the CSMS
+    ones: randomizedDelay is applied by :meth:`ProfileStore21.effective`."""
     dyn_time = None
     if wire.charging_profile_kind is DYNAMIC:
         dyn_time = wire.dyn_update_time or now
         wire = wire.model_copy(update={"dyn_update_time": dyn_time})
-    first, *others = [_schedule(s, dyn_time) for s in wire.charging_schedule]
+    first, *others = [_schedule(s, dyn_time, tz=tz) for s in wire.charging_schedule]
     profile = ChargingProfile21(
         profile_id=wire.id, stack_level=wire.stack_level, purpose=wire.charging_profile_purpose,
         kind=wire.charging_profile_kind, schedule=first, transaction_id=wire.transaction_id,
@@ -236,8 +361,9 @@ def reject_reason_21(profile: ChargingProfile21, *, modes: Collection[str], purp
     if not dynamic and (profile.dyn_update_interval is not None or profile.dyn_update_time is not None):
         return REASON_INVALID  # K28.FR.04 / K01.FR.122
     for sched in (profile.schedule, *profile.other_schedules):
-        if getattr(sched, "use_local_time", False) or getattr(sched, "randomized_delay", 0) > 0:
-            return REASON_INVALID_SCHEDULE  # K01.FR.123 / FR.124
+        if getattr(sched, "randomized_delay", 0) > 0:
+            if profile.purpose.value not in RANDOMIZED_PURPOSES:
+                return REASON_INVALID_SCHEDULE  # K01.FR.95
         for p in sched.periods:
             reason = _period_reason(profile.purpose, p, modes, bidirectional, sched.unit) \
                 if isinstance(p, SchedulePeriod21) \
@@ -263,6 +389,93 @@ class ProfileStore21(ProfileStore):
         super().__init__(evse_count)
         #: Since when the station is offline (``None`` = online, or never connected yet).
         self.offline_since: Optional[datetime] = None
+        #: randomizedDelay (K01.FR.93): the seed base, the installations per profile id and the drawn profiles by
+        #: (profile id, transactionId) -> (the installed profile they were drawn for, the delayed profile).
+        self.delay_seed: str = ""
+        self._installs: Dict[int, int] = {}
+        #: Entries live while their profile is installed and, for a transaction, until it ends
+        #: (:meth:`end_transaction`), so the map stays bounded by profiles x running transactions.
+        self._drawn: Dict[Tuple[int, Optional[str]], Tuple[ChargingProfile, ChargingProfile]] = {}
+        #: Per installed profile (by identity): (profile, has a randomizedDelay, uses local time), set at install
+        #: so :meth:`effective` hands a plain profile back at once.
+        self._flags: Dict[int, Tuple[ChargingProfile, bool, bool]] = {}
+
+    def _flag(self, profile: ChargingProfile) -> Tuple[ChargingProfile, bool, bool]:
+        hit = self._flags.get(id(profile))
+        if hit is None or hit[0] is not profile:
+            scheds = (profile.schedule, *profile.other_schedules)
+            hit = (profile, any(getattr(sc, "randomized_delay", 0) > 0 for sc in scheds),
+                   getattr(profile.schedule, "local_tz", None) is not None)
+            self._flags[id(profile)] = hit
+        return hit
+
+    def _prune(self) -> None:
+        """Drop the draws and flags of profiles no longer installed (replaced, cleared, dropped offline)."""
+        live = {id(ip.profile): ip.profile for ip in self._installed}
+        ids = {p.profile_id for p in live.values()}
+        self._flags = {k: v for k, v in self._flags.items() if live.get(k) is v[0]}
+        self._drawn = {k: v for k, v in self._drawn.items() if k[0] in ids}
+
+    def has_delay(self, profile: ChargingProfile) -> bool:
+        """``profile`` has a randomizedDelay: its executed form depends on the transaction (K01.FR.93)."""
+        return self._flag(profile)[1]
+
+    def install(self, evse_id: int, profile: ChargingProfile, *, active_transaction: Optional[str] = None,
+                external: bool = False, limits: Limits = Limits(), wire: Any = None) -> ProfileStatus:
+        status = super().install(evse_id, profile, active_transaction=active_transaction, external=external,
+                                 limits=limits, wire=wire)
+        if status is ProfileStatus.ACCEPTED:
+            if not external:
+                pid = profile.profile_id  # K01.FR.93: a profile set (again) is drawn again
+                self._installs[pid] = self._installs.get(pid, 0) + 1
+                self._drawn = {k: v for k, v in self._drawn.items() if k[0] != pid}
+            self._prune()
+            self._flag(profile)
+        return status
+
+    def clear(self, **kwargs: Any) -> Any:
+        status = super().clear(**kwargs)
+        self._prune()
+        return status
+
+    def clear_external(self, evse_id: int) -> bool:
+        done = super().clear_external(evse_id)
+        self._prune()
+        return done
+
+    def effective(self, profile: ChargingProfile, tx_id: Optional[str], t: datetime) -> ChargingProfile:
+        """The profile as executed at ``t`` for the transaction ``tx_id`` (``None`` = none): randomizedDelay drawn
+        once per (profile, transaction) (K01.FR.92 / FR.93 / FR.97), then the useLocalTime layout (K01.FR.91).
+        A profile with neither comes back as is (one dict lookup)."""
+        _, delayed, local = self._flag(profile)
+        if not delayed and not local:
+            return profile
+        if delayed:
+            tx = profile.transaction_id or tx_id
+            key = (profile.profile_id, tx)
+            hit = self._drawn.get(key)
+            if hit is None or hit[0] is not profile:
+                seed = f"{self.delay_seed}:{tx or ''}:{profile.profile_id}:{self._installs.get(profile.profile_id, 0)}"
+
+                def draw(sc: ChargingSchedule) -> ChargingSchedule:
+                    rng = random.Random(f"{seed}:{sc.id}")
+                    return replace(sc, periods=randomized_periods(sc.periods, getattr(sc, "randomized_delay", 0),
+                                                                  rng, sc.duration))
+
+                hit = (profile, replace(profile, schedule=draw(profile.schedule),
+                                        other_schedules=tuple(draw(x) for x in profile.other_schedules)))
+                self._drawn[key] = hit
+            profile = hit[1]
+        return local_view(profile, t)
+
+    def end_transaction(self, evse_id: int, tx_id: Optional[str] = None) -> int:
+        """The 2.0.1 TxProfile cleanup, plus every draw made for the ending transaction ``tx_id`` (a
+        TxDefaultProfile is drawn per transaction, K01.FR.93) and the draws of the dropped TxProfiles."""
+        if tx_id is not None:
+            self._drawn = {k: v for k, v in self._drawn.items() if k[1] != tx_id}
+        n = super().end_transaction(evse_id)
+        self._prune()
+        return n
 
     def valid_offline(self, profile: ChargingProfile, t: datetime) -> bool:
         """``False`` while the station has been offline for longer than the profile's maxOfflineDuration."""
@@ -285,6 +498,7 @@ class ProfileStore21(ProfileStore):
                 and now - since > timedelta(seconds=ip.profile.max_offline_duration or 0)
                 and ip.profile.max_offline_duration is not None]
         self._installed = [ip for ip in self._installed if ip not in dead]
+        self._prune()
         return tuple(ip.profile.profile_id for ip in dead)
 
     def find(self, profile_id: int) -> Optional[InstalledProfile]:
@@ -325,4 +539,5 @@ class ProfileStore21(ProfileStore):
                 ws.model_copy(update={"charging_schedule_period": [wp]}), *wire.charging_schedule[1:]]})
         new = InstalledProfile(ip.evse_id, profile, wire)
         self._installed = [new if x is ip else x for x in self._installed]
+        self._flags.pop(id(ip.profile), None)
         return new

@@ -302,11 +302,29 @@ function renderDetail(fresh) {
   if (sec.client_certificate) info.push(t("detail.client_cert", { s: sec.client_certificate }));
   $("dInfo").textContent = info.join(" · ");
   $("dError").textContent = c.last_error ? t("detail.last_error", { e: errText(c.last_error) }) : "";
+  renderDisplay(c);
+  const swap = c.battery_swap;
+  $("dSwap").hidden = !swap;
+  if (swap) $("dSwap").textContent = `${t("op.swap")} (${swap.batteries})`;
   $("dConnect").disabled = c.enabled !== false;
   $("dDisconnect").disabled = c.enabled === false;
   renderVersionParts(c);
   renderConnectors(c, fresh);
   drawChart();
+}
+
+// SetDisplayMessage (O01): the active messages in display order (AlwaysFront, InFront, NormalCycle); the first one
+// is in front. Rebuilt only when the list changes.
+function renderDisplay(c) {
+  const box = $("dDisplay");
+  const shown = (c.display_messages || []).filter((m) => m.active);
+  const sig = JSON.stringify([document.documentElement.lang || "", shown.map((m) => [m.id, m.priority, m.content])]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.hidden = !shown.length;
+  box.replaceChildren(h("div", { class: "muted small" }, t("detail.display")),
+    ...shown.map((m, i) => h("div", { class: i === 0 ? "front" : null },
+      h("span", { class: "meta" }, `#${m.id} ${m.priority}${m.state ? ` · ${m.state}` : ""}`), m.content)));
 }
 
 // The parts that depend on the OCPP version: keys or variables, the external limit, "Connector" or "EVSE".
@@ -345,7 +363,8 @@ function renderVersionParts(c) {
 // The cards and the connector select are rebuilt only when the charger or its connector set changes; otherwise a
 // card is replaced only when its state (status, plug, transaction, error) changed.
 const cardSig = (x) => JSON.stringify([x.status, x.plugged, x.error_code, x.transaction, x.pending_tag,
-  x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id, x.in_use_by]);
+  x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id, x.in_use_by,
+  x.web_payment_until, x.allowed_energy_transfer, x.resuming]);
 // OCPP 2.1 transaction limits (E16) and cost (I12).
 const LIMIT_TEXT = { max_energy: (v) => `${kwh(v)} kWh`, max_time: (v) => `${Math.round(v / 60)} min`,
   max_cost: (v) => String(v), max_so_c: (v) => `${v} %` };
@@ -423,6 +442,9 @@ function card(c, x) {
       x.tx_limit ? kv("detail.tx_limit", limitText(x.tx_limit)
         + (x.limit_reached ? ` (${t("detail.limit_reached")}: ${x.limit_reached})` : "")) : null,
       x.cost ? kv("detail.cost", costText(x.cost) + (x.tariff_id ? ` [${x.tariff_id}]` : ""), "cost") : null,
+      x.web_payment_until ? kv("detail.web_payment", hhmmss(Date.parse(x.web_payment_until))) : null,
+      x.allowed_energy_transfer ? kv("detail.allowed_transfer", x.allowed_energy_transfer.join(", ")) : null,
+      x.resuming ? kv("detail.transaction", t("detail.resuming")) : null,
       kv("detail.soc", pct(x.soc_pct), "soc")),
     h("div", { class: "card-ops" },
       btn("op.plug", () => op(id, "plug", { connector: conn }), { disabled: x.plugged || !!x.in_use_by }),
@@ -471,6 +493,17 @@ async function tagThen(id, conn, action) {
   if (!(await ask($("dlgTag")))) return;
   const tag = input.value.trim();
   if (tag) op(id, action, { connector: conn, id_tag: tag });
+  else Shell.toast(t("op.id_tag.required"), "error");
+}
+// OCPP 2.1 local battery swap (S01 / S03): the driver's token, then BatterySwap BatteryIn / BatteryOut.
+async function swapThen(id) {
+  $("tagTitle").textContent = t("op.swap.title", { id });
+  const input = $("tagValue");
+  input.value = input.value || "TAG-0001";
+  checkTag();
+  if (!(await ask($("dlgTag")))) return;
+  const tag = input.value.trim();
+  if (tag) op(id, "battery-swap", { id_tag: tag });
   else Shell.toast(t("op.id_tag.required"), "error");
 }
 // Form validation blocks the OK button while the tag is empty or blank.
@@ -1268,6 +1301,7 @@ $("bulkConnect").addEventListener("click", () => bulk("connect"));
 $("bulkDisconnect").addEventListener("click", () => bulk("disconnect"));
 $("btnAdd").addEventListener("click", openAddChargerDialog);
 $("dConnect").addEventListener("click", () => op(S.sel, "connect"));
+$("dSwap").addEventListener("click", () => swapThen(S.sel));
 $("dDisconnect").addEventListener("click", () => op(S.sel, "disconnect"));
 $("dDataTransfer").addEventListener("click", openDataTransfer);
 $("dSettings").addEventListener("click", () => openSettingsDialog(S.sel));

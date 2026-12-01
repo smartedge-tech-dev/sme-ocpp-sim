@@ -202,6 +202,14 @@ class VoltageBody(BaseModel):
     charger: Optional[str] = Field(None, min_length=1)  # None = every OCPP 2.1 charger
 
 
+class BatterySwapBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id_tag: Optional[str] = Field(None, min_length=1, max_length=255)
+    batteries: Optional[int] = Field(None, ge=0, le=1000)
+    in_delay_s: Optional[float] = Field(None, ge=0, le=86400)
+    out_delay_s: Optional[float] = Field(None, ge=0, le=86400)
+
+
 class PriorityChargingBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     connector: int = Field(1, ge=1)
@@ -658,6 +666,11 @@ def _router(engine: OcppEngine) -> APIRouter:
     @r.post("/chargers/{cid}/priority-charging", summary="Start or end local priority charging (OCPP 2.1 K22)")
     async def priority_charging(cid: str, body: PriorityChargingBody = Body(default_factory=PriorityChargingBody)):
         return _act_sync(ops.priority_charging, engine, cid, body.connector, body.on)
+
+    @r.post("/chargers/{cid}/battery-swap", summary="Swap a battery at the station (OCPP 2.1 S01 / S03)")
+    async def battery_swap(cid: str, body: BatterySwapBody):
+        return await _act(ops.battery_swap(engine, cid, body.id_tag, body.batteries, body.in_delay_s,
+                                             body.out_delay_s))
 
     @r.post("/chargers/{cid}/der-alarm", summary="Send a DER alarm (NotifyDERAlarm, OCPP 2.1)")
     async def der_alarm(cid: str, body: DerAlarmBody):

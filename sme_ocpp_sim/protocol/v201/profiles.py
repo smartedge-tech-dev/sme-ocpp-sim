@@ -325,8 +325,8 @@ class ProfileStore:
         ]
         return len(self._installed) != before
 
-    def end_transaction(self, evse_id: int) -> int:
-        """Drop the TxProfiles of ``evse_id`` when its transaction ends. Returns count."""
+    def end_transaction(self, evse_id: int, tx_id: Optional[str] = None) -> int:
+        """Drop the TxProfiles of ``evse_id`` when its transaction (``tx_id``) ends. Returns count."""
         before = len(self._installed)
         self._installed = [
             ip

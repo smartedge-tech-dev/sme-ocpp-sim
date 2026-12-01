@@ -184,8 +184,9 @@ Interpretations (not defined by the spec)
   (O01.FR.11). Otherwise the message is stored (``Accepted``): one with a known id replaces it, a new
   AlwaysFront replaces the other AlwaysFront messages (O01.FR.16). A message bound to a transaction is removed
   when that transaction ends (O02.FR.02); one past its ``endDateTime`` is removed (O01.FR.07, checked whenever
-  the list is used). Simplification: nothing is rendered; the configured messages (with ``shown``: the start
-  time has passed) are ``display_messages`` in the snapshot; they survive a Reset (O01.FR.10) but not a restart
+  the list is used). The configured messages are ``display_messages`` in the snapshot (``shown``: the start time
+  has passed; ``active``: shown and its ``state`` holds now, see :meth:`Station201._display_states`), the active
+  ones first in display order (AlwaysFront, InFront, NormalCycle); the Web UI renders the active ones; they survive a Reset (O01.FR.10) but not a restart
   of the simulator. GetDisplayMessages (O03 / O04): ``id`` / ``priority`` / ``state`` all have to match (no
   filter: every message); no match -> ``Unknown``, else ``Accepted`` and NotifyDisplayMessages parts of
   :data:`DISPLAY_MESSAGES_PER_PART` messages (``tbc`` on all but the last; interpretation: no variable sets the
@@ -1491,7 +1492,7 @@ class Station201(VersionStation):
             e.meter_task.cancel()
         e.meter_task = None
         e.tx, e.pw, e.vehicle, e.last_mono, e.finishing = None, None, None, None, e.plugged
-        self.profiles.end_transaction(e.id)
+        self.profiles.end_transaction(e.id, tx.tx_id)
         self._queue_event(e, tx, TransactionEventEnumType.ended, trigger,
                           self.models.TransactionType(transaction_id=tx.tx_id, charging_state=self._charging_state(e),
                                             stopped_reason=reason),
@@ -1981,17 +1982,40 @@ class Station201(VersionStation):
             del self.display_messages[mid]
         return self.display_messages
 
+    def _display_states(self) -> set:
+        """The MessageStateEnumType values the station is in now (a message with a ``state`` is displayed only
+        then): Charging (an EVSE draws power), Faulted, Unavailable (station or an EVSE inoperative) and Idle (no
+        transaction). Several can hold at once (one display for all EVSEs)."""
+        states = set()
+        for e in self.evses.values():
+            if e.fault:
+                states.add("Faulted")
+            if not self._operative(e):
+                states.add("Unavailable")
+            if e.tx is not None and e.pw is not None and e.pw.power_w > 0:
+                states.add("Charging")
+        if all(e.tx is None for e in self.evses.values()):
+            states.add("Idle")
+        return states
+
     def _message_views(self) -> List[Dict[str, Any]]:
+        """The configured messages, the displayed ones first in display order: AlwaysFront, InFront, NormalCycle
+        (then by id). ``shown``: its startDateTime has passed; ``active``: shown and its ``state`` (if any) holds
+        now (O01: the Web UI renders the active ones, the first in front)."""
         now = self.host.clock()
+        states = self._display_states()
         out = []
         for msg in self._live_messages().values():
             start, end = _aware(msg.start_date_time), _aware(msg.end_date_time)
+            shown = start is None or start <= now
             out.append({"id": msg.id, "priority": msg.priority.value,
                         "state": msg.state.value if msg.state is not None else None,
                         "format": msg.message.format.value, "language": msg.message.language,
                         "content": msg.message.content, "transaction_id": msg.transaction_id,
                         "start": start.isoformat() if start else None, "end": end.isoformat() if end else None,
-                        "shown": start is None or start <= now})
+                        "shown": shown, "active": shown and (msg.state is None or msg.state.value in states)})
+        rank = {p.value: i for i, p in enumerate(MessagePriorityEnumType)}
+        out.sort(key=lambda v: (not v["active"], rank.get(v["priority"], len(rank)), v["id"]))
         return out
 
     def _set_display_message(self, req: m.SetDisplayMessageRequest) -> m.SetDisplayMessageResponse:

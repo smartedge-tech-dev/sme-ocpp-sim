@@ -182,7 +182,7 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | Reset | Supported | `Immediate` / `OnIdle` (`Scheduled` while a transaction runs); the next BootNotification has reason `RemoteReset`. An EVSE reset is `Rejected` |
 | SendLocalList | Supported | Full / Differential. `versionNumber` must be > 0 (else CALLERROR `PropertyConstraintViolation`); a Differential update must raise it (`VersionMismatch`). More entries than `LocalAuthListCtrlr.ItemsPerMessage`, duplicate tokens or a Full entry without `idTokenInfo` → `Failed`; `Failed` while `LocalAuthListCtrlr.Enabled` is false |
 | SetChargingProfile | Supported | ChargingStationMaxProfile (EVSE 0 only), TxDefaultProfile, TxProfile; ChargingStationExternalConstraints is `Rejected` from the CSMS (`UnsupportedPurpose`). One `chargingSchedule` only. See [Smart Charging](smart-charging.md#ocpp-201) |
-| SetDisplayMessage | Supported | Stored (nothing is rendered; `display_messages` in the charger state): `Rejected` when DisplayMessageCtrlr.Enabled is false, for a `display` component, or above 10 messages; NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat against the DisplayMessageCtrlr Supported* lists; UnknownTransaction for a transaction that is not running. A known id is replaced, a new AlwaysFront replaces the other AlwaysFront; a transaction's messages go when it ends, a message goes after its `endDateTime` |
+| SetDisplayMessage | Supported | Stored and shown in the Web UI charger detail: the messages whose start time has passed and whose `state` (if any) holds now (Charging, Faulted, Idle, Unavailable; 2.1 also Suspended, Discharging), AlwaysFront first, then InFront, then NormalCycle (the first one in front); `display_messages` in the charger state lists them all with `shown` / `active`: `Rejected` when DisplayMessageCtrlr.Enabled is false, for a `display` component, or above 10 messages; NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat against the DisplayMessageCtrlr Supported* lists; UnknownTransaction for a transaction that is not running. A known id is replaced, a new AlwaysFront replaces the other AlwaysFront; a transaction's messages go when it ends, a message goes after its `endDateTime` |
 | SetMonitoringBase | Supported | All / FactoryDefault / HardWiredOnly (custom monitors removed for the last two, pre-configured ones inactive for HardWiredOnly); `Rejected` while `MonitoringCtrlr.Enabled` is false |
 | SetMonitoringLevel | Supported | Severity 0-9 `Accepted` (events of monitors with a higher severity are not sent), else `Rejected`; `Rejected` while `MonitoringCtrlr.Enabled` is false |
 | SetNetworkProfile | Supported | Slots 1-3 (`NetworkConfigurationPriority` valuesList). Invalid slot / url / a lower securityProfile: `Rejected`; slot of the connection in use: `Failed`; else stored and `Accepted`. The station does not switch to a stored profile |
@@ -205,29 +205,44 @@ OCPP 2.1 is available as `ocpp_version: "2.1"` (subprotocol `ocpp2.1`). A 2.1 st
   still valid. They enforce structure, required fields, enums and string or array length limits, but not numeric
   ranges or patterns (the same leniency as 2.0.1). The tests validate every outbound frame against the official 2.1
   schemas.
-- **Reset.** `ImmediateAndResume` is accepted and handled as `Immediate`; resuming the transactions after the reboot
-  is not simulated.
-- **TriggerMessage.** `CustomTrigger` answers `NotImplemented`.
+- **Reset `ImmediateAndResume` (B13).** `Rejected` while TxCtrlr.TxResumptionTimeout is 0 (the default; B13.FR.01).
+  Without a transaction it acts as `Immediate`. With transactions: `Accepted`, an `Updated` event `ResetCommand`
+  per transaction, the energy transfer stops, the station reboots without ending them and after the boot sends
+  `Updated` `TxResumed` per transaction (same transactionId, seqNo continues). With `evseId` only that EVSE is reset
+  (no reboot) and its transaction resumes after 1 s.
+- **Resuming after a power loss (E17).** The scenario action `power_loss` works for 2.1 chargers. With
+  TxResumptionTimeout > 0 the transactions are kept (the simulator's memory stands for the persistent memory) and
+  after the reboot resumed with `TxResumed` when the outage (station clock, from the power loss to the accepted
+  boot) was not longer than the timeout, else ended with `AbnormalCondition` / `PowerLoss` (E17.FR.21). With 0 they
+  end at once with the same reason. A resumed transaction keeps its charging state while
+  TxCtrlr.TxAllowEnergyTransferResumption is true (default); with false one that was Charging resumes `SuspendedEVSE`
+  and stays at 0 W until it ends. An unplugged EV resumes `Idle`. A transaction resumed `Charging` waits a random
+  0 .. TxCtrlr.EnergyTransferResumptionRandomRange s (default 0; station clock, drawn from a generator seeded by
+  `impairments.seed`, the charger and the transaction) before the energy flows again (E17.FR.18). A plain Reset
+  (Immediate / OnIdle) ends the transactions as in 2.0.1, also after a power loss or an EVSE ImmediateAndResume.
+- **TriggerMessage `CustomTrigger` (F06.FR.18 / FR.19).** The charger setting `custom_triggers` lists the custom
+  triggers (CustomizationCtrlr.CustomTriggers, read-only). A listed one is `Accepted` and sends a DataTransfer
+  (vendorId = the charger `vendor`, messageId = the trigger name, data = `{"customTrigger": ..., "evseId": ...}`);
+  any other name is `NotImplemented`.
 
 New CSMS to station messages:
 
 | Message | Status | Behaviour |
 |---|---|---|
 | AFRRSignal | Smart charging | `Rejected` `NoSignalWattCurve` when no LocalFrequency period with a `v2xSignalWattCurve` applies (an external setpoint that wins counts as not applying; Q08.FR.11); else `Accepted`. A signal whose timestamp has passed is the current one and its `v2xSignalWattCurve` value is added to the LocalFrequency setpoint (Q08.FR.10); one with a later timestamp is pending: the current one stays in effect until then, and at the timestamp it replaces the current one (a timer re-evaluates the power at once). A newer pending signal replaces an older pending one. Both are cleared when the set of LocalFrequency signal-curve periods that apply changes: the period ends, the profile is replaced or updated (also by UpdateDynamicSchedule), an external setpoint takes over, or the transaction ends |
-| NotifyAllowedEnergyTransfer | Store-and-ack | Stored per transaction, `Accepted`; `Rejected` if the transaction is unknown |
+| NotifyAllowedEnergyTransfer | Supported | `Accepted` for an ongoing transaction (`Rejected` `TxNotFound` otherwise); the list is kept per transaction and is effective: without a bidirectional mode (`AC_BPT`, `DC_BPT` ...) the transaction does not discharge (a negative setpoint is applied as 0) and a profile for it with a bidirectional operationMode is `Rejected` `InvalidOperationMode`. The ISO 15118 renegotiation is not simulated; the AC phase modes do not change the phases used |
 | SetDefaultTariff, GetTariffs, ClearTariffs, ChangeTransactionTariff | Supported | See [Transaction limits, tariffs and availability](#ocpp-21-m3) |
 | SetDERControl, GetDERControl, ClearDERControl | Supported | See [DER control and periodic event streams](#ocpp-21-der) |
 | UpdateDynamicSchedule, UsePriorityCharging | Supported | See [Smart charging and V2X](#ocpp-21-smart-charging) |
 | GetPeriodicEventStream, AdjustPeriodicEventStream | Supported | See [DER control and periodic event streams](#ocpp-21-der) |
-| RequestBatterySwap, NotifyWebPaymentStarted | Not supported | CALLERROR `NotImplemented` |
-
-Store-and-ack means the request is kept in memory and answered schema-valid; nothing acts on it.
+| RequestBatterySwap | Supported | `Rejected` `NoBatteryAvailable` without a charged battery, else `Accepted`, and the swap runs at once with the CSMS `requestId`: BatterySwap `BatteryIn` (an empty battery into the slot) and `BatteryOut` (a charged one), each followed by NotifyEvent `Connector.AvailabilityState` of the slot (`Occupied` / `Available`). The slot is the first operative EVSE without a transaction and not busy with another swap; with none free the answer is `Rejected` `NoSlotAvailable` (a simulator reasonCode). The charger has one charged battery per EVSE at start; `Accepted` reserves a battery and the slot at once (a concurrent request gets `NoBatteryAvailable` / another slot). While a swap runs its slot counts as inoperative, so no transaction starts there (RequestStartTransaction / Authorize answer Unavailable). A reservation whose swap never starts (the answer could not be sent: the session ended, or the charger stopped first) gives its battery back; stopping the charger also gives back the battery of a swap cut off before `BatteryOut` and counts a recharging battery as charged. The recharges are part of the saved state (pre-check baseline) and go on from their `ready_at` when restored. The driver acts after the charger config `battery_swap_in_delay_s` / `battery_swap_out_delay_s` (default 0 = at once; per local swap `in_delay_s` / `out_delay_s`). Not inserting within BatterySwapCtrlr.Timeout[In] (default 60 s; 0 = none) aborts the swap without a message and frees the battery (S01.FR.02 / S02.FR.05); not taking the offered battery within Timeout[Out] sends BatterySwap `BatteryOutTimeout` with that battery and the slot is `Available` again (S03.FR.06). S04: the returned battery recharges from its SoC to BatterySwapCtrlr.TargetSoc (default 100) in `battery_recharge_s` x (TargetSoc - SoC) / 100 s and then counts as charged again; the S04 charging transactions of the slots (TransactionEvent with the SoC) are not simulated. The snapshot `battery_swap` shows the batteries, the recharging ones and the last swap (its BatterySwap messages, the failed / offline ones and the result). A local swap (S01: the token is authorized first) is started from the Web UI (Battery swap button), REST `POST /api/chargers/{id}/battery-swap` or MCP `battery_swap` |
+| NotifyWebPaymentStarted | Supported | Answered empty (C25.FR.27). The EVSE then refuses a locally presented token (`Busy`) for `timeout` seconds or until a RequestStartTransaction for it (or without evseId) arrives (C25.FR.22); the Web UI shows the deadline on the connector card |
 
 The 12 new station to CSMS messages (BatterySwap, ClosePeriodicEventStream, GetCertificateChainStatus, NotifyDERAlarm,
 NotifyDERStartStop, NotifyPeriodicEventStream (SEND), NotifyPriorityCharging, NotifySettlement,
 OpenPeriodicEventStream, PullDynamicScheduleUpdate, ReportDERControl, VatNumberValidation) are not sent by the station
 on its own, except ReportDERControl, NotifyDERStartStop, NotifyDERAlarm, the periodic event stream messages,
-PullDynamicScheduleUpdate and NotifyPriorityCharging (see below). The Mini CSMS answers them minimally
+PullDynamicScheduleUpdate, NotifyPriorityCharging and BatterySwap (see below / above). The Mini CSMS answers them minimally
 (OpenPeriodicEventStream `Accepted`; NotifyPeriodicEventStream is a SEND and never answered).
 
 ### DER control and periodic event streams (2.1-M4) { #ocpp-21-der }
@@ -353,6 +368,29 @@ Per-phase values and reactive power:
   `meter.phase_values` Current.Import / Export, Power.Active.Import / Export and Power.Reactive.Import / Export are
   also reported per phase: on the used phases (`numberPhases`, `phaseToUse`), 0 on the others.
 
+- `randomizedDelay` (K01.FR.92 - FR.97): in a TxProfile / TxDefaultProfile every period but the first (startPeriod 0)
+  starts a random 0 .. randomizedDelay s later; startSchedule and duration stay. Other purposes are `Rejected`
+  `InvalidSchedule` (K01.FR.95). **Interpretation:** the profile is installed with the CSMS periods;
+  the delays are drawn when it is evaluated, once per (profile, transaction), so the power, the Web UI composite and
+  GetCompositeSchedule agree: a TxDefaultProfile is drawn again for each new transaction, and a TxProfile /
+  TxDefaultProfile set (again) during a transaction is drawn again (K01.FR.93). The generator is seeded by
+  `impairments.seed`, the charger id, the transaction, the profile id, how often it was set and the schedule id:
+  reproducible. A period whose delayed start is at or after the delayed start of the next one, or at or after the end
+  of the schedule, is skipped and the previous period goes on (K01.FR.97). GetChargingProfiles returns the CSMS
+  values.
+- `useLocalTime` (K01.FR.90): `startSchedule` is read as local time of the charger, set by the Device Model variable
+  ClockCtrlr.TimeZone (an IANA name such as `Asia/Tokyo`, or an offset such as `+09:00`; empty = UTC); its own
+  offset / `Z` is ignored. The zone (at installation) and the wall-clock start are kept and the schedule runs in
+  local time (K01.FR.91): each period starts at the local time startSchedule + startPeriod and a Recurring Daily /
+  Weekly profile repeats at the same local time, so a daylight-saving change skips (spring) or shifts (autumn) part
+  of it, in the power model and the composite alike. Each wall time is converted on its own: a repeated hour (autumn)
+  runs once, at its first instance; a skipped one (spring) maps to the change instant, so a period starting inside the
+  gap gets zero length (the next period is in force from that instant) and so does an origin or end inside it; the
+  starts never decrease. SetVariables `Rejected`s a TimeZone that is not an IANA name
+  the system knows (Windows: the `tzdata` package, a dependency), a `±HH:MM` offset or empty.
+  SmartChargingCtrlr.SupportsRandomizedDelay
+  and SupportsLocalTime are true.
+
 **Interpretation** (the specification does not say): an absent `_L2` / `_L3` value next to a given one is taken as
 the L1 value. On a 1-phase EVSE, or with `numberPhases` 1, only the used phase counts (L1, or `phaseToUse`); the
 `_L2` / `_L3` values of the other phases do not change the power but are still reported in the composite schedule.
@@ -364,7 +402,6 @@ Not modelled:
 - `responseTime` of the DER controls
 - the DER controls other than FreqDroop / FreqWatt / VoltWatt / VoltVar (stored and reported: no power factor or
   trip model), the automatic NotifyDERAlarm when a DER control takes over, and the curves' `hysteresis` / `vRef`
-- randomized delay and local time (`Rejected`)
 - ISO 15118-20 renegotiation
 
 ### Transaction limits, tariffs and availability (2.1-M3) { #ocpp-21-m3 }
@@ -380,7 +417,7 @@ Not modelled:
 | RequestStartTransaction profile | Converted and checked with the 2.1 rules (setpoint, operationMode, Dynamic, as SetChargingProfile), then with the 2.0.1 RequestStart rules |
 | `limit_L2` / `limit_L3` | `Rejected` `PhaseConflict` outside a TxProfile (K01.FR.143 / FR.144) or in a period without `limit` (K01.FR.145 / FR.146) |
 
-Not modelled: E17 (resuming a transaction after a reboot), the tariff conditions and time based prices, taxes,
+Not modelled: the tariff conditions and time based prices, taxes,
 running cost updates, TariffCostCtrlr.Problem / HandleFailedTariff (an unusable driver tariff is ignored and the
 default tariff applies), the display messages of tariffs and costs.
 
@@ -388,5 +425,4 @@ default tariff applies), the display messages of tariffs and costs.
 
 | Feature | Status |
 |---|---|
-| OCPP 2.1: battery swap, web payment | Not supported (CALLERROR `NotImplemented`), see [OCPP 2.1](#ocpp-21) |
 | ISO 15118 / Plug & Charge | Not supported (paid standard) |

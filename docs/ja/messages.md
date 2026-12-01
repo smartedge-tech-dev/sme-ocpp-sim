@@ -181,7 +181,7 @@ Boot 受理後に再送します（CSMS は `transactionId` + `seqNo` で重複�
 | Reset | 対応 | `Immediate` / `OnIdle`（トランザクション中は `Scheduled`）。次の BootNotification の reason は `RemoteReset`。EVSE 単位のリセットは `Rejected` |
 | SendLocalList | 対応 | Full / Differential。`versionNumber` は 1 以上（0 以下は CALLERROR `PropertyConstraintViolation`）。Differential はバージョンを上げる必要があります（`VersionMismatch`）。`LocalAuthListCtrlr.ItemsPerMessage` を超える件数、重複トークン、`idTokenInfo` のない Full のエントリは `Failed`。`LocalAuthListCtrlr.Enabled` が false の間も `Failed` |
 | SetChargingProfile | 対応 | ChargingStationMaxProfile（EVSE 0 のみ）、TxDefaultProfile、TxProfile。CSMS からの ChargingStationExternalConstraints は `Rejected`（`UnsupportedPurpose`）。`chargingSchedule` は 1 つのみ。[Smart Charging](smart-charging.md#ocpp-201) を参照 |
-| SetDisplayMessage | 対応 | 保存のみ（表示はしません。充電器状態の `display_messages`）。DisplayMessageCtrlr.Enabled が false、`display` コンポーネント指定、10 件超は `Rejected`。DisplayMessageCtrlr の Supported* にない値は NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat。実行中でないトランザクションは UnknownTransaction。既存 id は置き換え、新しい AlwaysFront は他の AlwaysFront を置き換えます。トランザクションのメッセージはその終了時に、`endDateTime` を過ぎたものは削除します |
+| SetDisplayMessage | 対応 | 保存し、Web UI の充電器詳細に表示します: 開始時刻を過ぎ、`state`（指定時）が現在の状態（Charging、Faulted、Idle、Unavailable。2.1 は Suspended、Discharging も）に合うメッセージを、AlwaysFront、InFront、NormalCycle の順に表示します（先頭が最前面）。充電器状態の `display_messages` は全件を `shown` / `active` 付きで示します。DisplayMessageCtrlr.Enabled が false、`display` コンポーネント指定、10 件超は `Rejected`。DisplayMessageCtrlr の Supported* にない値は NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat。実行中でないトランザクションは UnknownTransaction。既存 id は置き換え、新しい AlwaysFront は他の AlwaysFront を置き換えます。トランザクションのメッセージはその終了時に、`endDateTime` を過ぎたものは削除します |
 | SetMonitoringBase | 対応 | All / FactoryDefault / HardWiredOnly（後の 2 つはカスタムモニターを削除、HardWiredOnly は事前設定モニターを無効化）。`MonitoringCtrlr.Enabled` が false の間は `Rejected` |
 | SetMonitoringLevel | 対応 | 重大度 0-9 は `Accepted`（それより重大度番号の大きいモニターのイベントは送らない）、それ以外は `Rejected`。`MonitoringCtrlr.Enabled` が false の間は `Rejected` |
 | SetNetworkProfile | 対応 | スロット 1〜3（`NetworkConfigurationPriority` の valuesList）。不正なスロット / URL / 現在より低い securityProfile は `Rejected`、使用中接続のスロットは `Failed`、それ以外は保存して `Accepted`。保存したプロファイルへの切り替えは行いません |
@@ -204,29 +204,43 @@ OCPP 2.1 は `ocpp_version: "2.1"`（サブプロトコル `ocpp2.1`）で利用
   いますが、2.0.1 のペイロードも引き続き有効です。構造・必須フィールド・enum・文字列／配列の長さ制限は検証しますが、
   数値の範囲やパターンは検証しません（2.0.1 と同じ緩さ）。送信フレームは、テストで公式の 2.1 スキーマに対して検証
   しています。
-- **Reset。** `ImmediateAndResume` は受け付け、`Immediate` として処理します。再起動後のトランザクション再開は
-  シミュレートしません。
-- **TriggerMessage。** `CustomTrigger` は `NotImplemented` を返します。
+- **Reset `ImmediateAndResume`（B13）。** TxCtrlr.TxResumptionTimeout が 0（既定）の間は `Rejected`（B13.FR.01）。
+  トランザクションがなければ `Immediate` と同じです。トランザクションがあれば `Accepted` とし、トランザクションごとに
+  `Updated`（`ResetCommand`）を送り、送電を止め、トランザクションを終了せずに再起動し、起動後にトランザクションごとに
+  `Updated`（`TxResumed`）を送ります（transactionId は同じ、seqNo は連番のまま）。`evseId` 指定時はその EVSE だけを
+  リセットし（再起動なし）、1 秒後にトランザクションを再開します。
+- **電源喪失後の再開（E17）。** シナリオアクション `power_loss` が 2.1 充電器でも使えます。TxResumptionTimeout > 0 なら
+  トランザクションを保持し（シミュレータのメモリを不揮発メモリとみなします）、停電時間（ステーション時刻で電源喪失から
+  起動受理まで）がタイムアウト以内なら再起動後に `TxResumed` で再開、超えていれば `AbnormalCondition` / `PowerLoss` で
+  終了します（E17.FR.21）。0 なら同じ理由で即座に終了します。TxCtrlr.TxAllowEnergyTransferResumption が true（既定）なら
+  元の充電状態で再開し、false なら Charging だったものは `SuspendedEVSE` で再開して終了まで 0 W のままです。
+  EV が抜かれていれば `Idle` で再開します。`Charging` で再開したトランザクションは、エネルギー供給を再開する前に
+  0 .. TxCtrlr.EnergyTransferResumptionRandomRange 秒（既定 0。ステーション時計、`impairments.seed`・充電器・トランザクションを
+  シードとする乱数）待ちます（E17.FR.18）。通常の Reset（Immediate / OnIdle）は、停電や EVSE 単位の ImmediateAndResume の後でも
+  2.0.1 と同様にトランザクションを終了します。
+- **TriggerMessage `CustomTrigger`（F06.FR.18 / FR.19）。** 充電器設定 `custom_triggers` がカスタムトリガーの一覧です
+  （CustomizationCtrlr.CustomTriggers、読み取り専用）。一覧にある名前は `Accepted` とし DataTransfer を送ります
+  （vendorId = 充電器の `vendor`、messageId = トリガー名、data = `{"customTrigger": ..., "evseId": ...}`）。それ以外の名前は
+  `NotImplemented` です。
 
 CSMS からステーションへの新しいメッセージ:
 
 | メッセージ | 状態 | 動作 |
 |---|---|---|
 | AFRRSignal | スマート充電 | `v2xSignalWattCurve` を持つ LocalFrequency の期間が適用されていなければ `Rejected` `NoSignalWattCurve`（勝っている外部 setpoint は「適用されていない」と数えます。Q08.FR.11）。そうでなければ `Accepted`。タイムスタンプを過ぎた信号が現在の信号で、その `v2xSignalWattCurve` の値を LocalFrequency の setpoint に加算します（Q08.FR.10）。タイムスタンプが先の信号は保留となり、それまでは現在の信号が有効で、タイムスタンプの時点で現在の信号に置き換わります（タイマーが直ちに電力を再評価します）。より新しい保留信号は古い保留信号を置き換えます。適用される LocalFrequency の信号カーブ期間の集合が変わると、現在・保留の両方が消去されます：期間の終了、プロファイルの置換・更新（UpdateDynamicSchedule を含む）、外部 setpoint への切り替わり、トランザクションの終了 |
-| NotifyAllowedEnergyTransfer | 保存して応答 | トランザクションごとに保存、`Accepted`。トランザクションが不明なら `Rejected` |
+| NotifyAllowedEnergyTransfer | 対応 | 進行中のトランザクションなら `Accepted`（それ以外は `Rejected` `TxNotFound`）。一覧はトランザクションごとに保持し、実際に効きます: 双方向モード（`AC_BPT`、`DC_BPT` など）がなければそのトランザクションは放電しません（負のセットポイントは 0 として適用）。またそのトランザクション向けの双方向 operationMode のプロファイルは `Rejected` `InvalidOperationMode` です。ISO 15118 の再ネゴシエーションはシミュレートしません。AC の相数モードで使用相は変わりません |
 | SetDefaultTariff、GetTariffs、ClearTariffs、ChangeTransactionTariff | 対応 | [取引上限・料金・可用性](#ocpp-21-m3) を参照 |
 | SetDERControl、GetDERControl、ClearDERControl | 対応 | [DER 制御と周期イベントストリーム](#ocpp-21-der) を参照 |
 | UpdateDynamicSchedule、UsePriorityCharging | 対応 | [スマート充電と V2X](#ocpp-21-smart-charging) を参照 |
 | GetPeriodicEventStream、AdjustPeriodicEventStream | 対応 | [DER 制御と周期イベントストリーム](#ocpp-21-der) を参照 |
-| RequestBatterySwap、NotifyWebPaymentStarted | 未対応 | CALLERROR `NotImplemented` |
-
-「保存して応答」は、リクエストをメモリに保持してスキーマに適合した応答を返すだけで、それに基づく動作はしません。
+| RequestBatterySwap | 対応 | 充電済みバッテリーがなければ `Rejected` `NoBatteryAvailable`、あれば `Accepted` とし、CSMS の `requestId` で直ちに交換します: BatterySwap `BatteryIn`（空のバッテリーをスロットへ）と `BatteryOut`（充電済みを取り出し）、それぞれの後にスロットの NotifyEvent `Connector.AvailabilityState`（`Occupied` / `Available`）。スロットはトランザクションがなく、使用可能で、別の交換に使われていない最初の EVSE です。空きがなければ `Rejected` `NoSlotAvailable`（シミュレーター独自の reasonCode）。起動時は EVSE ごとに 1 個の充電済みバッテリーがあり、`Accepted` の時点でバッテリーとスロットを確保します（同時の要求は `NoBatteryAvailable` または別のスロット）。交換中のスロットは使用不可として扱い、そこではトランザクションを開始しません（RequestStartTransaction / Authorize は Unavailable）。交換が始まらなかった確保（応答を送れずセッションが終了した、または先に充電器が停止した）はバッテリーを戻します。充電器の停止時は `BatteryOut` 前に打ち切られた交換のバッテリーも戻し、充電中のバッテリーは充電済みとして数えます。充電中の状態は保存状態（プリチェックのベースライン）に含まれ、復元時は `ready_at` から再開します。ドライバーは充電器設定 `battery_swap_in_delay_s` / `battery_swap_out_delay_s`（既定 0 = 即時。ローカル交換ごとに `in_delay_s` / `out_delay_s`）の後に操作します。BatterySwapCtrlr.Timeout[In]（既定 60 秒、0 = なし）以内に挿入しなければメッセージなしで交換を中止しバッテリーを戻します（S01.FR.02 / S02.FR.05）。差し出したバッテリーを Timeout[Out] 以内に取り出さなければ、そのバッテリーで BatterySwap `BatteryOutTimeout` を送り、スロットを `Available` に戻します（S03.FR.06）。S04: 返却されたバッテリーは SoC から BatterySwapCtrlr.TargetSoc（既定 100）まで `battery_recharge_s` x (TargetSoc - SoC) / 100 秒で再充電され、充電済みに戻ります。スロットの S04 充電トランザクション（SoC 付き TransactionEvent）はシミュレートしません。スナップショットの `battery_swap` にバッテリー数・再充電中のもの・直近の交換（BatterySwap、失敗／オフラインのもの、結果）を表示します。ローカル交換（S01: 先にトークンを認証）は Web UI（バッテリー交換ボタン）、REST `POST /api/chargers/{id}/battery-swap`、MCP `battery_swap` から開始します |
+| NotifyWebPaymentStarted | 対応 | 空の応答を返します（C25.FR.27）。その後 `timeout` 秒間、またはその EVSE 宛て（または evseId なし）の RequestStartTransaction が届くまで、その EVSE はローカルで提示されたトークンを拒否します（`Busy`、C25.FR.22）。Web UI のコネクタカードに期限を表示します |
 
 ステーションから CSMS への新しい 12 メッセージ（BatterySwap、ClosePeriodicEventStream、GetCertificateChainStatus、
 NotifyDERAlarm、NotifyDERStartStop、NotifyPeriodicEventStream（SEND）、NotifyPriorityCharging、NotifySettlement、
 OpenPeriodicEventStream、PullDynamicScheduleUpdate、ReportDERControl、VatNumberValidation）は、ステーションから
 自発的には送信しません。例外は ReportDERControl、NotifyDERStartStop、NotifyDERAlarm、周期イベントストリームの
-メッセージ、PullDynamicScheduleUpdate と NotifyPriorityCharging（下記）です。Mini CSMS はこれらに最小限の応答を
+メッセージ、PullDynamicScheduleUpdate、NotifyPriorityCharging、BatterySwap（上記／下記）です。Mini CSMS はこれらに最小限の応答を
 返します（OpenPeriodicEventStream は `Accepted`。NotifyPeriodicEventStream は SEND なので応答しません）。
 
 ### DER 制御と周期イベントストリーム（2.1-M4） { #ocpp-21-der }
@@ -346,6 +360,25 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
   を指定すると Current.Import / Export、Power.Active.Import / Export、Power.Reactive.Import / Export も相ごとに報告します:
   使用する相（`numberPhases`、`phaseToUse`）に値、その他の相は 0 です。
 
+- `randomizedDelay`（K01.FR.92〜FR.97）: TxProfile / TxDefaultProfile では最初（startPeriod 0）以外の各期間の開始を
+  0〜randomizedDelay 秒のランダムな時間だけ遅らせます。startSchedule と duration は変わりません。他の用途は `Rejected`
+  `InvalidSchedule`（K01.FR.95）。**解釈:** プロファイルは CSMS の期間のままインストールし、遅延は評価時に
+  （プロファイル, トランザクション）ごとに 1 回だけ決めます。電力・Web UI の合成スケジュール・GetCompositeSchedule は一致します。
+  TxDefaultProfile は新しいトランザクションごとに、トランザクション中に設定（再設定）された TxProfile / TxDefaultProfile は
+  改めて抽選します（K01.FR.93）。乱数のシードは `impairments.seed`・充電器 ID・トランザクション・プロファイル ID・設定回数・
+  スケジュール ID で、再現可能です。遅延後の開始が次の期間の遅延後の開始以降、またはスケジュールの終了以降になる期間は
+  スキップし、前の期間が続きます（K01.FR.97）。GetChargingProfiles は CSMS の値を返します。
+- `useLocalTime`（K01.FR.90）: `startSchedule` を充電器のローカル時刻として読みます。ローカル時刻は Device Model 変数
+  ClockCtrlr.TimeZone（`Asia/Tokyo` のような IANA 名、または `+09:00` のようなオフセット。空 = UTC）で設定し、値自体の
+  オフセット／`Z` は無視します。タイムゾーン（インストール時）と壁時計の開始時刻を保持し、スケジュールをローカル時刻で
+  実行します（K01.FR.91）。各期間はローカル時刻 startSchedule + startPeriod に始まり、Recurring Daily / Weekly は同じ
+  ローカル時刻に繰り返すため、夏時間の切り替えで一部がスキップ（春）またはずれ（秋）ます。電力と合成スケジュールで同じです。
+  壁時計の時刻は個別に変換します: 繰り返される時間帯（秋）は最初の 1 回だけ実行し、存在しない時間帯（春）は切り替えの瞬間に
+  対応させるため、その中に始まる期間は長さ 0（その瞬間から次の期間が有効）、その中の起点や終了も同様で、開始は減少しません。
+  SetVariables は、システムが知る IANA 名（Windows では依存パッケージ `tzdata`）、`±HH:MM`、空以外の TimeZone を
+  `Rejected` にします。SmartChargingCtrlr.SupportsRandomizedDelay と
+  SupportsLocalTime は true です。
+
 **解釈**（仕様に記載がありません）: 一方の `_L2` / `_L3` だけがある場合、ない方は L1 の値とみなします。1 相の EVSE、
 または `numberPhases` 1 では使用する相（L1 または `phaseToUse`）だけが効きます。他の相の `_L2` / `_L3` は電力を変えませんが、
 合成スケジュールには報告します。電源の相数を超える `phaseToUse` は L1 に負荷を置きます。
@@ -356,7 +389,6 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 - DER 制御の `responseTime`
 - FreqDroop / FreqWatt / VoltWatt / VoltVar 以外の DER 制御（保存して報告のみ。力率・トリップのモデルがないため）、
   DER 制御が引き継いだときの NotifyDERAlarm の自動送信、カーブの `hysteresis` / `vRef`
-- ランダム遅延とローカル時刻（`Rejected`）
 - ISO 15118-20 の再ネゴシエーション
 
 ### 取引上限・料金・可用性（2.1-M3） { #ocpp-21-m3 }
@@ -372,12 +404,11 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 | RequestStartTransaction のプロファイル | 2.1 の規則（setpoint、operationMode、Dynamic。SetChargingProfile と同じ）で変換・検査し、その後 2.0.1 の RequestStart の規則で検査します |
 | `limit_L2` / `limit_L3` | TxProfile 以外（K01.FR.143 / FR.144）、または `limit` のない期間（K01.FR.145 / FR.146）では `Rejected` `PhaseConflict` |
 
-モデル化していないもの: E17（再起動後のトランザクション再開）、料金表の条件と時間ベースの料金、税、途中経過の料金更新、
+モデル化していないもの: 料金表の条件と時間ベースの料金、税、途中経過の料金更新、
 TariffCostCtrlr.Problem / HandleFailedTariff（処理できないドライバー料金表は無視して既定の料金表を適用）、料金表示メッセージ。
 
 ## 未対応の機能
 
 | 機能 | 状況 |
 |---|---|
-| OCPP 2.1: バッテリー交換、Web 決済 | 未対応（CALLERROR `NotImplemented`）。[OCPP 2.1](#ocpp-21) を参照 |
 | ISO 15118 / Plug & Charge | 非対応（有償規格のため） |
