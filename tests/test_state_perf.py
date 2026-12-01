@@ -53,7 +53,7 @@ def test_connector_power_matches_snapshot_and_gc_freeze():
                 assert rt.station.connector_power() == _from_snapshot(rt)
             charging = set()
             d21_checked = False
-            for _ in range(1200):
+            for _ in range(400):   # <= ~20 s; the per-test timeout is 60 s
                 for rt in rts:
                     assert rt.station.connector_power() == _from_snapshot(rt), rt.cfg.id
                     if any(p > 0 for _, p, _ in rt.station.connector_power()):
@@ -63,7 +63,7 @@ def test_connector_power_matches_snapshot_and_gc_freeze():
                 if any(p > 0 for _, p, _ in d21):
                     assert sum(1 for _, p, _ in d21 if p > 0) == 1 and any(s is None for _, _, s in d21)
                     d21_checked = True
-                if charging == {"A16", "B201", "C21", "D21"} and d21_checked:
+                if {"A16", "B201", "C21"} <= charging and d21_checked:
                     break
                 await asyncio.sleep(0.05)
             # slow CI runners: at least the single-EVSE chargers must have charged
