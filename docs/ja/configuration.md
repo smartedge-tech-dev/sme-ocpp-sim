@@ -189,6 +189,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `phases` | `1` | 電源の相数（1、2、3） |
 | `line_to_line` | `false` | `true` のとき、三相電源の `voltage_v` を線間電圧とみなします（日本の三相 200 V デルタなど）。相電圧 = `voltage_v / √3` |
 | `grid_frequency_hz` | `50.0` | 系統の公称周波数（Hz、40〜70。60 Hz の系統なら `60`）。OCPP 2.1 の LocalFrequency のトランザクションはこれに従います。実行中はシナリオ操作 `set_frequency`、`POST /api/grid/frequency`、MCP ツール `set_frequency` で変更でき、`hz` なし／`null` でこの値に戻り、更新しきい値を介さず直ちに適用されます。OCPP 1.6 / 2.0.1 では使いません |
+| `grid_voltage_v` | `null` | 開始時の系統電圧（V）。`voltage_v` と同じ表し方（`line_to_line` なら線間。0 < 値 <= 1000）で、`null` = 公称の `voltage_v`。OCPP 2.1 の DER VoltWatt / VoltVar カーブはこれに対応し（x = `voltage_v` に対する %）、メーターの Voltage もこれに従います（電流・電力の換算は `voltage_v` のまま）。実行中はシナリオ操作 `set_voltage`、`POST /api/grid/voltage`、MCP ツール `set_voltage` で変更でき、`v` なし／`null` でこの値に戻ります。OCPP 1.6 / 2.0.1 では使いません |
 | `ramp_up_w_per_s` | なし | 模擬時間 1 秒あたりの電力の上昇幅（W）。なし = ステップ変化 |
 | `ramp_down_w_per_s` | なし | 電力の下降幅。なし = ステップ変化（制限値を下げると 1 tick 以内に反映） |
 | `session.ev_model` | `compact-40kwh` | コネクターに接続する EV（プリセットまたは `ev_models` の ID）、または `pool`（トランザクションごとに[車両プール](#vehicle-pool)から選びます） |

@@ -209,7 +209,36 @@ DER 制御（R04 / R05）:
 - GetDERControl: 該当なしは `NotFound`、それ以外は `Accepted` の後、最大 24 制御ずつの ReportDERControl
   （最後以外は `tbc`）、`isSuperseded` は実際の状態。ClearDERControl: `Accepted` / `NotFound`。
 - NotifyDERAlarm（R05）: `POST /api/chargers/{id}/der-alarm`（またはシナリオ操作 `send`）が系統異常の代わりです。
-- 制御は保存と報告のみで、シミュレーションの電力は変わりません（系統の電圧・周波数モデルはありません）。
+- FreqDroop と FreqWatt は系統周波数（`grid_frequency_hz`、`set_frequency`）に応じて、VoltWatt と VoltVar は系統電圧
+  （`grid_voltage_v`、`set_voltage`）に応じてシミュレーションの電力を変えます。それ以外の制御（力率系、FixedVar、WattVar、
+  トリップ・瞬時停止カーブ、EnterService、Gradients、LimitMaxDischarge）は保存と報告のみです（力率・トリップのモデルはありません）。
+  - FreqDroop: `overFreq` を超えると (f - `overFreq`) / (公称 x `overDroop`) x EVSE 最大電力だけ電力を上げ、`underFreq`
+    を下回ると (`underFreq` - f) / (公称 x `underDroop`) x 最大電力だけ下げます（公称 = 設定の `grid_frequency_hz`）。
+    setpoint があれば setpoint をその分動かし、なければ低下は制限値を下げ（0 未満にはしない）、上昇は何も変えません。
+    `responseTime` はシミュレートしません。
+  - FreqWatt: カーブ（x = Hz、y = %）で電力を EVSE 最大電力（`PctMaxW`）または有効な制限値（`PctWAvail`、R04.FR.50）の
+    y % に制限します。他の yUnit は無視します。負の値は setpoint を下げるだけです。
+  - 上記の EVSE 最大電力は実効値です: `max_power_w` を、EV 接続中はその最大値（`max_ac_w` / 使用相での
+    `max_current_a`）で制限したもの（電力モデルと同じ）。
+  - 複数有効なときはドループ、FreqWatt の上限、VoltWatt の上限の順に適用し、結果はプロファイルの limit / dischargeLimit
+    の範囲内です。
+  - VoltWatt: カーブ（x = 公称 `voltage_v` に対する系統電圧の %、y = %）で FreqWatt カーブと同様に電力を制限します
+    （`PctMaxW` / `PctWAvail`、R04.FR.53）。
+  - VoltVar: 無効電力を 上記の EVSE 最大電力の y %（`PctMaxVar`。R04 シナリオ #4 が挙げる `PctMaxW` も）、または現在の有効電力 P
+    での余裕 sqrt(最大値^2 - P^2) の y %（`PctVarAvail`）にし、トランザクション中は Power.Reactive.Import / Export
+    として報告します。他の yUnit は無視します。
+  - 系統電圧は直ちに適用します（しきい値なし）。メーターの Voltage はこれに従います（`voltage_v` から比例換算）。
+    電流・電力の換算は公称電圧のままです。
+
+  **解釈**（仕様に優先規則がありません）: CentralFrequency / LocalFrequency のトランザクションは充電プロファイルに従い、
+  DER の周波数制御は適用しません（Q07 の注記はこれらのプロファイルの目的を周波数支援、ドループ／Freq-Watt をグリッドコード
+  の設定としています）。Idle は 0 W のままです。その他の operationMode では有効な制御を適用します。VoltWatt / VoltVar も同様です。
+  VoltVar は operationMode を問わず ChargingOnly でも適用されます（DER 専用モードには依存しません）。
+
+  **解釈**（R04 は各カーブの yUnit を定めますが x 軸は定めていません）: VoltWatt / VoltVar カーブの x 軸は `voltage_v` に
+  対する系統電圧の % とします。VoltVar の y が正 = 吸収（誘導性。DERCurvePointsType の説明が力率の y に与える符号）。
+  VoltVar はプロファイルの `setpointReactive` を置き換えます（R04 シナリオ #4 はこの場合を DER 制御が引き継ぐものとして
+  扱います）。`vRef`、`autonomousVRefEnable` / `autonomousVRefTimeConstant`、`hysteresis`、`voltageParams` は保存のみです。
 
 周期イベントストリーム（N11 - N15）:
 
@@ -240,7 +269,7 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 | 種別 Dynamic（K28） | スケジュール 1 つ・開始 0 の期間 1 つのみ。それ以外は `Rejected` `InvalidSchedule`。`dynUpdateTime` は受信時に設定され、`duration` があれば最後の更新から `duration` 秒だけ有効で、その後は下位のプロファイルが適用されます |
 | operationMode | 目的ごとに検査します（K01.FR.111〜FR.116、reasonCode `InvalidOperationMode`）。ChargingOnly は `limit` 内で充電、CentralSetpoint・ExternalSetpoint・CentralFrequency は `setpoint`（負 = 放電）に従い [`dischargeLimit`, `limit`] に制限、CentralFrequency は CSMS が周波数を計測するため CSMS の `setpoint` に従います（Q07）。Idle は 0 W、ExternalLimits・LocalLoadBalancing は制限内で充電します。LocalFrequency はシミュレートした系統周波数（設定 `grid_frequency_hz`）に従います: setpoint = `v2xBaseline` + 周波数における `v2xFreqWattCurve` の値（点の間は線形補間、カーブの外側は最初／最後の点で一定。Q08.FR.06 / FR.07）。ステーションは周波数が `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`（mHz、既定 10、読み書き可）以上変化したときに初めて新しい周波数に対応します（Q08.FR.07）。LocalFrequency の期間に `limit` / `dischargeLimit` / `setpoint` / `setpointReactive` があると `Rejected` `InvalidSchedule`（Q08.FR.04）、`v2xBaseline` がない、またはカーブの点が 2 未満だと `Rejected` `NoFreqWattCurve`（Q08.FR.03）、単位が W でないと `Rejected` `InvalidSchedule`（Q08.FR.05）です。`v2xFreqWattCurve` / `v2xSignalWattCurve` に x 値（周波数／信号）の重複や有限でない値がある場合、または `v2xBaseline` が有限でない場合は `Rejected` `InvalidSchedule` です（シミュレーターの判断：そのようなカーブは関数にならないため）。結果は他の制限（ChargingStationMaxProfile など）で、通常の setpoint と同様に制限されます。ChargingStationExternalConstraints の setpoint（ExternalSetpoint）は、トランザクション側のモードに関わらず優先されます（Q06.FR.21。報告される operationMode は ExternalSetpoint になり、ChargingOnly だけでなく CentralSetpoint / CentralFrequency / LocalFrequency の期間に対しても同じです）。`SmartChargingCtrlr.SetpointPriority` が `CSMS` のときは TxProfile / TxDefaultProfile の setpoint が優先されます（Q06.FR.22）。Idle だけはどちらにも優先します |
 | GetCompositeSchedule | 期間に `operationMode`（ChargingOnly は省略）、`dischargeLimit`、`setpoint` を含めます。Idle の期間は値を持たず、LocalFrequency の期間は `setpoint` を持ちません（周波数に従うため）。`v2xBaseline`・カーブ・`evseSleep` は合成期間に含まれません（K08.FR.04 は `limit` / `dischargeLimit` / `setpoint` だけを合成） |
-| `limitAtSoC` | EV の SoC が `soc` 以上の間、制限値と setpoint を上限で抑えます（将来の期間にも現在の SoC を使用） |
+| `limitAtSoC` | EV の SoC が `soc` 以上の間、制限値と setpoint（`limit_L2` / `_L3`、`setpoint_L2` / `_L3` も）を上限で抑えます（将来の期間にも現在の SoC を使用） |
 | `maxOfflineDuration` | オフラインがその秒数を超えるとプロファイルは無効になります。再接続時、期限切れで `invalidAfterOfflineDuration` のものは削除し、それ以外は再び有効になります。一度も接続していないステーションはオンラインとみなします（初回接続前はオフライン時間が進みません） |
 | 動作モードの変化 | triggerReason `OperationModeChanged` と `transactionInfo.operationMode` を持つ TransactionEvent `Updated` |
 | 放電の物理モデル | 放電中の電力は負の値で、SoC 10 % まで、EV の充電上限と同じ値を上限に放電します。Energy.Active.Import.Register と Energy.Active.Export.Register はどちらも増加のみ。放電したトランザクションでは Export の測定値を Import の測定値と並べて報告します。Web UI は符号付きの電力、放電量、動作モードを表示します |
@@ -255,12 +284,36 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 | UsePriorityCharging | CSMS → ステーション | `Accepted`、`NoProfile`（EVSE にも EVSE 0 にも PriorityCharging プロファイルがない）、`Rejected` `TxNotFound`。切り替わると NotifyPriorityCharging を送信 |
 | NotifyPriorityCharging | ステーション → CSMS | 優先充電の切り替え（リモート／ローカル）ごとに送信。オフライン中は TransactionEvent と同様にアウトボックスにキューイングし、再接続時にトランザクションイベントとの順序を保って送信します（K22 の備考）。再試行は TransactionEvent の試行設定に従います。TransactionEvent ではないため、GetTransactionStatus の `messagesInQueue` と `tx_queue` の件数には数えません。待機は最大 10 件で、超えると最も古いものを破棄します。ローカルの優先充電（K22.FR.01〜FR.05）は Web UI（コネクターカードのボタン）、REST `POST /api/chargers/{id}/priority-charging`、MCP `set_priority_charging` で開始／終了でき、PriorityCharging プロファイルがなければ拒否されます（409、K22.FR.01） |
 
+相ごとの値と無効電力:
+
+- `limit_L2` / `limit_L3`、`dischargeLimit_L2` / `_L3`、`setpoint_L2` / `_L3`、`setpointReactive_L2` / `_L3`（TxProfile
+  のみ。下記参照）を適用します。これらがあると無印の値は L1 相の値です（V2X.06、K01.FR.145）。他の有効な制限（合計）は
+  EVSE が使う相に均等に配分します。相ごとに最小の limit、0 に最も近い dischargeLimit、その両方で制限した setpoint を
+  適用します。GetCompositeSchedule はこれらを報告します（limit = L1、`limit_L2` / `limit_L3`、K08.FR.09。dischargeLimit /
+  setpoint / setpointReactive も同様）。各相はハードウェア最大値の持ち分（`max_power_w` / EVSE の相数。期間の `numberPhases`
+  には依存しません）で制限します。
+- EVSE は L1 .. L*n*（*n* = 最小の `numberPhases`、EV と電源の相数以下）を使い、`numberPhases` 1 のときは `phaseToUse`
+  の相を使います（K01.FR.46）。シミュレーションの EV は平衡負荷です: 合計の制限値 = *n* x 使用相の最小の相制限値、合計の
+  setpoint = 使用相の setpoint の和（その制限値で制限）。
+- `setpointReactive`（正 = 誘導性）は CentralSetpoint / ExternalSetpoint で即座に追従します（外部の ExternalSetpoint
+  プロファイルからも。Q06.FR.06。どちらを使うかは setpoint と同じく SetpointPriority で決まります。Q06.FR.20〜FR.22）。
+  ハードウェア最大値の +/- で制限し、limit / dischargeLimit では制限しません（V2X.04）。他のモードでは外部プロファイルからも使いません（`setpointReactive`
+  だけの ExternalSetpoint プロファイルは ChargingOnly / CentralFrequency のトランザクションには適用しません）。
+  `setpointReactive` を持つ Idle は引き続き `Rejected` です。合成スケジュールは `setpointReactive` として報告します（K08.FR.04）。
+- メーター値: 設定されていれば Power.Reactive.Import / Power.Reactive.Export（var、誘導性 = Import）。`meter.phase_values`
+  を指定すると Current.Import / Export、Power.Active.Import / Export、Power.Reactive.Import / Export も相ごとに報告します:
+  使用する相（`numberPhases`、`phaseToUse`）に値、その他の相は 0 です。
+
+**解釈**（仕様に記載がありません）: 一方の `_L2` / `_L3` だけがある場合、ない方は L1 の値とみなします。1 相の EVSE、
+または `numberPhases` 1 では使用する相（L1 または `phaseToUse`）だけが効きます。他の相の `_L2` / `_L3` は電力を変えませんが、
+合成スケジュールには報告します。電源の相数を超える `phaseToUse` は L1 に負荷を置きます。
+
 モデル化していないもの:
 
 - LocalLoadBalancing（制限内で充電します）
-- `setpointReactive` と `_L2` / `_L3` の値（検査して受け付けますが適用しません。無効電力や相ごとの電力のモデルがないため）
-- 合成スケジュールの `limit_L2` / `limit_L3`（K08.FR.09）
-- DER の FreqWatt / FreqDroop 制御（保存して報告しますが、電力は変えません。仕様にこれらと Q07 / Q08 のモードの優先規則がないため）
+- 相ごとの不平衡負荷（シミュレーションの EV は平衡負荷）と DER 制御の `responseTime`
+- FreqDroop / FreqWatt / VoltWatt / VoltVar 以外の DER 制御（保存して報告のみ。力率・トリップのモデルがないため）、
+  DER 制御が引き継いだときの NotifyDERAlarm の自動送信、カーブの `hysteresis` / `vRef`
 - ランダム遅延とローカル時刻（`Rejected`）
 - ISO 15118-20 の再ネゴシエーション
 

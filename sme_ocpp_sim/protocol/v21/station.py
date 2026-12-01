@@ -17,7 +17,9 @@ DER control and periodic event streams (2.1-M4; rules in :mod:`.der` / :mod:`.st
 - SetDERControl / GetDERControl / ClearDERControl (R04): controls kept by controlId with the priority /
   supersede rules; ReportDERControl in parts of 24 controls (``tbc``) with the real ``isSuperseded``. Scheduled
   controls start / end on the station clock with NotifyDERStartStop. :meth:`Station21.notify_der_alarm` sends a
-  NotifyDERAlarm (R05). The controls do not change the simulated power.
+  NotifyDERAlarm (R05). The active FreqDroop / FreqWatt controls change the simulated power on the grid frequency
+  (:func:`.der.frequency_response`, not in CentralFrequency / LocalFrequency / Idle); the other controls are
+  stored and reported only.
 - SetVariableMonitoring ``periodicEventStream`` opens a stream (OpenPeriodicEventStream); the monitor's events
   are then sent as NotifyPeriodicEventStream SENDs; GetPeriodicEventStream / AdjustPeriodicEventStream; clearing
   the monitor closes it (ClosePeriodicEventStream); streams are dropped when the session ends.
@@ -29,7 +31,10 @@ Smart charging 2.1 and V2X basics (2.1-M2; rules in :mod:`.profiles` / :mod:`.co
   model follows :func:`.composite.setting_at`: the limit as in 2.0.1, plus the signed setpoint (negative =
   discharge, ``charging.power``) in a setpoint mode, setpoint 0 in Idle. While V2XChargingCtrlr.Enabled is false a
   negative setpoint is applied as 0 (no discharge). GetCompositeSchedule reports ``operationMode``,
-  ``dischargeLimit`` and ``setpoint`` per period, capped at +/- the hardware maximum like the limit.
+  ``dischargeLimit``, ``setpoint`` and ``setpointReactive`` per period, and the _L2 / _L3 values (K08.FR.09),
+  capped at +/- the hardware maximum like the limit (per phase: its share of it).
+- Per phase / reactive power: the power model stays one balanced total (see :mod:`.composite` for how the per-phase
+  values make it); the reactive power follows ``setpointReactive`` at once, capped at +/- the hardware maximum.
 - operationMode change of a transaction (K01.FR.110): TransactionEvent ``Updated`` ``OperationModeChanged`` with
   ``transactionInfo.operationMode`` (checked every tick; a transaction starts as ChargingOnly).
 - UpdateDynamicSchedule (K28): ``Accepted`` for a Dynamic profile (the values present replace those of its period,
@@ -48,6 +53,10 @@ Smart charging 2.1 and V2X basics (2.1-M2; rules in :mod:`.profiles` / :mod:`.co
   :meth:`Station21.set_frequency`. A LocalFrequency period follows it (see :mod:`.composite`); the frequency the
   station acts on only moves when it changed by V2XChargingCtrlr.LocalFrequencyUpdateThreshold mHz or more
   (Q08.FR.07). :meth:`Station21.set_frequency` with ``None`` goes back to the config value at once.
+- Voltage (R04 VoltWatt / VoltVar): the grid voltage is ``grid_voltage_v`` of the charger config (``None`` =
+  ``voltage_v``, the nominal), changed at run time by :meth:`Station21.set_voltage` (``None`` = back to the config
+  value). It applies at once (no threshold). The meter Voltage samples follow it (scaled from ``voltage_v``); the
+  power model keeps the nominal voltage for the current / power conversion.
 - AFRRSignal: ``Rejected`` ``NoSignalWattCurve`` when no LocalFrequency period with a v2xSignalWattCurve applies
   (Q08.FR.11), else ``Accepted``. Lifetime: a signal whose timestamp has passed is the current one; one with a
   later timestamp is pending and replaces the current one at its timestamp (a timer re-evaluates the power then);
@@ -62,6 +71,9 @@ Smart charging 2.1 and V2X basics (2.1-M2; rules in :mod:`.profiles` / :mod:`.co
 - Meter values: Power.Active.Export, Energy.Active.Export.Register and Current.Export are served when configured;
   once a transaction has discharged they are also added next to their Import counterparts in every reading, so
   the import and export registers are always reported together. Import values stay >= 0 while discharging.
+  Power.Reactive.Import / Export (var; inductive = import) report the reactive power. With ``meter.phase_values``
+  Current.Import / Export, Power.Active.Import / Export and Power.Reactive.Import / Export are also reported per
+  phase, on the phases the EVSE uses (``numberPhases``, ``phaseToUse``) and 0 on the others.
 - Device Model: V2XChargingCtrlr.Enabled (ReadWrite, true), SupportedEnergyTransferModes, SupportedOperationModes
   (ReadOnly; the YAML may narrow them), SmartChargingCtrlr.SupportedAdditionalPurposes / SupportsDynamicProfiles /
   SupportsLimitAtSoC (true) / SupportsEvseSleep (false).
@@ -97,9 +109,10 @@ Transaction limits, tariffs and cost, availability (2.1-M3; calculation in :mod:
   StatusNotification, NotifyEvent (Connector.AvailabilityState, trigger ``Delta``) or both. TriggerMessage
   StatusNotification still sends StatusNotification.
 
-Not modelled: LocalLoadBalancing (charges within the limits), setpointReactive and the _L2 / _L3 values
-(accepted, not applied: no reactive power or per-phase model), the DER FreqWatt / FreqDroop controls (stored and
-reported only), ISO 15118-20 renegotiation after NotifyAllowedEnergyTransfer. A RequestStartTransaction profile is
+Not modelled: LocalLoadBalancing (charges within the limits), unbalanced per-phase loads (the EV draws a
+balanced load), the DER controls other than FreqDroop / FreqWatt / VoltWatt / VoltVar (no power factor or trip
+model), the automatic NotifyDERAlarm when a DER control takes over, ISO 15118-20
+renegotiation after NotifyAllowedEnergyTransfer. A RequestStartTransaction profile is
 converted and checked with the 2.1 rules (as SetChargingProfile), then with the 2.0.1 RequestStart rules.
 """
 
@@ -124,14 +137,14 @@ from ..v201.enums import (ChargingProfileStatusEnumType, ChargingRateUnitEnumTyp
                           ReasonEnumType, TransactionEventEnumType, TriggerReasonEnumType)
 from ..v201.profiles import REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT
 from ..v201.station import (CURRENT, CURRENT_DECIMALS, ENERGY, LOCATION, POWER, POWER_DECIMALS,
-                            REASON_INVALID_DURATION, REASON_UNKNOWN_EVSE, Station201, _Evse, _Out, _Tx)
+                            REASON_INVALID_DURATION, REASON_UNKNOWN_EVSE, VOLTAGE, Station201, _Evse, _Out, _Tx)
 from . import der
 from . import models as m
 from .adapter import Adapter21
 from .composite import CompositeSchedule21, Grid, Setting, composite_schedule, setting_at
-from .profiles import (DYNAMIC, MODE, PRIORITY, ProfileStore21, UpdateRejected, charging_profile21,
-                       reject_reason_21)
 from .der import DerStore
+from .profiles import (DISCHARGE_MODES, DYNAMIC, MODE, PRIORITY, ProfileStore21, UpdateRejected, charging_profile21,
+                       reject_reason_21)
 from .streams import DEFAULT_MAX_STREAMS, StreamStore
 from .tariff import (LIMIT_FIELDS, CostMeter, has_conditions, limits_of, reached, tariff_key, too_many_elements,
                      with_utc)
@@ -159,6 +172,9 @@ ENERGY_TRANSFER_MODES = (*_AC.values(), "AC_BPT")
 EXPORT_POWER, EXPORT_ENERGY, EXPORT_CURRENT = "Power.Active.Export", "Energy.Active.Export.Register", "Current.Export"
 EXPORT_MEASURANDS = (EXPORT_ENERGY, EXPORT_POWER, EXPORT_CURRENT)
 _COMPANION = {ENERGY: EXPORT_ENERGY, POWER: EXPORT_POWER, CURRENT: EXPORT_CURRENT}
+REACTIVE_IMPORT, REACTIVE_EXPORT = "Power.Reactive.Import", "Power.Reactive.Export"
+REACTIVE_MEASURANDS = (REACTIVE_IMPORT, REACTIVE_EXPORT)
+_PHASE_NAMES = ("L1", "L2", "L3")
 REASON_NOT_FOUND = "NotFound"
 TARIFF = "TariffCostCtrlr"
 TARIFF_ENABLED = (TARIFF, "Enabled")  # instances Tariff / Cost / RunningCost
@@ -230,10 +246,12 @@ class Station21(Station201):
         #: Grid frequency (Q08): the current one and the one the station acts on (LocalFrequencyUpdateThreshold).
         self.grid_frequency_hz: float = float(self.cfg.grid_frequency_hz)
         self._freq_applied: float = self.grid_frequency_hz
+        #: Grid voltage (R04 VoltWatt / VoltVar), in the terms of ``voltage_v`` (its nominal).
+        self.grid_voltage_v: float = self._config_voltage()
         for name in _MEASURAND_LISTS:  # the export measurands are valid values in 2.1
             var = self.dm.lookup(*name)
             if var is not None and var.values_list is not None:
-                var.values_list = tuple(dict.fromkeys((*var.values_list, *EXPORT_MEASURANDS)))
+                var.values_list = tuple(dict.fromkeys((*var.values_list, *EXPORT_MEASURANDS, *REACTIVE_MEASURANDS)))
                 var.max_limit = len(",".join(var.values_list))
         mm = self.models
         self._remote.update({
@@ -342,6 +360,35 @@ class Station21(Station201):
             self._frequency()  # the threshold decides now, not at the next evaluation
         self.tick()
         return hz
+
+    def _config_voltage(self) -> float:
+        v = self.cfg.grid_voltage_v
+        return float(self.cfg.voltage_v if v is None else v)
+
+    def set_voltage(self, v: Optional[float]) -> float:
+        """Set the simulated grid voltage in V (``None`` = back to the config value); returns the new voltage. The
+        DER VoltWatt / VoltVar controls act on it at once and the meter Voltage follows it."""
+        v = self._config_voltage() if v is None else float(v)
+        if not 0.0 < v <= 1000.0:
+            raise ValueError(f"voltage {v} V: must be > 0 and <= 1000")
+        self.settle()
+        self.grid_voltage_v = v
+        self.tick()
+        return v
+
+    def _voltage_pct(self) -> float:
+        """The grid voltage in % of the nominal ``voltage_v`` (the x axis of VoltWatt / VoltVar curves)."""
+        return self.grid_voltage_v / float(self.cfg.voltage_v) * 100.0
+
+    def _scale_voltage(self, samples: List[d.Sample]) -> List[d.Sample]:
+        """Voltage samples follow the grid voltage (the meter measures it), scaled from the nominal."""
+        ratio = self.grid_voltage_v / float(self.cfg.voltage_v)
+        if ratio == 1.0:
+            return samples
+        return [replace(x, value=round(float(x.value) * ratio, 1)) if x.measurand == VOLTAGE else x for x in samples]
+
+    def _grid_samples(self, measurands: Sequence[str]) -> List[d.Sample]:
+        return self._scale_voltage(super()._grid_samples(measurands))
 
     def _notify_allowed_energy_transfer(
             self, req: m.NotifyAllowedEnergyTransferRequest) -> m.NotifyAllowedEnergyTransferResponse:
@@ -870,8 +917,49 @@ class Station21(Station201):
         s = self._setting(e)
         return 0.0 if s.operation_mode is MODE.idle else s.limit
 
+    def _der_max_w(self, e: Optional[_Evse]) -> float:
+        """The maximum power the EVSE can transfer now: ``max_power_w``, capped by the EV's maximum (``max_ac_w`` /
+        ``max_current_a`` on the phases it uses), as the power model does; the base of the DER responses."""
+        hw = float(self.cfg.max_power_w)
+        if e is None or e.pw is None:
+            return hw
+        ev = self._ev(e)
+        n = self.supply.phases_used(ev)
+        return min(hw, ev.max_ac_w, ev.max_current_a * self.supply.phase_voltage_v() * n)
+
+    def _der_response(self, s: Setting, e: Optional[_Evse] = None) -> Setting:
+        """The setting after the active DER FreqDroop / FreqWatt (:func:`.der.frequency_response`), VoltWatt
+        (:func:`.der.volt_watt`) and VoltVar (:func:`.der.volt_var`) controls; not in CentralFrequency /
+        LocalFrequency (the profile's frequency response has precedence) nor Idle."""
+        if s.operation_mode in (MODE.idle, MODE.central_frequency, MODE.local_frequency):
+            return s
+        active = self.der.active(self.host.clock())
+        fw, fd, vw, vv = (self.der.entries.get(active.get(k, ""))
+                          for k in ("FreqWatt", "FreqDroop", "VoltWatt", "VoltVar"))
+        if fw is None and fd is None and vw is None and vv is None:
+            return s
+        max_w = self._der_max_w(e)
+        discharging = (s.operation_mode or MODE.charging_only) in DISCHARGE_MODES
+        limit, setpoint = s.limit, s.setpoint
+        if fw is not None or fd is not None:
+            limit, setpoint = der.frequency_response(
+                fw.request.curve if fw else None, fd.request.freq_droop if fd else None, hz=self.grid_frequency_hz,
+                nominal_hz=float(self.cfg.grid_frequency_hz), max_w=max_w, limit=limit, setpoint=setpoint,
+                discharge_limit=s.discharge_limit, discharging=discharging)
+        if vw is not None:
+            limit, setpoint = der.volt_watt(vw.request.curve, self._voltage_pct(), max_w=max_w, limit=limit,
+                                            setpoint=setpoint, discharge_limit=s.discharge_limit,
+                                            discharging=discharging)
+        reactive, phase_reactive = s.reactive, s.phase_reactive
+        if vv is not None:  # replaces setpointReactive (R04 scenario #4), spread evenly over the used phases
+            p_w = e.pw.power_w if e is not None and e.pw is not None else 0.0
+            q = der.volt_var(vv.request.curve, self._voltage_pct(), max_var=self._der_max_w(e), p_w=p_w)
+            if q is not None:
+                reactive, phase_reactive = q, None
+        return replace(s, limit=limit, setpoint=setpoint, reactive=reactive, phase_reactive=phase_reactive)
+
     def _step_power(self, e: _Evse, dt: float) -> None:
-        s = self._setting(e)
+        s = self._der_response(self._setting(e), e)
         setpoint = s.setpoint
         if setpoint is not None and setpoint < 0 and not self._bidirectional():
             setpoint = 0.0
@@ -978,9 +1066,49 @@ class Station21(Station201):
             out.append(("NotifyEvent", lambda: self._adapter.send_notify_event(self._availability_event(ev))))
         return out
 
+    def _report_phases(self, e: _Evse, s: Optional[Setting]) -> Tuple[int, ...]:
+        """The supply phases (1 = L1) the EVSE's load is on: the setting's phases (numberPhases / phaseToUse) on
+        the supply, at most as many as the EV uses."""
+        n_ev = self.supply.phases_used(self._ev(e))
+        used = s.used_phases if s is not None else tuple(range(1, n_ev + 1))
+        rep = tuple(k for k in used if k <= self.supply.phases)[:n_ev]
+        return rep or tuple(range(1, n_ev + 1))
+
+    def _reactive_var(self, e: _Evse, s: Optional[Setting]) -> Tuple[float, Tuple[float, float, float]]:
+        """(total, (L1, L2, L3)) reactive power in var (positive = inductive), capped at +/- the hardware
+        maximum; 0 without a transaction."""
+        if s is None or s.reactive is None:
+            return 0.0, (0.0, 0.0, 0.0)
+        hw = self.cfg.max_power_w
+        total = max(-hw, min(s.reactive, hw))
+        rep = self._report_phases(e, s)
+        if s.phase_reactive is not None and s.reactive:
+            share = [s.phase_reactive[k - 1] if k in rep else 0.0 for k in (1, 2, 3)]
+            # the per-phase values keep their proportions: scaled by the same factor as the capped total
+            # (1.0 unless the total exceeded the hardware maximum)
+            scale = total / s.reactive
+            return total, tuple(v * scale for v in share)  # type: ignore[return-value]
+        return total, tuple(total / len(rep) if k in rep else 0.0 for k in (1, 2, 3))  # type: ignore[return-value]
+
+    def _per_phase(self, name: str, unit: str, values: Sequence[float], decimals: int) -> List[d.Sample]:
+        return [d.Sample(name, round(v, decimals), unit, phase=p, location=LOCATION)
+                for p, v in zip(_PHASE_NAMES[:self.supply.phases], values)]
+
     def _samples(self, e: _Evse, measurands: Any) -> List[d.Sample]:
-        out = super()._samples(e, measurands)
+        out = super()._samples(e, measurands)  # already scaled (before the meter faults)
         r = power.meter_reading(e.pw, self._ev(e), self.supply) if e.pw is not None else None
+        s = self._der_response(self._setting(e), e) if e.pw is not None and e.tx is not None else None
+        phased = self.cfg.meter.phase_values != "off"
+        rep = self._report_phases(e, s)
+
+        def spread(total: float, per_current: bool = False) -> List[float]:
+            v = power.watts_to_amps(total, self.supply, len(rep)) if per_current else total / len(rep)
+            return [v if k in rep else 0.0 for k in (1, 2, 3)]
+
+        if phased:  # the per-phase currents follow numberPhases / phaseToUse
+            amps = spread(r.power_active_import_w if r else 0.0, True)
+            out = [replace(x, value=round(amps[_PHASE_NAMES.index(x.phase)], CURRENT_DECIMALS))
+                   if x.measurand == CURRENT and x.phase in _PHASE_NAMES else x for x in out]
         wanted = [x for x in measurands if x in EXPORT_MEASURANDS]
         if r is not None and (r.energy_active_export_register_wh > 0 or r.power_active_export_w > 0):
             wanted += [_COMPANION[x] for x in measurands if x in _COMPANION]
@@ -992,9 +1120,23 @@ class Station21(Station201):
             elif name == EXPORT_POWER:
                 extra.append(d.Sample(name, round(r.power_active_export_w, POWER_DECIMALS) if r else 0.0, "W",
                                       location=LOCATION))
+            elif phased:
+                extra += self._per_phase(name, "A", spread(r.power_active_export_w if r else 0.0, True),
+                                         CURRENT_DECIMALS)
             else:
                 extra.append(d.Sample(name, round(r.current_export_a, CURRENT_DECIMALS) if r else 0.0, "A",
                                       location=LOCATION))
+        if phased:  # per-phase active power next to the totals
+            for name, watts in ((POWER, r.power_active_import_w if r else 0.0),
+                                (EXPORT_POWER, r.power_active_export_w if r else 0.0)):
+                if name in measurands or (name == EXPORT_POWER and name in wanted):
+                    extra += self._per_phase(name, "W", spread(watts), POWER_DECIMALS)
+        q, q_phases = self._reactive_var(e, s)
+        for name in (x for x in REACTIVE_MEASURANDS if x in measurands):
+            sign = 1.0 if name == REACTIVE_IMPORT else -1.0
+            extra.append(d.Sample(name, round(max(0.0, sign * q), POWER_DECIMALS), "var", location=LOCATION))
+            if phased:
+                extra += self._per_phase(name, "var", [max(0.0, sign * v) for v in q_phases], POWER_DECIMALS)
         return out + (self._faults(e).noisy(extra) if extra else [])
 
     def _set_charging_profile(self, req: m.SetChargingProfileRequest) -> m.SetChargingProfileResponse:
@@ -1032,9 +1174,26 @@ class Station21(Station201):
                 return p
             n = p.number_phases or phases
             hw = max_w if sched.unit is W else convert(max_w, W, ChargingRateUnitEnumType.a, n, volts)
-            return replace(p, limit=hw if p.limit is None else min(p.limit, hw),
-                           discharge_limit=None if p.discharge_limit is None else max(p.discharge_limit, -hw),
-                           setpoint=None if p.setpoint is None else max(-hw, min(p.setpoint, hw)),
+            # with _L2 / _L3 values the plain values are phase L1: each phase gets its share of the maximum,
+            # spread over the EVSE's phases (not the period's numberPhases: the hardware does not shrink)
+            per_phase = any(v is not None for v in (*p.limit_l23, *p.discharge_limit_l23, *p.setpoint_l23,
+                                                    *p.setpoint_reactive_l23))
+            hw_ = hw / max(1, phases) if per_phase and sched.unit is W else hw
+
+            def sym(v: Optional[float]) -> Optional[float]:
+                return None if v is None else max(-hw_, min(v, hw_))
+
+            def pair(vs: Tuple[Optional[float], Optional[float]], f: Any) -> Tuple[Optional[float], ...]:
+                return tuple(f(v) for v in vs)
+
+            return replace(p, limit=hw_ if p.limit is None else min(p.limit, hw_),
+                           discharge_limit=None if p.discharge_limit is None else max(p.discharge_limit, -hw_),
+                           setpoint=sym(p.setpoint), setpoint_reactive=sym(p.setpoint_reactive),
+                           limit_l23=pair(p.limit_l23, lambda v: None if v is None else min(v, hw_)),
+                           discharge_limit_l23=pair(p.discharge_limit_l23,
+                                                    lambda v: None if v is None else max(v, -hw_)),
+                           setpoint_l23=pair(p.setpoint_l23, sym),
+                           setpoint_reactive_l23=pair(p.setpoint_reactive_l23, sym),
                            number_phases=None if sched.unit is W else n)
 
         return d.GetCompositeResult(d.CommandStatus.ACCEPTED, evse_id, now,
@@ -1209,6 +1368,7 @@ class Station21(Station201):
     def snapshot(self) -> Dict[str, Any]:
         snap = super().snapshot()
         snap["grid_frequency_hz"] = self.grid_frequency_hz
+        snap["grid_voltage_v"] = self.grid_voltage_v
         snap["applied_frequency_hz"] = self._freq_applied
         for c in snap["connectors"]:
             e = self.evses[c["id"]]
@@ -1238,6 +1398,13 @@ def composite_schedule_type21(sched: CompositeSchedule21, models: Any = m) -> m.
         evse_id=sched.evse_id, duration=sched.duration, schedule_start=sched.start, charging_rate_unit=sched.unit,
         charging_schedule_period=[P(start_period=p.start_period, limit=p.limit, number_phases=p.number_phases,
                                     discharge_limit=p.discharge_limit, setpoint=p.setpoint,
+                                    setpoint_reactive=p.setpoint_reactive,
+                                    limit_l2=p.limit_l23[0], limit_l3=p.limit_l23[1],
+                                    discharge_limit_l2=p.discharge_limit_l23[0],
+                                    discharge_limit_l3=p.discharge_limit_l23[1],
+                                    setpoint_l2=p.setpoint_l23[0], setpoint_l3=p.setpoint_l23[1],
+                                    setpoint_reactive_l2=p.setpoint_reactive_l23[0],
+                                    setpoint_reactive_l3=p.setpoint_reactive_l23[1],
                                     operation_mode=None if p.operation_mode is only else p.operation_mode)
                                   for p in sched.periods])
 

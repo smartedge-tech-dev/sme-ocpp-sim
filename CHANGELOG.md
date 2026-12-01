@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   boundary as timestamp). The event is awaited before the next MeterValues, so a slow CSMS may delay or skip the
   next boundary.
   Certification pre-check: TC_J_01/02_CSMS are now covered (2.0.1: 209 covered, 31 partial, 11 not covered).
+- OCPP 2.1 per-phase values: `limit_L2` / `_L3`, `dischargeLimit_L2` / `_L3`, `setpoint_L2` / `_L3` and
+  `setpointReactive_L2` / `_L3` are applied with a balanced per-phase model that follows `numberPhases` /
+  `phaseToUse`, and reported in GetCompositeSchedule (K08.FR.09); with `meter.phase_values` the current, active and
+  reactive power are reported per phase.
+- OCPP 2.1 `setpointReactive`: the reactive power follows it (CentralSetpoint / ExternalSetpoint), reported as
+  Power.Reactive.Import / Export and as `setpointReactive` in the composite schedule (K08.FR.04).
+- OCPP 2.1 DER FreqDroop / FreqWatt controls change the power on the grid frequency, except in CentralFrequency /
+  LocalFrequency (the profile has precedence) and Idle.
+- OCPP 2.1 grid voltage source: config `grid_voltage_v` (default `voltage_v`), scenario `do: set_voltage`,
+  `POST /api/grid/voltage`, MCP `set_voltage` and a Web UI control next to the frequency; the DER VoltWatt (power
+  cap) and VoltVar (reactive power) controls act on it, and the meter Voltage follows it.
 - OCPP 2.1 frequency response (Q08): LocalFrequency transactions follow the simulated grid frequency (`v2xBaseline` +
   `v2xFreqWattCurve`, update threshold `V2XChargingCtrlr.LocalFrequencyUpdateThreshold`), AFRRSignal adds the
   `v2xSignalWattCurve` value. New charger key `grid_frequency_hz` (default 50.0, also a template field), changed at run

@@ -1075,6 +1075,10 @@ class Station201(VersionStation):
         """The EV of e's running session, else the charger's default model."""
         return e.vehicle.ev if e.vehicle is not None else self.ev
 
+    def _scale_voltage(self, samples: List[d.Sample]) -> List[d.Sample]:
+        """Hook for a simulated grid voltage (OCPP 2.1); the nominal supply voltage as is here."""
+        return samples
+
     def _samples(self, e: _Evse, measurands: Sequence[str]) -> List[d.Sample]:
         """Readings of ``measurands``; Voltage / Current.Import once without a phase unless
         ``meter.phase_values`` asks for one value per phase (SampledValue.phase)."""
@@ -1103,7 +1107,7 @@ class Station201(VersionStation):
                 out.append(d.Sample(name, self.supply.voltage_v, "V", location=LOCATION))
             elif name == SOC and r is not None:
                 out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
-        return self._faults(e).noisy(out)
+        return self._faults(e).noisy(self._scale_voltage(out))  # scaled before the meter faults, which then override exactly
 
     def _faults(self, e: _Evse) -> MeterFaults:
         return meter_faults(self._meter_faults, self.host, self.cfg.id, e.id)

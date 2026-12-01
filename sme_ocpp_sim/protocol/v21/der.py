@@ -21,15 +21,52 @@ Rules (OCPP 2.1 Part 2 R04; a lower ``priority`` value has preference):
   or end that passed offline is caught up on reconnect (both notices for a control that started and ended meanwhile;
   a control that had ended before it was set is deleted without notice). A control whose start passed while it was
   superseded is never started.
-- The controls are only stored and reported: they do not change the simulated power (no grid voltage / frequency
-  model).
+- FreqDroop and FreqWatt change the simulated power (:func:`frequency_response`, applied by the station to the
+  active control of each type, on the grid frequency ``grid_frequency_hz`` / ``set_frequency``); VoltWatt and
+  VoltVar act on the grid voltage (``grid_voltage_v`` / ``set_voltage``, :func:`volt_watt` / :func:`volt_var`).
+  Every other controlType (power factor, FixedVar, WattVar, trip / momentary cessation curves, EnterService,
+  Gradients, LimitMaxDischarge) is only stored and reported (the simulator has no power factor or trip model).
+
+Frequency response (simulator choices; Part 2 R defines the settings, not their effect on an EV charger):
+
+- Precedence: the spec gives no rule between the DER frequency controls and the charging-profile frequency modes.
+  The Q07 remark names frequency support as the purpose of a CentralFrequency / LocalFrequency profile and droop /
+  Freq-Watt as grid-code settings, so a transaction in CentralFrequency or LocalFrequency follows its profile and
+  the DER frequency controls do not apply; in Idle (Q10) they do not apply either. In every other mode they do.
+- FreqDroop: above ``overFreq`` the power rises by (f - overFreq) / (nominal x overDroop) x the EVSE maximum power,
+  below ``underFreq`` it falls by (underFreq - f) / (nominal x underDroop) x that maximum (``overDroop`` /
+  ``underDroop`` per unit, nominal = the configured ``grid_frequency_hz``). With a setpoint the setpoint moves by
+  that amount; without one a fall lowers the limit (never below 0) and a rise changes nothing (the EV already takes
+  what the limit allows). ``responseTime`` is not simulated (the response is immediate).
+- FreqWatt: the curve (x = Hz, y = %, linear between the points, flat outside them) caps the signed power at
+  y % of the EVSE maximum power (``PctMaxW``) or of the limit in force (``PctWAvail``, R04.FR.50); a curve with
+  another yUnit is ignored. A negative cap only lowers a setpoint (no discharge without a setpoint).
+- The EVSE maximum power is the effective one (``max_power_w`` capped by the EV's maximum, as the power model uses
+  it; see ``Station21._der_max_w``).
+- Both active: droop first, then the FreqWatt cap, then the VoltWatt cap. The result stays within the
+  profile's limit / dischargeLimit, and >= 0 in a mode that may not discharge.
+
+Voltage response (simulator choices; R04 gives the curves' units, not their x axis):
+
+- The x axis of a VoltWatt / VoltVar curve is the grid voltage in % of the nominal ``voltage_v`` (``vRef``,
+  ``autonomousVRef*``, ``hysteresis`` and ``voltageParams`` are stored only; ``responseTime`` is not simulated).
+- Precedence as for the frequency controls: not in CentralFrequency / LocalFrequency nor Idle.
+- VoltWatt (R04.FR.53: yUnit PctMaxW / PctWAvail) caps the power exactly like a FreqWatt curve, on the voltage.
+- VoltVar (R04.FR.52: yUnit PctMaxVar / PctVarAvail; PctMaxW also, as R04 scenario #4 lists it) sets the reactive
+  power to y % of the EVSE maximum power (PctMaxVar / PctMaxW) or of the available reserve
+  sqrt(max^2 - P^2) at the present active power P (PctVarAvail). Positive y = absorbing (inductive, the
+  sign of the DERCurvePointsType power factor rule). It replaces a ``setpointReactive`` of the profile: R04
+  scenario #4 reports that case as the DER control taking over (NotifyDERAlarm; not sent automatically).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+from .profiles import interpolate
 
 #: SetDERControlRequest field that holds the setting of a controlType (R04.FR.16), by DERControlEnumType value;
 #: every other controlType uses ``curve``.
@@ -214,3 +251,75 @@ class DerStore:
             if not e.superseded and not e.request.is_default and e.started:
                 out[control_type(e.request)] = cid
         return out
+
+
+# ---------------------------------------------------------------------- frequency response (FreqDroop / FreqWatt)
+
+#: yUnit values a FreqWatt curve uses (R04.FR.50); a VoltWatt curve the same (R04.FR.53).
+FREQ_WATT_UNITS = ("PctMaxW", "PctWAvail")
+#: yUnit values of a VoltVar curve (R04.FR.52; PctMaxW from R04 scenario #4).
+VOLT_VAR_UNITS = ("PctMaxVar", "PctVarAvail", "PctMaxW")
+
+
+def _unit(curve: Any) -> Any:
+    unit = getattr(curve, "y_unit", None)
+    return getattr(unit, "value", unit)
+
+
+def droop_delta(droop: Any, hz: float, nominal_hz: float, max_w: float) -> float:
+    """The power change in W a FreqDroop setting asks for at ``hz`` (positive = more import)."""
+    if hz > droop.over_freq and droop.over_droop > 0:
+        return (hz - droop.over_freq) / (nominal_hz * droop.over_droop) * max_w
+    if hz < droop.under_freq and droop.under_droop > 0:
+        return -(droop.under_freq - hz) / (nominal_hz * droop.under_droop) * max_w
+    return 0.0
+
+
+def frequency_response(curve: Any, droop: Any, *, hz: float, nominal_hz: float, max_w: float,
+                       limit: Optional[float], setpoint: Optional[float], discharge_limit: Optional[float],
+                       discharging: bool) -> Tuple[Optional[float], Optional[float]]:
+    """``(limit, setpoint)`` in W after the FreqDroop setting ``droop`` and the FreqWatt curve ``curve`` (either may
+    be ``None``); see the module docstring."""
+    out_limit, out_sp = limit, setpoint
+    if droop is not None:
+        delta = droop_delta(droop, hz, nominal_hz, max_w)
+        if out_sp is not None:
+            out_sp += delta
+        elif delta < 0:
+            out_limit = max(0.0, (max_w if out_limit is None else min(out_limit, max_w)) + delta)
+    unit = _unit(curve)
+    if curve is not None and curve.curve_data and unit in FREQ_WATT_UNITS:
+        base = max_w if unit == "PctMaxW" or out_limit is None else min(out_limit, max_w)
+        cap = interpolate([(pt.x, pt.y) for pt in curve.curve_data], hz) / 100.0 * base
+        out_limit = max(0.0, cap) if out_limit is None else min(out_limit, max(0.0, cap))
+        if out_sp is not None:
+            out_sp = min(out_sp, cap)
+    if out_sp is not None:
+        if limit is not None:
+            out_sp = min(out_sp, limit)
+        if discharge_limit is not None:
+            out_sp = max(out_sp, discharge_limit)
+        if not discharging:
+            out_sp = max(out_sp, 0.0)
+    return out_limit, out_sp
+
+
+# ---------------------------------------------------------------------- voltage response (VoltWatt / VoltVar)
+
+
+def volt_watt(curve: Any, pct_v: float, *, max_w: float, limit: Optional[float], setpoint: Optional[float],
+              discharge_limit: Optional[float], discharging: bool) -> Tuple[Optional[float], Optional[float]]:
+    """``(limit, setpoint)`` in W after the VoltWatt curve at ``pct_v`` (% of the nominal voltage): the same cap as
+    a FreqWatt curve, with the voltage on the x axis."""
+    return frequency_response(curve, None, hz=pct_v, nominal_hz=100.0, max_w=max_w, limit=limit, setpoint=setpoint,
+                              discharge_limit=discharge_limit, discharging=discharging)
+
+
+def volt_var(curve: Any, pct_v: float, *, max_var: float, p_w: float) -> Optional[float]:
+    """The reactive power in var (positive = absorbing / inductive) the VoltVar curve asks for at ``pct_v`` (% of
+    the nominal voltage); ``None`` for a curve without points or with another yUnit."""
+    unit = _unit(curve)
+    if curve is None or not curve.curve_data or unit not in VOLT_VAR_UNITS:
+        return None
+    base = math.sqrt(max(0.0, max_var ** 2 - p_w ** 2)) if unit == "PctVarAvail" else max_var
+    return interpolate([(pt.x, pt.y) for pt in curve.curve_data], pct_v) / 100.0 * base

@@ -35,7 +35,7 @@ DEFAULT_WITHIN_S = 30.0
 
 ACTIONS = ("plug", "unplug", "swipe", "start", "stop", "fault", "clear_fault", "connect", "disconnect", "drop",
            "impair", "send", "set_ev", "set_variable", "set_monitor", "cache_token", "external_limit", "power_loss",
-           "set_frequency", "wait", "log")
+           "set_frequency", "set_voltage", "wait", "log")
 #: Parameters each action takes (``connector`` defaults to 1; 0 = the station only for ``external_limit``).
 ACTION_PARAMS: Dict[str, frozenset] = {
     "plug": frozenset({"connector"}), "unplug": frozenset({"connector"}), "stop": frozenset({"connector"}),
@@ -49,7 +49,7 @@ ACTION_PARAMS: Dict[str, frozenset] = {
                               "transaction"}),
     "cache_token": frozenset({"id_tag", "status"}),
     "external_limit": frozenset({"connector", "limit_w"}), "power_loss": frozenset({"reconnect_after_s"}),
-    "set_frequency": frozenset({"hz", "charger"}),
+    "set_frequency": frozenset({"hz", "charger"}), "set_voltage": frozenset({"v", "charger"}),
 }
 _REQUIRED = {"set_variable": ("variable", "value"), "set_monitor": ("component", "variable", "type", "value"),
              "swipe": ("id_tag",), "cache_token": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
@@ -257,6 +257,8 @@ class Step(_Strict):
     #: set_frequency: the grid frequency in Hz (null = back to the config value); ``charger`` = only that charger
     #: (default: every 2.1 charger).
     hz: Optional[float] = Field(None, ge=40, le=70)
+    #: set_voltage: the grid voltage in V (null = back to the config value); ``charger`` as for set_frequency.
+    v: Optional[float] = Field(None, gt=0, le=1000)
     charger: Optional[str] = Field(None, min_length=1)
     # set_monitor (with component / variable / instance / value above)
     type: Optional[Literal["UpperThreshold", "LowerThreshold", "Delta", "Periodic", "PeriodicClockAligned"]] = None
@@ -313,6 +315,8 @@ class Step(_Strict):
                 raise ValueError(f"do: {self.do}: connector must be >= 1 (0 = the station only for external_limit)")
             if self.do == "set_frequency" and "hz" not in given:
                 raise ValueError("do: set_frequency needs hz (null = back to the config value)")
+            if self.do == "set_voltage" and "v" not in given:
+                raise ValueError("do: set_voltage needs v (null = back to the config value)")
             if self.do == "set_ev" and not given & {"ev_model", "initial_soc", "target_soc"}:
                 raise ValueError("do: set_ev needs ev_model, initial_soc or target_soc")
         else:

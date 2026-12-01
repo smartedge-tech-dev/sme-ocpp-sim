@@ -178,6 +178,13 @@ def build_registry(app: Any) -> McpRegistry:
         _obj({"hz": {"type": "number", "minimum": 40, "maximum": 70, "description": "Grid frequency in Hz"},
               "charger": {"type": "string", "description": "Charger id; omit for every OCPP 2.1 charger"}},
              cid=False), destructive=False)
+    add("set_voltage", "OCPP 2.1 only: set the simulated grid voltage in V (omit v = back to the config "
+        "grid_voltage_v, else voltage_v) of one charger, or of every 2.1 charger without charger. The DER VoltWatt / "
+        "VoltVar controls act on it (x = % of voltage_v) and the meter Voltage follows it.", "POST",
+        "/api/grid/voltage",
+        _obj({"v": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "Grid voltage in V"},
+              "charger": {"type": "string", "description": "Charger id; omit for every OCPP 2.1 charger"}},
+             cid=False), destructive=False)
     add("set_priority_charging", "OCPP 2.1 only: start (on true) or end (on false) priority charging of the "
         "connector's transaction as the driver would at the station (K22); needs a PriorityCharging profile. The "
         "station sends NotifyPriorityCharging (queued while offline).", "POST",

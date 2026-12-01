@@ -223,6 +223,8 @@ Shell.addStrings("zh", {
   "sc.freq.set": "设置",
   "sc.freq.reset": "默认值",
   "sc.freq.applied": "电网频率已设置",
+  "sc.volt.title": "电网电压",
+  "sc.volt.applied": "电网电压已设置",
   "sc.ext.title": "外部限值（EMS）",
   "sc.ext.target": "对象",
   "sc.ext.station": "整个充电站 (0)",

@@ -223,6 +223,8 @@ Shell.addStrings("en", {
   "sc.freq.set": "Set",
   "sc.freq.reset": "Default",
   "sc.freq.applied": "Grid frequency set",
+  "sc.volt.title": "Grid voltage",
+  "sc.volt.applied": "Grid voltage set",
   "sc.ext.title": "External limit (EMS)",
   "sc.ext.target": "Target",
   "sc.ext.station": "Whole station (0)",

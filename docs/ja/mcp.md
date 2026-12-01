@@ -46,7 +46,8 @@ stdio だけに対応したクライアント（Claude Desktop など）は `npx
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | CSMS へ DataTransfer を送信 |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | コネクタの故障 |
 | `set_external_limit` | `POST /api/chargers/{id}/external-limit` | 外部充電制限（2.0.1 / 2.1） |
-| `set_frequency` | `POST /api/grid/frequency` | シミュレートする系統周波数（`hz`、任意の `charger`。OCPP 2.1。影響を受ける OCPP 2.1 充電器がなければ 409） |
+| `set_frequency` | `POST /api/grid/frequency` | シミュレートする系統周波数（`hz` は任意で省略または null = 設定値に戻る、任意の `charger`。OCPP 2.1。影響を受ける OCPP 2.1 充電器がなければ 409） |
+| `set_voltage` | `POST /api/grid/voltage` | シミュレートする系統電圧（`v` は任意で省略または null = 設定値に戻る、任意の `charger`。OCPP 2.1 の DER VoltWatt / VoltVar。影響を受ける OCPP 2.1 充電器がなければ 409） |
 | `set_priority_charging` | `POST /api/chargers/{id}/priority-charging` | ローカル優先充電の開始／終了（`cid`、`connector`、`on`。OCPP 2.1） |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | コマンドブロック、遅延、定期切断、リモート開始・メーター値・応答遅延の異常 |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | 接続を今すぐ切断 |

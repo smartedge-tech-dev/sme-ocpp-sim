@@ -28,6 +28,7 @@ action          function                                 route
 ``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
 ``power_loss``  :func:`power_loss`                       (scenario only)
 ``set_frequency`` :func:`set_frequency`                  ``/grid/frequency``
+``set_voltage`` :func:`set_voltage`                      ``/grid/voltage``
 ``priority_charging`` :func:`priority_charging`          ``/chargers/{id}/priority-charging`` (REST / MCP only)
 ==============  =======================================  ==========================================
 
@@ -444,6 +445,29 @@ def set_frequency(engine: OcppEngine, hz: Optional[float] = None, charger: Optio
     if not done:
         raise OpError("conflict", "set_frequency: no OCPP 2.1 charger to apply it to")
     return {"ok": True, "hz": hz, "chargers": done}
+
+
+@_seq
+def set_voltage(engine: OcppEngine, v: Optional[float] = None, charger: Optional[str] = None) -> Dict[str, Any]:
+    """Set the simulated grid voltage in V (``None`` = back to each charger's ``grid_voltage_v`` / ``voltage_v``) of
+    one charger, or of every OCPP 2.1 charger when ``charger`` is not given. The DER VoltWatt / VoltVar controls act
+    on it and the meter Voltage follows it (OCPP 2.1 R04). No message is sent. ``conflict`` when no OCPP 2.1
+    charger is affected."""
+    rts = [runtime(engine, charger)] if charger is not None else list(engine.chargers.values())
+    done: Dict[str, float] = {}
+    for rt in rts:
+        setter = getattr(rt.station, "set_voltage", None)
+        if setter is None:
+            if charger is not None:
+                raise OpError("invalid", f"set_voltage: not supported for OCPP {rt.adapter.version} (2.1 only)")
+            continue
+        try:
+            done[rt.cfg.id] = setter(v)
+        except ValueError as e:
+            raise OpError("invalid", f"set_voltage: {e}") from None
+    if not done:
+        raise OpError("conflict", "set_voltage: no OCPP 2.1 charger to apply it to")
+    return {"ok": True, "v": v, "chargers": done}
 
 
 @_seq

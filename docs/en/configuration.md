@@ -193,6 +193,7 @@ charger's `session.target_soc`):
 | `phases` | `1` | Supply phases (1, 2 or 3) |
 | `line_to_line` | `false` | `true`: `voltage_v` is line-to-line on a 3-phase supply (e.g. Japanese 3-phase 200 V delta); per-phase voltage = `voltage_v / √3` |
 | `grid_frequency_hz` | `50.0` | Nominal grid frequency in Hz (40 - 70; set `60` for a 60 Hz grid). OCPP 2.1 LocalFrequency transactions follow it; changed at run time by the scenario action `set_frequency`, `POST /api/grid/frequency` or the MCP tool `set_frequency` (back to this value with no `hz` / `null`, applied at once without the update threshold). Not used by OCPP 1.6 / 2.0.1 |
+| `grid_voltage_v` | `null` | Grid voltage in V at start, in the terms of `voltage_v` (line-to-line with `line_to_line`; 0 < value <= 1000); `null` = `voltage_v`, the nominal. OCPP 2.1 DER VoltWatt / VoltVar curves act on it (x = % of `voltage_v`) and the meter Voltage samples follow it (the power model keeps `voltage_v` for the current / power conversion). Changed at run time by the scenario action `set_voltage`, `POST /api/grid/voltage` or the MCP tool `set_voltage` (back to this value with no `v` / `null`). Not used by OCPP 1.6 / 2.0.1 |
 | `ramp_up_w_per_s` | none | Power ramp-up in W per simulated second (none = step change) |
 | `ramp_down_w_per_s` | none | Power ramp-down (none = step change, so a lowered limit applies within one tick) |
 | `session.ev_model` | `compact-40kwh` | The EV plugged into the connectors (preset or `ev_models` id), or `pool`: each transaction draws one from the [vehicle pool](#vehicle-pool) |
