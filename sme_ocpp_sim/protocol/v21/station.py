@@ -369,8 +369,8 @@ class Station21(Station201):
         """Set the simulated grid voltage in V (``None`` = back to the config value); returns the new voltage. The
         DER VoltWatt / VoltVar controls act on it at once and the meter Voltage follows it."""
         v = self._config_voltage() if v is None else float(v)
-        if not 0.0 <= v <= 1000.0:
-            raise ValueError(f"voltage {v} V: must be 0..1000")
+        if not 0.0 < v <= 1000.0:
+            raise ValueError(f"voltage {v} V: must be > 0 and <= 1000")
         self.settle()
         self.grid_voltage_v = v
         self.tick()
@@ -953,7 +953,7 @@ class Station21(Station201):
         reactive, phase_reactive = s.reactive, s.phase_reactive
         if vv is not None:  # replaces setpointReactive (R04 scenario #4), spread evenly over the used phases
             p_w = e.pw.power_w if e is not None and e.pw is not None else 0.0
-            q = der.volt_var(vv.request.curve, self._voltage_pct(), max_var=float(self.cfg.max_power_w), p_w=p_w)
+            q = der.volt_var(vv.request.curve, self._voltage_pct(), max_var=self._der_max_w(e), p_w=p_w)
             if q is not None:
                 reactive, phase_reactive = q, None
         return replace(s, limit=limit, setpoint=setpoint, reactive=reactive, phase_reactive=phase_reactive)
@@ -1095,7 +1095,7 @@ class Station21(Station201):
                 for p, v in zip(_PHASE_NAMES[:self.supply.phases], values)]
 
     def _samples(self, e: _Evse, measurands: Any) -> List[d.Sample]:
-        out = self._scale_voltage(super()._samples(e, measurands))
+        out = super()._samples(e, measurands)  # already scaled (before the meter faults)
         r = power.meter_reading(e.pw, self._ev(e), self.supply) if e.pw is not None else None
         s = self._der_response(self._setting(e), e) if e.pw is not None and e.tx is not None else None
         phased = self.cfg.meter.phase_values != "off"

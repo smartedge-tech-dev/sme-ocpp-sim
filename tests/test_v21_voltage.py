@@ -163,6 +163,7 @@ def test_web_voltage_route_mcp_tool_and_scenario_step(tmp_path):
         assert client.post("/api/grid/voltage", json={"charger": "A"}).json()["chargers"] == {"A": 230.0}
         assert client.post("/api/grid/voltage", json={"v": 230, "charger": "B"}).status_code == 400
         assert client.post("/api/grid/voltage", json={"v": 2000}).status_code == 400
+        assert client.post("/api/grid/voltage", json={"v": 0}).status_code == 400
         assert client.post("/api/grid/voltage", json={"v": 230, "charger": "nope"}).status_code == 404
         assert "set_voltage" in {t["name"] for t in build_registry(app).list_tools()}
     assert Step.model_validate({"do": "set_voltage", "v": 240, "charger": "A"}).v == 240
@@ -174,3 +175,28 @@ def test_web_voltage_route_mcp_tool_and_scenario_step(tmp_path):
     with TestClient(create_app(OcppEngine(only_old), tmp_path / "old.yaml")) as client:
         r = client.post("/api/grid/voltage", json={"v": 230})
         assert r.status_code == 409 and "no OCPP 2.1 charger" in r.text
+
+
+def test_volt_var_pct_var_avail_clamps_to_zero_above_the_maximum():
+    avail = _curve("VoltVar", VOLT_VAR, "PctVarAvail")
+    assert der.volt_var(avail, 105.0, max_var=10000.0, p_w=12000.0) == 0.0  # P > max: no reserve left
+
+
+def test_volt_var_applies_in_charging_only_too():
+    rt, st = _station21()
+    st.set_voltage(210)  # 105 % of 200 V
+    assert st.der.set(_req(_ctl("VoltVar", VOLT_VAR, "PctMaxVar")), DER_NOW)[0] == "Accepted"
+    out = st._der_response(Setting(limit=5000.0, operation_mode=MODE.charging_only))
+    assert out.reactive == pytest.approx(3000.0)  # DER-independent: no operationMode precondition
+
+
+def test_line_to_line_voltage_scaling_and_set_voltage_rejects_zero():
+    from sme_ocpp_sim.config import ChargerConfig
+    from sme_ocpp_sim.runtime.charger import ChargerRuntime
+    st = ChargerRuntime(ChargerConfig(id="L", voltage_v=400, line_to_line=True), "ws://127.0.0.1:9/ocpp",
+                        "2.1").station
+    assert st.set_voltage(440) == 440.0 and st._voltage_pct() == pytest.approx(110.0)
+    v, = [x for x in st._samples(st.evses[1], ["Voltage"]) if x.measurand == "Voltage"]
+    assert v.value == pytest.approx(st.supply.voltage_v * 1.1, abs=0.1)
+    with pytest.raises(ValueError):
+        st.set_voltage(0)

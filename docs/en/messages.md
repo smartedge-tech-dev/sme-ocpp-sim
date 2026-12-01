@@ -226,8 +226,8 @@ DER control (R04 / R05):
     limit / dischargeLimit.
   - VoltWatt: the curve (x = grid voltage in % of the nominal `voltage_v`, y = %) caps the power like a FreqWatt
     curve (`PctMaxW` / `PctWAvail`, R04.FR.53).
-  - VoltVar: the reactive power is y % of `max_power_w` (`PctMaxVar`, and `PctMaxW` which R04 scenario #4 also
-    lists) or of the available reserve sqrt(`max_power_w`^2 - P^2) at the present active power P (`PctVarAvail`),
+  - VoltVar: the reactive power is y % of the EVSE maximum power above (`PctMaxVar`, and `PctMaxW` which R04 scenario #4 also
+    lists) or of the available reserve sqrt(max^2 - P^2) at the present active power P (`PctVarAvail`),
     reported as Power.Reactive.Import / Export while a transaction runs. Another yUnit is ignored.
   - The grid voltage applies at once (no threshold). The meter Voltage samples follow it (scaled from `voltage_v`);
     the power model keeps the nominal voltage for the current / power conversion.

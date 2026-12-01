@@ -198,7 +198,7 @@ class FrequencyBody(BaseModel):
 
 class VoltageBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    v: Optional[float] = Field(None, ge=0, le=1000)  # None = back to the config value
+    v: Optional[float] = Field(None, gt=0, le=1000)  # None = back to the config value
     charger: Optional[str] = Field(None, min_length=1)  # None = every OCPP 2.1 charger
 
 

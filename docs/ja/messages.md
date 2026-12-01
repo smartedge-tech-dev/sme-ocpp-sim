@@ -224,8 +224,8 @@ DER 制御（R04 / R05）:
     の範囲内です。
   - VoltWatt: カーブ（x = 公称 `voltage_v` に対する系統電圧の %、y = %）で FreqWatt カーブと同様に電力を制限します
     （`PctMaxW` / `PctWAvail`、R04.FR.53）。
-  - VoltVar: 無効電力を `max_power_w` の y %（`PctMaxVar`。R04 シナリオ #4 が挙げる `PctMaxW` も）、または現在の有効電力 P
-    での余裕 sqrt(`max_power_w`^2 - P^2) の y %（`PctVarAvail`）にし、トランザクション中は Power.Reactive.Import / Export
+  - VoltVar: 無効電力を 上記の EVSE 最大電力の y %（`PctMaxVar`。R04 シナリオ #4 が挙げる `PctMaxW` も）、または現在の有効電力 P
+    での余裕 sqrt(最大値^2 - P^2) の y %（`PctVarAvail`）にし、トランザクション中は Power.Reactive.Import / Export
     として報告します。他の yUnit は無視します。
   - 系統電圧は直ちに適用します（しきい値なし）。メーターの Voltage はこれに従います（`voltage_v` から比例換算）。
     電流・電力の換算は公称電圧のままです。
@@ -233,6 +233,7 @@ DER 制御（R04 / R05）:
   **解釈**（仕様に優先規則がありません）: CentralFrequency / LocalFrequency のトランザクションは充電プロファイルに従い、
   DER の周波数制御は適用しません（Q07 の注記はこれらのプロファイルの目的を周波数支援、ドループ／Freq-Watt をグリッドコード
   の設定としています）。Idle は 0 W のままです。その他の operationMode では有効な制御を適用します。VoltWatt / VoltVar も同様です。
+  VoltVar は operationMode を問わず ChargingOnly でも適用されます（DER 専用モードには依存しません）。
 
   **解釈**（R04 は各カーブの yUnit を定めますが x 軸は定めていません）: VoltWatt / VoltVar カーブの x 軸は `voltage_v` に
   対する系統電圧の % とします。VoltVar の y が正 = 吸収（誘導性。DERCurvePointsType の説明が力率の y に与える符号）。

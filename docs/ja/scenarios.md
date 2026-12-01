@@ -83,7 +83,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 | `power_loss` | `reconnect_after_s` | OCPP 1.6：充電器の電源を断ちます。接続が切れ、`reconnect_after_s`（既定 `impairments.down_s`）後に再起動します。実行中のトランザクションは理由 `PowerLoss` で終了し、その StopTransaction は新しい BootNotification と StatusNotification（接続中は Finishing）の後に送られます |
 | `external_limit` | `connector`（0 = ステーション全体）、`limit_w` | OCPP 2.0.1 / 2.1：外部（EMS）充電制限を設定（`limit_w`、W）または解除（`limit_w` なし）します。ステーションの外部制御システムの役割で、ステーションは NotifyChargingLimit / ClearedChargingLimit を送ります。`SmartChargingCtrlr.ExternalControlSignalsEnabled` が true であること（`set_variable` で設定可） |
 | `set_frequency` | `hz`（必須、40〜70。`null` で設定値に戻る）、`charger` | OCPP 2.1：シミュレートする系統周波数を設定します。`charger`（充電器 ID）を指定するとその充電器だけ（OCPP 2.1 であること）、省略すると実行中のすべての OCPP 2.1 充電器に適用されます（周波数は系統の性質なので、トラックの充電器が既定にはなりません）。メッセージは送らず、LocalFrequency のトランザクションが電力を調整します。影響を受ける OCPP 2.1 充電器がなければステップは失敗します。例：`- do: set_frequency` と `hz: 49.8` |
-| `set_voltage` | `v`（必須、0〜1000 V。`null` で設定値に戻る）、`charger` | OCPP 2.1：シミュレートする系統電圧（`voltage_v` と同じ表し方）を設定します。`charger` は `set_frequency` と同じ（省略 = 実行中のすべての OCPP 2.1 充電器）。メッセージは送らず、DER VoltWatt / VoltVar 制御が対応し、メーターの Voltage も従います。影響を受ける OCPP 2.1 充電器がなければステップは失敗します。例：`- do: set_voltage` と `v: 241.5` |
+| `set_voltage` | `v`（必須、0 超〜1000 V。`null` で設定値に戻る）、`charger` | OCPP 2.1：シミュレートする系統電圧（`voltage_v` と同じ表し方）を設定します。`charger` は `set_frequency` と同じ（省略 = 実行中のすべての OCPP 2.1 充電器）。メッセージは送らず、DER VoltWatt / VoltVar 制御が対応し、メーターの Voltage も従います。影響を受ける OCPP 2.1 充電器がなければステップは失敗します。例：`- do: set_voltage` と `v: 241.5` |
 | `wait` | `duration` | 待機（シミュレーション時間） |
 | `log` | `message` | イベントログに記録 |
 

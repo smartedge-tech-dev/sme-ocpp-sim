@@ -53,8 +53,8 @@ Voltage response (simulator choices; R04 gives the curves' units, not their x ax
 - Precedence as for the frequency controls: not in CentralFrequency / LocalFrequency nor Idle.
 - VoltWatt (R04.FR.53: yUnit PctMaxW / PctWAvail) caps the power exactly like a FreqWatt curve, on the voltage.
 - VoltVar (R04.FR.52: yUnit PctMaxVar / PctVarAvail; PctMaxW also, as R04 scenario #4 lists it) sets the reactive
-  power to y % of the configured maximum (``max_power_w``; PctMaxVar / PctMaxW) or of the available reserve
-  sqrt(max_power_w^2 - P^2) at the present active power P (PctVarAvail). Positive y = absorbing (inductive, the
+  power to y % of the EVSE maximum power (PctMaxVar / PctMaxW) or of the available reserve
+  sqrt(max^2 - P^2) at the present active power P (PctVarAvail). Positive y = absorbing (inductive, the
   sign of the DERCurvePointsType power factor rule). It replaces a ``setpointReactive`` of the profile: R04
   scenario #4 reports that case as the DER control taking over (NotifyDERAlarm; not sent automatically).
 """

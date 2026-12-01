@@ -258,7 +258,7 @@ class Step(_Strict):
     #: (default: every 2.1 charger).
     hz: Optional[float] = Field(None, ge=40, le=70)
     #: set_voltage: the grid voltage in V (null = back to the config value); ``charger`` as for set_frequency.
-    v: Optional[float] = Field(None, ge=0, le=1000)
+    v: Optional[float] = Field(None, gt=0, le=1000)
     charger: Optional[str] = Field(None, min_length=1)
     # set_monitor (with component / variable / instance / value above)
     type: Optional[Literal["UpperThreshold", "LowerThreshold", "Delta", "Periodic", "PeriodicClockAligned"]] = None

@@ -182,7 +182,7 @@ def build_registry(app: Any) -> McpRegistry:
         "grid_voltage_v, else voltage_v) of one charger, or of every 2.1 charger without charger. The DER VoltWatt / "
         "VoltVar controls act on it (x = % of voltage_v) and the meter Voltage follows it.", "POST",
         "/api/grid/voltage",
-        _obj({"v": {"type": "number", "minimum": 0, "maximum": 1000, "description": "Grid voltage in V"},
+        _obj({"v": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "Grid voltage in V"},
               "charger": {"type": "string", "description": "Charger id; omit for every OCPP 2.1 charger"}},
              cid=False), destructive=False)
     add("set_priority_charging", "OCPP 2.1 only: start (on true) or end (on false) priority charging of the "

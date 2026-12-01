@@ -208,14 +208,15 @@ DER 控制（R04 / R05）：
   - 多个生效时依次为 droop、FreqWatt 上限、VoltWatt 上限；结果保持在 profile 的 limit / dischargeLimit 之内。
   - VoltWatt：曲线（x = 电网电压相对标称 `voltage_v` 的 %，y = %）像 FreqWatt 曲线一样限制功率
     （`PctMaxW` / `PctWAvail`，R04.FR.53）。
-  - VoltVar：无功功率为 `max_power_w` 的 y %（`PctMaxVar`，以及 R04 场景 #4 也列出的 `PctMaxW`），或当前有功功率 P 下
-    可用余量 sqrt(`max_power_w`^2 - P^2) 的 y %（`PctVarAvail`），交易进行中以 Power.Reactive.Import / Export 上报。
+  - VoltVar：无功功率为上述 EVSE 最大功率的 y %（`PctMaxVar`，以及 R04 场景 #4 也列出的 `PctMaxW`），或当前有功功率 P 下
+    可用余量 sqrt(最大值^2 - P^2) 的 y %（`PctVarAvail`），交易进行中以 Power.Reactive.Import / Export 上报。
     其他 yUnit 忽略。
   - 电网电压立即生效（无阈值）。电表 Voltage 跟随它（由 `voltage_v` 按比例换算）；电流 / 功率换算仍用标称电压。
 
   **解释**（规范没有给出优先规则）：处于 CentralFrequency / LocalFrequency 的交易跟随其充电 profile，DER 频率控制不生效
   （Q07 的注释把这两种 profile 的目的定为频率支持，droop / Freq-Watt 则是并网规范的设置）；Idle 保持 0 W。其他
   operationMode 下生效中的控制都会应用。VoltWatt / VoltVar 同理。
+  VoltVar 不要求特定 operationMode，ChargingOnly 下同样生效（不依赖 DER 专用模式）。
 
   **解释**（R04 只规定各曲线的 yUnit，没有规定 x 轴）：VoltWatt / VoltVar 曲线的 x 轴取电网电压相对 `voltage_v` 的 %；
   VoltVar 的 y 为正 = 吸收（感性，即 DERCurvePointsType 说明中功率因数 y 的符号）；VoltVar 取代 profile 的
