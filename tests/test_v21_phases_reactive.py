@@ -300,3 +300,11 @@ def test_freq_watt_pct_w_avail_caps_the_profile_limit():
     assert st._der_response(Setting(limit=4000.0)).limit == pytest.approx(2000.0)  # 50 % of the limit
     assert st._der_response(Setting(limit=9000.0)).limit == pytest.approx(3000.0)  # the limit capped at 6000 W
     assert st._der_response(Setting()).limit == pytest.approx(3000.0)  # no limit: the maximum
+
+
+def test_rest_api_periods_null_an_unset_phase_pair():
+    from sme_ocpp_sim.web import _period_json
+
+    period = {"start_period": 0, "limit": 3000.0, "limit_l23": [1500.0, None], "setpoint_l23": [None, None]}
+    assert _period_json(period) == {"start_period": 0, "limit": 3000.0, "limit_l23": [1500.0, None],
+                                    "setpoint_l23": None}

@@ -495,6 +495,13 @@ class PrecheckOperatorBody(BaseModel):
     action: Literal["done", "skip"]
 
 
+def _period_json(period: Dict[str, Any]) -> Dict[str, Any]:
+    """A composite period for the REST API: an OCPP 2.1 per-phase pair (``*_l23``) with neither _L2 nor _L3 set
+    is null, not ``[null, null]`` (the GetCompositeSchedule wire format is built elsewhere and is unchanged)."""
+    return {k: (None if k.endswith("_l23") and isinstance(v, list) and all(x is None for x in v) else v)
+            for k, v in period.items()}
+
+
 def _router(engine: OcppEngine) -> APIRouter:
     r = APIRouter(prefix="/api", tags=["ocpp"])
 
@@ -625,7 +632,9 @@ def _router(engine: OcppEngine) -> APIRouter:
         res = rt.composite(cid_, duration, unit)
         if res.schedule is None:
             raise bad(400, f"composite schedule rejected ({res.status.value})")
-        return {"connector": cid_, "schedule_start": res.schedule_start, **jsonable_encoder(res.schedule)}
+        body = jsonable_encoder(res.schedule)
+        body["periods"] = [_period_json(p) for p in body.get("periods", [])]
+        return {"connector": cid_, "schedule_start": res.schedule_start, **body}
 
     @r.post("/chargers/{cid}/external-limit", summary="Set or remove an external charging limit (OCPP 2.0.1 / 2.1)")
     async def external_limit(cid: str, body: ExternalLimitBody = Body(default_factory=ExternalLimitBody)):
