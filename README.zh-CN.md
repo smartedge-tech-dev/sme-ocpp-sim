@@ -2,7 +2,7 @@
 
 <h1 align="center">SME OCPPSim</h1>
 
-<p align="center"><strong>一台电脑，模拟整个充电场站。</strong><br>支持 Smart Charging 的 OCPP 1.6J / 2.0.1 充电桩（另支持 OCPP 2.1 核心），用于 CSMS 与 EMS 测试，附带实时 Web UI。</p>
+<p align="center"><strong>一台电脑，模拟整个充电场站。</strong><br>支持 Smart Charging、V2X 与 DER 的 OCPP 1.6J / 2.0.1 / 2.1 充电桩，用于 CSMS 与 EMS 测试，带实时 Web UI。</p>
 
 <p align="center"><a href="https://smartedge-tech.com/zh/open-source/#ocpp-sim"><b>官网</b></a> · <a href="https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/"><b>文档</b></a> · <a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest"><b>下载</b></a></p>
 
@@ -14,23 +14,18 @@
 
 一个免费开源、带实时 Web UI 的 OCPP 充电桩模拟器（仿真软件），支持 Windows、Linux 和 Docker。可以模拟几十到几百台 AC 充电桩，插入虚拟 EV、启动和停止交易，并在浏览器中观察充电功率如何跟随 CSMS（SteVe、你自己的 CSMS、EMS……）下发的 Smart Charging profile 变化。
 
-- **OCPP 1.6J 充电桩。** Boot、Heartbeat、状态、Authorize、交易和 MeterValues；远程启动 / 停止、配置、复位、TriggerMessage、可用性、解锁和 DataTransfer。
-- **OCPP 2.0.1 充电站**，可与 1.6 充电桩任意混合：带离线队列的 TransactionEvent、RequestStart / StopTransaction、Reset、ChangeAvailability、TriggerMessage、UnlockConnector、Device Model（GetVariables / SetVariables / GetBaseReport，UI 中只读显示），以及带外部（EMS）限值的 2.0.1 Smart Charging。也支持 OCPP 2.1 核心（SEND / CALLRESULTERROR 帧格式，新增 2.1 消息的存储与应答），2.1 Smart Charging 的新增内容将在后续支持。
-- **功率闭环的 Smart Charging。** 支持 SetChargingProfile、ClearChargingProfile 和 GetCompositeSchedule。功率限值与应答 GetCompositeSchedule 的是同一个函数，计划与 MeterValues 不会不一致。规范未明确之处的解释全部写在文档中。
-- **EV 与功率模型。** 电池、SoC、充电曲线、相数、爬坡，以及日本 200 V 单相和三相三角形接法供电；Charging / SuspendedEV / SuspendedEVSE 由模型决定。
-- **单进程 200 台以上**，可单独或批量连接。
-- **认证、预约与维护（1.6 与 2.0.1）。** 本地授权列表与授权缓存、ReserveNow / CancelReservation，以及带状态通知和故障注入的固件升级、诊断 / 日志上传模拟。
-- **Security Profile 0 / 1 / 2 / 3**：`ws://`、HTTP Basic、带 Basic 认证的 `wss://`、带 TLS 客户端证书的 `wss://`；证书管理（用生成的 CSR 进行 SignCertificate、CertificateSigned、InstallCertificate 等）和 SecurityEventNotification。
-- **内置 Mini CSMS**（端口 9000）：在同一进程中运行的简易 OCPP 1.6J / 2.0.1 CSMS，无需 SteVe 即可试用，可查看充电站上报的内容，并用 JSON 编辑器发送任意 CALL。
-- **预检（pre-certification，不是认证）**：把 `cert/1.6` 与 `cert/2.0.1` 套件的 OCA 测试用例做成场景，对你的 CSMS 运行；可用命令行（`scenario run --suite`）或 Web UI 预检页面（时序图、下一步提示、单步模式）。CSMS 侧的步骤可由操作员钩子触发，结果包含 `no_operator` / `incomplete`（退出码 3）；`scenario diagram` 把用例画成时序图，`scripts/operator_drivers/` 里附有 SteVe 与 CitrineOS 的操作员驱动示例。详见[认证预检](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/certification-precheck/)。
-- **Excel 导入 / 导出与充电桩模板。** 在 Excel 中编辑充电桩列表，或从内置或自定义模板一次添加 N 台。
-- **帧日志** 记录每一个 OCPP 帧，可过滤并导出 JSON Lines；为测试脚本提供 HTTP API 和 WebSocket，为 AI 助手提供 MCP 端点。
-- **场景与流量（v0.3）。** 用 YAML 编写测试场景（模拟时钟上的并行轨道，数小时只需数秒），以 JSON 或 JUnit
-  输出通过 / 失败判定；可从 CLI（`scenario run`，内置示例用 `builtin:<名称>`）、HTTP API、MCP 或场景面板运行。
-  另有带 seed 的随机流量生成器（常驻负载）、带权重的车辆档案池，以及连接故障之外的异常开关（接受 RemoteStart
-  但不开始交易、电表值丢弃 / 乱序 / 噪声、慢应答）。
-- **YAML 配置**，可在浏览器中编辑并保存回文件（Windows exe 保存在 `~/.sme-ocpp-sim/config.yaml`）。
-- **英语、日语和简体中文。** UI 跟随浏览器语言。
+## 功能特性
+
+- **OCPP 1.6J、2.0.1 与 2.1**，可在一个进程中任意混合：带离线队列的交易、Device Model 与变量监控、本地授权、预约、模拟固件升级与日志上传。见 [OCPP 消息](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/messages/)。
+- **功率闭环的 Smart Charging**（1.6、2.0.1 与 2.1）：功率限值与应答 GetCompositeSchedule 的是同一个函数，计划与 MeterValues 不会不一致。见 [Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/smart-charging/)。
+- **OCPP 2.1 V2X 与 DER**：放电、operation mode、对模拟电网频率与电压的频率响应、分相与无功 setpoint、DER 控制、优先充电、电价（tariff）与周期事件流。见 [OCPP 2.1](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/messages/#ocpp-21)。
+- **EV 与功率模型**：电池、SoC、充电曲线、相数、功率爬坡与日本 200 V 供电；单进程 200 台以上。
+- **Security Profile 0 到 3**：`ws://`、HTTP Basic、`wss://` 与 TLS 客户端证书，以及证书管理和 1.6 Security Whitepaper。见 [安全配置文件](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/security-profiles/)。
+- **内置 Mini CSMS**（端口 9000）：同一进程中的 OCPP 1.6J / 2.0.1 / 2.1 CSMS（可选 `wss://`），可用 JSON 编辑器发送任意 CALL。见 [Mini CSMS](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/mini-csms/)。
+- **场景与流量**：在加速模拟时钟上运行的 YAML 测试场景，输出 JSON / JUnit 判定；带种子的随机流量生成器与故障 / 异常注入。见 [场景](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/scenarios/)。
+- **预检（pre-certification，不是认证）**：把 `cert/1.6` 与 `cert/2.0.1` 的 OCA 测试用例从命令行或 Web UI 预检页面对你的 CSMS 运行。见 [预检](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/certification-precheck/)。
+- **帧日志、Trace 与回放**：记录每一个 OCPP 帧并可过滤、导出；带版本的 trace 格式，`analyze` 分析与对另一 CSMS 的 `replay` 回放。见 [Trace 与回放](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/trace-replay/)。
+- **自动化与配置**：HTTP API 与 WebSocket、面向 AI 助手的 MCP 端点、Excel 导入 / 导出、充电桩模板，以及可在浏览器中编辑的 YAML 配置；UI 支持英语、日语和简体中文，浅色 / 深色主题。见 [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/http-api/)。
 
 SME OCPPSim 免费且采用 MIT 许可证，由 [smart-edge (智届科技)](https://smartedge-tech.com) 开发——可提供定制开发，详见 [商业支持与定制开发](#商业支持与定制开发)。
 
@@ -80,7 +75,7 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway ghcr.i
 ## 文档
 
 - [配置](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/configuration/)——YAML 的全部字段。从 UI 保存会重写整个 `chargers:` 块，所以不要在单台充电桩的条目里写注释。
-- [OCPP 消息](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/messages/)——1.6J / 2.0.1 支持与不支持的 action
+- [OCPP 消息](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/messages/)——1.6J / 2.0.1 / 2.1 支持与不支持的 action
 - [Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/smart-charging/)——规则与本实现的解释
 - [安全配置文件](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/security-profiles/)——Profile 0〜3 与证书管理
 - [Mini CSMS](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/mini-csms/)——端口 9000 上的内置 CSMS
@@ -89,6 +84,7 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway ghcr.i
 - [场景](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/scenarios/)——场景文件、判定、内置示例、`scenario run`
 - [认证预检](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/certification-precheck/)——对你的 CSMS 运行 `cert/1.6` 与 `cert/2.0.1` 两个套件（`scenario run --suite` 或 Web UI）（OCA 测试用例 ID、自写场景；不是认证）
 - [流量生成器](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/traffic/)——带 seed 的随机会话，用于常驻负载
+- [Trace 与回放](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/trace-replay/)——记录、分析会话，并对另一 CSMS 回放
 - [MCP、健康检查与日志](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/mcp/)——从 AI 助手操作充电桩（`/mcp`）、`/healthz`、`--log-format json`
 - [开发](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/development/)
 - [更新日志](CHANGELOG.md)
@@ -103,7 +99,7 @@ SME OCPPSim 是 smart-edge 免费、MIT 许可的协议模拟器系列之一。�
 |---|---|---|
 | [SME BACnetSim](https://github.com/smartedge-tech-dev/sme-bacnet-sim) | BACnet/IP 设备模拟器 | [文档](https://smartedge-tech-dev.github.io/sme-bacnet-sim/zh/) |
 | [SME ModbusSim](https://github.com/smartedge-tech-dev/sme-modbus-sim) | Modbus TCP / RTU / UDP / TLS 从站（Slave）模拟器 | [文档](https://smartedge-tech-dev.github.io/sme-modbus-sim/zh/) |
-| **SME OCPPSim**（本项目） | OCPP 1.6J / 2.0.1 充电桩模拟器 | [文档](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/) |
+| **SME OCPPSim**（本项目） | OCPP 1.6J / 2.0.1 / 2.1 充电桩模拟器 | [文档](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/) |
 
 smart-edge 全部开源工具：<https://smartedge-tech.com/zh/open-source/>
 

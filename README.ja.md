@@ -2,7 +2,7 @@
 
 <h1 align="center">SME OCPPSim</h1>
 
-<p align="center"><strong>ノート PC 1 台で、EV 充電器が並ぶ駐車場をまるごと再現。</strong><br>Smart Charging 対応の OCPP 1.6J / 2.0.1 充電器（OCPP 2.1 コアにも対応）を、CSMS・EMS の試験用にライブ Web UI 付きで。</p>
+<p align="center"><strong>ノート PC 1 台で、EV 充電器が並ぶ駐車場をまるごと再現。</strong><br>Smart Charging・V2X・DER 対応の OCPP 1.6J / 2.0.1 / 2.1 充電器を、ライブ Web UI 付きで CSMS・EMS の試験に。</p>
 
 <p align="center"><a href="https://smartedge-tech.com/open-source/#ocpp-sim"><b>Web サイト</b></a> · <a href="https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/"><b>ドキュメント</b></a> · <a href="https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest"><b>ダウンロード</b></a></p>
 
@@ -17,35 +17,18 @@ Windows / Linux / Docker で動作します。数十〜数百台の AC 充電器
 トランザクションの開始・停止を行いながら、CSMS（SteVe、自社の CSMS、EMS など）が送る Smart Charging プロファイルに
 充電電力が追従する様子をブラウザ上で確認できます。
 
-- **OCPP 1.6J の充電器。** Boot、Heartbeat、ステータス、Authorize、トランザクション、MeterValues に加え、
-  リモート開始・停止、設定、リセット、TriggerMessage、Availability、アンロック、DataTransfer に対応します。
-- **OCPP 2.0.1 の充電器**（1.6 の充電器と自由に混在可能）。オフラインキュー付きの TransactionEvent、
-  RequestStart / StopTransaction、Reset、ChangeAvailability、TriggerMessage、UnlockConnector、Device Model
-  （GetVariables / SetVariables / GetBaseReport。UI では参照のみ）、外部（EMS）制限値付きの 2.0.1 Smart Charging。
-  OCPP 2.1 のコアにも対応しています（SEND / CALLRESULTERROR のフレーミング、新しい 2.1 メッセージの保存と応答）。2.1 の Smart Charging 追加分は今後対応します。
-- **電力の閉ループを持つ Smart Charging（1.6 と 2.0.1）。** SetChargingProfile、ClearChargingProfile、GetCompositeSchedule に対応します。
-  電力の制限値は GetCompositeSchedule に応答するのと同じ関数で計算するため、計画と MeterValues が食い違いません。
-  仕様が定めていない点の解釈はすべてドキュメントに記載しています。
-- **EV と電力のモデル。** 電池、SoC、充電カーブ、相数、ランプ、日本の 200 V 単相・三相デルタ電源を扱い、
-  Charging / SuspendedEV / SuspendedEVSE はモデルから決まります。
-- **1 プロセスで 200 台以上**。個別または一括で接続できます。
-- **認証・予約・保守（1.6 と 2.0.1）。** ローカル認証リストと認証キャッシュ、ReserveNow / CancelReservation、
-  ステータス通知と故障注入付きのファームウェア更新・診断 / ログアップロードの模擬。
-- **セキュリティプロファイル 0 / 1 / 2 / 3**: `ws://`、HTTP Basic、Basic 認証付き `wss://`、TLS クライアント証明書付き `wss://`。
-  証明書管理（生成した CSR による SignCertificate、CertificateSigned、InstallCertificate など）と SecurityEventNotification。
-- **内蔵 Mini CSMS**（ポート 9000）: 同じプロセスで動くシンプルな OCPP 1.6J / 2.0.1 CSMS。SteVe なしで試せ、
-  ステーションが送った内容の確認や JSON エディターからの任意の CALL 送信ができます。
-- **事前チェック（プレチェック。認証ではありません）**: `cert/1.6` と `cert/2.0.1` スイートの OCA テストケースをシナリオとして CSMS に対して実行します。コマンドライン（`scenario run --suite`）または Web UI のプレチェック画面（シーケンス図、次の担当バナー、ステップ実行）から実行できます。CSMS 側のステップはオペレーターフックで発行でき、結果には `no_operator` / `incomplete`（終了コード 3）があります。`scenario diagram` はケースをシーケンス図に描き、SteVe と CitrineOS 向けのオペレータードライバーの例を `scripts/operator_drivers/` に同梱しています。[認証プレチェック](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/certification-precheck/)を参照してください。
-- **Excel のインポート / エクスポートと充電器テンプレート。** 充電器一覧を Excel で編集したり、
-  組み込みまたは独自のテンプレートから N 台を一括追加したりできます。
-- **フレームログ** ですべての OCPP フレームを絞り込み・JSON Lines エクスポート。テストスクリプト向けに HTTP API と WebSocket、AI アシスタント向けに MCP エンドポイントを提供します。
-- **シナリオとトラフィック（v0.3）。** YAML のテストシナリオ（シミュレーション時計上の並行トラック。数時間を数秒で実行）
-  を実行し、合否を JSON / JUnit で出力。CLI（`scenario run`、組み込み例は `builtin:<名前>`）、HTTP API、MCP、
-  シナリオパネルから使えます。常時負荷向けの seed 付きランダムトラフィック生成、重み付き車両プロファイルプール、
-  通信障害に加えて異常スイッチ（トランザクションを開始しない RemoteStart 受理、メーター値の欠落・順序入替・ノイズ、
-  応答遅延）も備えます。
-- **YAML 設定** をブラウザで編集し、ファイルへ保存できます（Windows exe は `~/.sme-ocpp-sim/config.yaml` に保存）。
-- **英語、日本語、簡体字中国語。** UI はブラウザの言語に従います。
+## 機能
+
+- **OCPP 1.6J・2.0.1・2.1** を 1 プロセスで自由に混在。オフラインキュー付きトランザクション、Device Model と変数監視、ローカル認証、予約、模擬ファームウェア更新・ログアップロード。[OCPP メッセージ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/) を参照。
+- **電力の閉ループを持つ Smart Charging**（1.6・2.0.1・2.1）。制限値は GetCompositeSchedule に応答するのと同じ関数で求めるため、計画と MeterValues が食い違いません。[Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/smart-charging/) を参照。
+- **OCPP 2.1 の V2X と DER**。放電、operation mode、模擬系統周波数・電圧への周波数応答、相別・無効電力の setpoint、DER 制御、優先充電、料金（tariff）、定期イベントストリーム。[OCPP 2.1](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/#ocpp-21) を参照。
+- **EV と電力のモデル**。電池、SoC、充電カーブ、相数、ランプ、日本の 200 V 電源。1 プロセスで 200 台以上を動かせます。
+- **セキュリティプロファイル 0〜3**。`ws://`、HTTP Basic、`wss://`、TLS クライアント証明書に加え、証明書管理と 1.6 Security Whitepaper。[セキュリティプロファイル](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/security-profiles/) を参照。
+- **内蔵 Mini CSMS**（ポート 9000）。同じプロセスで動く OCPP 1.6J / 2.0.1 / 2.1 の CSMS（`wss://` も可）で、任意の CALL を JSON エディターから送信できます。[Mini CSMS](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/mini-csms/) を参照。
+- **シナリオとトラフィック**。高速なシミュレーション時計で動く YAML テストシナリオと JSON / JUnit の判定、シード付きトラフィック生成、故障・異常の注入。[シナリオ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/scenarios/) を参照。
+- **事前チェック（プレチェック。認証ではありません）**。`cert/1.6` と `cert/2.0.1` の OCA テストケースを CLI または Web UI のプレチェック画面から CSMS に対して実行。[プレチェック](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/certification-precheck/) を参照。
+- **フレームログ・トレース・リプレイ**。全 OCPP フレームの絞り込みとエクスポート、バージョン付きトレース形式、`analyze` と別の CSMS への `replay`。[トレースとリプレイ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/trace-replay/) を参照。
+- **自動化と設定**。HTTP API と WebSocket、AI アシスタント向け MCP エンドポイント、Excel インポート / エクスポート、充電器テンプレート、ブラウザで編集できる YAML 設定。UI は英語・日本語・簡体字中国語、ライト / ダークテーマ。[HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/http-api/) を参照。
 
 SME OCPPSim は無償の MIT ライセンスで、[smart-edge (智届科技)](https://smartedge-tech.com) が開発しています —
 カスタム開発も承っています。[商用サポートとカスタム開発](#商用サポートとカスタム開発) をご覧ください。
@@ -99,7 +82,7 @@ SteVe の準備とすべてのオプションは [クイックスタート](http
 
 - [設定](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/configuration/) — YAML の全フィールド。UI から保存すると `chargers:` ブロック全体を書き直すため、
   個々の充電器エントリの中にはコメントを書かないでください。
-- [OCPP メッセージ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/) — 1.6J / 2.0.1 の対応・非対応のアクション
+- [OCPP メッセージ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/) — 1.6J / 2.0.1 / 2.1 の対応・非対応のアクション
 - [Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/smart-charging/) — ルールと本実装での解釈
 - [セキュリティプロファイル](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/security-profiles/) — プロファイル 0〜3 と証明書管理
 - [Mini CSMS](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/mini-csms/) — ポート 9000 の内蔵 CSMS
@@ -108,6 +91,7 @@ SteVe の準備とすべてのオプションは [クイックスタート](http
 - [シナリオ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/scenarios/) — シナリオファイル、判定、組み込み例、`scenario run`
 - [認証プレチェック](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/certification-precheck/) — お使いの CSMS に対する `cert/1.6` と `cert/2.0.1` スイート（`scenario run --suite` または Web UI）（OCA テストケース ID、独自シナリオ。認証ではありません）
 - [トラフィックジェネレーター](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/traffic/) — 常時負荷向けの seed 付きランダムセッション
+- [トレースとリプレイ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/trace-replay/) — セッションの記録・分析と、別の CSMS へのリプレイ
 - [MCP・ヘルスチェック・ログ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/mcp/) — AI アシスタントから充電器を操作（`/mcp`）、`/healthz`、`--log-format json`
 - [開発](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/development/)
 - [変更履歴](CHANGELOG.md)
@@ -124,7 +108,7 @@ Web UI と操作体系は共通なので、1 つ覚えれば他のシミュレ�
 |---|---|---|
 | [SME BACnetSim](https://github.com/smartedge-tech-dev/sme-bacnet-sim) | BACnet/IP デバイスシミュレータ | [ドキュメント](https://smartedge-tech-dev.github.io/sme-bacnet-sim/ja/) |
 | [SME ModbusSim](https://github.com/smartedge-tech-dev/sme-modbus-sim) | Modbus TCP / RTU / UDP / TLS スレーブ（サーバー）シミュレーター | [ドキュメント](https://smartedge-tech-dev.github.io/sme-modbus-sim/ja/) |
-| **SME OCPPSim**（本プロジェクト） | OCPP 1.6J / 2.0.1 充電器シミュレーター | [ドキュメント](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/) |
+| **SME OCPPSim**（本プロジェクト） | OCPP 1.6J / 2.0.1 / 2.1 充電器シミュレーター | [ドキュメント](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/) |
 
 smart-edge のオープンソースツール一覧: <https://smartedge-tech.com/open-source/>
 
