@@ -4,10 +4,13 @@
 # with a socket and a cable), CP-0009 an OCPP 2.1 AC and CP-0010 an OCPP 2.1 DC charging station (CCS2 + CHAdeMO
 # EVSE and a CCS2 EVSE), the others OCPP 1.6J chargers. The traffic generator is configured but not started (the
 # Traffic panel shows its plan).
-# __CSMS_URL__ / __CSMS201_URL__ / __CSMS21_URL__ are replaced by the script with the URLs of the in-process dev CSMS
-# peers (tests/peers/ocpp16_peer.py / tests/peers/ocpp201_peer.py, the latter also with subprotocol ocpp2.1).
-# CP-0009 (v2x.png) is on this simulator's own Mini CSMS instead (__MINI21_URL__, its port set with --csms-port):
+# __CSMS_URL__ / __CSMS201_URL__ are replaced by the script with the URLs of the in-process dev CSMS peers
+# (tests/peers/ocpp16_peer.py / tests/peers/ocpp201_peer.py).
+# The OCPP 2.1 stations are on this simulator's own Mini CSMS instead (__MINI21_URL__, its port set with --csms-port).
+# CP-0009 (v2x.png):
 # its plan sends a V2X TxProfile (CentralSetpoint, -3 kW) to the first transaction, so the EV discharges.
+# CP-0010 (evses-dc.png) is on that Mini CSMS too: its cost_per_kwh puts a totalCost into the answer to
+# the Ended event, so the script's card payment on EVSE 2 is settled with an amount (NotifySettlement Settled).
 # time_scale 60 makes power, energy and SoC move visibly while the screenshots are taken.
 
 simulation:
@@ -54,6 +57,7 @@ mini_csms:
   enabled: true
   port: 9000            # replaced by --csms-port
   versions: ["2.1"]
+  cost_per_kwh: 0.45
   plan:
     - at_s: 2
       after: transaction
@@ -181,7 +185,7 @@ chargers:
           - { id: 1, type: "cCCS2" }
     id_tags: ["04A1B2CC"]
     ocpp_version: "2.1"
-    csms_url: "__CSMS21_URL__"
+    csms_url: "__MINI21_URL__"
     meter_sample_interval_s: 5
     variables:
       - { component: OCPPCommCtrlr, variable: HeartbeatInterval, value: 10 }
