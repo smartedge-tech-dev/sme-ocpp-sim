@@ -34,6 +34,16 @@ tracks:
   - expect:
       frame:
         dir: tx
+        action: NotifyEvent
+        payload:
+          eventData.0.trigger: Periodic
+          eventData.0.component.name: FiscalMetering
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
         action: MeterValues
         payload:
           evseId: 1
@@ -41,6 +51,17 @@ tracks:
       then:
         message_type: CALLRESULT
     within: ${meter_within}
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyEvent
+        payload:
+          eventData.0.trigger: Periodic
+          eventData.0.component.name: FiscalMetering
+          eventData.0.component.evse.id: 1
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
   # A frame step only matches frames after the previous step's evidence, and the station sends evseId 0 first on
   # each boundary: this second evseId 0 MeterValues is therefore the next clock boundary (a later timestamp).
   - expect:
@@ -53,3 +74,13 @@ tracks:
       then:
         message_type: CALLRESULT
     within: ${meter_within}
+  - expect:
+      frame:
+        dir: tx
+        action: NotifyEvent
+        payload:
+          eventData.0.trigger: Periodic
+          eventData.0.component.name: FiscalMetering
+      then:
+        message_type: CALLRESULT
+    within: ${reply_within}
