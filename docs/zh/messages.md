@@ -178,7 +178,7 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | SetNetworkProfile | 支持 | 槽位 1-3（`NetworkConfigurationPriority` 的 valuesList）。无效槽位 / URL / 低于当前的 securityProfile 为 `Rejected`；当前连接所用槽位为 `Failed`；否则保存并 `Accepted`。站点不会切换到已保存的配置 |
 | SetVariableMonitoring | 支持 | UpperThreshold / LowerThreshold（数值变量，在 min/maxLimit 内）、Delta（> 0）、Periodic / PeriodicClockAligned；`UnknownComponent` / `UnknownVariable` / `UnsupportedMonitorType` / `Duplicate`（同类型同严重度）/ `Rejected`（未知或硬接线 id、严重度不在 0-9、监控已停用）。指定 id 即替换；触发的监控发送 NotifyEvent。超过 `MonitoringCtrlr.ItemsPerMessage[SetVariableMonitoring]` 时 CALLERROR |
 | SetVariables | 支持 | 检查取值（数据类型、上下限、取值列表）；ReadOnly 变量 `Rejected`；标记为需重启的变量应答 `RebootRequired`。修改立即生效，不会写回 YAML 文件 |
-| TriggerMessage | 支持 | BootNotification（仅在 Boot 未被接受时）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（测量项取自 `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification（当前 status）；其他请求的消息应答 `NotImplemented`。除 BootNotification 外，收到 BootNotification 应答前 `Rejected`，Accepted 与 Pending 期间发送；未知 EVSE `Rejected` |
+| TriggerMessage | 支持 | BootNotification（仅在 Boot 未被接受时）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（测量项取自 `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification（当前 status）、SignChargingStationCertificate（发送 SignCertificate）；SignV2GCertificate / SignCombinedCertificate（及 2.1 的 SignV2G20Certificate）应答 `NotImplemented`（ISO 15118 [不支持](#not-supported)，F06.FR.08）。除 BootNotification 外，收到 BootNotification 应答前 `Rejected`，Accepted 与 Pending 期间发送；未知 EVSE 对 StatusNotification / MeterValues / TransactionEvent `Rejected`，其他消息忽略 `evse` 照常发送（F06.FR.03，v0.6） |
 | UnlockConnector | 支持 | `Unlocked`；EVSE 交易进行中时 `OngoingAuthorizedTransaction`（不会停止交易）；未知 EVSE 或 connector 不为 1 时 `UnknownConnector` |
 | UnpublishFirmware | 支持 | 发布进行中为 `DownloadOngoing`，已发布文件的 checksum 为 `Unpublished`，否则 `NoFirmware` |
 | UpdateFirmware | 支持 | 默认仅模拟（不下载也不校验）：DownloadScheduled（`retrieveDateTime` 在未来）→ Downloading → Downloaded → SignatureVerified（带 `signature` 时）→ InstallScheduled（`installDateTime` 在未来）→ 没有交易的 EVSE 在交易全部结束前为 `Unavailable` → Installing → InstallRebooting → 重启（BootNotification reason `FirmwareUpdate`）→ Installed。下载失败时按 `retries` / `retryInterval` 重试；取消尚未安装的更新时为 `AcceptedCanceled`，安装中为 `Rejected`（reasonCode `Installing`）。时长与失败注入：每台充电桩的 `maintenance`：`fail_install: true` 以 InstallationFailed 结束，`fail_install_verification: true` 以 InstallVerificationFailed 结束（Installing 之后，不重启），`uncancellable: true` 时更新进行期间收到的请求回 `Rejected`（reasonCode `UnableToCancel`），正在进行的更新继续。未启用 `maintenance.real_transfer` 时所有 `signature` 都视为有效，校验失败用 `fail_signature: true` 代替（InvalidSignature）。启用 `maintenance.real_transfer` 时通过 HTTP(S) 真实下载；带签名的请求在签名证书无效时应答 `InvalidCertificate`（+ InvalidFirmwareSigningCertificate），下载后校验签名（InvalidSignature）；ftp:// 失败（DownloadFailed）。 |
@@ -303,7 +303,7 @@ DER 控制（R04 / R05）：
 | `limitAtSoC` | EV 的 SoC 不低于 `soc` 时，限值和 setpoint（含 `limit_L2` / `_L3`、`setpoint_L2` / `_L3`）以该上限封顶（未来时段也用当前 SoC） |
 | `maxOfflineDuration` | 离线超过该秒数后 profile 失效；重连时，已过期且 `invalidAfterOfflineDuration` 为 true 的被删除，其余恢复有效。从未连接过的充电站视为在线（首次连接前不计离线时间） |
 | 运行模式变化 | 发送 TransactionEvent `Updated`，triggerReason `OperationModeChanged`，带 `transactionInfo.operationMode` |
-| 放电物理模型 | 放电时功率为负，最多放到 SoC 10 %，上限与 EV 的充电上限相同。Energy.Active.Import.Register 与 Energy.Active.Export.Register 都只增不减；交易放过电后，Export 测量值与 Import 测量值一起上报。Web UI 显示带符号的功率、放电电量和运行模式 |
+| 放电物理模型 | 放电时功率为负，最多放到 SoC 10 %，上限与 EV 的充电上限相同。Energy.Active.Import.Register 与 Energy.Active.Export.Register 都只增不减；Export 寄存器大于 0 后，Export 测量值与 Import 测量值一起上报（之后的交易中也是如此）。Web UI 显示带符号的功率、放电电量和运行模式 |
 | V2XChargingCtrlr | `Enabled`（true，可读写；false = 不放电、不允许双向模式）、`SupportedEnergyTransferModes`、`SupportedOperationModes`、`LocalFrequencyUpdateThreshold`（mHz，默认 10，可读写） |
 | SmartChargingCtrlr.SetpointPriority | OptionList `ExternalSystem`（默认）或 `CSMS`（可读写）：外部 setpoint 与 CSMS setpoint 同时存在时哪个优先（Q06.FR.21 / FR.22） |
 | evseSleep（Q10） | `SmartChargingCtrlr.SupportsEvseSleep` 为 true（只读）。带 `evseSleep` true 的 Idle 时段生效期间，每条 TransactionEvent 都带 `evseSleep` true（Q10.FR.03 / FR.04）；EVSE 进入休眠或唤醒时不会额外发送 TransactionEvent（Q10 没有要求；进入 Idle 时已发送 OperationModeChanged）；Idle 为 0 W；带 `setpointReactive` 的 Idle 时段 `Rejected` `InvalidSchedule`（Q10.FR.01 / FR.02）。Web UI 与快照按连接器显示 `evse_sleep` |
@@ -428,7 +428,7 @@ Web UI 中（仅 OCPP 2.1 充电桩）**刷卡支付** 是 connector 的按钮�
 
 | 功能 | 消息 / 范围 | 认证预检 |
 |---|---|---|
-| ISO 15118 / Plug & Charge（经 OCPP 的 V2G，付费标准） | Get15118EVCertificate、GetCertificateStatus、GetCertificateChainStatus（2.1）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、合同证书、ISO 15118-20 重新协商 | TC_A_12、TC_C_50 / 51 / 52、TC_K_53 / 55 / 57 / 58 / 59、TC_M_15 不覆盖 |
+| ISO 15118 / Plug & Charge（经 OCPP 的 V2G，付费标准） | Get15118EVCertificate、GetCertificateStatus、GetCertificateChainStatus（2.1）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、合同证书、ISO 15118-20 重新协商；TriggerMessage 的 SignV2GCertificate / SignCombinedCertificate / SignV2G20Certificate（2.1）应答 `NotImplemented` | TC_A_12、TC_C_50 / 51 / 52、TC_K_53 / 55 / 57 / 58 / 59、TC_M_15 不覆盖 |
 | 低于 1.2 的 TLS | 安全配置 2 / 3 只使用 TLS 1.2 及以上 | TC_A_06 不覆盖 |
 | FTP / SFTP 文件传输 | `maintenance.real_transfer` 只走 HTTP(S)；`ftp://` / `sftp://` 地址会失败（DownloadFailed / UploadFailure） | - |
 | DC 枪间功率分配、温度降额 | 每个 DC EVSE 各有自己的 `max_power_w` | - |

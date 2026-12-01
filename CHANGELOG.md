@@ -187,8 +187,22 @@ supported (see "Not supported" on the messages page).
 - Certification pre-check: TC_C_48_CSMS (two EVSEs, only the selected transaction ends StopAuthorized / MasterPass)
   and TC_E_11/J_04/J_11_CSMS (real signatures, `signingMethod` ECDSA-secp256r1-SHA256 / `encodingMethod` OCMF
   checked) are now covered (2.0.1: 213 covered, 27 partial, 11 not covered).
+- OCPP 2.0.1 / 2.1 TriggerMessage subset reviewed against F06: every MessageTriggerEnumType value the station can
+  send is served; SignV2GCertificate / SignCombinedCertificate / SignV2G20Certificate (2.1) stay `NotImplemented`
+  (ISO 15118 is not supported).
+- OCPP 2.0.1 / 2.1 Device Model: the FiscalMetering component with the variables the Appendices define for it
+  (ReadOnly, live): `EnergyImportRegister` at the station tier and per EVSE (the reading of the FiscalMetering
+  NotifyEvent), `EnergyImport` per EVSE, `EnergyExportRegister` at the station tier and per EVSE (a per-EVSE
+  cumulative export register that grows while a 2.1 EVSE discharges and stays 0 on 2.0.1; the same value as the
+  `Energy.Active.Export.Register` meter value), `EnergyExport` per EVSE, `PublicKey` with `meter.signed`.
 
 ### Changed
+
+- **Behaviour change** (OCPP 2.1): `Energy.Active.Export.Register` now carries over between transactions like the
+  import register, instead of restarting at 0 with each transaction; once it is above 0 the Export measurands are
+  reported next to the Import ones, also while the EVSE is idle and in later transactions. `energy_export_wh` in the
+  connector snapshot (HTTP API, MCP) and the Web UI "Export energy" are now this cumulative register (not 0 when
+  idle).
 
 - **Behaviour change**: Mini CSMS plan items with `${...}` placeholders but an `after` other than `transaction` are
   now rejected as a config validation error (only `after: transaction` has placeholder values); a config that had
@@ -223,6 +237,9 @@ supported (see "Not supported" on the messages page).
 
 ### Fixed
 
+- OCPP 2.0.1 / 2.1 TriggerMessage: an `evse` not relevant to the requested message (BootNotification, Heartbeat,
+  LogStatusNotification, FirmwareStatusNotification, PublishFirmwareStatusNotification,
+  SignChargingStationCertificate) is ignored and the message sent (F06.FR.03); it was `Rejected` for an unknown EVSE.
 - OCPP 2.1 per-phase meter values of an EVSE with its own `phases` in the `evses` tree use that EVSE's phase count
   (they used the charger's).
 - OCPP 1.6 StopTransaction `transactionData` readings keep the OCMF identification (IS / ID) after the connector's

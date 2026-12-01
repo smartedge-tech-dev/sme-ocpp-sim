@@ -832,7 +832,7 @@ class Station21(Station201):
         if not name or name not in self.dm.list_value(CUSTOM_TRIGGERS):  # F06.FR.19
             return R(status=TriggerMessageStatusEnumType.not_implemented)
         targets = self._addressed(req.evse)
-        if targets is None:
+        if targets is None:  # the evse id goes into the payload, so it is relevant here (F06.FR.03)
             return R(status=TriggerMessageStatusEnumType.rejected, status_info=self._info(REASON_UNKNOWN_EVSE))
         if self.host.registration not in (d.BootStatus.ACCEPTED.value, d.BootStatus.PENDING.value):
             return R(status=TriggerMessageStatusEnumType.rejected)
@@ -2813,13 +2813,14 @@ class Station21(Station201):
             out = [replace(x, value=round(amps[_PHASE_NAMES.index(x.phase)], CURRENT_DECIMALS))
                    if x.measurand == CURRENT and x.phase in _PHASE_NAMES else x for x in out]
         wanted = [x for x in measurands if x in EXPORT_MEASURANDS]
-        if r is not None and (r.energy_active_export_register_wh > 0 or r.power_active_export_w > 0):
+        # the export register is the EVSE's (carried over between transactions, like Import.Register): once
+        # above 0 the Export measurands are reported next to the Import ones, also while idle
+        if e.export_wh > 0 or (r is not None and r.power_active_export_w > 0):
             wanted += [_COMPANION[x] for x in measurands if x in _COMPANION]
         extra: List[d.Sample] = []
         for name in dict.fromkeys(wanted):
             if name == EXPORT_ENERGY:
-                extra.append(d.Sample(name, round(r.energy_active_export_register_wh) if r else 0, "Wh",
-                                      location=LOCATION))
+                extra.append(d.Sample(name, round(e.export_wh), "Wh", location=LOCATION))
             elif name == EXPORT_POWER:
                 extra.append(d.Sample(name, round(r.power_active_export_w, POWER_DECIMALS) if r else 0.0, "W",
                                       location=LOCATION))
@@ -3206,7 +3207,7 @@ class Station21(Station201):
                 continue
             e = self.evses[c["evse_id"]]
             c["battery_slot"] = e.id in self.slot_batteries
-            c["energy_export_wh"] = round(e.pw.energy_export_wh, 3) if e.pw is not None else 0.0
+            c["energy_export_wh"] = round(e.export_wh, 3)  # the export register, like meter_wh
             c["operation_mode"] = (self._modes.get(e.id) or MODE.charging_only).value if e.tx is not None else None
             c["priority_charging"] = e.id in self.priority
             until = self._web_payment_until(e)

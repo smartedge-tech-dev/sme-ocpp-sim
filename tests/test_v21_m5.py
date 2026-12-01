@@ -178,6 +178,9 @@ def test_custom_trigger_battery_swap_and_web_payment():
                 assert res["getVariableResult"][0]["attributeValue"] == "com.example.Diag"
                 assert (await _call(csms, v, "TriggerMessage", {"requestedMessage": "CustomTrigger",
                                                                 "customTrigger": "nope"}))["status"] == "NotImplemented"
+                # F06.FR.08: ISO 15118 (not supported) -> NotImplemented
+                assert (await _call(csms, v, "TriggerMessage", {"requestedMessage": "SignV2G20Certificate"})
+                        )["status"] == "NotImplemented"
                 assert (await _call(csms, v, "TriggerMessage", {"requestedMessage": "CustomTrigger",
                                                                 "customTrigger": "com.example.Diag"}))["status"] == "Accepted"
                 await _until(lambda: _events(csms, "DataTransfer"))

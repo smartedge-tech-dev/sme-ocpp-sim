@@ -148,7 +148,9 @@ Interpretations (not defined by the spec)
   as timestamp, variable EnergyImportRegister (Appendices: the cumulative import reading) with the Wh register as
   actualValue; the component carries the EVSE (none for evseId 0, the station-level meter). Interpretation: the
   cases name only the component and the trigger, so the variable is the one billing reading the Appendices list
-  for FiscalMetering; it is not a device model variable (FiscalMetering is optional there).
+  for FiscalMetering. v0.6: the FiscalMetering component is in the device model (ReadOnly, live; see
+  ``_fiscal_variables``): EnergyImportRegister there reads the same register as the event's actualValue, and
+  EnergyExportRegister the per-EVSE Energy.Active.Export.Register of the MeterValues (2.1 discharge; 0 on 2.0.1).
 - Operator fault codes are the fault-type values of ``ReasonEnumType`` (:attr:`Station201.fault_codes`): a 2.0.1
   StatusNotification has no error code, so the code is only the ``stoppedReason`` of an interrupted transaction
   (NotifyEvent is not sent).
@@ -284,10 +286,13 @@ Interpretations (not defined by the spec)
   LogStatusNotification sends ``Uploading`` (with the requestId) while a log upload runs, else ``Idle`` (F06.FR.13 /
   FR.14, N01.FR.13); FirmwareStatusNotification sends the last sent status with its requestId, ``Idle`` when that
   was ``Installed`` or none was sent (L02.FR.16 / FR.17, F06.FR.16; a stopped charger forgets an unfinished
-  update, so it answers ``Idle``). An unknown EVSE or a connector other than 1 is ``Rejected``.
+  update, so it answers ``Idle``). An unknown EVSE or a connector other than 1 is ``Rejected`` for
+  StatusNotification / MeterValues / TransactionEvent; for the other messages ``evse`` is not relevant and is
+  ignored, the message is still sent (F06.FR.03, v0.6).
   SignChargingStationCertificate is ``Accepted`` and sends a SignCertificateRequest (M8, below);
   PublishFirmwareStatusNotification: see PublishFirmware below. The other ``requestedMessage`` values
-  (SignV2GCertificate, SignCombinedCertificate: ISO 15118) answer ``NotImplemented``.
+  (SignV2GCertificate, SignCombinedCertificate, 2.1 SignV2G20Certificate: ISO 15118) answer ``NotImplemented``
+  (F06.FR.08).
 - Security (M8, A02 / A04 / M03 - M05; ``runtime.security`` has the shared interpretations): the CSR of a
   SignCertificateRequest (``certificateType`` ChargingStationCertificate) has CN = ``serial`` (the charger id
   without one, A00.FR.511) and O = SecurityCtrlr.OrganizationName (A00.FR.509). CertificateSigned is ``Accepted``
@@ -452,6 +457,10 @@ SOC_LOCATION = "EV"
 #: The NotifyEvent sent with each clock-aligned MeterValues (TC_J_01 / TC_J_02_CSMS, see the module docstring).
 FISCAL_METERING = "FiscalMetering"
 FISCAL_REGISTER = "EnergyImportRegister"
+FISCAL_SESSION = "EnergyImport"
+FISCAL_EXPORT_REGISTER = "EnergyExportRegister"
+FISCAL_EXPORT_SESSION = "EnergyExport"
+FISCAL_PUBLIC_KEY = "PublicKey"
 
 #: Connector id of every EVSE (one connector per EVSE, plan §11.1 Q11).
 CONNECTOR_ID = 1
@@ -528,6 +537,8 @@ REASON_INVALID_CERTIFICATE = "InvalidCertificate"
 TRIGGERABLE = frozenset({MT.boot_notification, MT.heartbeat, MT.status_notification, MT.meter_values,
                          MT.transaction_event, MT.log_status_notification, MT.firmware_status_notification,
                          MT.sign_charging_station_certificate, MT.publish_firmware_status_notification})
+#: TriggerMessage values the ``evse`` field is relevant to; for the others it is ignored (F06.FR.03).
+EVSE_TRIGGERS = frozenset({MT.status_notification, MT.meter_values, MT.transaction_event})
 #: idToken types a RequestStartTransaction never authorizes, also with AuthorizeRemoteStart (F01.FR.02).
 NOT_AUTHORIZED_TYPES = frozenset({IdTokenEnumType.central, IdTokenEnumType.no_authorization})
 _ACCEPTED, _PENDING = d.BootStatus.ACCEPTED.value, d.BootStatus.PENDING.value
@@ -596,6 +607,12 @@ class _Evse:
     pending_reservation: Optional[int] = None  # the reservation ``pending_tag`` used (H03.FR.09)
     tx: Optional[_Tx] = None
     meter_wh: float = 0.0
+    session_wh: int = 0  # Wh of the last ended transaction (FiscalMetering.EnergyImport)
+    #: Energy.Active.Export.Register (Wh): the cumulative discharge (2.1 V2X; stays 0 on 2.0.1), seeded into
+    #: every transaction's PowerState like ``meter_wh`` so MeterValues and FiscalMetering read the same register.
+    export_wh: float = 0.0
+    export_start_wh: int = 0  # ``export_wh`` at the start of the running transaction
+    session_export_wh: int = 0  # exported Wh of the last ended transaction (FiscalMetering.EnergyExport)
     pw: Optional[PowerState] = None
     vehicle: Optional[Vehicle] = None  # EV of the running session (``host.vehicle``), with ``pw``
     last_mono: Optional[float] = None
@@ -686,7 +703,7 @@ class Station201(VersionStation):
                            certificate_entries=lambda: self.security.certificate_entries,
                            extra=self._extra_variables(cfg)
                            + dm.display_message_variables(lambda: len(self._live_messages()))
-                           + dm.monitoring_variables())
+                           + dm.monitoring_variables() + self._fiscal_variables())
         self.dm.models = self.models
         #: Variable monitors (v0.4, N02 - N08; ``monitoring``); events held while offline (N07.FR.04).
         self.monitors = MonitorStore(self.dm)
@@ -784,6 +801,49 @@ class Station201(VersionStation):
         """Device Model variables beyond the standard set: the 2.0.1 TariffCostCtrlr (I02); ``protocol.v21``
         replaces them with its 2.1 set."""
         return dm.tariff_cost_variables()
+
+    def _fiscal_variables(self) -> List[dm.Variable]:
+        """The FiscalMetering component (v0.6; Appendices dm_components_vars, Part 2 §2.8.26), ReadOnly, live, at
+        the station tier (the grid meter, evseId 0 of the aligned MeterValues: the EVSE sum) and per EVSE:
+        EnergyImportRegister (the Wh register, the actualValue of the FiscalMetering NotifyEvent), EnergyImport (Wh
+        of the running transaction, else of the last ended one; per EVSE only), their export counterparts
+        EnergyExportRegister (``_Evse.export_wh``, the Energy.Active.Export.Register of the MeterValues: grows only
+        while a 2.1 EVSE discharges, stays 0 on 2.0.1) and EnergyExport, and, with ``meter.signed``, PublicKey
+        (the meter signing key)."""
+        def ro(name: str, getter: Callable[[], str], evse_id: Optional[int] = None,
+               data_type: Any = dm.DT.decimal, unit: Optional[str] = "Wh") -> dm.Variable:
+            return dm.Variable(FISCAL_METERING, name, data_type, {dm.AT.actual: getter()}, evse_id=evse_id,
+                               mutability=dm.MU.read_only, derived=True, unit=unit, getter=getter)
+
+        def register(i: Optional[int]) -> str:
+            evses = self.evses.values() if i is None else [self.evses[i]]
+            return dm._decimal(sum(round(e.meter_wh) for e in evses))
+
+        def session(i: int) -> str:
+            e = self.evses[i]
+            return dm._decimal(round(e.meter_wh) - e.tx.meter_start_wh if e.tx is not None else e.session_wh)
+
+        def export_register(i: Optional[int]) -> str:
+            evses = self.evses.values() if i is None else [self.evses[i]]
+            return dm._decimal(sum(round(e.export_wh) for e in evses))
+
+        def export_session(i: int) -> str:
+            e = self.evses[i]
+            return dm._decimal(round(e.export_wh) - e.export_start_wh if e.tx is not None else e.session_export_wh)
+
+        signer = self.meter_signer
+        out = [ro(FISCAL_REGISTER, functools.partial(register, None)),
+               ro(FISCAL_EXPORT_REGISTER, functools.partial(export_register, None))]
+        if signer is not None:
+            out.append(ro(FISCAL_PUBLIC_KEY, lambda: signer.public_key, data_type=dm.DT.string, unit=None))
+        for i in self.evses:
+            out += [ro(FISCAL_REGISTER, functools.partial(register, i), i),
+                    ro(FISCAL_SESSION, functools.partial(session, i), i),
+                    ro(FISCAL_EXPORT_REGISTER, functools.partial(export_register, i), i),
+                    ro(FISCAL_EXPORT_SESSION, functools.partial(export_session, i), i)]
+            if signer is not None:
+                out.append(ro(FISCAL_PUBLIC_KEY, lambda: signer.public_key, i, dm.DT.string, None))
+        return out
 
     # ================================================================== session (called by the shell)
 
@@ -1303,7 +1363,7 @@ class Station201(VersionStation):
         if e.pw is not None and not self.host.paused:  # paused: frozen, the interval just restarts
             dt = max(0.0, now - e.last_mono) if e.last_mono is not None else 0.0
             self._step_power(e, dt)
-            e.meter_wh = e.pw.energy_wh
+            e.meter_wh, e.export_wh = e.pw.energy_wh, e.pw.energy_export_wh
         e.last_mono = now
 
     def _step_power(self, e: _Evse, dt: float) -> None:
@@ -1500,7 +1560,8 @@ class Station201(VersionStation):
             e.driver_texts["tariff"] = personal
         # a fresh EV session (drawn from the pool for ev_model: pool), by operator-API connector number
         e.vehicle = self._new_vehicle(e)
-        e.pw = PowerState(soc_pct=e.vehicle.initial_soc_pct, energy_wh=e.meter_wh)
+        e.pw = PowerState(soc_pct=e.vehicle.initial_soc_pct, energy_wh=e.meter_wh, energy_export_wh=e.export_wh)
+        e.export_start_wh = int(round(e.export_wh))
         e.last_mono = None
         if profile is not None:
             self._bind_profile(e, tx, *profile)
@@ -1541,6 +1602,8 @@ class Station201(VersionStation):
         if e.meter_task is not None and e.meter_task is not asyncio.current_task():
             e.meter_task.cancel()
         e.meter_task = None
+        e.session_wh = round(e.meter_wh) - tx.meter_start_wh
+        e.session_export_wh = round(e.export_wh) - e.export_start_wh
         e.tx, e.pw, e.vehicle, e.last_mono, e.finishing = None, None, None, None, e.plugged
         self.profiles.end_transaction(e.id, tx.tx_id)
         self._queue_event(e, tx, TransactionEventEnumType.ended, trigger,
@@ -2646,7 +2709,8 @@ class Station201(VersionStation):
         what = req.requested_message
         if what not in TRIGGERABLE:
             return answer(TriggerMessageStatusEnumType.not_implemented)
-        targets = self._addressed(req.evse)
+        # F06.FR.03: an evse not relevant to the requested message is ignored and the message still sent.
+        targets = self._addressed(req.evse if what in EVSE_TRIGGERS else None)
         if targets is None:
             return answer(TriggerMessageStatusEnumType.rejected, REASON_UNKNOWN_EVSE)
         if what is MT.boot_notification:

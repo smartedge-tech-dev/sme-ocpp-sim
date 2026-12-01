@@ -400,6 +400,7 @@ def test_dc_serves_the_export_measurands_on_2_1():
     rt, st = _rt("2.1", current_type="DC", max_power_w=50000)
     e = _charge(st, "2.1", DC_EV, 50.0, -17500.0)
     e.pw = PowerState(soc_pct=50.0, power_w=-17500.0, energy_export_wh=12.0)
+    e.export_wh = 12.0  # the EVSE register (synced from the power state on every step)
     v = _values(st._samples(e, ["Power.Active.Export", "Current.Export", "Energy.Active.Export.Register",
                                 "Voltage"]))
     assert v[("Power.Active.Export", None)] == 17500.0 and v[("Current.Export", None)] == 50.0
