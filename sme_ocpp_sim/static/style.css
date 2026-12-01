@@ -6,16 +6,16 @@
    Override only --accent / --accent-ink / --accent-weak: the vendor area uses --vendor-accent
    (fixed brand blue) and must not follow the product accent. */
 :root {
-  --accent: #b45309; --accent-ink: #ffffff; --accent-weak: #fef3c7;
+  --accent: #b45309; --accent-ink: #ffffff; --accent-weak: #fef3c7; --chart-power: #2563eb;
 }
 /* KEEP IN SYNC with the prefers-color-scheme block below. */
 :root[data-theme="dark"] {
-  --accent: #fbbf24; --accent-ink: #451a03; --accent-weak: #78350f;
+  --accent: #fbbf24; --accent-ink: #451a03; --accent-weak: #78350f; --chart-power: #60a5fa;
 }
 /* KEEP IN SYNC with :root[data-theme="dark"] above. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --accent: #fbbf24; --accent-ink: #451a03; --accent-weak: #78350f;
+    --accent: #fbbf24; --accent-ink: #451a03; --accent-weak: #78350f; --chart-power: #60a5fa;
   }
 }
 
@@ -88,14 +88,14 @@ select option:disabled { color: var(--muted); }
 .legend { display: flex; gap: 16px; font-size: 11px; color: var(--muted); }
 .lg::before { content: ""; display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: middle; }
 .lg-limit::before { background: var(--bad); }
-.lg-power::before { background: var(--accent); }
+.lg-power::before { background: var(--chart-power); }
 .lg-soc::before { background: var(--ok); }
 .chart svg { width: 100%; height: auto; max-height: 260px; display: block; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart .axis { fill: var(--muted); font-size: 10px; font-family: var(--font); }
 .chart .now { stroke: var(--muted); stroke-dasharray: 3 3; }
 .chart .l-limit { stroke: var(--bad); fill: none; stroke-width: 2; }
-.chart .l-power { stroke: var(--accent); fill: none; stroke-width: 2; }
+.chart .l-power { stroke: var(--chart-power); fill: none; stroke-width: 2; }
 .chart .l-soc { stroke: var(--ok); fill: none; stroke-width: 1.5; stroke-dasharray: 4 2; }
 .plist { list-style: none; margin: 0; padding: 0; font-size: 12px; }
 .plist li { padding: 3px 0; border-top: 1px solid var(--line); }
