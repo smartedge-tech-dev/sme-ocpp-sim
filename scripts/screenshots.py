@@ -1,15 +1,15 @@
 """Make the README / documentation screenshots (dev only).
 
 Starts the dev CSMS peers ``tests/peers/ocpp16_peer.py`` and ``tests/peers/ocpp201_peer.py`` in-process
-(MobilityHouse ``ocpp``, a dev dependency; the 2.0.1 peer runs twice, once with subprotocol ``ocpp2.1``),
-runs the simulator with the mixed 1.6 / 2.0.1 / 2.1 site
+(MobilityHouse ``ocpp``, a dev dependency), runs the simulator with the mixed 1.6 / 2.0.1 / 2.1 site
 ``scripts/screenshots.yaml`` in a temporary directory on a free port of 127.0.0.1, starts a transaction on every
 charger, sends a TxDefaultProfile to the 2.0.1 station CP-0001 and sets an external (EMS) limit on it (the 2.1
-station CP-0009 is on the site's own Mini CSMS, whose plan makes its EV discharge with a V2X TxProfile), and
-captures the web UI with Playwright in English, Japanese and Chinese (light) plus a dark overview: overview, live
-GIF, smart charging, frames, variables, settings, EVSE cards (charger.png), add charger, the OCPP 2.1 AC station
-(v2x.png) and DC station with an evses tree (evses-dc.png), the impairments dialog, the scenario and traffic
-panels. PNGs wider than 1280 px are scaled down. A second
+stations CP-0009 / CP-0010 are on the site's own Mini CSMS, whose plan makes CP-0009's EV discharge with a V2X
+TxProfile), pays one charging session on CP-0010 by card (card payment, settled with the Mini CSMS's totalCost) and
+sends a VAT number, and captures the web UI with Playwright in English, Japanese and Chinese (light) plus a dark
+overview: overview, live GIF, smart charging, frames, variables, settings, EVSE cards (charger.png), add charger,
+the OCPP 2.1 AC station (v2x.png) and DC station with an evses tree and its payment UI (evses-dc.png), the
+impairments dialog, the scenario and traffic panels. PNGs wider than 1280 px are scaled down. A second
 simulator runs ``configs/mini-csms-demo.yaml`` (two chargers on the built-in Mini CSMS, its port moved to a free
 one, heartbeat interval 15 s, chargers authorizing at the CSMS) for the Mini CSMS panel and, against that Mini CSMS, for the pre-check page
 (``cert/1.6`` TC_001 / TC_003 / TC_012 in auto mode, then TC_003 in step mode and one step's details).
@@ -62,10 +62,14 @@ LANGS = ("en", "ja", "zh")
 STORAGE = "sme-ocpp-sim"           # data-storage prefix of the shell script tag (index.html)
 VIEWPORT = {"width": 1440, "height": 1000}
 WIDE = {"width": 1600, "height": 1100}  # Japanese wide image (plan §9)
+CARDS_VIEWPORT = {"width": 1440, "height": 1400}  # charger.png / v2x.png / evses-dc.png: the whole detail pane
 FOCUS = "CP-0001"                  # the OCPP 2.0.1 station with the Smart Charging profile
 CARDS = "CP-0002"                  # the OCPP 2.0.1 station with an evses tree shown in charger.png
 V21 = "CP-0009"                    # the OCPP 2.1 AC station shown in v2x.png
 DC = "CP-0010"                     # the OCPP 2.1 DC station (evses tree, CCS2 + CHAdeMO) shown in evses-dc.png
+MINI21 = (V21, DC)                 # the stations on the site's own Mini CSMS
+PAY_EVSE, PAY_CHARGE_S = 2, 8      # card payment of DC (evses-dc.png): its EVSE, charging time before the stop
+VAT_NUMBER = "DE123456789"         # VatNumberValidation of DC (evses-dc.png)
 MAX_WIDTH = 1280                   # PNGs wider than this are scaled down (documentation images)
 EXTERNAL_LIMIT_W = 5000            # external (EMS) limit of the whole FOCUS station
 WARMUP_S = 15                      # let power ramp and frames accumulate before the first page
@@ -196,6 +200,7 @@ CROP_VARS_JS = """() => {
 
 # The detail pane from its top edge down to the bottom of the EVSE cards.
 CARDS_CLIP_JS = """() => {
+  document.getElementById('detail').scrollTop = 0;  // the pane scrolls on its own: its header not cut off at the top
   const pane = document.getElementById('detail').getBoundingClientRect();
   const cards = document.getElementById('connectors').getBoundingClientRect();
   const x = Math.ceil(pane.left), y = Math.ceil(pane.top);
@@ -240,7 +245,9 @@ async def capture_lang(browser, lang: str, base: str) -> None:
     await page.screenshot(path=out / "settings.png", clip=await inner_rect(page, "#dlgSettings"))
     await page.keyboard.press("Escape")
 
-    # EVSE cards of the two-connector 2.0.1 station: the detail header and the cards only.
+    # EVSE cards of the two-connector 2.0.1 station: the detail header and the cards only. A taller viewport for the
+    # detail captures, so the detail pane (its own scroll box) shows the header and all cards without scrolling.
+    await page.set_viewport_size(CARDS_VIEWPORT)
     await page.evaluate(f"openChargerDialog({CARDS!r})")
     await page.wait_for_timeout(1500)
     await page.screenshot(path=out / "charger.png", clip=await page.evaluate(CARDS_CLIP_JS))
@@ -255,13 +262,17 @@ async def capture_lang(browser, lang: str, base: str) -> None:
     await page.screenshot(path=out / "add-charger.png", clip=await inner_rect(page, "#dlgAdd"))
     await page.keyboard.press("Escape")
 
-    # OCPP 2.1 AC station (V2X / DER part of the detail) and the 2.1 DC station with its evses tree.
+    # OCPP 2.1 AC station (V2X / DER part of the detail) and the 2.1 DC station with its evses tree and payment UI
+    # (Pay by card / VAT number / Settlement buttons, the settled card payment, the receipt driver text).
     for cid, name in ((V21, "v2x.png"), (DC, "evses-dc.png")):
         await page.evaluate(f"openChargerDialog({cid!r})")
         await page.wait_for_timeout(1500)
         c = http(base, "GET", f"/api/chargers/{cid}")["connectors"][0]
-        print(lang, name, cid, "power", c["power_w"], "W, SoC", c.get("soc_pct"))
+        print(lang, name, cid, "power", c["power_w"], "W, SoC", c.get("soc_pct"), "cards inside the pane:",
+              await page.evaluate("document.getElementById('connectors').getBoundingClientRect().bottom"
+                                  " <= document.getElementById('detail').getBoundingClientRect().bottom"))
         await page.screenshot(path=out / name, clip=await page.evaluate(CARDS_CLIP_JS))
+    await page.set_viewport_size(VIEWPORT)
 
     # Network impairments dialog, scenario panel with a built-in scenario loaded, traffic panel with its plan.
     await page.evaluate("openImpairDialog()")
@@ -443,28 +454,39 @@ async def start_peer201(peer: CsmsPeer201, subprotocol: str) -> None:
         ocpp201_peer.SUBPROTOCOL = saved
 
 
+async def card_payment_demo(base: str) -> None:
+    """OCPP 2.1 payment UI of DC (evses-dc.png): a card payment on EVSE PAY_EVSE charges for a while and stops, so
+    NotifySettlement settles it with the Mini CSMS's totalCost (payment line, receipt driver text), and a VAT number
+    is validated. EVSE PAY_EVSE is free again afterwards, so its Pay by card button is enabled."""
+    conn = next(c["id"] for c in http(base, "GET", f"/api/chargers/{DC}")["connectors"] if c.get("evse_id") == PAY_EVSE)
+    print("card payment", DC, http(base, "POST", f"/api/chargers/{DC}/card-payment", {"connector": conn}))
+    await asyncio.to_thread(http, base, "POST", f"/api/chargers/{DC}/plug", {"connector": conn})
+    await asyncio.sleep(PAY_CHARGE_S)
+    await asyncio.to_thread(http, base, "POST", f"/api/chargers/{DC}/stop", {"connector": conn})
+    async with asyncio.timeout(30):
+        while not (s := http(base, "GET", f"/api/chargers/{DC}").get("last_settlement")):
+            await asyncio.sleep(0.5)
+    print("settlement", DC, s.get("status"), s.get("settlementAmount"))
+    print("VAT", DC, http(base, "POST", f"/api/chargers/{DC}/vat-number-validation",
+                          {"vat_number": VAT_NUMBER, "evse_id": PAY_EVSE}))
+
+
 async def main(parts: set) -> None:
     run_started = time.time() - 1  # mtime granularity
     versions = charger_ids()
     ids = list(versions)
     peer = CsmsPeer(hb_interval=10, registered={c for c, v in versions.items() if v == "1.6"})
     peer201 = CsmsPeer201(hb_interval=10, registered={c for c, v in versions.items() if v == "2.0.1"})
-    peer21 = CsmsPeer201(hb_interval=10, registered={c for c, v in versions.items() if v == "2.1"})
-    started = []
-    try:  # stop the peers already started if a later one fails
-        await peer.start()
-        started.append(peer)
+    await peer.start()
+    try:  # stop the 1.6 peer if the 2.0.1 one fails
         await start_peer201(peer201, "ocpp2.0.1")
-        started.append(peer201)
-        await start_peer201(peer21, "ocpp2.1")
     except BaseException:
-        for p in started:
-            await p.stop()
+        await peer.stop()
         raise
-    peers = {"1.6": peer, "2.0.1": peer201, "2.1": peer21}
+    peers = {"1.6": peer, "2.0.1": peer201}
     tmp = Path(tempfile.mkdtemp(prefix="sme-ocpp-sim-shots-"))
     port, mini_port, csms_port, site_csms_port = free_port(), free_port(), free_port(), free_port()
-    site = CONFIG.read_text(encoding="utf-8").replace("__CSMS21_URL__", peer21.url).replace("__CSMS201_URL__", peer201.url).replace("__CSMS_URL__", peer.url)
+    site = CONFIG.read_text(encoding="utf-8").replace("__CSMS201_URL__", peer201.url).replace("__CSMS_URL__", peer.url)
     site = site.replace("__MINI21_URL__", f"ws://127.0.0.1:{site_csms_port}/ocpp")
     base, mini_base = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{mini_port}"
     proc, log = launch(tmp / "site", site, port, "--csms-port", str(site_csms_port))
@@ -478,9 +500,9 @@ async def main(parts: set) -> None:
         mini_started = time.monotonic()
         async with asyncio.timeout(30):
             for cid in ids:
-                if cid == V21:  # on the site's own Mini CSMS
+                if cid in MINI21:  # on the site's own Mini CSMS
                     while not [c for c in http(base, "GET", "/api/csms")["chargers"]
-                               if c["id"] == V21 and c["boot_status"] == "Accepted"]:
+                               if c["id"] == cid and c["boot_status"] == "Accepted"]:
                         await asyncio.sleep(0.2)
                     continue
                 sessions = peers[versions[cid]].sessions
@@ -498,6 +520,7 @@ async def main(parts: set) -> None:
             while (power := http(base, "GET", f"/api/chargers/{V21}")["connectors"][0]["power_w"]) >= 0:
                 await asyncio.sleep(0.5)
         print("V2X power of", V21, power, "W")
+        await card_payment_demo(base)
         for cid in ("DEMO-16", MINI_FOCUS):
             await asyncio.to_thread(http, mini_base, "POST", f"/api/chargers/{cid}/start",
                                     {"connector": 1, "id_tag": "04D3M0A1"})  # the demo chargers accept any tag
@@ -522,7 +545,6 @@ async def main(parts: set) -> None:
             f.close()
         await peer.stop()
         await peer201.stop()
-        await peer21.stop()
         shutil.rmtree(tmp, ignore_errors=True)
     for p in sorted(OUT.rglob("*.png")):
         if p.stat().st_mtime >= run_started:  # only this run's captures: the other parts' images stay untouched

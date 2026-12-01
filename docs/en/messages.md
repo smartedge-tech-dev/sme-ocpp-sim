@@ -474,6 +474,8 @@ VatNumberValidation `Rejected` with the request's `evseId` (C18.FR.10) and Notif
 In the Web UI (OCPP 2.1 chargers only) **Pay by card** is a connector button; **VAT number** and **Settlement** are
 buttons of the charger detail that open a dialog with the request fields.
 
+![OCPP 2.1 charging station detail with a settled card payment, the VAT number result, the receipt on the display and Pay by card buttons](../assets/screenshots/en/evses-dc.png)
+
 ## Not supported { #not-supported }
 
 These functions are not supported. A CSMS request for one of them is answered with CALLERROR `NotImplemented`;

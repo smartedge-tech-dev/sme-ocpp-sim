@@ -461,6 +461,8 @@ VatNumberValidation に要求と同じ `evseId` で `Rejected`（C18.FR.10）、
 Web UI（OCPP 2.1 の充電器のみ）では **カード決済** はコネクタのボタン、**VAT 番号** と **決済精算** は充電器詳細のボタンで、
 リクエスト項目を入力するダイアログを開きます。
 
+![カード決済の精算結果・VAT 番号の検証結果・表示器のレシート・カード決済ボタンが見える OCPP 2.1 充電ステーションの詳細](../assets/screenshots/ja/evses-dc.png)
+
 ## 非対応の機能 { #not-supported }
 
 以下の機能には対応していません。CSMS からの該当要求には CALLERROR `NotImplemented` を返し、ここに挙げた

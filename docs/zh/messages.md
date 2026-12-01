@@ -421,6 +421,8 @@ Mini CSMS 对 VatNumberValidation 以请求中的 `evseId` 回答 `Rejected`（C
 Web UI 中（仅 OCPP 2.1 充电桩）**刷卡支付** 是 connector 的按钮，**VAT 号** 和 **支付结算** 是充电桩详情的按钮，
 会打开填写请求字段的对话框。
 
+![OCPP 2.1 充电站详情：已结算的刷卡支付、VAT 号验证结果、显示屏上的收据与刷卡支付按钮](../assets/screenshots/zh/evses-dc.png)
+
 ## 不支持的功能 { #not-supported }
 
 以下功能不支持。CSMS 对其中任一功能的请求以 CALLERROR `NotImplemented` 应答；这里列出的充电桩 → CSMS 消息，
