@@ -237,6 +237,10 @@ supported (see "Not supported" on the messages page).
 
 ### Fixed
 
+- OCPP 1.6: a status change while the charger was sending its initial StatusNotifications after a (re)connect was
+  reported twice and out of order (the initial report read the new status live, then its queued StatusNotification
+  followed); the initial statuses are now captured before the first is sent, so the change is reported once, after
+  them.
 - OCPP 2.0.1 / 2.1 TriggerMessage: an `evse` not relevant to the requested message (BootNotification, Heartbeat,
   LogStatusNotification, FirmwareStatusNotification, PublishFirmwareStatusNotification,
   SignChargingStationCertificate) is ignored and the message sent (F06.FR.03); it was `Rejected` for an unknown EVSE.

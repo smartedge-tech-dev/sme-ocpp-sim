@@ -536,9 +536,11 @@ class Station16(VersionStation):
         self._apply(self.cp_state, self._station_target())
         for c in self.conns.values():
             self._apply(c.state, self._target(c), c.fault, self._info(c))
-        await self._send_status(self.cp_state)
-        for c in self.conns.values():
-            await self._send_status(c.state)
+        # Every event is captured before the first await: the charger is already online, so a status change while
+        # these are sent is queued (and sent after them by the outbox worker) - never also picked up live here.
+        events = [self._status_event(self.cp_state)] + [self._status_event(c.state) for c in self.conns.values()]
+        for ev in events:
+            await self.host.safe(self._adapter.send_connector_status(ev), "StatusNotification")
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
         for c in self.conns.values():
