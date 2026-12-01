@@ -136,7 +136,7 @@ class _Host:
         from sme_ocpp_sim.charging.ev import Vehicle
         return Vehicle(self.ev, self.cfg.session.initial_soc, self.cfg.session.target_soc)
 
-    def step_power(self, pw, dt_s, evse_limit_w, vehicle=None):
+    def step_power(self, pw, dt_s, evse_limit_w, vehicle=None, **kw):
         from sme_ocpp_sim.charging import power
         return power.step(pw, dt_s=dt_s, ev=self.ev, target_soc_pct=90, evse_limit_w=evse_limit_w,
                           evse_max_w=self.cfg.max_power_w, supply=self.supply)
@@ -188,7 +188,7 @@ def test_queue_bound_drops_only_periodic_updates(monkeypatch):
 
 def test_unknown_evse_and_default_smart_charging():
     s = Station201(_Host(connectors=1))
-    with pytest.raises(ValueError, match="no EVSE 2"):
+    with pytest.raises(ValueError, match="no connector 2"):
         asyncio.run(s.plug(2))
     assert s.installed_profiles() == () and s.configuration() == []
     res = s.composite(0, 60, "W")  # no profile: the hardware maximum (M5)

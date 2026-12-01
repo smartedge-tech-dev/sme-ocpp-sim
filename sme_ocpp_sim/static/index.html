@@ -55,10 +55,15 @@
           <button class="btn small" id="dConnect" type="button" data-i18n="op.connect">Connect</button>
           <button class="btn small" id="dDisconnect" type="button" data-i18n="op.disconnect">Disconnect</button>
           <button class="btn small" id="dDataTransfer" type="button" data-i18n="op.datatransfer">DataTransfer</button>
+          <button class="btn small" id="dSwap" type="button" data-i18n="op.swap" hidden>Battery swap</button>
+          <button class="btn small" id="dVat" type="button" data-i18n="op.vat" hidden>VAT number</button>
+          <button class="btn small" id="dSettle" type="button" data-i18n="op.settle" hidden>Settlement</button>
           <button class="btn small" id="dSettings" type="button" data-i18n="settings.open">Settings</button>
           <button class="btn small" id="dImpair" type="button" data-i18n="imp.open">Impairments</button>
         </div>
         <p id="dError" class="err"></p>
+        <div id="dDisplay" class="display-panel" hidden></div>
+        <div id="dPayment" class="muted small" hidden></div>
         <div id="connectors" class="cards"></div>
 
         <div class="sc">
@@ -324,6 +329,34 @@
     <h3 id="tagTitle"></h3>
     <label><span data-i18n="op.id_tag">Id tag</span> <input id="tagValue" required maxlength="20" list="tagList"></label>
     <datalist id="tagList"></datalist>
+    <div class="dlgbtns">
+      <button class="btn" value="cancel" formnovalidate data-i18n="common.dlg.cancel">Cancel</button>
+      <button class="btn primary" value="default" data-i18n="common.dlg.ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgVat" class="dialog sh-dialog narrow">
+  <form method="dialog" class="dlgform">
+    <h3 data-i18n="op.vat.title">VatNumberValidation</h3>
+    <label><span data-i18n="op.vat.number">VAT number</span> <input id="vatNumber" required maxlength="20"></label>
+    <label><span data-i18n="op.vat.evse">EVSE (optional)</span> <input id="vatEvse" type="number" min="1"></label>
+    <div class="dlgbtns">
+      <button class="btn" value="cancel" formnovalidate data-i18n="common.dlg.cancel">Cancel</button>
+      <button class="btn primary" value="default" data-i18n="common.dlg.ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlgSettle" class="dialog sh-dialog narrow">
+  <form method="dialog" class="dlgform">
+    <h3 data-i18n="op.settle.title">NotifySettlement</h3>
+    <label><span>pspRef</span> <input id="setPsp" required maxlength="255"></label>
+    <label><span>status</span> <select id="setStatus"><option>Settled</option><option>Canceled</option>
+      <option>Rejected</option><option>Failed</option></select></label>
+    <label><span>settlementAmount</span> <input id="setAmount" type="number" step="0.01" value="0"></label>
+    <label><span>transactionId</span> <input id="setTx" maxlength="36"></label>
+    <label><span>vatNumber</span> <input id="setVat" maxlength="20"></label>
     <div class="dlgbtns">
       <button class="btn" value="cancel" formnovalidate data-i18n="common.dlg.cancel">Cancel</button>
       <button class="btn primary" value="default" data-i18n="common.dlg.ok">OK</button>

@@ -152,6 +152,11 @@ def build_registry(app: Any) -> McpRegistry:
         "starts). Fails when the connector already has a transaction or is faulted.",
         "POST", "/api/chargers/{cid}/start", _obj({"connector": _CONNECTOR, "id_tag": _ID_TAG_DEFAULTED}),
         destructive=False)
+    add("master_pass_stop", "OCPP 2.0.1 / 2.1 C16 with a UI: present a master pass token (its group is "
+        "AuthCtrlr.MasterPassGroupId) and stop the chosen connector's transaction, or every transaction when no "
+        "connector is given (StopAuthorized / MasterPass).",
+        "POST", "/api/chargers/{cid}/master-pass", _obj({"connector": _CONNECTOR, "id_tag": _ID_TAG_REQUIRED}, ["id_tag"]),
+        destructive=False)
     add("stop_transaction", "Stop the connector's transaction locally (reason Local).",
         "POST", "/api/chargers/{cid}/stop", conn, destructive=False)
     add("data_transfer", "Send a DataTransfer CALL from the charger to the CSMS and return its answer "
@@ -191,6 +196,58 @@ def build_registry(app: Any) -> McpRegistry:
         "/api/chargers/{cid}/priority-charging",
         _obj({"connector": _CONNECTOR, "on": {"type": "boolean", "default": True,
                                               "description": "true = start, false = end"}}),
+        destructive=False)
+
+    add("battery_swap", "OCPP 2.1 only: swap a battery at the station as a driver would (S01 / S03): the id_tag "
+        "is authorized, then BatterySwap BatteryIn / BatteryOut are sent. batteries sets the number of charged "
+        "batteries first (each swap uses one; none left = NoBatteryAvailable).", "POST",
+        "/api/chargers/{cid}/battery-swap",
+        _obj({"id_tag": {"type": "string", "minLength": 1, "maxLength": 255, "description": "Driver token"},
+              "batteries": {"type": "integer", "minimum": 0, "maximum": 1000,
+                            "description": "Charged batteries ready for a swap"},
+              "in_delay_s": {"type": "number", "minimum": 0, "maximum": 86400,
+                             "description": "Seconds the driver takes to insert the returned battery "
+                                            "(BatterySwapCtrlr.Timeout[In] applies)"},
+              "out_delay_s": {"type": "number", "minimum": 0, "maximum": 86400,
+                              "description": "Seconds the driver takes to remove the offered battery "
+                                             "(Timeout[Out] applies: BatteryOutTimeout)"}}),
+        destructive=False)
+
+    add("card_payment", "OCPP 2.1 only: pay by card at the simulated payment terminal (C18 ad hoc payment): the "
+        "transaction's idToken is the PSP reference (type DirectPayment), no Authorize is sent; when the "
+        "transaction ends the terminal settles it and NotifySettlement is sent (C21; Rejected / Failed: C22).",
+        "POST", "/api/chargers/{cid}/card-payment",
+        _obj({"connector": _CONNECTOR,
+              "psp_ref": {"type": "string", "minLength": 1, "maxLength": 255,
+                          "description": "PSP reference (default: generated)"},
+              "amount": {"type": "number", "exclusiveMinimum": 0,
+                         "description": "Authorization amount (default: PaymentCtrlr.AuthorizationAmount)"},
+              "settlement": {"type": "string", "enum": ["Settled", "Rejected", "Failed"], "default": "Settled",
+                             "description": "Settlement result the simulated terminal reports at the end (C22)"}}),
+        destructive=False)
+
+    add("vat_number_validation", "OCPP 2.1 only: send VatNumberValidation (C18.FR.08) and return the CSMS "
+        "answer (status, company address).", "POST", "/api/chargers/{cid}/vat-number-validation",
+        _obj({"vat_number": {"type": "string", "minLength": 1, "maxLength": 20},
+              "evse_id": {"type": "integer", "minimum": 1, "description": "EVSE the number was entered at"}},
+             ["vat_number"]),
+        destructive=False)
+
+    add("notify_settlement", "OCPP 2.1 only: send a NotifySettlement now (C21 / C24 payment terminal "
+        "settlement).", "POST", "/api/chargers/{cid}/settlement",
+        _obj({"psp_ref": {"type": "string", "minLength": 1, "maxLength": 255},
+              "status": {"type": "string", "enum": ["Settled", "Canceled", "Rejected", "Failed"],
+                         "default": "Settled"},
+              "amount": {"type": "number", "default": 0, "description": "settlementAmount"},
+              "settlement_time": {"type": "string", "format": "date-time", "description": "Default: now"},
+              "transaction_id": {"type": "string", "maxLength": 36},
+              "status_info": {"type": "string", "maxLength": 500},
+              "receipt_id": {"type": "string", "maxLength": 50},
+              "receipt_url": {"type": "string", "maxLength": 2000},
+              "vat_number": {"type": "string", "maxLength": 20},
+              "vat_company": {"type": "object", "description": "name, address1, address2, city, postal_code, "
+                                                               "country (name, address1, city, country required)"}},
+             ["psp_ref"]),
         destructive=False)
 
     # ---- fault injection (expert)

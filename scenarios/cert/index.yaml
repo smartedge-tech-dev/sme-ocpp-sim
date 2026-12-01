@@ -653,9 +653,9 @@ suites:
     - id: TC_C_48_CSMS
       title: Master pass, stop one
       profile: authorization
-      status: partial
+      status: covered
       file: 2.0.1/TC_C_48_CSMS.yaml
-      reason: the simulator has no UI to select one transaction (it stops every transaction, C16 without a UI); run it on a charger with one connector so the selected transaction is the only one
+      reason: 'needs a charger with 2 connectors (connectors: 2); the scenario op master_pass stands in for the station UI that selects one transaction'
     - id: TC_C_49_CSMS
       title: Master pass, no UI
       profile: authorization
@@ -764,9 +764,9 @@ suites:
     - id: TC_E_11_CSMS
       title: Start point DataSigned
       profile: transactions
-      status: partial
+      status: covered
       file: 2.0.1/TC_E_11_CSMS.yaml
-      reason: 'needs meter.signed: true in the charger config (signedMeterValue is a stub: dummy signedMeterData, no real signature)'
+      reason: 'needs meter.signed: true in the charger config (real OCMF signed meter values, ECDSA-secp256r1-SHA256)'
     - id: TC_E_12_CSMS
       title: Start point ParkingBayOccupancy
       profile: transactions
@@ -1041,9 +1041,9 @@ suites:
     - id: TC_J_04_CSMS
       title: Clock-aligned values, signed
       profile: meter_values
-      status: partial
+      status: covered
       file: 2.0.1/TC_J_04_CSMS.yaml
-      reason: 'needs meter.signed: true in the charger config (signedMeterValue is a stub: dummy signedMeterData, no real signature)'
+      reason: 'needs meter.signed: true in the charger config (real OCMF signed meter values, ECDSA-secp256r1-SHA256)'
     - id: TC_J_07_CSMS
       title: Start values, EVSE known
       profile: meter_values
@@ -1067,9 +1067,9 @@ suites:
     - id: TC_J_11_CSMS
       title: Sampled values, signed
       profile: meter_values
-      status: partial
+      status: covered
       file: 2.0.1/TC_J_11_CSMS.yaml
-      reason: 'needs meter.signed: true in the charger config (signedMeterValue is a stub: dummy signedMeterData, no real signature)'
+      reason: 'needs meter.signed: true in the charger config (real OCMF signed meter values, ECDSA-secp256r1-SHA256)'
     - id: TC_K_01_CSMS
       title: TxDefaultProfile on one EVSE
       profile: smart_charging

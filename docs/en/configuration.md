@@ -100,7 +100,11 @@ The built-in presets are listed under [Vehicle pool](#vehicle-pool).
 | `capacity_kwh` | required | Battery capacity |
 | `max_ac_kw` | required | Maximum AC charging power |
 | `max_current_a` | `32.0` | Maximum current per phase |
-| `max_dc_kw` | none | Accepted for forward compatibility; DC charging is not modelled in v0.1 |
+| `max_dc_kw` | none | Maximum DC charging power (v0.6); none = no DC inlet (the EV takes 0 W on a DC EVSE, `SuspendedEV`) |
+| `max_dc_current_a` | none | DC current cap (A) at the battery voltage |
+| `dc_curve` | built-in | DC taper `[[SoC%, fraction of max_dc_kw], ...]`; default `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]` (CC/CV-like) |
+| `battery_voltage_v` | `[330, 400]` | Battery voltage at 0 % and 100 % SoC (linear in between): the DC Voltage, and DC current = P / V |
+| `phase_split` | none | Unbalanced AC load: relative current per EV phase (L1, L2, L3), one weight in (0, 1] per `phases`, e.g. `[1, 0.7, 0.7]`. `max_current_a` / `min_current_a` and an A limit apply to the most loaded phase |
 | `phases` | `1` | Phases the on-board charger uses (1, 2 or 3) |
 | `min_current_a` | `6.0` | Below this current per phase the EV cannot charge (≤ `max_current_a`) |
 | `efficiency` | `0.9` | Fraction of the energy that reaches the battery (0–1] |
@@ -176,14 +180,18 @@ charger's `session.target_soc`):
 | `verify_tls` | `true` | `false` skips certificate verification (testing only; a warning is logged) |
 | `require_subprotocol` | `true` | `false` keeps the connection when the CSMS does not echo the `ocpp1.6` / `ocpp2.0.1` subprotocol |
 | `basic_auth_user` | (charger id) | Basic Auth username; another value is a pre-certification knob (2.0.1 TC_A_02: the CSMS must refuse it) |
+| `basic_auth_on_challenge` | `false` | Security profile 1 / 2: the first handshake goes without the Authorization header; only an HTTP 401 makes the charger retry at once with Basic Auth (2.0.1 TC_A_01 variant) |
 | `offered_subprotocols` | (own only) | Sec-WebSocket-Protocol values offered, in order (1.6 TC_088: `[ocpp0.1]`); the CSMS must still select the charger's own subprotocol |
 | `certificate_hash_algorithm` | `SHA256` | `SHA256` / `SHA384` / `SHA512`: hash algorithm GetInstalledCertificateIds reports; scenario op `set_variable` OCPPSim.CertificateHashAlgorithm changes it |
+| `unlock_result` | `Unlocked` | OCPP 1.6: UnlockConnector answer, `Unlocked` / `UnlockFailed` / `NotSupported`; a running transaction is stopped first unless `NotSupported` |
 | `vendor` | `"SmartEdge"` | BootNotification `chargePointVendor` (max. 20 characters) |
 | `model` | `"SIM-AC6"` | `chargePointModel` (max. 20) |
 | `serial` | none | `chargePointSerialNumber` (max. 25) |
 | `firmware` | `"0.1.0"` | `firmwareVersion` (max. 50) |
-| `connectors` | `1` | Number of connectors (1–32); all share the supply settings and `max_power_w` below. OCPP 2.0.1: the number of EVSEs, each with one connector |
-| `config_keys` | `{}` | OCPP 1.6: initial configuration keys, e.g. `HeartbeatInterval: 300`; numbers and booleans may be unquoted. Not used by a 2.0.1 charger (see `variables`). `AuthorizationKey` cannot be set here (it is the `password`); the Security Whitepaper keys `SecurityProfile` (the profile in use; ChangeConfiguration raises it, applied at the next Reset), `CpoName` (default `vendor`), `CertificateStoreMaxLength` and `AdditionalRootCertificateCheck` (`false`) are |
+| `connectors` | `1` | Number of connectors (1–32); all share the supply settings and `max_power_w` below. OCPP 2.0.1 / 2.1: the number of EVSEs, each with one connector (exclusive with [`evses`](#evses-and-connectors-evses-ocpp-201-21)) |
+| `evses` | - | OCPP 2.0.1 / 2.1: EVSEs with several connectors, see [below](#evses-and-connectors-evses-ocpp-201-21) |
+| `connector_type` | - | OCPP 2.0.1 / 2.1: the type of every connector without its own `type` (e.g. `cType2`) |
+| `config_keys` | `{}` | OCPP 1.6: initial configuration keys, e.g. `HeartbeatInterval: 300`; numbers and booleans may be unquoted. Not used by a 2.0.1 charger (see `variables`). `AuthorizationKey` cannot be set here (it is the `password`); the Security Whitepaper keys `SecurityProfile` (the profile in use; ChangeConfiguration raises it, applied at the next Reset), `CpoName` (default `vendor`), `CertificateStoreMaxLength` and `AdditionalRootCertificateCheck` (`false`; `true` enables the Whitepaper M05 root replacement rules, see [Messages](messages.md#ocpp-16-interpretations)) are |
 | `auth_mode` | `local_then_csms` | `local_only` (only `id_tags`), `csms_only` (always Authorize), `local_then_csms` (`id_tags` first, then Authorize), `accept_all` |
 | `id_tags` | `[]` | Locally accepted id tags (max. 20 characters each, no duplicates) |
 | `boot_retry_s` | `60.0` | Boot retry delay when the CSMS answers Pending / Rejected with interval 0 |
@@ -214,7 +222,13 @@ charger's `session.target_soc`):
 | `impairments.meter.end_after_stop` | `false` | The last meter reading arrives after the StopTransaction / Ended event (SAP `outOfOrderEndMeterValues`): 1.6 sends the `Transaction.End` MeterValues (`meter.begin_end_messages`) or a `Sample.Periodic` one taken at the stop after the StopTransaction; 2.0.1 sends an `Updated` event (`seqNo` after the Ended one) |
 | `impairments.meter.voltage_noise_v` | `0` | Uniform ± noise (V) on every reported Voltage |
 | `impairments.response_delay_ms` | `{}` | CSMS → charger action → ms: the answer (CALLRESULT or CALLERROR) to that CALL is held that long; other frames are not delayed. Longer than the CSMS's timeout = a slow charger. Unknown actions → `400` like `block` |
+| `impairments.answer` | `{}` | CSMS → charger action → CALLRESULT payload (simulator-only): that request is answered with exactly this payload and not handled (e.g. `UnlockConnector: {status: UnlockFailed}`), so a fixed `Accepted` changes no state; the payload must match the action's response schema. The frame log marks it `fixed answer (simulated)`, see [HTTP API](http-api.md#transaction-and-response-anomalies) |
 | `availability_report` | `status` | OCPP 2.1 only (rejected for 1.6 / 2.0.1 unless `status`): how a connector status change is reported: `status` (StatusNotification), `event` (NotifyEvent `Connector.AvailabilityState`) or `both` (G01) |
+| `llb_upper_threshold_w` / `llb_lower_threshold_w` | unset | OCPP 2.1 only: initial V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] in W (the station's total load; Upper must be above Lower). Unset = a LocalLoadBalancing profile is `Rejected` `MissingDevModelInfo` until the CSMS sets them (SetVariables) |
+| `custom_triggers` | `[]` | OCPP 2.1 only: custom trigger names (1 - 50 characters, no comma, unique) that TriggerMessage `CustomTrigger` accepts; reported as CustomizationCtrlr.CustomTriggers. Each sends a DataTransfer with messageId = its name (see [Messages](messages.md#ocpp-21)). In the Excel sheet: the `extra` column |
+| `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 battery swap: seconds the driver takes to insert the returned battery / to take the offered one (station clock; BatterySwapCtrlr.Timeout[In] / [Out] apply, see [Messages](messages.md#ocpp-21)) |
+| `battery_recharge_s` | `3600` | OCPP 2.1 battery swap (S04): seconds a returned battery needs to recharge from 0 to 100 % SoC |
+| `battery_swap_slots` | `[]` | OCPP 2.1 only (S04): EVSE ids that are dedicated battery slots; each slot's battery charges in its own transaction and no vehicle uses the slot (see Messages, RequestBatterySwap). With slots, TxCtrlr.TxStartPoint / TxStopPoint are `EVConnected` for the whole station (S04.FR.08 / FR.09) and each slot EVSE has BatteryCartridge.Available / SoC (S04.FR.12). A single slot logs a warning: it can never swap. Empty = the swap uses any free EVSE and `battery_recharge_s` applies |
 | `template` | none | Charger template (built-in or user, see [Excel and templates](excel-templates.md)); the template fields this charger does not set come from it |
 | `params` | `{}` | Parameters of a user template with `{param}` placeholders |
 | `meter_sample_interval_s` | key default | Default `MeterValueSampleInterval` when `config_keys` does not set it; for 2.0.1 the initial `SampledDataCtrlr.TxUpdatedInterval` |
@@ -242,6 +256,10 @@ Firmware update and diagnostics / log upload simulation of one charger (`charger
 | `maintenance.fail_install_verification` | `false` | The install of a secure update (2.0.1, 1.6 SignedUpdateFirmware) ends with `InstallVerificationFailed` after `Installing`; elsewhere `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | A running firmware update cannot be cancelled: a new (Signed)UpdateFirmware is `Rejected` (1.6 UpdateFirmware: ignored) until it has ended, instead of replacing it (`AcceptedCanceled`) |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware (the station as a Local Controller): the MD5 check / the publishing fails |
+| `maintenance.real_transfer` | `false` | Really transfer files over HTTP(S): (Signed)UpdateFirmware / PublishFirmware download the `location` (a signed firmware is verified against its signing certificate, PublishFirmware checks the MD5), GetLog / GetDiagnostics upload a generated log to `remoteLocation`. FTP / FTPS / SFTP are not supported: the attempt fails (DownloadFailed / UploadFailure). `false` = simulated steps |
+| `maintenance.transfer_timeout_s` | `30` | Timeout of one HTTP request |
+| `maintenance.max_download_bytes` | `67108864` | A larger download fails (DownloadFailed) |
+| `maintenance.upload_method` | `PUT` | `PUT` (to `remoteLocation`, + the file name when it ends with `/`) or `POST` (multipart/form-data field `file`) |
 
 ### variables (OCPP 2.0.1) { #variables }
 
@@ -264,7 +282,9 @@ changes are not written back to the YAML file.
 
 Station behaviour settings (v0.4), set with `variables:` or the scenario op `set_variable` (also when ReadOnly to the CSMS): `TxCtrlr.TxStartPoint` / `TxStopPoint` (default `PowerPathClosed`; any list of ParkingBayOccupancy, EVConnected, Authorized, DataSigned, PowerPathClosed, EnergyTransfer) and `TxCtrlr.StopTxOnEVSideDisconnect` (default `true`; `false` keeps the transaction over an unplug); `AlignedDataCtrlr.Interval` (ReadWrite, seconds, default `0` = off: clock-aligned MeterValues for evseId 0 and idle EVSEs and `Updated` `MeterValueClock` events for EVSEs in a transaction, on boundaries counted from midnight UTC of the station clock, context `Sample.Clock`, readings `AlignedDataCtrlr.Measurands`) and `AlignedDataCtrlr.SendDuringIdle` (default `false`; `true` sends none while a transaction runs); `DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]` (default 50; a larger GetVariables / SetVariables is answered CALLERROR `OccurrenceConstraintViolation`, a report is split into parts of that size). DisplayMessageCtrlr (v0.4): `Enabled` (default `true`; `false` makes SetDisplayMessage `Rejected`), `SupportedFormats` / `SupportedPriorities` / `SupportedStates` (default every value; a narrower list makes SetDisplayMessage answer `NotSupportedMessageFormat` / `NotSupportedPriority` / `NotSupportedState`); `DisplayMessages` reports the configured messages (maxLimit 10). MonitoringCtrlr (v0.4): `Enabled` (default `true`; `false` stops monitor events and makes SetVariableMonitoring / SetMonitoringBase / SetMonitoringLevel `Rejected`), `ItemsPerMessage[SetVariableMonitoring|ClearVariableMonitoring]` (default 50, ReadOnly), `OfflineQueuingSeverity` (default `0`), `ActiveMonitoringBase` / `ActiveMonitoringLevel` (set by the CSMS), OCPP 2.1 `MaxPeriodicEventStreams` (default `4`, ReadOnly; `0` = no periodic event streams). `ChargingStation.Problem` (default `false`): setting it stands for a station fault and triggers the hard-wired monitor.
 
-Signed meter value stub (v0.4, OCPP 2.0.1 / 2.1): `meter.signed: true` adds SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings (default true) and a `signedMeterValue` on every sampled value of such readings: `meter.signing_method` (default `OCPPSim-unsigned`), `meter.encoding_method` (default `OCPPSim`), `meter.public_key` (base64) and a base64 `signedMeterData` that only restates the reading. It is not a signature; TxStartPoint `DataSigned` then starts with triggerReason `SignedDataReceived`. `OCPPSim.WriteOnlyProbe` (string, WriteOnly) is a harmless variable nothing reads, to monitor a write-only value; its value is never reported.
+FiscalMetering (v0.6, OCPP 2.0.1 / 2.1; the variables the Appendices define for it, all ReadOnly and live): at the station tier and per EVSE `EnergyImportRegister` (Wh; the station tier is the sum of the EVSEs, the same reading the FiscalMetering NotifyEvent of the clock-aligned MeterValues carries), per EVSE `EnergyImport` (Wh of the running transaction, else of the last ended one; 0 before the first), likewise at the station tier and per EVSE `EnergyExportRegister` (Wh discharged: the same value as the `Energy.Active.Export.Register` meter value, which grows only while an OCPP 2.1 EVSE discharges and stays 0 on 2.0.1; like the import register it carries over between transactions), per EVSE `EnergyExport` (exported Wh of the running transaction, else of the last ended one) and, with `meter.signed: true`, `PublicKey` (the meter signing key, station tier and per EVSE).
+
+Signed meter values (v0.6, real signatures): `meter.signed: true` signs every energy register reading (`Energy.*.Register`) as OCMF with ECDSA-secp256r1-SHA256 using the charger's own EC P-256 key. The key is `meter.signing_key_file` (PEM, created when missing), else `<id>-meter-key.pem` next to `client_key_file`, else an in-memory key for the run. OCPP 2.0.1 / 2.1: SampledDataCtrlr / AlignedDataCtrlr.SignReadings (default true) and SampledDataCtrlr.PublicKeyWithSignedMeterValue (`Never` / `OncePerTransaction` / `EveryMeterValue`, default `EveryMeterValue`) are added; a signed value carries `signedMeterValue` (`signedMeterData` = base64 of the OCMF text, `publicKey` = base64 DER SubjectPublicKeyInfo; 2.0.1 sends an empty `publicKey` when it is not due). TxStartPoint `DataSigned` then starts with `SignedDataReceived`. OCPP 1.6: each MeterValues / StopTransaction `transactionData` gets one more SampledValue per energy register with `format` SignedData and the hex of the OCMF text as `value` (OCPP 1.6 §7.47 ValueFormat: SignedData is hex encoded; the Security Whitepaper does not cover signed meter values); the IS / ID of the StopTransaction `transactionData` readings come from the transaction's id tag; 1.6 has no public key field, it is in the charger state (`meter_public_key`, HTTP API / MCP) and the log. `meter.signing_method` / `encoding_method` / `public_key` override what is reported (pre-check knobs). `sme_ocpp_sim.runtime.meter_signing.verify_ocmf()` verifies a value.
 
 Each `variables` entry addresses one variable: `component`, optional `component_instance`, `evse`, `connector`,
 `variable`, optional `variable_instance`.
@@ -307,7 +327,94 @@ In the web UI the **Variables (Device Model)** table of a 2.0.1 charger shows th
 
 A mixed 1.6 / 2.0.1 example is [`configs/mixed-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/mixed-site.yaml).
 
-Not supported yet: the 2.0.1 `evses` tree (several connectors per EVSE) and `behaviors`. Charger templates: see [Excel and templates](excel-templates.md).
+### EVSEs and connectors (`evses`, OCPP 2.0.1 / 2.1)
+
+![OCPP 2.1 DC charging station with an evses tree (CCS2 + CHAdeMO EVSE, CCS2 EVSE)](../assets/screenshots/en/evses-dc.png)
+
+`connectors: N` is a station with N EVSEs of one connector each. For EVSEs with several connectors, an OCPP
+2.0.1 / 2.1 charger takes the `evses` tree instead (exclusive with `connectors`; a 1.6 charger with `evses` or
+`connector_type` is a config error):
+
+```yaml
+chargers:
+  - id: "CS-TWIN"
+    ocpp_version: "2.0.1"
+    max_power_w: 22000
+    voltage_v: 230
+    phases: 3
+    evses:
+      - id: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+          - { id: 2, type: "cType2" }
+      - id: 2
+        max_power_w: 7400
+        phases: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+```
+
+- `evses[].id` and `evses[].connectors[].id` are 1, 2, ... in order (none skipped). `max_power_w`, `phases` and
+  `voltage_v` of an EVSE default to the charger's (`max_power_w` is then per EVSE; the station maximum is the sum).
+- `type` (or the charger-wide `connector_type`): an OCPP ConnectorEnumType value such as `cType2`, `sType2`,
+  `cCCS2`, `cG105` (CHAdeMO), plus `cGBT` / `cChaoJi` / `OppCharge`; OCPP 2.1 also takes any other string of up to
+  20 characters. It is reported as Connector.ConnectorType in the Device Model (`Unknown` when not set) and matched
+  by ReserveNow `connectorType`.
+- Only one connector of an EVSE is used at a time (E01.FR.14): plugging another connector of an EVSE in use is
+  refused. Statuses are reported per connector: Available / Unavailable / Faulted / Reserved for every connector of
+  the EVSE, Occupied only for the connector in use (G01.FR.08). The TransactionEvent `evse` carries that connector.
+- Connector numbers in the Web UI, the HTTP API, scenarios and MCP count through all connectors of all EVSEs in
+  order: in the example connector 1 = EVSE 1 / connector 1, 2 = EVSE 1 / connector 2, 3 = EVSE 2 / connector 1
+  (with `connectors: N`, connector i = EVSE i). Operations that act on an EVSE (external limit, composite
+  schedule, installed profiles) use the EVSE of the given connector. The snapshot of each connector carries
+  `evse_id`, `connector_id`, `connector_type` and `in_use_by` (the connector number in use on its EVSE, else
+  null); the Web UI groups the cards by EVSE.
+
+Charger templates: see [Excel and templates](excel-templates.md).
+
+## DC charging, unbalanced load and behaviors (v0.6)
+
+| Charger key | Default | Meaning |
+|---|---|---|
+| `current_type` | none | Explicit `AC` / `DC` wins over the connector types (an `evses` entry's own `current_type` wins over both); none = DC only for an EVSE whose connectors are all DC types. `DC`: every EVSE charges DC (all OCPP versions; the only way for 1.6). An `evses` entry may set its own `current_type`; an EVSE whose connectors all have a DC type (`cCCS1`, `cCCS2`, `cG105` = CHAdeMO, `cChaoJi`) is DC without it. `voltage_v` / `phases` are then the AC input only |
+| `behaviors` | none | Channel -> behavior, see below |
+
+**DC (model level L2).** The EV takes `max_dc_kw` x `dc_curve(SoC)` (capped by `max_dc_current_a` x battery voltage and
+the EVSE's `max_power_w`); the battery voltage rises linearly with SoC (`battery_voltage_v`). Meter values (1.6 / 2.0.1
+/ 2.1): `Voltage` = battery voltage (0 V while no EV charges), `Current.Import` = P / V, `Power.Active.Import`, `SoC`,
+never per phase (`meter.phase_values` is ignored on DC). A Smart Charging limit in A becomes W with the battery
+voltage (A x V); W limits apply as they are. Not modelled: power sharing between the guns of a charger, thermal
+derating, ISO 15118 (never).
+
+**Unbalanced load.** An EV model with `phase_split` draws unequal per-phase currents: the per-phase
+`Current.Import` (and on 2.1 `Power.Active.Import`) values follow the split; an A limit (1.6 / 2.0.1 / 2.1 totals)
+caps the most loaded phase. OCPP 2.1 applies per-phase limits (`limit_L2` / `limit_L3`) per phase: the total is the
+lowest per-phase limit / that phase's share of the current; a total in W stays the total (K01).
+
+**behaviors.** The same syntax as SME BACnet Sim / Modbus Sim (`sme_sim_common.behaviors`: `sine`, `random`,
+`random_walk`, `expr`, `follow`, `ramp`, `counter`, `pulse`, `replay` with a CSV relative to the config file), stepped
+every `tick_seconds` on the simulated clock (`t` = simulated seconds since the engine started, `dt`, `hour` = time of day 0–24 of the simulated clock in UTC, for an OCPP 2.1 charger with ClockCtrlr.TimeZone set in that local time; the channels' own values are names too; `pv` gives None). Only these
+channels exist (anything else is a configuration error):
+
+| Channel | Effect |
+|---|---|
+| `grid_voltage_v` | Grid voltage in the terms of `voltage_v`: the reported AC `Voltage` is scaled by it; on 2.1 it is the DER grid voltage (VoltWatt / VoltVar, as `set_voltage`) |
+| `grid_frequency_hz` | OCPP 2.1 only: the grid frequency (LocalFrequency, FreqDroop / FreqWatt, as `set_frequency`) |
+| `available_power_w` | Power available to each EVSE: caps its `max_power_w` |
+| `ev_max_power_w` | Caps what the EV takes (charging and discharging) |
+| `grid_load_w` | OCPP 2.1 only: the building / external load at the upstream meter (W, positive = consumption) for LocalLoadBalancing; Load = this + the station's EVSEs (default 0) |
+| `ev_discharge_w` | OCPP 2.1 only: the EV's external meter, discharge power in W (positive), for PowerMonitoringMustTrip; read only by an EVSE that discharges (power flowing out, or a discharging operation mode). `ev_discharge_w.<evseId>` (e.g. `ev_discharge_w.2`) is the meter of that EVSE's EV and applies to it alone. Default the EVSE's own discharge power |
+
+A manual `set_voltage` / `set_frequency` (Web UI, HTTP API, scenario) on a channel a behavior drives lasts only until the next tick: the behavior overrides it (the Web UI disables its grid voltage field then). A relative replay `file` is resolved against the config file's directory (the current directory for a charger without a config file); a missing file is a configuration error.
+
+```yaml
+behaviors:
+  grid_voltage_v: { type: sine, min: 225, max: 235, period: 600 }
+  available_power_w: { type: expr, expr: "22000 if hour < 18 else 11000" }
+```
+
+`impairments.meter.voltage_noise_v` stays as the shorthand for noise on the reported Voltage. Example:
+`configs/power-demo.yaml`.
 
 
 ## mini_csms { #mini_csms }
@@ -330,7 +437,7 @@ The built-in simple CSMS, see [Mini CSMS](mini-csms.md). Off by default.
 | `strict` | `false` | Answer a payload that does not match the schema with CALLERROR (default: answer it and record a warning) |
 | `call_timeout_s` | `30` | Timeout of CALLs sent to a station |
 | `frame_log_size` | `5000` | Frames kept by the Mini CSMS's own frame log |
-| `plan` | `[]` | Scheduled CALLs: `at_s`, `after` (`boot` / `connect`), `action`, `payload`, optional `charger` (pattern) and `ocpp_version` |
+| `plan` | `[]` | Scheduled CALLs: `at_s`, `after` (`boot` / `connect` / `transaction`: the first transaction of the connection, whose ids fill the payload placeholders `${transactionId}` / `${evseId}`, e.g. a V2X discharge TxProfile; see [Mini CSMS](mini-csms.md)), `action`, `payload`, optional `charger` (pattern) and `ocpp_version` |
 | `transaction_limit` | `null` | OCPP 2.1 only: `max_energy_wh`, `max_time_s`, `max_cost`, `max_soc`, sent as `transactionLimit` in the answer to every TransactionEvent `Started` (E16 / F07) |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1: a price per kWh; the answer to a TransactionEvent `Ended` then carries `totalCost` (the energy register increase seen in the transaction's events times the price, I02) |
 | `tls` | `null` | `wss://` (security profile 2 / 3, TLS 1.2+): `cert_file`, `key_file` (PEM server certificate and key); with `client_ca_file` a client certificate signed by that CA is required (profile 3), or with `client_cert: optional` optional (profile 2 and 3 on one endpoint; a verified certificate skips Basic Auth; with `required` and `auth.basic` both are needed). Read when the Mini CSMS starts; a change restarts it. A test setup: no cipher-suite restriction beyond Python's `ssl` defaults |

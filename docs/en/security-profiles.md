@@ -57,3 +57,9 @@ chargers:
     client_cert_file: "certs/cp-0001.pem"
     client_key_file: "certs/cp-0001.key"
 ```
+
+![Charger settings: CSMS URL, security profile, password and certificates](../assets/screenshots/en/settings.png)
+
+## Basic Auth on challenge (v0.6)
+
+`basic_auth_on_challenge: true` (profile 1 / 2) makes the charger open every connection without the Authorization header and send Basic Auth only after the CSMS answered HTTP 401, like an HTTP client answering a challenge (a TC_A_01 variant). A CSMS that accepts the first handshake without credentials fails this check.

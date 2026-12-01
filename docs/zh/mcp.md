@@ -38,12 +38,17 @@ Web UI 中的按钮相同。充电桩相关工具通过 `cid` 接收充电桩 ID
 | `plug_in` / `unplug` | `POST /api/chargers/{id}/plug` / `unplug` | EV 充电枪 |
 | `authorize` | `POST /api/chargers/{id}/swipe` | 出示 ID 标签（开始 / 停止） |
 | `start_transaction` / `stop_transaction` | `POST /api/chargers/{id}/start` / `stop` | 插枪 + ID 标签 / 本地停止 |
+| `master_pass_stop` | `POST /api/chargers/{id}/master-pass` | C16：用主卡停止所选交易 |
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | 向 CSMS 发送 DataTransfer |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | 连接器故障 |
 | `set_external_limit` | `POST /api/chargers/{id}/external-limit` | 外部充电限制（2.0.1 / 2.1） |
 | `set_frequency` | `POST /api/grid/frequency` | 模拟电网频率（`hz` 可选：省略或 null = 恢复为配置值；可选 `charger`；OCPP 2.1；没有受影响的 OCPP 2.1 充电桩时返回 409） |
 | `set_voltage` | `POST /api/grid/voltage` | 模拟电网电压（`v` 可选：省略或 null = 恢复为配置值；可选 `charger`；OCPP 2.1 DER VoltWatt / VoltVar；没有受影响的 OCPP 2.1 充电桩时返回 409） |
 | `set_priority_charging` | `POST /api/chargers/{id}/priority-charging` | 本地优先充电开 / 关（`cid`、`connector`、`on`；OCPP 2.1） |
+| `battery_swap` | `POST /api/chargers/{id}/battery-swap` | 本地换电（`cid`、`id_tag`、`batteries`、`in_delay_s`、`out_delay_s`；OCPP 2.1） |
+| `card_payment` | `POST /api/chargers/{id}/card-payment` | 在模拟支付终端刷卡支付（`cid`、`connector`、`psp_ref`、`amount`、`settlement` Settled / Rejected / Failed；OCPP 2.1 C18，结束时以 NotifySettlement 结算，C21 / C22） |
+| `vat_number_validation` | `POST /api/chargers/{id}/vat-number-validation` | 发送 VatNumberValidation（`cid`、`vat_number`、`evse_id`；OCPP 2.1 C18.FR.08） |
+| `notify_settlement` | `POST /api/chargers/{id}/settlement` | 立即发送 NotifySettlement（`cid`、`psp_ref`、`status`、`amount`、`settlement_time`、`transaction_id`、`status_info`、`receipt_id`、`receipt_url`、`vat_number`、`vat_company`；OCPP 2.1 C21 / C24） |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | 命令屏蔽、延迟、周期断线、远程启动 / 计量值 / 慢响应异常 |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | 立即断开连接 |
 | `send_frame` | `POST /api/chargers/{id}/send` | 注入 CALL 或原始帧（专家用途） |

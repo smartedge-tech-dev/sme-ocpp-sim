@@ -8,10 +8,13 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 
 ## 共通ルート
 
+コネクター番号（ボディやパスの `connector`、スナップショットのコネクターの `id`）は、全 EVSE の全コネクターを順に数えた 1, 2, ... です。`connectors: N` ではコネクター i = EVSE i。OCPP 2.0.1 / 2.1 の [`evses` ツリー](configuration.md)では各コネクターに `evse_id`、`connector_id`、`connector_type`、`in_use_by` が入り、EVSE に対する操作（外部制限、合成スケジュール、設定済みプロファイル）は指定したコネクターの EVSE に作用します（0 = ステーション）。
+
 | メソッド | パス | 意味 |
 |---|---|---|
 | GET | `/healthz` | 死活確認（`200` `{"status": "ok", ...}`。[ヘルスチェック](mcp.md) を参照） |
 | GET | `/api/version` | バージョン |
+| GET | `/openapi.json`、`/docs`、`/redoc` | 全ルートの自動生成 OpenAPI スキーマと、その Swagger UI / ReDoc ページ |
 | GET | `/api/state` | 状態のスナップショット（充電器、コネクター、値） |
 | GET / PUT | `/api/config` | 現在の設定（PUT で新しい設定を適用。再接続するのは変更した充電器のみ） |
 | POST | `/api/config/save` | 設定を YAML ファイルへ書き戻す（[設定](configuration.md#saving-from-the-web-ui) を参照）。書き込めない場合は `500` |
@@ -64,6 +67,7 @@ WriteOnly の変数は `null`）を含み、CSMS が SetVariables で変更し�
 | POST | `/api/chargers/{id}/plug` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/unplug` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/swipe` | `{"connector": 1, "id_tag": "04A1B2C3"}` — `id_tag` は必須 |
+| POST | `/api/chargers/{id}/master-pass` | `{"connector": 1, "id_tag": "MASTER1"}` — OCPP 2.0.1 / 2.1、UI ありの C16：マスターパス（グループ = AuthCtrlr.MasterPassGroupId）で選んだコネクタの取引を停止（`connector` なし：全取引）。`status` は Stopped / Unavailable / Invalid |
 | POST | `/api/chargers/{id}/start` | `{"connector": 1, "id_tag": "04A1B2C3"}` — プラグを挿してスワイプ。`id_tag` の既定は最初に設定されたタグ（ない場合は `400`）。トランザクション中または故障中のコネクタは `400` |
 | POST | `/api/chargers/{id}/stop` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/fault` | `{"connector": 1, "error_code": "OtherError"}` — 充電器の `fault_codes` のいずれか（1.6 は `ChargePointErrorCode`、2.0.1 は `ReasonEnumType` の故障値。それ以外は `400`）。実行中のトランザクションを終了し（1.6 は理由 `Other`、2.0.1 は `stoppedReason` = そのコード）、`Faulted` を報告します |
@@ -115,6 +119,8 @@ CSMS 側がタイムアウトします。フレームログでは受信した CA
 
 ### Network impairments
 
+![ネットワーク障害の設定ダイアログ](../assets/screenshots/ja/impair.png)
+
 同じ `impairments` ブロックに遅延（`latency_ms`・`jitter_ms`・`direction`・`seed`）と周期切断（`drop_every_s`・
 `drop_jitter_s`・`drop_mode`・`down_s`）も入ります（[設定](configuration.md#chargers) 参照）。`PUT` はブロック全体を
 受け取り（省略した項目は既定値。`jitter_ms` > `latency_ms` などの範囲外は `400`）、再接続なしで開いている接続に
@@ -155,7 +161,11 @@ CSMS 側がタイムアウトします。フレームログでは受信した CA
 | POST | `/api/grid/frequency` | ボディ `{"hz": 49.8, "charger": null}`（`hz` は 40〜70。`null` または省略で設定の `grid_frequency_hz` に戻る。`charger` 省略 = すべての OCPP 2.1 充電器）。OCPP 2.1 の LocalFrequency のトランザクションが従う、シミュレートする系統周波数を設定します。応答は `{"ok": true, "hz": ..., "chargers": {"<id>": <適用した Hz>}, "last_seq": n}`。影響を受ける OCPP 2.1 充電器がない場合（例：全充電器が 1.6 / 2.0.1）は 409、`charger` が OCPP 2.1 でない充電器を指す場合や範囲外の値は 400、不明な充電器は 404。OCPP 2.1 充電器のスナップショットは `grid_frequency_hz`（設定した周波数）と `applied_frequency_hz`（`LocalFrequencyUpdateThreshold` のヒステリシス後にステーションが対応している周波数。`hz` が null なら両方が設定値にそのまま戻ります）、そのコネクターは `evse_sleep` を持ちます |
 | POST | `/api/grid/voltage` | ボディ `{"v": 245, "charger": null}`（`v` は 0 超〜1000 V、`voltage_v` と同じ表し方。`null` または省略で設定の `grid_voltage_v`、なければ `voltage_v` に戻る。`charger` 省略 = すべての OCPP 2.1 充電器）。OCPP 2.1 の DER VoltWatt / VoltVar 制御が対応する、シミュレートする系統電圧を設定します。メーターの Voltage もこれに従います。応答は `{"ok": true, "v": ..., "chargers": {"<id>": <適用した V>}, "last_seq": n}`。影響を受ける OCPP 2.1 充電器がない場合は 409、`charger` が OCPP 2.1 でない充電器を指す場合や範囲外の値は 400、不明な充電器は 404。OCPP 2.1 充電器のスナップショットは `grid_voltage_v` を持ちます |
 | POST | `/api/chargers/{id}/priority-charging` | ボディ `{"connector": 1, "on": true}`。OCPP 2.1：コネクターのトランザクションのローカル優先充電（K22）を開始／終了し、変化があれば NotifyPriorityCharging を送信します。応答は `{"ok": true, "connector": 1, "priority_charging": true, "changed": true, "last_seq": n}`。トランザクションがない場合、または開始時に PriorityCharging プロファイルがない場合は 409、OCPP 2.1 でない充電器は 400 |
+| POST | `/api/chargers/{id}/battery-swap` | ボディ `{"id_tag": "T1", "batteries": 2, "in_delay_s": 0, "out_delay_s": 0}`（`id_tag` か `batteries` のどちらかは必須。遅延はドライバーの挿入／取り出しの秒数で既定は充電器設定、指定するとバックグラウンドで交換が進みます）。OCPP 2.1：`batteries` で先に充電済みバッテリー数を設定し、`id_tag` があればトークンを認証してバッテリー交換を実行します（BatterySwap BatteryIn / BatteryOut、S01 / S03）。応答 `{"status": "Accepted" \| "NoBatteryAvailable" \| "NoSlotAvailable" \| <認証ステータス>, "batteries": n}`。1.6 / 2.0.1 は 400 |
 | POST | `/api/chargers/{id}/der-alarm` | ボディ `{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage", "alarm_ended": false, "extra_info": null}`。OCPP 2.1 のみ: NotifyDERAlarm を送信（オフライン中は送信せず、応答の `online` で送信できたかが分かります）。他のバージョンや不明な列挙値は 400 |
+| POST | `/api/chargers/{id}/card-payment` | ボディ `{"connector": 1, "psp_ref": "PSP-1", "amount": 30, "settlement": "Settled"}`（すべて省略可。`psp_ref` の既定は自動生成。`amount` は与信額（> 0、既定 PaymentCtrlr.AuthorizationAmount）。`settlement` は端末が精算時に報告する結果 `Settled` \| `Rejected` \| `Failed`（C22））。OCPP 2.1 のみ（C18）：模擬決済端末でカード決済します。トランザクションの idToken は PSP 参照（type `DirectPayment`、Authorize なし）で、終了時に NotifySettlement が続きます（C21）。[メッセージ](messages.md) を参照。応答 `{"ok": true, "status": "Accepted" \| "Busy" \| "Unavailable" \| "Reserved", "last_seq": n}`。1.6 / 2.0.1 や不明なコネクタは 400 |
+| POST | `/api/chargers/{id}/vat-number-validation` | ボディ `{"vat_number": "DE123456789", "evse_id": 1}`（`vat_number` は 1〜20 文字で必須、`evse_id` は省略可）。OCPP 2.1 のみ（C18.FR.08）：VatNumberValidation を送信します。応答 `{"ok": true, "vat_number", "evse_id", "sent", "status", "company", "status_info", "at", "last_seq"}`（`sent` false = オフラインまたは応答なし）。スナップショットの `last_vat_validation` に残ります。1.6 / 2.0.1 や不明な EVSE は 400 |
+| POST | `/api/chargers/{id}/settlement` | ボディ `{"psp_ref": "PSP-1", "status": "Settled", "amount": 12.5, "settlement_time"?, "transaction_id"?, "status_info"?, "receipt_id"?, "receipt_url"?, "vat_number"?, "vat_company"?}`（`psp_ref` 必須。`status` は Settled / Canceled / Rejected / Failed、既定 Settled。`amount` 既定 0。`settlement_time` 既定は現在時刻。`vat_company` は `{"name", "address1", "address2"?, "city", "postal_code"?, "country"}`）。OCPP 2.1 のみ（C21 / C24）：NotifySettlement を即時送信します。応答 `{"ok": true, "sent", "settlement", "last_seq"}`、スナップショットの `last_settlement` に残ります。1.6 / 2.0.1 や不正なリクエストは 400 |
 
 OCPP 2.0.1 の充電器では `connector` は EVSE id です（0 = ステーション全体）。
 

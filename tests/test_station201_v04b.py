@@ -71,6 +71,45 @@ def test_aligned_values_are_followed_by_fiscal_metering_notify_events():
     _scenario(body, cfg_kw={"variables": _vars("AlignedDataCtrlr", Interval="1")})
 
 
+def test_fiscal_metering_device_model_variables():
+    def gv(variable, evse=None):
+        comp = {"name": "FiscalMetering", **({"evse": {"id": evse}} if evse else {})}
+        return {"component": comp, "variable": {"name": variable}}
+
+    async def body(peer, rt):
+        await _online(peer, rt)
+        st = rt.station
+        st.evses[1].meter_wh, st.evses[2].meter_wh = 1200.4, 300.0
+        r = await peer.request(CP, call.GetVariables(get_variable_data=[
+            gv("EnergyImportRegister"), gv("EnergyImportRegister", 1), gv("EnergyImport", 2), gv("PublicKey", 1)]))
+        res = r.get_variable_result
+        assert [x["attribute_status"] for x in res] == ["Accepted", "Accepted", "Accepted", "UnknownVariable"]
+        assert [x.get("attribute_value") for x in res[:3]] == ["1500", "1200", "0"]
+        # Export: 2.0.1 never discharges, so both registers and the session export stay 0.
+        await st.plug(1)
+        await st.swipe(1, TAG)
+        await _until(lambda: st.evses[1].tx is not None)
+        r = await peer.request(CP, call.GetVariables(get_variable_data=[
+            gv("EnergyExportRegister"), gv("EnergyExportRegister", 1), gv("EnergyExport", 1)]))
+        assert [x["attribute_value"] for x in r.get_variable_result] == ["0", "0", "0"]
+        r = await peer.request(CP, call.SetVariables(set_variable_data=[
+            {"component": {"name": "FiscalMetering", "evse": {"id": 1}}, "variable": {"name": "EnergyImportRegister"},
+             "attribute_value": "5"}]))
+        assert r.set_variable_result[0]["attribute_status"] == "Rejected"
+    _scenario(body, cfg_kw={"connectors": 2})
+
+
+def test_fiscal_metering_public_key_with_signed_meter():
+    async def body(peer, rt):
+        await _online(peer, rt)
+        r = await peer.request(CP, call.GetVariables(get_variable_data=[
+            {"component": {"name": "FiscalMetering", "evse": {"id": 1}}, "variable": {"name": "PublicKey"}}]))
+        res = r.get_variable_result[0]
+        assert res["attribute_status"] == "Accepted"
+        assert res["attribute_value"] == rt.station.meter_signer.public_key
+    _scenario(body, cfg_kw={"meter": {"signed": True}})
+
+
 class _Host:
     """The runtime as the station's host, online without a socket (``safe`` is the runtime's own)."""
 

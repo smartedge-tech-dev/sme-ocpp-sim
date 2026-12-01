@@ -302,11 +302,67 @@ function renderDetail(fresh) {
   if (sec.client_certificate) info.push(t("detail.client_cert", { s: sec.client_certificate }));
   $("dInfo").textContent = info.join(" · ");
   $("dError").textContent = c.last_error ? t("detail.last_error", { e: errText(c.last_error) }) : "";
+  renderDisplay(c);
+  const swap = c.battery_swap;
+  $("dSwap").hidden = !swap;
+  if (swap) {
+    $("dSwap").textContent = `${t("op.swap")} (${swap.batteries})`;
+    // S04 slots: each slot's battery SoC (a check mark once it reached TargetSoc), "-" for an empty slot
+    $("dSwap").title = (swap.slots || []).map((s) =>
+      `#${s.evse_id} ${s.soc == null ? "-" : `${s.soc} %${s.ready ? " ✓" : ""}`}`).join("  ");
+  }
+  const pay = "last_settlement" in c; // OCPP 2.1: VatNumberValidation / NotifySettlement
+  $("dVat").hidden = $("dSettle").hidden = !pay;
+  renderPayment(c);
   $("dConnect").disabled = c.enabled !== false;
   $("dDisconnect").disabled = c.enabled === false;
   renderVersionParts(c);
   renderConnectors(c, fresh);
   drawChart();
+}
+
+// SetDisplayMessage (O01): the active messages in display order (AlwaysFront, InFront, NormalCycle); the first one
+// is in front. Rebuilt only when the list changes.
+function renderDisplay(c) {
+  const box = $("dDisplay");
+  const shown = (c.display_messages || []).filter((m) => m.active);
+  const sig = JSON.stringify([document.documentElement.lang || "", shown.map((m) => [m.id, m.priority, m.content])]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.hidden = !shown.length;
+  box.replaceChildren(h("div", { class: "muted small" }, t("detail.display")),
+    ...shown.map((m, i) => h("div", { class: i === 0 ? "front" : null },
+      h("span", { class: "meta" }, `#${m.id} ${m.priority}${m.state ? ` · ${m.state}` : ""}`), m.content)));
+}
+
+// OCPP 2.1 C18 / C21: the last VatNumberValidation and NotifySettlement with the CSMS answers.
+function renderPayment(c) {
+  const v = c.last_vat_validation, s = c.last_settlement, lines = [];
+  if (v) {
+    lines.push(t("detail.vat", { n: v.vat_number, s: v.status || t("detail.vat_unsent") })
+      + (v.company ? ` (${v.company.name}, ${v.company.city})` : ""));
+  }
+  if (s) {
+    const receipt = s.receiptUrlByCsms || s.receiptUrl;
+    lines.push(t("detail.settlement", { p: s.pspRef, s: s.status, a: s.settlementAmount })
+      + (receipt ? ` ${receipt}` : ""));
+  }
+  $("dPayment").hidden = !lines.length;
+  $("dPayment").textContent = lines.join("  ·  ");
+}
+
+async function vatThen(id) {
+  if (!(await ask($("dlgVat")))) return;
+  const evse = $("vatEvse").value;
+  op(id, "vat-number-validation", { vat_number: $("vatNumber").value.trim(), ...(evse ? { evse_id: +evse } : {}) });
+}
+
+async function settleThen(id) {
+  if (!(await ask($("dlgSettle")))) return;
+  const body = { psp_ref: $("setPsp").value.trim(), status: $("setStatus").value, amount: +$("setAmount").value || 0 };
+  if ($("setTx").value.trim()) body.transaction_id = $("setTx").value.trim();
+  if ($("setVat").value.trim()) body.vat_number = $("setVat").value.trim();
+  op(id, "settlement", body);
 }
 
 // The parts that depend on the OCPP version: keys or variables, the external limit, "Connector" or "EVSE".
@@ -318,6 +374,10 @@ function renderVersionParts(c) {
   const volt = c.grid_voltage_v != null, vIn = $("voltV");
   $("voltForm").hidden = !volt;
   if (volt && document.activeElement !== vIn) vIn.placeholder = String(c.grid_voltage_v);
+  const vDriven = (c.behavior_channels || []).includes("grid_voltage_v");  // a manual value would last one tick
+  vIn.disabled = vDriven;
+  $("voltReset").disabled = vDriven;
+  vIn.title = vDriven ? "Driven by behaviors.grid_voltage_v" : "";
   const box = $("detailBody");
   if (box.dataset.sel !== c.id) {   // another charger: drop the rows of the previous one until loadKeys answers
     box.dataset.sel = c.id;
@@ -341,35 +401,55 @@ function renderVersionParts(c) {
 // The cards and the connector select are rebuilt only when the charger or its connector set changes; otherwise a
 // card is replaced only when its state (status, plug, transaction, error) changed.
 const cardSig = (x) => JSON.stringify([x.status, x.plugged, x.error_code, x.transaction, x.pending_tag,
-  x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id]);
+  x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id, x.in_use_by,
+  x.web_payment_until, x.allowed_energy_transfer, x.resuming, x.price, x.tariff_text]);
 // OCPP 2.1 transaction limits (E16) and cost (I12).
 const LIMIT_TEXT = { max_energy: (v) => `${kwh(v)} kWh`, max_time: (v) => `${Math.round(v / 60)} min`,
   max_cost: (v) => String(v), max_so_c: (v) => `${v} %` };
 const limitText = (l) => Object.entries(l).map(([k, v]) => (LIMIT_TEXT[k] ? LIMIT_TEXT[k](v) : `${k} ${v}`)).join(", ");
 const costText = (c) => `${c.amount} ${c.currency}`;
+// The tariff prices in force now (2.1 I12): per kWh, per charging minute, per idle minute.
+const priceText = (p) => [p.energy != null ? `${p.energy} ${p.currency}/kWh` : null,
+  p.charging_time != null ? `${p.charging_time} ${p.currency}/min` : null,
+  p.idle_time != null ? `${p.idle_time} ${p.currency}/min idle` : null].filter(Boolean).join(", ") || "-";
 // Signed power: OCPP 2.1 V2X discharge is negative (charging.power).
 const powerText = (w) => `${kw(w)} kW${w < 0 ? ` (${t("detail.discharging")})` : ""}`;
 function renderConnectors(c, fresh) {
   const box = $("connectors"), conns = c.connectors || [];
-  const sig = JSON.stringify([c.id, conns.map((x) => x.id)]);
+  const sig = JSON.stringify([c.id, conns.map((x) => [x.id, x.evse_id])]);
   if (fresh || box.dataset.sig !== sig) {
     box.dataset.sig = sig;
-    box.replaceChildren(...conns.map((x) => card(c, x)));
+    // OCPP 2.0.1 / 2.1: the cards are grouped by EVSE when an EVSE has more than one connector (evses tree)
+    const groups = new Map();
+    for (const x of conns) {
+      const k = x.evse_id ?? x.id;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(x);
+    }
+    const tree = [...groups.values()].some((g) => g.length > 1);
+    box.classList.toggle("evse-tree", tree);
+    box.replaceChildren(...(tree
+      ? [...groups.entries()].map(([evse, g]) => h("div", { class: "evse-group", "data-evse": evse },
+        h("div", { class: "evse-head" }, t("detail.evse", { n: evse })),
+        h("div", { class: "cards" }, ...g.map((x) => card(c, x)))))
+      : conns.map((x) => card(c, x))));
     const sel = $("scConnector");
     const want = fresh ? "1" : sel.value;
     sel.replaceChildren(...conns.map((x) => h("option", { value: x.id }, String(x.id))));
     sel.value = conns.some((x) => String(x.id) === want) ? want : sel.options[0] && sel.options[0].value;
     const ext = $("extTarget"), extWant = fresh ? "0" : ext.value;
+    // the external limit is per EVSE: one entry per EVSE, sent as its first connector number
+    const firsts = conns.filter((x, i) => conns.findIndex((y) => (y.evse_id ?? y.id) === (x.evse_id ?? x.id)) === i);
     ext.replaceChildren(h("option", { value: "0" }, t("sc.ext.station")),
-      ...conns.map((x) => h("option", { value: x.id }, t("sc.ext.evse", { n: x.id }))));
-    ext.value = conns.some((x) => String(x.id) === extWant) ? extWant : "0";
+      ...firsts.map((x) => h("option", { value: x.id }, t("sc.ext.evse", { n: x.evse_id ?? x.id }))));
+    ext.value = firsts.some((x) => String(x.id) === extWant) ? extWant : "0";
     return;
   }
   for (const x of conns) {
     const el = box.querySelector(`.card[data-conn="${CSS.escape(String(x.id))}"]`);
     if (el && el.dataset.sig === cardSig(x)) continue;
     const next = card(c, x);
-    if (el) el.replaceWith(next); else box.append(next);
+    if (el) el.replaceWith(next); else box.dataset.sig = "";  // rebuilt on the next render
   }
 }
 
@@ -386,7 +466,10 @@ function card(c, x) {
   return h("div", { class: "card", "data-conn": conn, "data-sig": cardSig(x) },
     h("div", { class: "card-head" }, t("detail.connector", { n: conn }),
       h("span", { class: `badge ${statusClass(x.status)}` }, tk("status", x.status)),
-      x.plugged ? h("span", { class: "muted" }, t("detail.plugged")) : null),
+      x.plugged ? h("span", { class: "muted" }, t("detail.plugged")) : null,
+      x.in_use_by ? h("span", { class: "muted" }, t("detail.in_use_by", { n: x.in_use_by })) : null),
+    x.evse_id != null ? h("div", { class: "muted small" },
+      `EVSE ${x.evse_id} / ${x.connector_id}${x.connector_type ? ` · ${x.connector_type}` : ""}`) : null,
     h("div", { class: "soc" }, bar),
     h("dl", { class: "card-kv" },
       x.error_code && x.error_code !== "NoError" ? kv("detail.error_code", x.error_code) : null,
@@ -400,14 +483,28 @@ function card(c, x) {
         x.operation_mode + (x.priority_charging ? ` (${t("detail.priority")})` : "")) : null,
       x.tx_limit ? kv("detail.tx_limit", limitText(x.tx_limit)
         + (x.limit_reached ? ` (${t("detail.limit_reached")}: ${x.limit_reached})` : "")) : null,
+      x.price ? kv("detail.price", priceText(x.price)) : null,
+      x.tariff_text ? kv("detail.tariff_text", x.tariff_text) : null,
       x.cost ? kv("detail.cost", costText(x.cost) + (x.tariff_id ? ` [${x.tariff_id}]` : ""), "cost") : null,
+      x.web_payment_until ? kv("detail.web_payment", hhmmss(Date.parse(x.web_payment_until))) : null,
+      x.allowed_energy_transfer ? kv("detail.allowed_transfer", x.allowed_energy_transfer.join(", ")) : null,
+      x.resuming ? kv("detail.transaction", t("detail.resuming")) : null,
       kv("detail.soc", pct(x.soc_pct), "soc")),
     h("div", { class: "card-ops" },
-      btn("op.plug", () => op(id, "plug", { connector: conn }), { disabled: x.plugged }),
-      btn("op.unplug", () => op(id, "unplug", { connector: conn }), { disabled: !x.plugged }),
-      btn("op.swipe", () => tagThen(id, conn, "swipe")),
-      btn("op.start", () => tagThen(id, conn, "start"), { disabled: !!tx }),
+      // an OCPP 2.1 battery swap slot (battery_swap_slots) has no vehicle: its battery comes and goes by a swap
+      btn("op.plug", () => op(id, "plug", { connector: conn }),
+        { disabled: x.plugged || !!x.in_use_by || !!x.battery_slot }),
+      btn("op.unplug", () => op(id, "unplug", { connector: conn }), { disabled: !x.plugged || !!x.battery_slot }),
+      btn("op.swipe", () => tagThen(id, conn, "swipe"), { disabled: !!x.battery_slot }),
+      btn("op.start", () => tagThen(id, conn, "start"), { disabled: !!tx || !!x.battery_slot }),
+      // OCPP 2.1 C18: pay by card at the simulated payment terminal (settled with NotifySettlement at the end)
+      "last_settlement" in c
+        ? btn("op.card_pay", () => op(id, "card-payment", { connector: conn }),
+          { disabled: !!tx || !!x.battery_slot }) : null,
       btn("op.stop", () => op(id, "stop", { connector: conn }), { disabled: !tx }),
+      // C16 with a UI (2.0.1 / 2.1): a master pass token stops this connector's transaction
+      tx && hasDeviceModel(c)
+        ? btn("op.master_pass", () => tagThen(id, conn, "master-pass")) : null,
       x.priority_charging != null && tx
         ? btn(x.priority_charging ? "op.priority_off" : "op.priority_on",
           () => op(id, "priority-charging", { connector: conn, on: !x.priority_charging }))
@@ -442,13 +539,25 @@ function ask(dlg) {
 }
 
 async function tagThen(id, conn, action) {
-  $("tagTitle").textContent = t(action === "swipe" ? "op.swipe.title" : "op.start.title", { id, n: conn });
+  const titles = { swipe: "op.swipe.title", start: "op.start.title", "master-pass": "op.master_pass.title" };
+  $("tagTitle").textContent = t(titles[action], { id, n: conn });
   const input = $("tagValue");
   input.value = input.value || "TAG-0001";
   checkTag();
   if (!(await ask($("dlgTag")))) return;
   const tag = input.value.trim();
   if (tag) op(id, action, { connector: conn, id_tag: tag });
+  else Shell.toast(t("op.id_tag.required"), "error");
+}
+// OCPP 2.1 local battery swap (S01 / S03): the driver's token, then BatterySwap BatteryIn / BatteryOut.
+async function swapThen(id) {
+  $("tagTitle").textContent = t("op.swap.title", { id });
+  const input = $("tagValue");
+  input.value = input.value || "TAG-0001";
+  checkTag();
+  if (!(await ask($("dlgTag")))) return;
+  const tag = input.value.trim();
+  if (tag) op(id, "battery-swap", { id_tag: tag });
   else Shell.toast(t("op.id_tag.required"), "error");
 }
 // Form validation blocks the OK button while the tag is empty or blank.
@@ -1246,6 +1355,9 @@ $("bulkConnect").addEventListener("click", () => bulk("connect"));
 $("bulkDisconnect").addEventListener("click", () => bulk("disconnect"));
 $("btnAdd").addEventListener("click", openAddChargerDialog);
 $("dConnect").addEventListener("click", () => op(S.sel, "connect"));
+$("dSwap").addEventListener("click", () => swapThen(S.sel));
+$("dVat").addEventListener("click", () => vatThen(S.sel));
+$("dSettle").addEventListener("click", () => settleThen(S.sel));
 $("dDisconnect").addEventListener("click", () => op(S.sel, "disconnect"));
 $("dDataTransfer").addEventListener("click", openDataTransfer);
 $("dSettings").addEventListener("click", () => openSettingsDialog(S.sel));

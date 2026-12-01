@@ -23,9 +23,9 @@ from .models import REQUESTS, RESPONSES, OcppModel
 #   TypeConstraintViolation: "violates data type constraints (e.g. "somestring": 12)".
 # Validation runs in pydantic strict JSON mode, so "1" never becomes 1 and 1.0 is not an int.
 _ERROR_TYPE_TO_CODE: dict[str, str] = {
-    # TODO(spec): Table 7 (p.14) also defines ProtocolError as "Payload for Action is
-    # incomplete", which could be read as covering a missing required field too; the text
-    # does not say which one applies. OccurenceConstraintViolation is the narrower match
+    # Interpretation (messages.md): Table 7 (p.14) also defines ProtocolError as "Payload for
+    # Action is incomplete", which could be read as covering a missing required field too; the
+    # text does not say which one applies. OccurenceConstraintViolation is the narrower match
     # (CARD. 1..1 violated) and what SteVe / the ocpp library send.
     "missing": "occurrence_constraint_violation",
     # Array cardinality (core spec CARD. 1..*, e.g. MeterValues.meterValue): occurrence.
@@ -42,7 +42,7 @@ _ERROR_TYPE_TO_CODE: dict[str, str] = {
     "model_type": "type_constraint_violation",
     "model_attributes_type": "type_constraint_violation",
     "datetime_type": "type_constraint_violation",
-    # TODO(spec): a string that is not a valid dateTime -> TypeConstraintViolation, since
+    # Interpretation (messages.md): a string that is not a valid dateTime -> TypeConstraintViolation, since
     # dateTime is a core spec data type (§2.1 / message tables "FIELD TYPE"). Table 7 (p.14)
     # does not decide between this and PropertyConstraintViolation ("invalid value"): on the
     # JSON level the value has the right type (string), on the OCPP level it does not.
@@ -153,8 +153,8 @@ def parse(
         extras = [e for e in errors if e["type"] == "extra_forbidden"]
         if not extras or strict:
             # Report the first error in pydantic's (field declaration) order.
-            # TODO(spec): OCPP-J 1.6 §4.2.3 (p.14) and its errata only allow one errorCode
-            # per CALLERROR and do not say which one wins when several fields fail.
+            # Interpretation (messages.md): OCPP-J 1.6 §4.2.3 (p.14) and its errata only allow one
+            # errorCode per CALLERROR and do not say which one wins when several fields fail.
             raise _to_call_error(extras[0] if strict and extras else errors[0])
         if work is payload:
             work = copy.deepcopy(payload)

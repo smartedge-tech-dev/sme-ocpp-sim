@@ -65,7 +65,8 @@ mini_csms:
   enabled: true
   plan:
     - at_s: 30              # seconds after the trigger
-      after: boot           # boot = first Accepted BootNotification, connect = WebSocket connected
+      after: boot           # boot = first Accepted BootNotification, connect = WebSocket connected,
+                            # transaction = first transaction started (see below)
       ocpp_version: "1.6"   # only stations of this version (omit: every enabled version)
       charger: "CP-*"       # only matching station ids (omit: every station)
       action: SetChargingProfile
@@ -84,6 +85,41 @@ mini_csms:
 Payloads are written in wire form (camelCase) and checked against the schema when the configuration is loaded.
 Without `ocpp_version` the payload must fit every enabled version, so version-specific actions need it. Each
 item is sent once per connection; a reconnecting station runs the plan again.
+
+### Transaction trigger (V2X discharge)
+
+`after: transaction` fires on the first transaction a station starts on the connection (1.6 StartTransaction,
+2.0.1 / 2.1 TransactionEvent of a new transaction), once the CALLRESULT to that CALL has gone out (a CALLERROR
+answer fires nothing). In its payload the string values `"${transactionId}"` and `"${evseId}"` are replaced by the
+transaction's id and EVSE id (1.6: the connectorId), so a plan item can address the running transaction. An item
+whose placeholder has no value (`${evseId}` of a TransactionEvent without `evse`) is not sent and shows an error;
+placeholders are only allowed with `after: transaction`. Example: a 2.1 TxProfile that makes the EV discharge (V2X):
+
+```yaml
+mini_csms:
+  plan:
+    - at_s: 5
+      after: transaction
+      ocpp_version: "2.1"
+      action: SetChargingProfile
+      payload:
+        evseId: "${evseId}"
+        chargingProfile:
+          id: 21
+          stackLevel: 0
+          chargingProfilePurpose: TxProfile
+          chargingProfileKind: Relative
+          transactionId: "${transactionId}"
+          chargingSchedule:
+            - id: 1
+              chargingRateUnit: W
+              chargingSchedulePeriod:
+                - { startPeriod: 0, operationMode: CentralSetpoint, setpoint: -5000, dischargeLimit: -7000 }
+```
+
+The charger then reports a negative power (discharging, `Energy.Active.Export.Register` rising) until the EV
+reaches its minimum SoC or the profile is cleared. The payload is checked with sample ids when the configuration
+is loaded. Later transactions on the same connection do not fire it again.
 
 ## Testing a real station
 

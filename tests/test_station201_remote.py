@@ -316,6 +316,16 @@ def test_trigger_message_rejected_and_not_implemented():
     _scenario(body)
 
 
+def test_trigger_ignores_irrelevant_evse():
+    async def body(peer, rt):
+        s = await _online(peer, rt)
+        # F06.FR.03: evse is not relevant to a Heartbeat; it is ignored (also an unknown one) and the message sent.
+        r = await peer.request(CP, call.TriggerMessage(requested_message="Heartbeat", evse={"id": 9}))
+        assert r.status == "Accepted"
+        await _until(lambda: s.heartbeats == 1)
+    _scenario(body)
+
+
 def test_trigger_boot_notification_while_pending():
     async def body(peer, rt):
         await _until(lambda: rt.registration == "Pending")

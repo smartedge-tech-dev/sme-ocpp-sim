@@ -120,7 +120,7 @@ def auth_result(status: AuthorizationStatusEnumType) -> d.AuthResult:
 def id_token_info(info: m.IdTokenInfoType) -> d.IdTokenInfo:
     group = info.group_id_token.id_token if info.group_id_token is not None else None
     return d.IdTokenInfo(status=auth_result(info.status), expiry=info.cache_expiry_date_time,
-                         parent_id_token=group)
+                         parent_id_token=group, evse_ids=tuple(info.evse_id) if info.evse_id else None)
 
 
 def sampled_values(samples: Sequence[d.Sample], context: str, models: Any = m) -> List[m.SampledValueType]:
@@ -130,19 +130,19 @@ def sampled_values(samples: Sequence[d.Sample], context: str, models: Any = m) -
             for s in samples]
 
 
-#: ``(timestamp, context, sampled value) -> SignedMeterValueType or None``: the signed meter value stub of a station
-#: with ``meter.signed`` (see ``Station201._sign``).
-MeterSigner = Callable[[datetime, str, Any], Any]
+#: ``(timestamp, context, sampled value, transaction id) -> SignedMeterValueType or None``: the signed meter value of a
+#: station with ``meter.signed`` (see ``Station201._sign``).
+MeterSigner = Callable[[datetime, str, Any, Optional[str]], Any]
 
 
 def meter_value(ts: datetime, samples: Sequence[d.Sample], context: str, models: Any = m,
-                signer: Optional[MeterSigner] = None) -> m.MeterValueType:
+                signer: Optional[MeterSigner] = None, tx_id: Optional[str] = None) -> m.MeterValueType:
     """One ``MeterValueType``; ``samples`` must not be empty (``sampledValue`` has ``minItems`` 1). ``signer``
-    adds each value's ``signedMeterValue`` (when it returns one)."""
+    adds each value's ``signedMeterValue`` (when it returns one); ``tx_id``: the transaction it belongs to."""
     values = sampled_values(samples, context, models=models)
     if signer is not None:
         for sv in values:
-            sv.signed_meter_value = signer(ts, context, sv)
+            sv.signed_meter_value = signer(ts, context, sv, tx_id)
     return models.MeterValueType(timestamp=ts, sampled_value=values)
 
 
@@ -211,6 +211,9 @@ class Adapter201(d.VersionAdapter):
         #: ``reason`` of every BootNotification (see the module docstring).
         self.boot_reason = BootReasonEnumType.power_up
         self._boot_reason_once: Optional[BootReasonEnumType] = None
+        #: I01: idToken -> idTokenInfo.personalMessage of its last Accepted AuthorizeResponse (the driver's tariff
+        #: text, shown on the display with the next transaction of that token); bounded, oldest first.
+        self.authorize_messages: Dict[str, str] = {}
 
     def trigger_boot_reason(self, reason: BootReasonEnumType) -> None:
         """Use ``reason`` for the next BootNotification only."""
@@ -271,6 +274,12 @@ class Adapter201(d.VersionAdapter):
 
     async def send_authorize(self, ev: d.AuthorizeRequest) -> d.IdTokenInfo:
         res: m.AuthorizeResponse = await self._send("Authorize", self.models.AuthorizeRequest(id_token=id_token(ev.id_token, models=self.models)))
+        self.authorize_messages.pop(ev.id_token, None)
+        personal = res.id_token_info.personal_message
+        if personal is not None and res.id_token_info.status.value == "Accepted":
+            self.authorize_messages[ev.id_token] = personal.content
+            while len(self.authorize_messages) > 64:
+                self.authorize_messages.pop(next(iter(self.authorize_messages)))
         return id_token_info(res.id_token_info)
 
     async def send_transaction_event(self, req: m.TransactionEventRequest) -> m.TransactionEventResponse:

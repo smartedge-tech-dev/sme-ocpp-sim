@@ -30,6 +30,10 @@ action          function                                 route
 ``set_frequency`` :func:`set_frequency`                  ``/grid/frequency``
 ``set_voltage`` :func:`set_voltage`                      ``/grid/voltage``
 ``priority_charging`` :func:`priority_charging`          ``/chargers/{id}/priority-charging`` (REST / MCP only)
+``battery_swap`` :func:`battery_swap`                    ``/chargers/{id}/battery-swap`` (REST / MCP only)
+``card_payment`` :func:`card_payment`                    ``/chargers/{id}/card-payment`` (REST / MCP only)
+``vat_number_validation`` :func:`vat_number_validation`  ``/chargers/{id}/vat-number-validation`` (REST / MCP)
+``notify_settlement`` :func:`notify_settlement`          ``/chargers/{id}/settlement`` (REST / MCP only)
 ==============  =======================================  ==========================================
 
 ``wait`` and ``log`` belong to the scenario runner (:mod:`.runner`), they do not touch a charger. Request validation (field types, ranges) stays with
@@ -44,7 +48,10 @@ import inspect
 import json
 import logging
 import random
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+
+from pydantic import ValidationError
 
 from .. import framelog
 from ..charging.ev import PRESETS, Vehicle
@@ -250,6 +257,21 @@ async def swipe(engine: OcppEngine, cid: str, connector: int = 1, id_tag: Option
     if id_tag is None:
         raise OpError("invalid", "id_tag: required")
     status = await rt.swipe(connector, id_tag)
+    return {"ok": True, "status": status.value}
+
+
+@_seq
+async def master_pass(engine: OcppEngine, cid: str, connector: Optional[int] = None,
+                      id_tag: Optional[str] = None) -> Dict[str, Any]:
+    """C16 with a UI (OCPP 2.0.1 / 2.1): present a master pass token and stop the chosen connector's transaction
+    (``connector`` None: every transaction). ``status``: Stopped / Unavailable (no transaction there) / Invalid
+    (not a master pass token) or the token's authorization status."""
+    rt = runtime(engine, cid) if connector is None else _ready(engine, cid, connector)
+    if id_tag is None:
+        raise OpError("invalid", "id_tag: required")
+    if rt.adapter.version == "1.6":
+        raise OpError("invalid", "master pass: OCPP 2.0.1 / 2.1 only")
+    status = await rt.master_pass(connector, id_tag)
     return {"ok": True, "status": status.value}
 
 
@@ -488,6 +510,86 @@ def priority_charging(engine: OcppEngine, cid: str, connector: int = 1, on: bool
     if on and not changed and connector not in st.priority:
         raise OpError("conflict", "priority_charging: no PriorityCharging profile for this EVSE (K22.FR.01)")
     return {"ok": True, "connector": connector, "priority_charging": on, "changed": changed}
+
+
+@_seq
+async def battery_swap(engine: OcppEngine, cid: str, id_tag: Optional[str] = None,
+                       batteries: Optional[int] = None, in_delay_s: Optional[float] = None,
+                       out_delay_s: Optional[float] = None) -> Dict[str, Any]:
+    """OCPP 2.1 local battery swap (S01 / S03): ``batteries`` first sets the number of charged batteries; with an
+    ``id_tag`` the token is authorized and the swap runs (BatterySwap BatteryIn / BatteryOut). ``status`` is
+    ``Accepted``, ``NoBatteryAvailable``, a timeout result or the authorization status. ``in_delay_s`` /
+    ``out_delay_s``: the driver's delay to insert / to take the battery (default: the charger config); with one the
+    swap goes on in the background (BatterySwapCtrlr.Timeout[In] / [Out] apply)."""
+    rt = runtime(engine, cid)
+    st = rt.station
+    if not hasattr(st, "battery_swap"):
+        raise OpError("invalid", f"battery_swap: not supported for OCPP {rt.adapter.version} (2.1 only)")
+    if batteries is not None:
+        if batteries < 0:
+            raise OpError("invalid", "batteries must be >= 0")
+        st.swap_batteries = batteries
+    if id_tag is None:
+        if batteries is None:
+            raise OpError("invalid", "battery_swap: id_tag or batteries required")
+        return {"ok": True, "batteries": st.swap_batteries}
+    for name, v in (("in_delay_s", in_delay_s), ("out_delay_s", out_delay_s)):
+        if v is not None and not 0 <= v <= 86400:
+            raise OpError("invalid", f"{name} must be 0 .. 86400")
+    status = await st.battery_swap(id_tag, in_delay_s=in_delay_s, out_delay_s=out_delay_s)
+    return {"ok": True, "status": status, "batteries": st.swap_batteries}
+
+
+def _v21(engine: OcppEngine, cid: str, what: str) -> Any:
+    rt = runtime(engine, cid)
+    if not hasattr(rt.station, "notify_settlement"):
+        raise OpError("invalid", f"{what}: not supported for OCPP {rt.adapter.version} (2.1 only)")
+    return rt.station
+
+
+@_seq
+async def card_payment(engine: OcppEngine, cid: str, connector: int = 1,
+                       psp_ref: Optional[str] = None, amount: Optional[float] = None,
+                       settlement: str = "Settled") -> Dict[str, Any]:
+    """OCPP 2.1 C18 ad hoc payment: the simulated payment terminal authorizes a card for ``amount`` (default
+    PaymentCtrlr.AuthorizationAmount), the transaction's idToken is the PSP reference (type DirectPayment); when it
+    ends NotifySettlement follows (C21) with the terminal's ``settlement`` result (Settled / Rejected / Failed,
+    C22). ``status``: Accepted / Busy / Unavailable / Reserved."""
+    st = _v21(engine, cid, "card_payment")
+    _ready(engine, cid, connector)
+    try:
+        status = await st.card_payment(connector, psp_ref, amount, settlement)
+    except ValueError as e:
+        raise OpError("invalid", str(e)) from None
+    return {"ok": True, "status": status}
+
+
+@_seq
+async def vat_number_validation(engine: OcppEngine, cid: str, vat_number: str,
+                                evse_id: Optional[int] = None) -> Dict[str, Any]:
+    """OCPP 2.1 C18.FR.08: send VatNumberValidation; the CSMS answer (status, company) is returned and kept as
+    ``last_vat_validation``."""
+    st = _v21(engine, cid, "vat_number_validation")
+    try:
+        return {"ok": True, **await st.validate_vat_number(vat_number, evse_id)}
+    except ValueError as e:
+        raise OpError("invalid", str(e)) from None
+
+
+@_seq
+async def notify_settlement(engine: OcppEngine, cid: str, psp_ref: str, status: str = "Settled",
+                            amount: float = 0.0, settlement_time: Optional[str] = None,
+                            **optional: Any) -> Dict[str, Any]:
+    """OCPP 2.1 C21 / C24: send a NotifySettlement now (``optional``: transaction_id, status_info, receipt_id,
+    receipt_url, vat_number, vat_company). The request is validated by the 2.1 model."""
+    st = _v21(engine, cid, "notify_settlement")
+    try:
+        at = datetime.fromisoformat(settlement_time.replace("Z", "+00:00")) if settlement_time else None
+        if at is not None and at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        return {"ok": True, **await st.notify_settlement(psp_ref, status, amount, at, **optional)}
+    except (ValueError, ValidationError) as e:
+        raise OpError("invalid", f"notify_settlement: {e}") from None
 
 
 @_seq

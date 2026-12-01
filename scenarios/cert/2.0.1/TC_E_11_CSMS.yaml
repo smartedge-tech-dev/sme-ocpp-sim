@@ -1,6 +1,6 @@
 # OCPPSim pre-certification scenario for TC_E_11_CSMS (OCPP 2.0.1, the CSMS is tested). Written by OCPPSim;
 # it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
-# Needs the charger's meter.signed: the signed meter values are a stub (dummy signedMeterData, no real signature).
+# Needs the charger's meter.signed: true (real OCMF signed meter values, ECDSA-secp256r1-SHA256).
 format: ocppsim-scenario/1
 name: TC_E_11_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (transactions): Start point DataSigned. OCPPSim''s own steps, not an OCA test.'
@@ -44,6 +44,8 @@ tracks:
           meterValue.0.sampledValue.0.context: Transaction.Begin
           meterValue.0.sampledValue.0.signedMeterValue.signedMeterData:
             exists: true
+          meterValue.0.sampledValue.0.signedMeterValue.signingMethod: ECDSA-secp256r1-SHA256
+          meterValue.0.sampledValue.0.signedMeterValue.encodingMethod: OCMF
       then:
         message_type: CALLRESULT
         payload:

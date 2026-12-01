@@ -223,6 +223,8 @@ class MaintAnswer(str, Enum):
     ACCEPTED = "Accepted"
     REJECTED = "Rejected"
     ACCEPTED_CANCELED = "AcceptedCanceled"
+    #: v0.6 (``maintenance.real_transfer``): the SignedUpdateFirmware signing certificate is invalid.
+    INVALID_CERTIFICATE = "InvalidCertificate"
 
 
 @dataclass(frozen=True)
@@ -302,6 +304,8 @@ class SecurityEventKind(str, Enum):
     DISCARDED_RENEWED_CLIENT_CERTIFICATE = "DiscardedRenewedClientCertificate"
     INVALID_TLS_VERSION = "InvalidTLSVersion"
     INVALID_FIRMWARE_SIGNATURE = "InvalidFirmwareSignature"
+    #: v0.6 L01.FR.02 / WP §4: the signing certificate of a signed firmware update is invalid.
+    INVALID_FIRMWARE_SIGNING_CERTIFICATE = "InvalidFirmwareSigningCertificate"
 
 
 @dataclass(frozen=True)
@@ -500,6 +504,10 @@ class MeterSample:
 @dataclass(frozen=True)
 class AuthorizeRequest:
     id_token: str
+    #: 2.0.1 / 2.1 IdTokenType.type (wire name); ``None`` = the station's usual local token type.
+    token_type: Optional[str] = None
+    #: 2.0.1 / 2.1 IdTokenType.additionalInfo as (type, additionalIdToken) pairs (2.1 C18.FR.04 card details).
+    additional_info: Tuple[Tuple[str, str], ...] = ()
 
 
 class FirmwareState(str, Enum):
@@ -606,6 +614,8 @@ class IdTokenInfo:
     status: AuthResult  # one of the first five (wire) values
     expiry: Optional[datetime] = None
     parent_id_token: Optional[str] = None
+    #: 2.0.1 / 2.1 ``evseId`` list: the EVSEs the token may use (C01.FR.21); ``None`` = any.
+    evse_ids: Optional[Tuple[int, ...]] = None
 
     @property
     def accepted(self) -> bool:

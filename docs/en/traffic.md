@@ -87,6 +87,8 @@ there (`preempted`) and skips arrivals there until the scenario ends; its other 
 
 ## Web UI { #ui }
 
+![Traffic panel: state, counters and the plan preview](../assets/screenshots/en/traffic.png)
+
 **Simulation → Traffic generator…** opens the traffic panel: state, seed and sim time, **Start** / **Stop** (like
 the API, they do not change `traffic.enabled`), the counters with the active sessions and total power, the recent
 events, and a plan preview: the planned arrivals of the next N sim hours (charger, connector, id tag, plugged

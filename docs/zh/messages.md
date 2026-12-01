@@ -16,14 +16,14 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 / 2.1 充
 | Heartbeat | 用 `currentTime` 记录时钟偏差 |
 | StatusNotification | connector 0 及各 connector；`errorCode`、`info`、`vendorErrorCode`；重连时 StatusNotification（重连时刻）先于排队的交易消息（保留原时间戳）发送 |
 | Authorize | 取决于 `auth_mode`（见 [配置](configuration.md)） |
-| StartTransaction | 取得 `transactionId`；`idTagInfo` 不是 Accepted 时停止交易 |
+| StartTransaction | 取得 `transactionId`。`idTagInfo` 不是 Accepted 时，先继续充电至 `MaxEnergyOnInvalidId` Wh（0 = 不充），然后 `StopTransactionOnInvalidId` 为 true 时以 reason `DeAuthorized` 停止交易，为 false 时只停止供电（`SuspendedEVSE`，交易继续） |
 | StopTransaction | `reason`、`transactionData`：从交易开始起每隔 `MeterValueSampleInterval` 采样的 `StopTxnSampledData` measurand（`Sample.Periodic`）及结束值（`Transaction.End`），每个 `ClockAlignedDataInterval` 时钟边界的 `StopTxnAlignedData` measurand（`Sample.Clock`）；两个 key 都为空时不带。电表不报告的 measurand（Energy.Active.Import.Register、Power.Active.Import、Current.Import、Voltage、SoC 以外）或超过其 `*MaxLength` key 的列表，ChangeConfiguration 回 `Rejected` |
-| MeterValues | 交易中每隔 `MeterValueSampleInterval` 发送采样值；measurand 取自 `MeterValuesSampledData`，带 `location` / `context`。时钟对齐的 MeterValues 消息（`ClockAlignedDataInterval` / `MeterValuesAlignedData`）尚未发送（`transactionData` 中的 `StopTxnAlignedData` 读数会发送） |
+| MeterValues | 交易中每隔 `MeterValueSampleInterval` 发送采样值；measurand 取自 `MeterValuesSampledData`，带 `location` / `context`。时钟对齐：`ClockAlignedDataInterval` > 0 时，从 UTC 零点起的每个时钟边界，每个 connector 发送 `MeterValuesAlignedData` 的 measurand（context `Sample.Clock`），交易进行中带 `transactionId` |
 | DataTransfer | 从 UI 或 HTTP API 手动发送 |
 | FirmwareStatusNotification | Downloading → Downloaded → Installing →（重启、BootNotification）→ Installed；失败注入时为 DownloadFailed / InstallationFailed |
 | DiagnosticsStatusNotification | Uploading → Uploaded / UploadFailed |
 | SecurityEventNotification | Security Whitepaper；与 2.0.1 相同的事件，使用 1.6 名称 InvalidCentralSystemCertificate / FailedToAuthenticateAtCentralSystem / InvalidChargePointCertificate（critical 事件离线时也排队） |
-| SignCertificate | Security Whitepaper；收到 ExtendedTriggerMessage `SignChargePointCertificate` 后生成新密钥和 CSR（CN = `serial` 或充电桩 ID，O = `CpoName`，默认 `vendor`） |
+| SignCertificate | Security Whitepaper；收到 ExtendedTriggerMessage `SignChargePointCertificate` 后生成新密钥和 CSR（CN = `serial` 或充电桩 ID，O = `CpoName`，默认 `vendor`） v0.6：SecurityCtrlr.CertSigningWaitMinimum / CertSigningRepeatTimes（1.6 为同名配置键，0 = 关闭）：等待时间内没有被接受的 CertificateSigned 就重发 SignCertificate，最多 RepeatTimes 次，等待时间每次翻倍（A02.FR.17 - FR.19）。 |
 
 交易相关消息（StartTransaction、StopTransaction、周期 MeterValues）和状态变化引起的 StatusNotification 通过同一个有序队列发送。
 因断线而没收到应答的消息会在下次 Boot 被接受后重发，因此 CSMS 可能收到两次（1.6 没有幂等键）。
@@ -39,7 +39,7 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 / 2.1 充
 | ChangeConfiguration | Accepted / Rejected / RebootRequired / NotSupported。`AuthorizationKey`（Security Whitepaper A01）：16〜40 个字符，之后用新的 Basic 认证密码重连；Profile 3 时为 `Rejected`。`SecurityProfile`（A05）：仅当高于当前 Profile 且满足前提（1 / 2 需 AuthorizationKey，2 / 3 需 CSMS 根证书，3 需客户端证书，以及合适的 url）时 `Accepted`；在下次 Reset 时生效，无法连接时回退到原 Profile |
 | Reset | Soft / Hard：结束交易、断开、重连并重新 Boot |
 | TriggerMessage | BootNotification / Heartbeat / MeterValues / StatusNotification / FirmwareStatusNotification / DiagnosticsStatusNotification（更新 / 上传进行中时为当前步骤，否则 `Idle`） |
-| UnlockConnector | 始终应答 `Unlocked`（其他应答暂不可配置）；该 connector 上进行中的 transaction 以 reason `UnlockCommand` 结束 |
+| UnlockConnector | 应答充电桩选项 `unlock_result`（默认 `Unlocked`，可选 `UnlockFailed`、`NotSupported`）。Unlocked / UnlockFailed 时先以 reason `UnlockCommand` 结束该 connector 上进行中的交易；NotSupported（无锁止机构）时交易继续。未知 `connectorId` 应答 `NotSupported`（errata 3.87），0 为 CALLERROR `PropertyConstraintViolation` |
 | ChangeAvailability | Accepted / Rejected / Scheduled（交易进行中为 Scheduled） |
 | DataTransfer | 默认应答 `UnknownVendorId` |
 | SetChargingProfile | ChargePointMaxProfile（仅 connector 0）/ TxDefaultProfile / TxProfile（需要进行中的交易） |
@@ -50,14 +50,50 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 / 2.1 充
 | ClearCache | 清空授权缓存；`AuthorizationCacheEnabled` 为 false 时应答 `Rejected` |
 | ReserveNow | 按 connector 状态应答 Faulted / Unavailable / Occupied，否则 Accepted；相同 `reservationId` 替换原预约；connector 0 的预约会保留一个空闲 connector（`ReserveConnectorZeroSupported` 为 false 时 `Rejected`）。被预约的 connector 报告 `Reserved`，只允许预约的 `idTag` 或以其为父标签的标签开始；`reservationId` 随 StartTransaction 发送。到期、取消、或 connector 变为 Faulted / Unavailable 时结束 |
 | CancelReservation | 已知预约应答 `Accepted`，否则 `Rejected` |
-| UpdateFirmware | 仅模拟（不实际下载）：等到 `retrieveDate`，下载失败时按 `retries` / `retryInterval` 重试；没有交易的连接器在交易全部结束前为 `Unavailable`，之后安装并重启（同 Hard Reset）。各步骤时长与失败注入：每台充电桩的 `maintenance`（`download_s`、`install_s`、`upload_s`、`retry_interval_s`、`fail_download`、`fail_install`、`fail_upload`）。尚未安装的更新被新请求替换；安装中收到的请求被忽略（`maintenance.uncancellable: true` 时，更新进行期间都忽略） |
+| UpdateFirmware | 默认仅模拟（不实际下载）：等到 `retrieveDate`，下载失败时按 `retries` / `retryInterval` 重试；没有交易的连接器在交易全部结束前为 `Unavailable`，之后安装并重启（同 Hard Reset）。各步骤时长与失败注入：每台充电桩的 `maintenance`（`download_s`、`install_s`、`upload_s`、`retry_interval_s`、`fail_download`、`fail_install`、`fail_upload`）。尚未安装的更新被新请求替换；安装中收到的请求被忽略（`maintenance.uncancellable: true` 时，更新进行期间都忽略）。启用 `maintenance.real_transfer` 时通过 HTTP(S) 真实下载；SignedUpdateFirmware 先检查签名证书（`InvalidCertificate` + InvalidFirmwareSigningCertificate），下载后校验签名（InvalidSignature）；ftp:// 失败（DownloadFailed）。 |
 | GetDiagnostics | 应答 `fileName` `<id>-diagnostics-<时间>.log` 并模拟上传（不实际上传）；进行中的上传被新请求替换 |
 | ExtendedTriggerMessage | Security Whitepaper：BootNotification / Heartbeat / MeterValues / StatusNotification 与 TriggerMessage 相同，另加 `SignChargePointCertificate`；`FirmwareStatusNotification`（指 SignedFirmwareStatusNotification）和 `LogStatusNotification` 发送正在进行的更新 / 上传的当前步骤（带 `requestId`），否则为 `Idle`；`connectorId` 0 为 CALLERROR `PropertyConstraintViolation`（Whitepaper 要求 `connectorId` > 0） |
 | SignedUpdateFirmware / GetLog | Security Whitepaper；与 UpdateFirmware / GetDiagnostics 一样仅模拟（共用 `maintenance` 时长设置），所有通知都带请求的 `requestId`。SignedUpdateFirmware：`Accepted`；替换尚未开始安装的更新时为 `AcceptedCanceled`；正在安装时为 `Rejected`（`maintenance.uncancellable: true` 时为更新进行期间）。之后依次发送 SignedFirmwareStatusNotification 的 Downloading、Downloaded、SignatureVerified（不校验签名与 signingCertificate；`maintenance.fail_signature: true` 时改为发送 InvalidSignature 与 InvalidFirmwareSignature 安全事件并结束更新）、[InstallScheduled]、Installing、InstallRebooting（`maintenance.fail_install` 时为 InstallationFailed，`maintenance.fail_install_verification` 时为 InstallVerificationFailed）、重启、Installed。真正的固件签名校验未实现，用 `fail_signature` 代替。GetLog（SecurityLog / DiagnosticsLog 行为相同）：`Accepted`，或替换正在进行的上传时为 `AcceptedCanceled`，`filename` 为 `<id>_<logType>_<UTC 时间>.log`；之后发送 LogStatusNotification 的 Uploading、Uploaded / UploadFailure。ExtendedTriggerMessage 的 LogStatusNotification / FirmwareStatusNotification 发送当前步骤（否则 Idle） |
 | CertificateSigned | Security Whitepaper；与 2.0.1 相同：与未完成的 CSR 一致时 `Accepted`，然后（Profile 3）用新证书重连 |
-| InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper；CentralSystemRootCertificate / ManufacturerRootCertificate，与 2.0.1 相同 |
+| InstallCertificate / DeleteCertificate / GetInstalledCertificateIds | Security Whitepaper；CentralSystemRootCertificate / ManufacturerRootCertificate，与 2.0.1 相同。`AdditionalRootCertificateCheck` 为 true（在 `config_keys` 中设置；对 CSMS 只读）时只保留一个 CSMS 根证书：新根证书必须由已安装的根证书签发（否则 `Rejected`，M05.FR.10），替换旧根证书并把旧的保留为 fallback；TLS 服务器证书校验失败后下一次连接改用 fallback（M05.FR.13），用新根证书连接成功后删除 fallback（M05.FR.12） |
+
+### 其他行为与解释 { #ocpp-16-interpretations }
+
+- **StopTransactionOnEVSideDisconnect** 为 false：交易中拔枪不会停止交易；connector 报告 `SuspendedEV`，`info`
+  为 `EV side disconnected`，不供电，重新插枪后恢复充电。为 true（默认）：以 reason `EVDisconnected` 停止交易。
+- **用其他 tag 停止**：开始 tag 以外的 tag 会被认证（本地认证列表 / 缓存 / Authorize.req），若为 Accepted 且
+  `parentIdTag` 与开始 tag 相同，则停止交易（reason `Local`，StopTransaction 的 `idTag` 为该 tag），否则拒绝。
+- **LocalListConflict**：本地认证列表中的 tag 收到的 `idTagInfo`（Authorize / StartTransaction / StopTransaction）
+  状态与列表不一致时，发送 connector 0 的 StatusNotification，`errorCode` 为 `LocalListConflict`（列表不变）。
+
+**解释**（规范未规定的部分）：
+
+- 缺少必填字段返回 CALLERROR `OccurenceConstraintViolation`（不是 `ProtocolError`）；不是合法 dateTime 的字符串
+  返回 `TypeConstraintViolation`；多个字段出错时按字段顺序报告第一个。
+- 不检查 `limit` / `minChargingRate` 的 `multipleOf: 0.1`。整数配置键只接受非负整数。
+- Boot 被接受之前 RemoteStartTransaction 应答 `Rejected`；没有 `connectorId` 时使用第一个空闲 connector。
+- TriggerMessage 接受 `connectorId` 0（字段表写 > 0，但 §5.17 用 0 表示充电桩整体状态）；connector 0 或不带
+  `connectorId` 的 MeterValues 为每个 connector 各发送一条（无主电表）。已注册时被触发的 BootNotification
+  无论应答如何都保持注册状态。
+- Hard Reset 与 Soft Reset 一样，断开前先发送 StopTransaction（reason `HardReset`）。
+- connector 故障以 reason `Other` 结束交易。StopTransaction 先于 Finishing / Available 的 StatusNotification
+  发送。§4.9 表中没有的状态迁移不拒绝而是强制执行（记录日志）。
+- MaxEnergyOnInvalidId 按 `meterStart` 起的电量计算，每个 tick 判定一次（可能超出一个 tick 的量）。在
+  StartTransaction 应答之前拔枪仍会停止交易（StopTransactionOnEVSideDisconnect false 只适用于已开始的交易）。
+- 用其他 tag 停止要求该 tag 为 Accepted；开始 tag 的 parent 不明（StartTransaction 的 `parentIdTag`、列表、缓存
+  中都没有）时用 Authorize.req 查询。离线时无法发送 Authorize.req：只有两个 parent 都能在本地得知
+  （StartTransaction 应答、本地认证列表或缓存，需 `LocalAuthorizeOffline`）时才停止，否则拒绝（`Busy`）。
+- StartTransaction 尚未应答（`transactionId` 未知）的交易，其时钟对齐 MeterValues 不带 `transactionId`，
+  不经过交易消息队列发送（与空闲 connector 相同）。
+- LocalListConflict 只比较状态。§5.13 中“收到 ReserveNow.conf 时”更新缓存一句没有可用的 `idTagInfo`，改由预约
+  tag 的 Authorize.conf 更新缓存。
+- UnlockConnector `NotSupported` 不影响进行中的交易（没有锁可开）。
+- AdditionalRootCertificateCheck：fallback 根证书不出现在 GetInstalledCertificateIds 中；每次 TLS 服务器证书校验
+  失败后，下一次连接在新根证书与 fallback 之间切换。
 
 ## OCPP 2.0.1 { #ocpp-201 }
+
+使用 [`evses` 树](configuration.md)（v0.6）时 EVSE 可有多个 connector：connector 编号按所有 EVSE 的所有 connector 顺序计数，报文中带 EVSE id 和其 connector id。带 `evseId` 的 RequestStartTransaction 使用该 EVSE 上已插入的 connector；没有插入的则用最近一次操作者刷卡选中的 connector，否则用最后使用的 connector（启动时为 connector 1）。
 
 子协议 `ocpp2.0.1`。`connectors: N` 表示有 N 个 EVSE、每个 EVSE 一个 connector 的充电站；对 2.0.1 充电桩，Web UI
 和 HTTP API 中的“connector”指 EVSE id。充电站使用的设置是 Device Model 变量（见 [配置](configuration.md#variables)），
@@ -129,23 +165,23 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | GetTransactionStatus | 支持 | `messagesInQueue` 取自 TransactionEvent 发送队列；`ongoingIndicator` 仅在给出 transactionId 时返回 |
 | GetVariables | 支持 | 属性类型 Actual / Target / MinSet / MaxSet；`UnknownComponent` / `UnknownVariable` / `NotSupportedAttributeType`；WriteOnly 变量 `Rejected`。条目数超过 `DeviceDataCtrlr.ItemsPerMessage[GetVariables]` → CALLERROR `OccurrenceConstraintViolation` |
 | InstallCertificate | 支持 | 仅接受一张当前有效的 PEM 证书；其它内容或已装满 20 张 CA 证书时 `Rejected`。安装的 CSMS 根证书在下一次 TLS 连接中被信任。只保存在内存中 |
-| PublishFirmware | 支持 | 充电桩扮演 Local Controller；仅模拟（不下载也不校验）：`Accepted`，经过 `maintenance.download_s` 后依次发送 PublishFirmwareStatusNotification。失败注入：`maintenance.fail_download` / `fail_checksum` / `fail_publish`。未建模 `retries` / `retryInterval`；新请求替换进行中的发布和已发布的文件 |
+| PublishFirmware | 支持 | 充电桩扮演 Local Controller；仅模拟（不下载也不校验）：`Accepted`，经过 `maintenance.download_s` 后依次发送 PublishFirmwareStatusNotification。失败注入：`maintenance.fail_download` / `fail_checksum` / `fail_publish`。新请求替换进行中的发布和已发布的文件。`retries` / `retryInterval`：每次尝试发 Downloading，最后一次失败后 DownloadFailed；`maintenance.real_transfer` 时通过 HTTP(S) 下载并与 `checksum` 比对 MD5（InvalidChecksum）。 |
 | RequestStartTransaction | 支持 | `remoteStartId` 与可选的 `chargingProfile`（不带 `transactionId` 的 TxProfile，安装后绑定到新交易）。无 `evseId` 时使用第一个已插枪且可启动的 EVSE。`AuthCtrlr.AuthorizeRemoteStart` 为 true 时，令牌与现场出示一样进行授权。type 为 `Central` / `NoAuthorization` 的令牌不授权。由它启动的交易 `triggerReason` 为 `RemoteStart`（之后才插枪也一样）。超过 `TxCtrlr.EVConnectionTimeOut` 仍在等待插枪的令牌被丢弃 |
 | RequestStopTransaction | 支持 | 本充电站进行中的交易应答 `Accepted`（以 `RemoteStop` 结束），否则 `Rejected` |
-| ReserveNow | 支持 | 按 EVSE 状态应答 Faulted / Unavailable / Occupied，否则 Accepted；相同 `id` 替换原预约；无 `evseId` 的预约会保留一个空闲 EVSE（`ReservationCtrlr.NonEvseSpecific` 为 false 时 `Rejected`）；不模拟 `connectorType`；`ReservationCtrlr.Enabled` 为 false 时 `Rejected`。被预约的 EVSE 报告 `Reserved`，只允许预约的 `idToken` 或其 `groupIdToken` 的令牌开始；`reservationId` 随 `Started` 事件发送 |
+| ReserveNow | 支持 | 按 EVSE 状态应答 Faulted / Unavailable / Occupied，否则 Accepted；相同 `id` 替换原预约；无 `evseId` 的预约会保留一个空闲 EVSE（`ReservationCtrlr.NonEvseSpecific` 为 false 时 `Rejected`）；`connectorType`（v0.6）要求 EVSE 有该类型的 connector（否则 `Rejected` `UnknownConnectorType`；无 `evseId` 时只在有该类型的 EVSE 上保留，H01.FR.24）；`ReservationCtrlr.Enabled` 为 false 时 `Rejected`。被预约的 EVSE 报告 `Reserved`，只允许预约的 `idToken` 或其 `groupIdToken` 的令牌开始；`reservationId` 随 `Started` 事件发送 |
 | Reset | 支持 | `Immediate` / `OnIdle`（交易进行中为 `Scheduled`）；之后的 BootNotification 的 reason 为 `RemoteReset`。EVSE 级复位 `Rejected` |
 | SendLocalList | 支持 | Full / Differential。`versionNumber` 必须大于 0（否则 CALLERROR `PropertyConstraintViolation`）；Differential 必须提高版本号（`VersionMismatch`）。条目数超过 `LocalAuthListCtrlr.ItemsPerMessage`、令牌重复、Full 的条目没有 `idTokenInfo` → `Failed`；`LocalAuthListCtrlr.Enabled` 为 false 时也应答 `Failed` |
 | SetChargingProfile | 支持 | ChargingStationMaxProfile（仅 EVSE 0）、TxDefaultProfile、TxProfile；来自 CSMS 的 ChargingStationExternalConstraints `Rejected`（`UnsupportedPurpose`）。只能有一个 `chargingSchedule`。见 [Smart Charging](smart-charging.md#ocpp-201) |
-| SetDisplayMessage | 支持 | 仅保存（不渲染；见充电桩状态的 `display_messages`）：DisplayMessageCtrlr.Enabled 为 false、带 `display` 组件或超过 10 条时 `Rejected`；不在 DisplayMessageCtrlr Supported* 列表中的值返回 NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat；不在进行中的交易返回 UnknownTransaction。已知 id 被替换，新的 AlwaysFront 替换其他 AlwaysFront；交易结束时删除其消息，超过 `endDateTime` 的消息被删除 |
+| SetDisplayMessage | 支持 | 保存并显示在 Web UI 充电桩详情中：开始时间已过且 `state`（若有）符合当前状态（Charging、Faulted、Idle、Unavailable；2.1 另有 Suspended、Discharging）的消息，按 AlwaysFront、InFront、NormalCycle 顺序显示（第一条在最前）；充电桩状态的 `display_messages` 列出全部消息并带 `shown` / `active`：DisplayMessageCtrlr.Enabled 为 false、带 `display` 组件或超过 10 条时 `Rejected`；不在 DisplayMessageCtrlr Supported* 列表中的值返回 NotSupportedPriority / NotSupportedState / NotSupportedMessageFormat；不在进行中的交易返回 UnknownTransaction。已知 id 被替换，新的 AlwaysFront 替换其他 AlwaysFront；交易结束时删除其消息，超过 `endDateTime` 的消息被删除 |
 | SetMonitoringBase | 支持 | All / FactoryDefault / HardWiredOnly（后两者删除自定义监控，HardWiredOnly 停用预配置监控）；`MonitoringCtrlr.Enabled` 为 false 时 `Rejected` |
 | SetMonitoringLevel | 支持 | 严重度 0-9 为 `Accepted`（严重度数值更大的监控不发送事件），否则 `Rejected`；`MonitoringCtrlr.Enabled` 为 false 时 `Rejected` |
 | SetNetworkProfile | 支持 | 槽位 1-3（`NetworkConfigurationPriority` 的 valuesList）。无效槽位 / URL / 低于当前的 securityProfile 为 `Rejected`；当前连接所用槽位为 `Failed`；否则保存并 `Accepted`。站点不会切换到已保存的配置 |
 | SetVariableMonitoring | 支持 | UpperThreshold / LowerThreshold（数值变量，在 min/maxLimit 内）、Delta（> 0）、Periodic / PeriodicClockAligned；`UnknownComponent` / `UnknownVariable` / `UnsupportedMonitorType` / `Duplicate`（同类型同严重度）/ `Rejected`（未知或硬接线 id、严重度不在 0-9、监控已停用）。指定 id 即替换；触发的监控发送 NotifyEvent。超过 `MonitoringCtrlr.ItemsPerMessage[SetVariableMonitoring]` 时 CALLERROR |
 | SetVariables | 支持 | 检查取值（数据类型、上下限、取值列表）；ReadOnly 变量 `Rejected`；标记为需重启的变量应答 `RebootRequired`。修改立即生效，不会写回 YAML 文件 |
-| TriggerMessage | 支持 | BootNotification（仅在 Boot 未被接受时）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（测量项取自 `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification（当前 status）；其他请求的消息应答 `NotImplemented`。除 BootNotification 外，收到 BootNotification 应答前 `Rejected`，Accepted 与 Pending 期间发送；未知 EVSE `Rejected` |
+| TriggerMessage | 支持 | BootNotification（仅在 Boot 未被接受时）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（测量项取自 `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification（当前 status）、SignChargingStationCertificate（发送 SignCertificate）；SignV2GCertificate / SignCombinedCertificate（及 2.1 的 SignV2G20Certificate）应答 `NotImplemented`（ISO 15118 [不支持](#not-supported)，F06.FR.08）。除 BootNotification 外，收到 BootNotification 应答前 `Rejected`，Accepted 与 Pending 期间发送；未知 EVSE 对 StatusNotification / MeterValues / TransactionEvent `Rejected`，其他消息忽略 `evse` 照常发送（F06.FR.03，v0.6） |
 | UnlockConnector | 支持 | `Unlocked`；EVSE 交易进行中时 `OngoingAuthorizedTransaction`（不会停止交易）；未知 EVSE 或 connector 不为 1 时 `UnknownConnector` |
 | UnpublishFirmware | 支持 | 发布进行中为 `DownloadOngoing`，已发布文件的 checksum 为 `Unpublished`，否则 `NoFirmware` |
-| UpdateFirmware | 支持 | 仅模拟（不下载也不校验）：DownloadScheduled（`retrieveDateTime` 在未来）→ Downloading → Downloaded → SignatureVerified（带 `signature` 时）→ InstallScheduled（`installDateTime` 在未来）→ 没有交易的 EVSE 在交易全部结束前为 `Unavailable` → Installing → InstallRebooting → 重启（BootNotification reason `FirmwareUpdate`）→ Installed。下载失败时按 `retries` / `retryInterval` 重试；取消尚未安装的更新时为 `AcceptedCanceled`，安装中为 `Rejected`（reasonCode `Installing`）。时长与失败注入：每台充电桩的 `maintenance`：`fail_install: true` 以 InstallationFailed 结束，`fail_install_verification: true` 以 InstallVerificationFailed 结束（Installing 之后，不重启），`uncancellable: true` 时更新进行期间收到的请求回 `Rejected`（reasonCode `UnableToCancel`），正在进行的更新继续。不校验固件签名（真正的校验未实现）：所有 `signature` 都视为有效，校验失败用 `fail_signature: true` 代替（InvalidSignature） |
+| UpdateFirmware | 支持 | 默认仅模拟（不下载也不校验）：DownloadScheduled（`retrieveDateTime` 在未来）→ Downloading → Downloaded → SignatureVerified（带 `signature` 时）→ InstallScheduled（`installDateTime` 在未来）→ 没有交易的 EVSE 在交易全部结束前为 `Unavailable` → Installing → InstallRebooting → 重启（BootNotification reason `FirmwareUpdate`）→ Installed。下载失败时按 `retries` / `retryInterval` 重试；取消尚未安装的更新时为 `AcceptedCanceled`，安装中为 `Rejected`（reasonCode `Installing`）。时长与失败注入：每台充电桩的 `maintenance`：`fail_install: true` 以 InstallationFailed 结束，`fail_install_verification: true` 以 InstallVerificationFailed 结束（Installing 之后，不重启），`uncancellable: true` 时更新进行期间收到的请求回 `Rejected`（reasonCode `UnableToCancel`），正在进行的更新继续。未启用 `maintenance.real_transfer` 时所有 `signature` 都视为有效，校验失败用 `fail_signature: true` 代替（InvalidSignature）。启用 `maintenance.real_transfer` 时通过 HTTP(S) 真实下载；带签名的请求在签名证书无效时应答 `InvalidCertificate`（+ InvalidFirmwareSigningCertificate），下载后校验签名（InvalidSignature）；ftp:// 失败（DownloadFailed）。 |
 
 ## OCPP 2.1 { #ocpp-21 }
 
@@ -155,28 +191,39 @@ OCPP 2.1 通过 `ocpp_version: "2.1"`（子协议 `ocpp2.1`）使用。2.1 充�
 - **帧格式。** OCPP-J 2.1 新增 SEND（`[6, ...]`，单向，不应答）和 CALLRESULTERROR（`[5, ...]`，对端认为
   CALLRESULT 无效），两者均可收发。2.1 下 MessageTypeId 未知的帧会被忽略（不回复 CALLERROR）。
 - **放宽的字段。** 生成的 2.1 模型增加了可选字段并放宽了部分 2.0.1 字段，2.0.1 的负载仍然有效。模型会强制校验结构、必填字段、枚举以及字符串/数组的长度限制，但不校验数值范围和正则（与 2.0.1 同样宽松）；出站帧在测试中会按官方 2.1 schema 校验。
-- **Reset。** `ImmediateAndResume` 会被接受并按 `Immediate` 处理，重启后恢复交易的过程不做模拟。
-- **TriggerMessage。** `CustomTrigger` 返回 `NotImplemented`。
+- **Reset `ImmediateAndResume`（B13）。** TxCtrlr.TxResumptionTimeout 为 0（默认）时 `Rejected`（B13.FR.01）。
+  无交易时等同 `Immediate`。有交易时 `Accepted`：每个交易发送 `Updated`（`ResetCommand`），停止送电，不结束交易地重启，
+  启动后每个交易发送 `Updated`（`TxResumed`）（transactionId 不变，seqNo 连续）。指定 `evseId` 时只复位该 EVSE
+  （不重启），1 秒后恢复其交易。
+- **断电后恢复（E17）。** 场景动作 `power_loss` 也适用于 2.1 充电桩。TxResumptionTimeout > 0 时保留交易（模拟器内存视作
+  非易失存储），断电时长（站点时钟，从断电到启动被接受）不超过超时则重启后以 `TxResumed` 恢复，超过则以
+  `AbnormalCondition` / `PowerLoss` 结束（E17.FR.21）。为 0 时立即以同样原因结束。TxCtrlr.TxAllowEnergyTransferResumption
+  为 true（默认）时以原充电状态恢复；为 false 时原为 Charging 的交易以 `SuspendedEVSE` 恢复，直到结束都保持 0 W。
+  EV 已拔出则以 `Idle` 恢复。以 `Charging` 恢复的交易在恢复供能前随机等待 0 ..
+  TxCtrlr.EnergyTransferResumptionRandomRange 秒（默认 0；充电站时钟，随机数种子为 `impairments.seed`、充电桩与交易，
+  E17.FR.18）。普通 Reset（Immediate / OnIdle）即使在断电或 EVSE 级 ImmediateAndResume 之后，也与 2.0.1 一样结束交易。
+- **TriggerMessage `CustomTrigger`（F06.FR.18 / FR.19）。** 充电桩设置 `custom_triggers` 列出自定义触发器
+  （CustomizationCtrlr.CustomTriggers，只读）。列出的名称 `Accepted` 并发送 DataTransfer（vendorId = 充电桩 `vendor`，
+  messageId = 触发器名，data = `{"customTrigger": ..., "evseId": ...}`）；其他名称返回 `NotImplemented`。
 
 CSMS 到充电站的新消息：
 
 | 消息 | 状态 | 行为 |
 |---|---|---|
 | AFRRSignal | 智能充电 | 当没有带 `v2xSignalWattCurve` 的 LocalFrequency 时段适用时，`Rejected` `NoSignalWattCurve`（占优的外部 setpoint 视为不适用；Q08.FR.11）；否则 `Accepted`。时间戳已过的信号为当前信号，其 `v2xSignalWattCurve` 值叠加到 LocalFrequency 的 setpoint 上（Q08.FR.10）；时间戳在未来的信号为待生效：在此之前当前信号继续有效，到时间戳时取代当前信号（定时器会立即重新计算功率）。更新的待生效信号取代较旧的待生效信号。当适用的 LocalFrequency 信号曲线时段集合发生变化时，当前信号和待生效信号都会被清除：时段结束、profile 被替换或更新（包括 UpdateDynamicSchedule）、外部 setpoint 接管，或交易结束 |
-| NotifyAllowedEnergyTransfer | 存储并应答 | 按交易存储，`Accepted`；交易未知则 `Rejected` |
+| NotifyAllowedEnergyTransfer | 支持 | 进行中的交易 `Accepted`（否则 `Rejected` `TxNotFound`）；列表按交易保存并实际生效：不含双向模式（`AC_BPT`、`DC_BPT` 等）时该交易不放电（负 setpoint 按 0 处理），针对该交易的双向 operationMode 配置文件 `Rejected` `InvalidOperationMode`。不模拟 ISO 15118 重新协商；AC 相数模式不改变所用相 |
 | SetDefaultTariff、GetTariffs、ClearTariffs、ChangeTransactionTariff | 支持 | 见 [交易限额、资费与可用性](#ocpp-21-m3) |
 | SetDERControl、GetDERControl、ClearDERControl | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
 | UpdateDynamicSchedule、UsePriorityCharging | 支持 | 见 [智能充电与 V2X](#ocpp-21-smart-charging) |
 | GetPeriodicEventStream、AdjustPeriodicEventStream | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
-| RequestBatterySwap、NotifyWebPaymentStarted | 不支持 | CALLERROR `NotImplemented` |
-
-“存储并应答”指请求保存在内存中并返回符合 schema 的应答，不会据此执行任何动作。
+| RequestBatterySwap | 支持 | 无已充满电池时 `Rejected` `NoBatteryAvailable`，否则 `Accepted`，并立即以 CSMS 的 `requestId` 换电：BatterySwap `BatteryIn`（空电池放入槽位）和 `BatteryOut`（取出满电电池），各自之后发送该槽位的 NotifyEvent `Connector.AvailabilityState`（`Occupied` / `Available`）。槽位为第一个无交易、可用且未被其他换电占用的 EVSE；没有空闲槽位时返回 `Rejected` `NoSlotAvailable`（模拟器自定义 reasonCode）。启动时每个 EVSE 有 1 块满电电池，`Accepted` 时立即预留电池与槽位（并发请求得到 `NoBatteryAvailable` 或另一个槽位）。换电进行中的槽位视为不可用，不会在其上开始交易（RequestStartTransaction / Authorize 返回 Unavailable）。换电未能开始的预留（应答未能发出导致会话结束，或充电桩先停止）会归还电池；充电桩停止时，在 `BatteryOut` 之前中断的换电也归还电池，充电中的电池计为已充满。充电中状态包含在保存状态（预检基线）中，恢复后从 `ready_at` 继续。驾驶员在充电桩设置 `battery_swap_in_delay_s` / `battery_swap_out_delay_s`（默认 0 = 立即；本地换电可逐次指定 `in_delay_s` / `out_delay_s`）之后操作。未在 BatterySwapCtrlr.Timeout[In]（默认 60 秒，0 = 不限）内放入则不发消息、中止换电并归还电池（S01.FR.02 / S02.FR.05）；未在 Timeout[Out] 内取走提供的电池则以该电池发送 BatterySwap `BatteryOutTimeout`，槽位恢复 `Available`（S03.FR.06）。S04：归还的电池从其 SoC 充到 BatterySwapCtrlr.TargetSoc（默认 100），用时 `battery_recharge_s` x (TargetSoc - SoC) / 100 秒，之后重新计为满电。配置充电桩的 `battery_swap_slots`（EVSE id）后，这些 EVSE 成为专用电池槽位（S04）：除最后一个外每个槽位开始时都有满电电池，车辆不能使用（plug / swipe / RequestStartTransaction 被拒绝）；归还的电池放入空槽位，司机取走 SoC 达到 TargetSoc 的槽位的电池（S04.FR.05）。每块电池在其槽位的交易中充电：`Started` `CablePluggedIn` / `EVConnected`，idToken 为 BatterySwapCtrlr.IdToken（type `Central`）或 ""（`NoAuthorization`）（S04.FR.01 - FR.03）；SoC 计量值按 SampledDataCtrlr 的配置（S04.FR.04：在 TxUpdatedMeasurands 中加入 `SoC`）；达到 BatterySwapCtrlr.MaxSoc 时 `Updated` `EnergyLimitReached` / `SuspendedEVSE`，交易保持（S04.FR.06）；`BatteryOut` 时 `Ended` `EVCommunicationLost` / `EVDisconnected` / `Idle`（S04.FR.07）。充电桩上线时为每个有电池的槽位开始交易（S04.FR.11）。电池以会话的 EV 模型从其 SoC 开始充电，`swap_batteries` 由槽位推算。TxStartPoint / TxStopPoint 不改（S04.FR.08 / FR.09 要求 EVConnected），不上报 BatteryCartridgeSoC（S04.FR.12）。快照 `battery_swap` 显示电池数、充电中的电池和最近一次换电（BatterySwap 消息、失败 / 离线未发的消息与结果）。本地换电（S01：先认证令牌）可从 Web UI（换电按钮）、REST `POST /api/chargers/{id}/battery-swap` 或 MCP `battery_swap` 发起 |
+| NotifyWebPaymentStarted | 支持 | 返回空应答（C25.FR.27）。之后 `timeout` 秒内，或直到收到发给该 EVSE（或无 evseId）的 RequestStartTransaction 为止，该 EVSE 拒绝本地出示的令牌（`Busy`，C25.FR.22）；Web UI 的连接器卡片显示截止时间 |
 
 12 条新的充电站到 CSMS 消息（BatterySwap、ClosePeriodicEventStream、GetCertificateChainStatus、NotifyDERAlarm、
 NotifyDERStartStop、NotifyPeriodicEventStream（SEND）、NotifyPriorityCharging、NotifySettlement、
 OpenPeriodicEventStream、PullDynamicScheduleUpdate、ReportDERControl、VatNumberValidation）充电站不会主动发送
 （例外：ReportDERControl、NotifyDERStartStop、NotifyDERAlarm、周期事件流消息，以及 PullDynamicScheduleUpdate 和
-NotifyPriorityCharging，见下文）。Mini CSMS 对它们做最简应答（OpenPeriodicEventStream 回 `Accepted`；
+NotifyPriorityCharging、BatterySwap，见上文 / 下文）。Mini CSMS 对它们做最简应答（OpenPeriodicEventStream 回 `Accepted`；
 NotifyPeriodicEventStream 是 SEND，不应答）。
 
 ### DER 控制与周期事件流（2.1-M4） { #ocpp-21-der }
@@ -198,10 +245,10 @@ DER 控制（R04 / R05）：
 - NotifyDERAlarm（R05）：`POST /api/chargers/{id}/der-alarm`（或场景操作 `send`）代替电网异常。
 - FreqDroop 与 FreqWatt 按电网频率（`grid_frequency_hz`、`set_frequency`），VoltWatt 与 VoltVar 按电网电压
   （`grid_voltage_v`、`set_voltage`）改变模拟功率；其他控制（功率因数类、FixedVar、WattVar、脱扣与瞬时停止曲线、
-  EnterService、Gradients、LimitMaxDischarge）只存储与上报（模拟器没有功率因数 / 脱扣模型）。
+  EnterService、Gradients、LimitMaxDischarge）自 v0.6 起也作用于模拟功率（见下方“DER 动态（v0.6）”表）。
   - FreqDroop：高于 `overFreq` 时功率增加 (f - `overFreq`) / (额定 x `overDroop`) x EVSE 最大功率，低于 `underFreq`
     时减少 (`underFreq` - f) / (额定 x `underDroop`) x 最大功率（额定 = 配置的 `grid_frequency_hz`）。有 setpoint 时
-    setpoint 移动该量；没有 setpoint 时降低会压低限值（不低于 0），升高则不改变任何东西。不模拟 `responseTime`。
+    setpoint 移动该量；没有 setpoint 时降低会压低限值（不低于 0），升高则不改变任何东西。`responseTime` 见下方“DER 动态（v0.6）”表。
   - FreqWatt：曲线（x = Hz，y = %）把功率限制在 EVSE 最大功率（`PctMaxW`）或当前限值（`PctWAvail`，R04.FR.50）的
     y %；其他 yUnit 忽略。负值只会压低 setpoint。
   - 上述 EVSE 最大功率为实际有效值：`max_power_w`，连接 EV 时再受 EV 最大值（`max_ac_w` / 所用相上的
@@ -222,7 +269,7 @@ DER 控制（R04 / R05）：
   **解释**（R04 只规定各曲线的 yUnit，没有规定 x 轴）：VoltWatt / VoltVar 曲线的 x 轴取电网电压相对 `voltage_v` 的 %；
   VoltVar 的 y 为正 = 吸收（感性，即 DERCurvePointsType 说明中功率因数 y 的符号）；VoltVar 取代 profile 的
   `setpointReactive`（R04 场景 #4 把这种情况视为 DER 控制接管）。`vRef`、`autonomousVRefEnable` /
-  `autonomousVRefTimeConstant`、`hysteresis` 与 `voltageParams` 只存储。
+  `autonomousVRefTimeConstant`、`hysteresis` 与 `voltageParams` 在 v0.6 之前只存储；现在只有 `voltageParams` 只存储（见下方“DER 动态（v0.6）”表）。
 
 周期事件流（N11 - N15）：
 
@@ -243,6 +290,8 @@ DER 控制（R04 / R05）：
 
 ### 智能充电与 V2X（2.1-M2） { #ocpp-21-smart-charging }
 
+![OCPP 2.1 充电站详情（电网频率与电压、EVSE 卡片）](../assets/screenshots/zh/v2x.png)
+
 模拟 OCPP 2.1 智能充电（K）与双向电能传输（Q）的基础部分。规范留给实现决定的规则以及未建模的选项如下。
 
 | 功能 | 行为 |
@@ -254,7 +303,7 @@ DER 控制（R04 / R05）：
 | `limitAtSoC` | EV 的 SoC 不低于 `soc` 时，限值和 setpoint（含 `limit_L2` / `_L3`、`setpoint_L2` / `_L3`）以该上限封顶（未来时段也用当前 SoC） |
 | `maxOfflineDuration` | 离线超过该秒数后 profile 失效；重连时，已过期且 `invalidAfterOfflineDuration` 为 true 的被删除，其余恢复有效。从未连接过的充电站视为在线（首次连接前不计离线时间） |
 | 运行模式变化 | 发送 TransactionEvent `Updated`，triggerReason `OperationModeChanged`，带 `transactionInfo.operationMode` |
-| 放电物理模型 | 放电时功率为负，最多放到 SoC 10 %，上限与 EV 的充电上限相同。Energy.Active.Import.Register 与 Energy.Active.Export.Register 都只增不减；交易放过电后，Export 测量值与 Import 测量值一起上报。Web UI 显示带符号的功率、放电电量和运行模式 |
+| 放电物理模型 | 放电时功率为负，最多放到 SoC 10 %，上限与 EV 的充电上限相同。Energy.Active.Import.Register 与 Energy.Active.Export.Register 都只增不减；Export 寄存器大于 0 后，Export 测量值与 Import 测量值一起上报（之后的交易中也是如此）。Web UI 显示带符号的功率、放电电量和运行模式 |
 | V2XChargingCtrlr | `Enabled`（true，可读写；false = 不放电、不允许双向模式）、`SupportedEnergyTransferModes`、`SupportedOperationModes`、`LocalFrequencyUpdateThreshold`（mHz，默认 10，可读写） |
 | SmartChargingCtrlr.SetpointPriority | OptionList `ExternalSystem`（默认）或 `CSMS`（可读写）：外部 setpoint 与 CSMS setpoint 同时存在时哪个优先（Q06.FR.21 / FR.22） |
 | evseSleep（Q10） | `SmartChargingCtrlr.SupportsEvseSleep` 为 true（只读）。带 `evseSleep` true 的 Idle 时段生效期间，每条 TransactionEvent 都带 `evseSleep` true（Q10.FR.03 / FR.04）；EVSE 进入休眠或唤醒时不会额外发送 TransactionEvent（Q10 没有要求；进入 Idle 时已发送 OperationModeChanged）；Idle 为 0 W；带 `setpointReactive` 的 Idle 时段 `Rejected` `InvalidSchedule`（Q10.FR.01 / FR.02）。Web UI 与快照按连接器显示 `evse_sleep` |
@@ -274,7 +323,7 @@ DER 控制（R04 / R05）：
   （limit = L1、`limit_L2` / `limit_L3`，K08.FR.09；dischargeLimit / setpoint / setpointReactive 同理），每相受其硬件最大值份额限制（`max_power_w` / EVSE 的相数，
   与时段的 `numberPhases` 无关）。
 - EVSE 使用 L1 .. L*n*（*n* = 最小的 `numberPhases`，不超过 EV 与电源的相数），`numberPhases` 为 1 时使用 `phaseToUse`
-  指定的相（K01.FR.46）。模拟 EV 是平衡负载：总限值 = *n* x 已用相中最小的相限值，总 setpoint = 已用相 setpoint 之和（受该限值限制）。
+  指定的相（K01.FR.46）。不平衡 EV（`phase_split`）：分相值（`_L2` / `_L3`）按相生效（总量 = 各已用相「相限值 / 该相电流占比」的最小值），A 单位的总量作用于负载最大的相（A x V x sum(split) / max(split)），W 单位的总量仍是总量（K01：所有相之和）。平衡 EV（默认）：总限值 = *n* x 已用相中最小的相限值，总 setpoint = 已用相 setpoint 之和（受该限值限制）。
 - `setpointReactive`（正 = 感性）在 CentralSetpoint / ExternalSetpoint 下立即跟随（也可来自外部 ExternalSetpoint profile，
   Q06.FR.06；两者之间按 SetpointPriority 选择，同 setpoint，Q06.FR.20 - FR.22），受 +/- 硬件最大值限制，不受 limit /
   dischargeLimit 限制（V2X.04）。其他模式不使用，外部 profile 的也不用（只有 `setpointReactive` 的 ExternalSetpoint profile
@@ -284,37 +333,102 @@ DER 控制（R04 / R05）：
   Current.Import / Export、Power.Active.Import / Export 与 Power.Reactive.Import / Export 也按相上报：已用相（`numberPhases`、
   `phaseToUse`）有值，其他相为 0。
 
+- `randomizedDelay`（K01.FR.92 - FR.97）：TxProfile / TxDefaultProfile 中除第一个（startPeriod 0）外的每个时段，开始时间
+  随机推迟 0 .. randomizedDelay 秒；startSchedule 与 duration 不变。其他用途 `Rejected` `InvalidSchedule`（K01.FR.95）。
+  **解释：** 配置文件按 CSMS 的时段原样安装，延迟在求值时按（配置文件, 交易）
+  只抽取一次，因此功率、Web UI 合成时间表与 GetCompositeSchedule 一致：TxDefaultProfile 每个新交易重新抽取，交易中
+  设置（或重新设置）的 TxProfile / TxDefaultProfile 也重新抽取（K01.FR.93）。随机数种子为 `impairments.seed`、充电桩 ID、
+  交易、配置文件 ID、设置次数与时间表 ID：可复现。延迟后的开始时间不早于下一时段延迟后的开始时间、或不早于时间表结束的
+  时段被跳过，由前一时段继续（K01.FR.97）。GetChargingProfiles 返回 CSMS 的原值。
+- `useLocalTime`（K01.FR.90）：`startSchedule` 按充电桩本地时间解读，本地时间由 Device Model 变量 ClockCtrlr.TimeZone
+  设置（IANA 名如 `Asia/Tokyo`，或偏移如 `+09:00`；空 = UTC），忽略值本身的偏移 / `Z`。保留（安装时的）时区与本地
+  开始时间，时间表按本地时间执行（K01.FR.91）：每个时段在本地时间 startSchedule + startPeriod 开始，Recurring Daily /
+  Weekly 在同一本地时间重复，因此夏令时切换会跳过（春）或推移（秋）部分时段，功率与合成时间表一致。每个本地时间单独换算：重复的时段（秋）只执行第一次；不存在的时段（春）对应到切换时刻，因此在其中开始的时段长度为 0（从该时刻起下一时段生效），落在其中的起点或结束同理，开始时间不会递减。SetVariables 对不是
+  系统已知 IANA 名（Windows 需依赖包 `tzdata`）、`±HH:MM` 偏移或空值的 TimeZone 返回 `Rejected`。
+  SmartChargingCtrlr.SupportsRandomizedDelay 与
+  SupportsLocalTime 为 true。
+
 **解释**（规范未说明）：只给出 `_L2` / `_L3` 其中之一时，缺的那个取 L1 的值。1 相 EVSE 或 `numberPhases` 为 1 时只有已用相
 （L1 或 `phaseToUse`）生效；其他相的 `_L2` / `_L3` 不改变功率，但仍在合成日程中上报。超出电源相数的 `phaseToUse` 把负载放在 L1。
 
 未建模：
 
-- LocalLoadBalancing（在限值内充电）
-- 分相不平衡负载（模拟 EV 是平衡负载）与 DER 控制的 `responseTime`
-- FreqDroop / FreqWatt / VoltWatt / VoltVar 以外的 DER 控制（只存储与上报：没有功率因数 / 脱扣模型）、
-  DER 控制接管时自动发送 NotifyDERAlarm、曲线的 `hysteresis` / `vRef`
-- 随机延迟与本地时间（`Rejected`）
 - ISO 15118-20 重新协商
+
+### DER 动态、脱扣、无功模式与 LocalLoadBalancing（v0.6） { #ocpp-21-der-v06 }
+
+| 功能 | 行为 |
+|---|---|
+| `responseTime` / Gradients | DER 对 limit、setpoint 和无功功率的改变按一阶惯性跟随，`responseTime` 秒后达到阶跃的 90 %（取生效控制中的最大值；0 为立即）。Gradients 的 `gradient`（秒）把该变化限制为每 `gradient` 秒一个 EVSE 最大功率；`softGradient` 是 EnterService 没有 `rampRate` 时恢复运行后的爬坡 |
+| `hysteresis`（FreqWatt / VoltWatt） | 曲线降低功率后保持最低值，直到电网值（曲线 x 轴）在 `hysteresisLow`..`hysteresisHigh` 内持续 `hysteresisDelay` 秒，然后按 `hysteresisGradient` %/秒回到曲线（没有则立即）。解释：规范说它们采用 yUnit 单位，但 delay 字段说的是电网参数，因此按 x 轴读取 |
+| `vRef` / 自主 vRef（VoltVar） | `vRef`（额定的 %）平移曲线（x - (vRef - 100)）；`autonomousVRefEnable` 时参考电压以 `autonomousVRefTimeConstant` 秒的一阶惯性跟随电网电压 |
+| 脱扣曲线（HF/LF/HV/LV MustTrip、MayTrip、MomCess） | x = 超出曲线最内侧点后的秒数，y = Hz（频率）或额定电压的 %。MayTrip 与 MustTrip 一样脱扣。脱扣后所有 EVSE 在所有运行模式下停止，直到电网在 EnterService 范围内（`lowVoltage`..`highVoltage` %、`lowFreq`..`highFreq` Hz）持续 `delay` + `randomDelay` 的带种子随机部分秒数，再在 `rampRate` 秒内爬坡；没有 EnterService 时，一旦不再超出任何脱扣曲线即恢复。脱扣与恢复以 NotifyEvent `ACDERCtrlr.Tripped`（全部为 DC 时为 `DCDERCtrlr`）`true` / `false` 上报。瞬时停止（HVMomCess / LVMomCess）只在超出曲线期间停止 |
+| 无功模式 | FixedVar、FixedPFAbsorb、FixedPFInject、WattVar、WattPF、VoltVar 中第一个生效的替代 profile 的 `setpointReactive`。FixedPF：Q = P tan(acos(`displacement`))，吸收 / 发出（`excitation` 只存储）。FixedVar：`setpoint` % × EVSE 最大功率（PctMaxVar / PctMaxW）或余量 sqrt(max² - P²)（PctVarAvail）。WattVar / WattPF：x = 有功功率（EVSE 最大功率的 %），y = var / 功率因数（正 = 吸收） |
+| LimitMaxDischarge | 放电 setpoint 与 `dischargeLimit` 限制在 EVSE 最大功率的 `pctMaxDischargePower` %（EV 的额定放电功率未知） |
+| 自动发送 NotifyDERAlarm（R05） | DER 控制（或脱扣、瞬时停止、EnterService 爬坡、LimitMaxDischarge）使交易偏离其 profile 时发送一次，`gridEventFault` 按控制取 Over/UnderFrequency 或 Over/UnderVoltage；另一控制接管时发送新控制（之前的告警不结束，R05.FR.03 / FR.04）；不再有控制接管时发送 `alarmEnded` true。只在在线时评估。在 CentralFrequency / LocalFrequency / Idle 中只适用脱扣 / 瞬时停止（profile 优先） |
+| PowerMonitoringMustTrip | EV 外部电表：该 EVSE 的行为通道 `ev_discharge_w.<evseId>`，没有则用全站的 `ev_discharge_w`（只有正在放电或处于放电运行模式的 EVSE 读取，一个值不会让所有 EVSE 跳闸）。在 `startTime` / `duration` 范围内应用当前 LimitMaxDischarge 的 `powerMonitoringMustTrip` 曲线（x = 秒，y = 额定放电功率的 %）：按 EVSE，放电功率超过 `pctMaxDischargePower` % 后曲线开始计时；放电高于曲线即令该 EVSE 跳闸（交易结束前功率为 0），以带 EVSE 的 NotifyEvent `ACDERCtrlr.Tripped` 和 NotifyDERAlarm 报告。放电功率取 behavior 通道 `ev_discharge_w`（EV 的外部电表），未设置时取 EVSE 自身 |
+| LocalLoadBalancing（Q09） | 近似：每个 tick 的 Load 使用上一个功率步的 EVSE 功率（一个 tick 的积分器），分配不按最小充电电流取整，EVSE 可能得到真实 EV 不会跟随的几 W 设定值（下一个 tick 由闭环修正）。V2XChargingCtrlr.LocalLoadBalancing [UpperThreshold, LowerThreshold, UpperOffset, LowerOffset]（W；阈值来自 `llb_upper_threshold_w` / `llb_lower_threshold_w`，偏移默认为 0）；阈值缺失或 Upper 不大于 Lower 时，含 LocalLoadBalancing 时段的配置文件 `Rejected` `MissingDevModelInfo`（Q09.FR.02）。"Load"（上游电表，Q09.FR.03）= behavior 通道 `grid_load_w`（建筑 / 外部负荷，默认 0）+ 本站所有 EVSE 的实测功率。Q09.FR.04 按规范作为闭环每个 tick 计算一次：高于 UpperThreshold 时 DeltaSetpoint = UpperThreshold + UpperOffset - Load，低于 LowerThreshold 时为 LowerThreshold + LowerOffset - Load，否则为 0；LocalLoadBalancing EVSE 的总设定值 = 上次值 + DeltaSetpoint（EVSE 从 0 W 开始），并限制在 EVSE 能力范围内（无积分饱和）。EV 跟随设定值时，负荷变化后一个 tick 即收敛。`available_power_w` 通道限制本站取电。正的总值按需求（EVSE / EV 最大值，不超过时段的 `limit`）分配，不足时均分；负的总值作为放电设定值均分给双向交易，设置了 `dischargeLimit` 时每个以 `-abs(dischargeLimit)` 为下限，余量再分配给其他 EVSE（Q09.FR.05） |
 
 ### 交易限额、资费与可用性（2.1-M3） { #ocpp-21-m3 }
 
 | 功能 | 行为 |
 |---|---|
 | 交易限额（E16 / F07） | TransactionEventResponse 中的 `transactionLimit`（包括 RequestStartTransaction 启动的交易对 Started 的应答，F07）设置 TxCtrlr.SupportedLimits 中列出的限额（`maxCost`、`maxEnergy`、`maxTime`、`maxSoC`，其他忽略）。设置后发送一次 `Updated` 事件确认，triggerReason `LimitSet`，带 `transactionInfo.transactionLimit`（对 `offline` 事件的应答不确认）。每个 tick 检查一次限额（电量可能超出一个 tick 的量）：达到后发送 `Updated` 事件，`chargingState` `SuspendedEVSE`，triggerReason `EnergyLimitReached` / `TimeLimitReached` / `SoCLimitReached` / `CostLimitReached`，并暂停供电；限额提高后恢复。`maxEnergy` 按交易的受电量计，`maxTime` 按交易开始后的模拟秒数计（实际时间 × `time_scale`，暂停时不增加）。`maxCost` 有资费时用本地费用，否则用 CSMS 在 TransactionEventResponse 中最后发送的 `totalCost` |
-| 资费（I07 - I11） | SetDefaultTariff 按 EVSE（0 表示全部 EVSE）：`Rejected` `UnknownEVSE`、`TooManyElements`（价格条目超过 TariffCostCtrlr.MaxElements，即 10）、`ConditionNotSupported`（不支持带条件的资费）、`DuplicateTariffId`，否则 `Accepted`。带 `validFrom` 的资费从该时刻起生效，不带的在此之前生效。GetTariffs / ClearTariffs 读回和删除。ChangeTransactionTariff：`TxNotFound`、`TooManyElements`、`ConditionNotSupported`、`NoCurrencyChange`，否则 `Accepted` 并发送带 `tariffId` 的 `Updated` 事件 `TariffChanged`。TariffCostCtrlr.Enabled[Tariff] 为 false 时所有资费消息回 CALLERROR `NotSupported` |
-| 司机资费（I08） | Accepted 的 AuthorizeResponse 中的 `tariff` 用于该 idToken 的下一笔交易；否则交易使用其 EVSE 的默认资费。`tariffId` 在 Started 事件中发送 |
-| 费用（I12） | TariffCostCtrlr.Enabled[Tariff] 与 [Cost] 为 true 时，Ended 事件带 `costDetails`。这是粗算：电量 × 第一个电量单价 + 第一个固定费用，再按 `minCost` / `maxCost` 封顶，不含税。不计算时间、空闲、预约费用和税，不发送 `chargingPeriods`，不发送运行中费用更新（Enabled[RunningCost] 为 false）。Web UI 显示限额和当前费用 |
+| 资费（I07 - I11） | SetDefaultTariff 按 EVSE（0 表示全部 EVSE）：`Rejected` `UnknownEVSE`、`TooManyElements`（价格条目超过 TariffCostCtrlr.MaxElements，即 10）、`DuplicateTariffId`，否则 `Accepted`。带 `validFrom` 的资费从该时刻起生效，不带的在此之前生效。GetTariffs / ClearTariffs 读回和删除。ChangeTransactionTariff：`TxNotFound`、`TooManyElements`、`ConditionNotSupported`（实际不会返回：TariffCostCtrlr.ConditionsSupported 只读且为 true）、`NoCurrencyChange`，否则 `Accepted` 并发送带 `tariffId` 的 `Updated` 事件 `TariffChanged`。TariffCostCtrlr.Enabled[Tariff] 为 false 时所有资费消息回 CALLERROR `NotSupported` |
+| 司机资费（I08） | Accepted 的 AuthorizeResponse 中的 `tariff` 用于该 idToken 的下一笔交易；否则交易使用其 EVSE 的默认资费。`tariffId` 在 Started 事件中发送。无法处理的司机资费把 TariffCostCtrlr.Problem 设为 true 并按 HandleFailedTariff 处理（I08.FR.30 - FR.34）：`UseDefaultTariff` 用默认资费，`CentralCost` 不做本地计费，`Deauthorize` 不供电（交易被 deauthorize）。Problem 是计算出的状态而非粘滞标志：只要有运行中的交易带着无法处理的司机资费或无法计算的费用就为 true；这些都消失后（交易结束，或可处理的资费经 ChangeTransactionTariff 替换了失败的资费）回到 false，并像其他变化一样上报。Problem 为 true 时收到可处理的司机资费会将其置为 false（I08.FR.35）。Problem 上没有 Delta 监控时，每次变化都以 NotifyEvent（trigger Alerting、HardWiredNotification）上报（I08.FR.36 / FR.37）；无论哪种情况，新交易都照常做本地计费 |
+| 费用（I12） | TariffCostCtrlr.Enabled[Tariff] 与 [Cost] 为 true 时，Ended 事件带含 `chargingPeriods` 的 `costDetails`（资费或所选价格条目变化时开始新时段；维度 `Energy`、`ChargingTime` 以及按 2.1 schema 拼写的 `IdleTIme`）。每个价格列表使用第一个适用条目；条件（本地时间：时段（可跨午夜）、星期、有效日期、EVSE 类型；交易的电量、电流、功率、时长、充电时间与空闲时间；min 含、max 不含）在每个功率步长评估。电量按 kWh 单价，充电时间 / 空闲时间按分钟单价（空闲 = 无功率），固定费用以及预约后的 reservationFixed / reservationTime（从 ReserveNow 到开始）在开始时计一次。`taxRates` 按 stack 计算 `inclTax`（I12.FR.13）；每个维度按货币的辅助单位取整（ISO 4217：JPY 为 0，大多数为 2），`total` 为取整后各维度之和；取整为四舍五入（对最短十进制表示做 ROUND_HALF_UP，2.675 得 2.68）。MaxCost 冻结后的合计钳制在上限内，维度取整不会超过上限。minCost 只给出一侧时补全另一侧：inclTax = exclTax 套用 fixedFee 的税率（没有则用计算合计的比例），exclTax = inclTax 除以该系数（无税时两者相等）。`maxCost`（I12.FR.39 / FR.40）：不含税合计达到 `maxCost.exclTax`，或含税合计达到 `maxCost.inclTax` 时，只加到上限为止，之后费用冻结（`typeOfCost` MaxCost）；用量与 `chargingPeriods` 继续统计。`minCost`（I12.FR.38）只用于 Ended 事件：低于 `minCost.exclTax`（或 `minCost.inclTax`）时，`totalCost` 替换为 `fixed` = `total` = minCost，`typeOfCost` MinCost；Started / Updated 事件、Web UI 金额以及 E16 的 `maxCost` 限制使用计算出的费用。无法计算费用时（货币不是 ISO 4217 代码，或某一步无法定价，按维度判断：有电量流过而能量价格列表没有适用元素，或充电中 / 空闲的步中 chargingTime / idleTime 价格列表没有适用元素）设置 `failureToCalculate` / `failureReason`，并将 TariffCostCtrlr.Problem 置为 true（I12.FR.14 / FR.18 / FR.19）。Problem 的变化在没有 Delta 监视器时以 NotifyEvent `Alerting` / `HardWiredNotification` 通知（I08.FR.36 / FR.37）。跨午夜时段的 `dayOfWeek` 取时段开始那天；`startTimeOfDay` = `endTimeOfDay` 为空时段；本地时间跟随夏令时（I12.FR.37）；`minCurrent` / `maxCurrent` 与各相之和比较（字段定义为 "sum ... over all phases"）。Enabled[RunningCost] 为 true 时，Started 事件和每 Interval[Cost] 秒一次的 `Updated` 事件 `RunningCost` 带不含 `chargingPeriods` 的 `costDetails`。支付品牌 / 识别方式条件永不适用。Web UI 显示当前单价与费用 |
+| 资费显示文本（I08 / I12） | 资费 description（否则 TariffCostCtrlr.TariffFallbackMessage）、AuthorizeResponse 的 `personalMessage`，以及无法显示费用时的 TotalCostFallbackMessage，出现在快照（`tariff_text`）、Web UI 的一行和显示中（排在 SetDisplayMessage 消息之后；不在 GetDisplayMessages 中） |
 | 可用性（G01） | 充电桩设置 `availability_report`（默认 `status`）决定连接器状态变化用 StatusNotification（`status`）、带 `Connector.AvailabilityState` 和 trigger `Delta` 的 NotifyEvent（`event`），还是两者都发。Mini CSMS 把两者都显示为连接器状态 |
-| Device Model | TxCtrlr.SupportedLimits；TariffCostCtrlr：Available / Enabled [Tariff, Cost]（true；Enabled[RunningCost] 为 false）、Currency（`JPY`）、MaxElements[Tariff]（10）、ConditionsSupported[Tariff]（false）、TariffFallbackMessage[en] 与 TotalCostFallbackMessage[en]（空） |
+| Device Model | TxCtrlr.SupportedLimits；TariffCostCtrlr：Available / Enabled [Tariff, Cost]（true）与 [RunningCost]（false，可读写）、Interval[Cost]（60 秒）/ [Tariff]（0）、Problem（只读）、HandleFailedTariff[Tariff]（`UseDefaultTariff`）、Currency（`JPY`）、MaxElements[Tariff]（10）、ConditionsSupported[Tariff]（true）、TariffFallbackMessage[en] 与 TotalCostFallbackMessage[en]（空） |
 | RequestStartTransaction 的 profile | 先按 2.1 规则转换和检查（setpoint、operationMode、Dynamic，与 SetChargingProfile 相同），再按 2.0.1 的 RequestStart 规则检查 |
 | `limit_L2` / `limit_L3` | 在 TxProfile 以外（K01.FR.143 / FR.144），或在没有 `limit` 的时段中（K01.FR.145 / FR.146）回 `Rejected` `PhaseConflict` |
 
-未建模：E17（重启后恢复交易）、资费条件与按时间计价、税、运行中费用更新、TariffCostCtrlr.Problem / HandleFailedTariff
-（无法处理的司机资费被忽略，改用默认资费）、资费与费用的显示消息。
+显示屏上的驾驶员文本（2.0.1 / 2.1，I01 - I03）：Accepted 的 AuthorizeResponse（在该令牌的下一笔交易中显示）或
+TransactionEventResponse 的 `personalMessage`，以及 TransactionEventResponse / CostUpdated 的 `updatedPersonalMessage` 与
+`totalCost`（附 TariffCostCtrlr.Currency），显示在 Web UI 充电桩显示屏上 SetDisplayMessage 消息之后（`display_messages`
+中 source 为 `driver`；不计入 GetDisplayMessages），直到该 EVSE 的下一笔交易。
 
-## 尚不支持
+支付（2.1，C18 / C21 / C22 / C24）：**刷卡支付**（`POST /api/chargers/{id}/card-payment`，MCP `card_payment`）模拟自行授权
+银行卡的支付终端：交易的 idToken 为 PSP 参考号（`psp_ref`，省略时自动生成），type 为 `DirectPayment`。
+PaymentCtrlr.AuthorizeDirectPayment 为 false（默认）时 EV 可立即充电（C18.FR.03，不发送 Authorize）；为 true 时先以该
+idToken 发送 Authorize（C18.FR.04），仅当应答为 `Accepted` 才开始支付（C18.FR.05），否则返回该 status 并取消支付
+（C18.FR.07）。交易结束时，PaymentCtrlr.SettlementByCSMS 为 false（默认）则终端结算费用（本地资费计算，否则 CSMS 的
+`totalCost`，否则 0；C21.FR.01），NotifySettlement（`transactionId`、`pspRef`、`status` Settled、`settlementAmount`、
+`settlementTime`）在交易队列中紧随 Ended 事件发送（C21.FR.02）；PaymentCtrlr.ReceiptByCSMS 为 false（默认 true）时请求中
+还带有终端模拟的 `receiptId` / `receiptUrl`（C21.FR.04）。SettlementByCSMS 为 true 时由 CSMS 结算，不发送
+NotifySettlement（C21.FR.06）。刷卡支付的 `settlement`（默认 `Settled`、`Rejected`、`Failed`）是模拟终端报告的结算结果：
+为 `Rejected`（PSP 拒绝）/ `Failed`（无法连接 PSP）时 NotifySettlement 携带该 `status`，以 `statusInfo`
+（`PSPRejected` / `PSPUnreachable`）携带终端错误码，且不带收据信息（C22.FR.01 / FR.02）。终端按刷卡支付的 `amount`
+（默认 PaymentCtrlr.AuthorizationAmount，5000）预授权（C18.FR.01）；Authorize 与 Started 事件以 `idToken.additionalInfo` 携带 PaymentCtrlr.PaymentDetails
+（默认 PspRef、PaymentBrand、CardLast4Digits，值为模拟卡），Started 的 `transactionLimit.maxCost` 为授权金额
+（C18.FR.04 / FR.06；CSMS 的 `maxCost` 更低时以其为准，E16.FR.04）。授权金额仅在费用已知时生效（本地资费的费用，否则
+TransactionEventResponse 最近一次的 `totalCost`）；两者皆无时 EV 继续充电。即使 Authorize 应答为 `Accepted`，若其
+`evseId` 列表不含该 EVSE 仍拒绝该卡（`NotAtThisLocation`，C01.FR.21）；PaymentCtrlr.Enabled 为 false 时返回
+`Unavailable`；`psp_ref` 与仍在等待插枪或充电中的支付相同时返回 `ConcurrentTx`。对仍在等待插枪的刷卡支付执行 **停止**
+（`POST /api/chargers/{id}/stop`）、TxCtrlr.EVConnectionTimeOut 超时，或其它解除等待的情况（Unavailable、复位、
+同一 EVSE 上的其它 token）都会取消支付；AuthorizeDirectPayment 为 true 时以
+NotifySettlement `Canceled`（无 `transactionId`）通知 CSMS（C19.FR.01 / FR.02）。无费用（合计 0）结束的交易不结算而是取消：
+发送带该 `transactionId` 的 NotifySettlement `Canceled`，SettlementByCSMS 为 true 时亦然（C20.FR.04 / FR.05）。
+PaymentCtrlr.IncrementalAuthorizationAmount > 0 时，费用超过授权金额减 IncrementalAuthorizationThreshold 即按该值追加授权，
+并以 `LimitSet` 事件发送新的 `maxCost`（C23）。充电桩显示屏（司机文本 `D<evse>`）显示 `Receipt: <url>`：SettlementByCSMS
+为 true 时从开始起显示 PaymentCtrlr.ReceiptServerUrl（C21.FR.07），否则显示结算的收据 URL。CSMS 以 CALLERROR `NotImplemented` / `NotSupported` 应答的 NotifySettlement 立即丢弃
+（其他错误按 TransactionEvent 重发），不会阻塞交易队列。**支付结算**
+（`POST /api/chargers/{id}/settlement`，MCP `notify_settlement`）以任意字段（status Settled / Canceled / Rejected /
+Failed、收据、VAT 号与公司信息）发送 NotifySettlement。**VAT 号**（`POST /api/chargers/{id}/vat-number-validation`，
+MCP `vat_number_validation`）发送 VatNumberValidation（C18.FR.08）。最近一次请求与 CSMS 应答（status / company、
+`receiptUrl` / `receiptId`）记录在快照的 `last_vat_validation` / `last_settlement` 中，并显示在显示屏下方一行。
+Mini CSMS 对 VatNumberValidation 以请求中的 `evseId` 回答 `Rejected`（C18.FR.10），对 NotifySettlement 回答空负载。
+Web UI 中（仅 OCPP 2.1 充电桩）**刷卡支付** 是 connector 的按钮，**VAT 号** 和 **支付结算** 是充电桩详情的按钮，
+会打开填写请求字段的对话框。
 
-| 功能 | 状态 |
-|---|---|
-| OCPP 2.1：换电、Web 支付 | 不支持（CALLERROR `NotImplemented`），见 [OCPP 2.1](#ocpp-21) |
-| ISO 15118 / Plug & Charge | 不支持（付费标准） |
+## 不支持的功能 { #not-supported }
+
+以下功能不支持。CSMS 对其中任一功能的请求以 CALLERROR `NotImplemented` 应答；这里列出的充电桩 → CSMS 消息，
+充电桩从不发送。
+
+| 功能 | 消息 / 范围 | 认证预检 |
+|---|---|---|
+| ISO 15118 / Plug & Charge（经 OCPP 的 V2G，付费标准） | Get15118EVCertificate、GetCertificateStatus、GetCertificateChainStatus（2.1）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、合同证书、ISO 15118-20 重新协商；TriggerMessage 的 SignV2GCertificate / SignCombinedCertificate / SignV2G20Certificate（2.1）应答 `NotImplemented` | TC_A_12、TC_C_50 / 51 / 52、TC_K_53 / 55 / 57 / 58 / 59、TC_M_15 不覆盖 |
+| 低于 1.2 的 TLS | 安全配置 2 / 3 只使用 TLS 1.2 及以上 | TC_A_06 不覆盖 |
+| FTP / SFTP 文件传输 | `maintenance.real_transfer` 只走 HTTP(S)；`ftp://` / `sftp://` 地址会失败（DownloadFailed / UploadFailure） | - |
+| DC 枪间功率分配、温度降额 | 每个 DC EVSE 各有自己的 `max_power_w` | - |

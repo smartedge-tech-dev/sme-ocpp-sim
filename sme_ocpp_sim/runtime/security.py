@@ -295,7 +295,9 @@ class Security:
         """Installed CA certificates plus the client certificate (2.0.1 CertificateEntries)."""
         return len(self._all_roots()) + (1 if self.client_cert_file else 0)
 
-    def install(self, use: CertUse, pem: str) -> CertStatus:
+    def install(self, use: CertUse, pem: str, *, replace: bool = False) -> CertStatus:
+        """Install a CA certificate; ``replace``: it replaces every installed certificate of ``use`` (1.6
+        AdditionalRootCertificateCheck, WP M05.FR.09)."""
         try:
             certs = load_chain(pem)
         except ValueError:
@@ -306,8 +308,10 @@ class Security:
         stored = self.roots.setdefault(use, [])
         if cert in stored:
             return CertStatus.ACCEPTED
-        if len(self._all_roots()) >= self.max_certificates:
+        if len(self._all_roots()) - (len(stored) if replace else 0) >= self.max_certificates:
             return CertStatus.REJECTED
+        if replace:
+            stored.clear()
         stored.append(cert)
         return CertStatus.ACCEPTED
 
@@ -472,6 +476,7 @@ class Security:
 
     def snapshot(self) -> Dict[str, Any]:
         client = self.client_certificate()
+        n = len(self.events)  # the last five without copying the whole log (up to LOG_MAX) on every snapshot
         return {
             "client_certificate": subject_text(client) if client is not None else None,
             "client_certificate_expires": client.not_valid_after_utc.isoformat() if client is not None else None,
@@ -479,5 +484,5 @@ class Security:
             "certificates": {use.value: len(certs) for use, certs in self.roots.items() if certs},
             "events_queued": len(self._queue),
             "events": [{"type": e.kind.value, "timestamp": e.timestamp.isoformat(), "tech_info": e.tech_info}
-                       for e in list(self.events)[-5:]],
+                       for e in (self.events[i] for i in range(max(0, n - 5), n))],
         }

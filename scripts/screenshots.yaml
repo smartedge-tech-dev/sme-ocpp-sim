@@ -1,9 +1,13 @@
 # Screenshot demo site for scripts/screenshots.py (dev only).
 #
-# A mixed site: CP-0001, CP-0002 and CP-0005 are OCPP 2.0.1 charging stations, CP-0009 an OCPP 2.1 charging
-# station, the others OCPP 1.6J chargers.
+# A mixed site: CP-0001, CP-0002 and CP-0005 are OCPP 2.0.1 charging stations (CP-0002 with an evses tree: EVSE 1
+# with a socket and a cable), CP-0009 an OCPP 2.1 AC and CP-0010 an OCPP 2.1 DC charging station (CCS2 + CHAdeMO
+# EVSE and a CCS2 EVSE), the others OCPP 1.6J chargers. The traffic generator is configured but not started (the
+# Traffic panel shows its plan).
 # __CSMS_URL__ / __CSMS201_URL__ / __CSMS21_URL__ are replaced by the script with the URLs of the in-process dev CSMS
 # peers (tests/peers/ocpp16_peer.py / tests/peers/ocpp201_peer.py, the latter also with subprotocol ocpp2.1).
+# CP-0009 (v2x.png) is on this simulator's own Mini CSMS instead (__MINI21_URL__, its port set with --csms-port):
+# its plan sends a V2X TxProfile (CentralSetpoint, -3 kW) to the first transaction, so the EV discharges.
 # time_scale 60 makes power, energy and SoC move visibly while the screenshots are taken.
 
 simulation:
@@ -31,6 +35,43 @@ ev_models:
     max_ac_kw: 11
     max_current_a: 16
     phases: 3
+    max_dc_kw: 120
+    max_dc_current_a: 300
+    dc_curve: [[0, 1.0], [60, 1.0], [80, 0.5], [100, 0.05]]
+    battery_voltage_v: [340, 410]
+
+traffic:
+  enabled: false
+  seed: 42
+  chargers: ["CP-0003", "CP-0004", "CP-0006", "CP-0007"]
+  interval_s: 300
+  probability: 0.3
+  duration_s: [1800, 7200]
+  id_tags: ["04A1B2C5", "04A1B2C6"]
+  vehicles: { compact-40kwh: 2, suv-90kwh: 1 }
+
+mini_csms:
+  enabled: true
+  port: 9000            # replaced by --csms-port
+  versions: ["2.1"]
+  plan:
+    - at_s: 2
+      after: transaction
+      charger: "CP-0009"
+      action: SetChargingProfile
+      payload:
+        evseId: "${evseId}"
+        chargingProfile:
+          id: 21
+          stackLevel: 0
+          chargingProfilePurpose: TxProfile
+          chargingProfileKind: Relative
+          transactionId: "${transactionId}"
+          chargingSchedule:
+            - id: 1
+              chargingRateUnit: W
+              chargingSchedulePeriod:
+                - { startPeriod: 0, operationMode: CentralSetpoint, setpoint: -3000, dischargeLimit: -6000 }
 
 chargers:
   - id: "CP-0001"
@@ -47,7 +88,14 @@ chargers:
   - id: "CP-0002"
     model: "SIM-AC6"
     max_power_w: 6000
-    connectors: 2
+    evses:
+      - id: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+          - { id: 2, type: "cType2" }
+      - id: 2
+        connectors:
+          - { id: 1, type: "sType2" }
     id_tags: ["04A1B2C4"]
     ocpp_version: "2.0.1"
     csms_url: "__CSMS201_URL__"
@@ -113,8 +161,28 @@ chargers:
     line_to_line: true
     id_tags: ["04A1B2CB"]
     ocpp_version: "2.1"
+    csms_url: "__MINI21_URL__"
+    meter_sample_interval_s: 5
+    variables:
+      - { component: OCPPCommCtrlr, variable: HeartbeatInterval, value: 10 }
+    session: { ev_model: "suv-90kwh", initial_soc: 90, target_soc: 100 }
+  - id: "CP-0010"
+    model: "SIM-DC150"
+    max_power_w: 150000
+    voltage_v: 400
+    evses:
+      - id: 1
+        connectors:
+          - { id: 1, type: "cCCS2" }
+          - { id: 2, type: "cG105" }
+      - id: 2
+        max_power_w: 50000
+        connectors:
+          - { id: 1, type: "cCCS2" }
+    id_tags: ["04A1B2CC"]
+    ocpp_version: "2.1"
     csms_url: "__CSMS21_URL__"
     meter_sample_interval_s: 5
     variables:
       - { component: OCPPCommCtrlr, variable: HeartbeatInterval, value: 10 }
-    session: { ev_model: "suv-90kwh", initial_soc: 30, target_soc: 100 }
+    session: { ev_model: "suv-90kwh", initial_soc: 22, target_soc: 90 }

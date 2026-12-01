@@ -4,7 +4,9 @@ format: ocppsim-scenario/1
 name: TC_C_48_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (authorization): Master pass, stop one. OCPPSim''s own steps, not an OCA test. Needs:
   the CSMS answers master_tag with groupIdToken master_group (its master pass group); OCPPSim sets AuthCtrlr.MasterPassGroupId
-  to master_group and, having no UI, stops every transaction (C16.FR.02).'
+  to master_group. Transactions run on two EVSEs; the master pass token is presented through the station UI (scenario
+  op master_pass) for the EVSE 1 transaction only, which must end StopAuthorized / MasterPass while the EVSE 2 one keeps
+  running. A charger with 2 connectors (charger connectors: 2).'
 params:
   cp: CP1
   tag: TAG1
@@ -12,6 +14,7 @@ params:
   master_tag: MASTER-TAG
   master_group: MASTERPASS
   reply_within: 30s
+  quiet_within: 5s
 tracks:
 - name: precheck
   charger: ${cp}
@@ -25,7 +28,9 @@ tracks:
     variable: MasterPassGroupId
     value: ${master_group}
   - do: plug
+    connector: 1
   - do: swipe
+    connector: 1
     id_tag: ${tag}
   - expect:
       frame:
@@ -42,26 +47,37 @@ tracks:
     within: ${reply_within}
     save:
       tx1: payload.transactionInfo.transactionId
+  - do: plug
+    connector: 2
   - do: swipe
-    id_tag: ${master_tag}
+    connector: 2
+    id_tag: ${tag2}
   - expect:
       frame:
         dir: tx
-        action: Authorize
+        action: TransactionEvent
         payload:
-          idToken.idToken: ${master_tag}
+          eventType: Started
+          idToken.idToken: ${tag2}
+          evse.id: 2
       then:
         message_type: CALLRESULT
         payload:
           idTokenInfo.status: Accepted
-          idTokenInfo.groupIdToken.idToken: ${master_group}
     within: ${reply_within}
+    save:
+      tx2: payload.transactionInfo.transactionId
+  # The operator selects the EVSE 1 transaction on the station UI and presents the master pass token.
+  - do: master_pass
+    connector: 1
+    id_tag: ${master_tag}
   - expect:
       frame:
         dir: tx
         action: TransactionEvent
         payload:
           eventType: Ended
+          triggerReason: StopAuthorized
           transactionInfo.stoppedReason: MasterPass
           idToken.idToken: ${master_tag}
           transactionInfo.transactionId: ${saved.tx1}
@@ -71,3 +87,11 @@ tracks:
           idTokenInfo.status: Accepted
           idTokenInfo.groupIdToken.idToken: ${master_group}
     within: ${reply_within}
+  # Only the selected transaction ends.
+  - expect_not:
+      dir: tx
+      action: TransactionEvent
+      payload:
+        eventType: Ended
+        transactionInfo.transactionId: ${saved.tx2}
+    within: ${quiet_within}

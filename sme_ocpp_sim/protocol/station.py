@@ -77,10 +77,11 @@ class StationHost(Protocol):
         """The ``charging.ev.Vehicle`` (model + initial / target SoC) of a new session on ``connector_id``."""
 
     def step_power(self, pw: Any, dt_s: float, evse_limit_w: Optional[float], vehicle: Any = None, *,
-                   setpoint_w: Optional[float] = None) -> Any:
+                   setpoint_w: Optional[float] = None, evse_max_w: Optional[float] = None, supply: Any = None) -> Any:
         """Step one connector's power model (``charging.power.step``) by ``dt_s`` wall seconds at the time scale;
         ``vehicle`` is the session's ``host.vehicle`` (``None``: ``ev`` with the session's target SoC);
-        ``setpoint_w`` is the signed OCPP 2.1 setpoint (negative = discharge; only 2.1 passes it)."""
+        ``setpoint_w`` is the signed OCPP 2.1 setpoint (negative = discharge; only 2.1 passes it); ``evse_max_w`` /
+        ``supply`` replace the charger's ``max_power_w`` / supply for an EVSE of the ``evses`` tree (2.0.1 / 2.1)."""
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> Optional[asyncio.Task]:
         """Start a session task; refused (``coro`` closed, ``None`` returned) when the session is not connected."""
@@ -213,6 +214,16 @@ class VersionStation(ABC):
     def tick(self) -> None:
         """One power-model step of every charging connector."""
 
+    #: Grid voltage a ``behaviors`` channel drives (v0.6; ``None`` = the nominal ``voltage_v``): the meter Voltage
+    #: of an AC EVSE is scaled by it. OCPP 2.1 keeps its own ``grid_voltage_v`` (DER) instead.
+    behavior_voltage_v: Optional[float] = None
+
+    def apply_channels(self, values: Dict[str, float]) -> None:
+        """New ``grid_voltage_v`` / ``grid_frequency_hz`` values of the ``behaviors`` (called before :meth:`tick`).
+        Default: the voltage scales the reported AC Voltage; the frequency has no effect (only 2.1 uses it)."""
+        if "grid_voltage_v" in values:
+            self.behavior_voltage_v = values["grid_voltage_v"]
+
     def save_state(self) -> Any:
         """The persistent state a CSMS (or a scenario) can change - configuration, charging profiles, local list,
         availability ... - as an opaque value for :meth:`restore_state`. The web pre-check saves it before the
@@ -229,6 +240,12 @@ class VersionStation(ABC):
     def snapshot(self) -> Dict[str, Any]:
         """Version part of ``ChargerRuntime.snapshot``, merged into it flat. The keys are a per-version contract
         with the Web UI (1.6: ``tx_queue``, ``station``, ``connectors``)."""
+
+    def connector_power(self) -> List[Tuple[int, float, Optional[float]]]:
+        """``(id, power_w, soc_pct)`` of every entry of ``snapshot()["connectors"]``, with the same values, without
+        building the whole snapshot (traffic's power total / SoC polls run every tick). Versions override it with a
+        cheap version; this fallback reads the snapshot."""
+        return [(c["id"], c.get("power_w") or 0.0, c.get("soc_pct")) for c in self.snapshot().get("connectors", [])]
 
     @abstractmethod
     def configuration(self) -> List[ConfigEntry]:
@@ -248,6 +265,11 @@ class VersionStation(ABC):
 
     async def swipe(self, connector: int, id_tag: str) -> AuthResult:
         raise NotImplementedError
+
+    async def master_pass(self, connector: Optional[int], id_tag: str) -> AuthResult:
+        """C16 with a UI (OCPP 2.0.1 / 2.1, v0.6): stop the chosen transaction (``None``: all) with a master pass
+        token. 1.6 has no master pass."""
+        raise NotImplementedError("master pass: OCPP 2.0.1 / 2.1 only")
 
     async def stop_tx(self, connector: int) -> bool:
         raise NotImplementedError

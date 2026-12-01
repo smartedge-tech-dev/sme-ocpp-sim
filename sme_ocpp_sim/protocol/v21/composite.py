@@ -47,11 +47,14 @@ Rules (OCPP 2.1 Part 2 K 3.6 "Combining charging profile purposes", K21, K27, Q 
 - Per phase (V2X.06, K01.FR.145): with an _L2 / _L3 value in the leading transaction period, ``limit`` /
   ``dischargeLimit`` / ``setpoint`` / ``setpointReactive`` of that period are the phase L1 value and an absent _L2 /
   _L3 value is taken as the L1 value. The other leading limits (totals) are spread evenly over the used phases. Per
-  phase: limit = the lowest, dischargeLimit = the one closest to 0, setpoint capped to both. The simulated EV draws a
+  phase: limit = the lowest, dischargeLimit = the one closest to 0, setpoint capped to both. A balanced EV draws a
   balanced load, so the total limit is (used phases) x (the lowest per-phase limit of a used phase) and the total
   setpoint the sum of the used phases' setpoints, capped by that limit; a phase the EVSE does not use (a 1-phase
   EVSE, ``phaseToUse``) contributes nothing. The composite reports the per-phase values (limit = phase L1,
-  ``limit_L2`` / ``limit_L3``, K08.FR.09, and the same for dischargeLimit / setpoint / setpointReactive).
+  ``limit_L2`` / ``limit_L3``, K08.FR.09, and the same for dischargeLimit / setpoint / setpointReactive). An
+  unbalanced EV (``phase_shares``, v0.6 ``phase_split``): the _L2 / _L3 values apply per phase (total = the lowest
+  per-phase value / that phase's share of the current); a total in A caps the most loaded phase (A x V x effective
+  phases); a total in W stays the total (K01: the sum of all phases).
 - ``setpointReactive`` (positive = inductive; K08.FR.04): the one of the source the setpoint comes from - the
   transaction period in CentralSetpoint / ExternalSetpoint, or an external ExternalSetpoint period (Q06.FR.06,
   Q06.FR.20 - FR.22 decide between them as for the setpoint). It is not capped by limit / dischargeLimit (V2X.04);
@@ -63,7 +66,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any, Collection, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Collection, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from ..v201.composite import (DEFAULT_PHASES, DEFAULT_VOLTAGE, EXTERNAL, ActiveTransaction, _boundaries, _Context,
                               _period_at, convert)
@@ -152,6 +155,8 @@ class _Ctx(_Context):
     priority: Collection[int] = ()  # EVSEs whose transaction uses priority charging
     soc: Mapping[int, float] = field(default_factory=dict)
     grid: Grid = field(default_factory=Grid)
+    #: evseId -> current share per used phase of an unbalanced EV (v0.6 ``phase_split``); absent = balanced.
+    phase_shares: Mapping[int, Tuple[float, ...]] = field(default_factory=dict)
 
     def candidates(self, evse_id: int, purpose: Any) -> List[ChargingProfile]:
         if purpose not in (PRIORITY, LOCAL_GENERATION) or evse_id == 0:
@@ -183,7 +188,8 @@ def _lead(ctx: _Ctx, profiles: Sequence[ChargingProfile], t: datetime, rel: date
     for profile in profiles:
         if not store.valid_offline(profile, t):
             continue
-        period = _period_at(profile, t, rel)
+        tx = ctx.transactions.get(evse_id)
+        period = _period_at(store.effective(profile, tx.transaction_id if tx else None, t), t, rel)  # K01.FR.91 / 93
         if period is not None:
             return _values(ctx, profile, period, evse_id)
     return None
@@ -202,9 +208,14 @@ def _values(ctx: _Ctx, profile: ChargingProfile, p: SchedulePeriod, evse_id: int
         limit_l23 = tuple(None if v is None else min(v, cap[1]) for v in limit_l23)
         setpoint_l23 = tuple(None if v is None else min(v, cap[1]) for v in setpoint_l23)
     unit = profile.schedule.unit
+    shares = ctx.phase_shares.get(evse_id)
 
     def w(v: Optional[float], n: int = phases) -> Optional[float]:
-        return None if v is None else convert(v, unit, W, n, ctx.voltage)
+        if v is None:
+            return None
+        if shares is not None and unit is not W and n > 1 and n == len(shares):
+            return v * ctx.voltage / max(shares)  # an A total caps the most loaded phase: A x V x effective phases
+        return convert(v, unit, W, n, ctx.voltage)
 
     reactive = getattr(p, "setpoint_reactive", None)
     if getattr(p, "phase_fields", False):  # V2X.06 / K01.FR.145: the plain values are phase L1
@@ -281,15 +292,28 @@ def _evse_setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
         given = [x.discharge_limit for x in leads if x.discharge_limit is not None]
         dlimit = max(given) if given else None
     ph_limit = ph_dlimit = None
+    shares = ctx.phase_shares.get(evse_id)
+    if shares is not None and len(shares) != n:
+        shares = None  # e.g. numberPhases 1 / phaseToUse: one phase carries everything
     if pp is not None:  # per phase: the other leads' totals spread evenly over the used phases
         other = _min([x.limit for x in leads if x is not tx])
         gen = lg.limit if lg is not None else None
         ph_limit = _per_phase_limit(pp[0], other, n, gen)
         ph_dlimit = _per_phase_dlimit(pp[1], dlimit, n) if discharging else None
-        if ph_limit is not None:
-            limit = _total(ph_limit, used, min)
-        if ph_dlimit is not None:
-            dlimit = _total(ph_dlimit, used, max)
+        if shares is None:  # balanced: the totals spread evenly, (used phases) x the tightest phase
+            if ph_limit is not None:
+                limit = _total(ph_limit, used, min)
+            if ph_dlimit is not None:
+                dlimit = _total(ph_dlimit, used, max)
+        else:  # unbalanced EV: the own per-phase values per phase, the other leads' totals stay totals (K01)
+            if pp[0] is not None:
+                own = _total(pp[0], used, min, shares)
+                limit = _min([own, other])
+                if limit is not None and gen is not None:
+                    limit += gen
+            if discharging and pp[1] is not None:
+                own = _total(pp[1], used, max, shares)
+                dlimit = own if dlimit is None or own is None else max(own, dlimit)
     tx_sp = tx_q = None
     tx_pp_sp = tx_pp_q = None
     if tx is not None and tx.mode in _SETPOINT_MODES:
@@ -359,11 +383,15 @@ def _per_phase_dlimit(own: Optional[Tuple[float, ...]], total: Optional[float],
     return tuple(v if share is None else max(v, share) for v in own)
 
 
-def _total(per_phase: Tuple[Optional[float], ...], used: Tuple[int, ...], pick: Any) -> Optional[float]:
-    """Balanced load: (used phases) x the tightest per-phase value of a used phase."""
+def _total(per_phase: Tuple[Optional[float], ...], used: Tuple[int, ...], pick: Any,
+           shares: Optional[Tuple[float, ...]] = None) -> Optional[float]:
+    """The total that keeps every used phase within its value: balanced load = (used phases) x the tightest
+    per-phase value; an unbalanced EV (``shares`` of the total per used phase) = the tightest ``value / share``."""
     values = [per_phase[k - 1] for k in used]
     if any(v is None for v in values):
         return None
+    if shares is not None:
+        return pick(v / s for v, s in zip(values, shares))
     return len(used) * pick(values)
 
 
@@ -381,6 +409,44 @@ def _setting(ctx: _Ctx, evse_id: int, t: datetime) -> Setting:
     return Setting(limit=_min(limits), phases=phases)
 
 
+def _effective_boundaries(store: ProfileStore21, profile: ChargingProfile, tx_ids: Collection[Optional[str]],
+                          rel_origins: Sequence[datetime], start: datetime, end: datetime) -> Iterator[datetime]:
+    """The boundaries of ``profile`` as executed (:meth:`ProfileStore21.effective`): per transaction for the
+    randomizedDelay draws, per local occurrence for a Recurring ``useLocalTime`` profile (K01.FR.91)."""
+    local = getattr(profile.schedule, "local_tz", None) is not None and profile.recurrency_kind is not None
+    for tx_id in tx_ids:
+        t = start
+        while True:
+            eff = store.effective(profile, tx_id, t)
+            yield from _boundaries(eff, rel_origins, start, end)
+            if not local:
+                break
+            # the next local occurrence: one recurrence later, 2 h past its start (a DST change moves it by 1 h)
+            daily = getattr(profile.recurrency_kind, "value", profile.recurrency_kind) == "Daily"
+            t = eff.schedule.start_schedule + (_DAY if daily else 7 * _DAY) + timedelta(hours=2)
+            if t >= end + timedelta(hours=2):
+                break
+
+
+_DAY = timedelta(days=1)
+
+
+def _draw_tx_ids(store: ProfileStore21, profile: ChargingProfile, evse_id: int,
+                 transactions: Mapping[int, ActiveTransaction]) -> Tuple[Optional[str], ...]:
+    """The transactions whose randomizedDelay draw of ``profile`` the composite can execute (no draw is made
+    for any other): none without a delay (the draw does not depend on it), the profile's own transactionId, else
+    the transaction on the EVSE it applies to (``evse_id``: its own, or the composite's for a station-wide
+    profile; ``None`` when that EVSE has none), and for a station-wide composite each running one."""
+    if not store.has_delay(profile):
+        return (None,)
+    if profile.transaction_id is not None:
+        return (profile.transaction_id,)
+    if evse_id:
+        tx = transactions.get(evse_id)
+        return (tx.transaction_id if tx is not None else None,)
+    return (None, *(tx.transaction_id for tx in transactions.values()))
+
+
 def _ctx(store: ProfileStore21, start: datetime, transactions: Optional[Mapping[int, ActiveTransaction]],
          number_phases: int, voltage: float, priority: Collection[int],
          soc: Optional[Mapping[int, float]], grid: Optional[Grid] = None) -> _Ctx:
@@ -391,9 +457,14 @@ def _ctx(store: ProfileStore21, start: datetime, transactions: Optional[Mapping[
 def setting_at(store: ProfileStore21, evse_id: int, now: datetime, *,
                transactions: Optional[Mapping[int, ActiveTransaction]] = None, number_phases: int = DEFAULT_PHASES,
                voltage: float = DEFAULT_VOLTAGE, priority: Collection[int] = (),
-               soc: Optional[Mapping[int, float]] = None, grid: Optional[Grid] = None) -> Setting:
-    """The setting in force at ``now`` (the first period of a composite schedule starting now)."""
-    return _setting(_ctx(store, now, transactions, number_phases, voltage, priority, soc, grid), evse_id, now)
+               soc: Optional[Mapping[int, float]] = None, grid: Optional[Grid] = None,
+               phase_shares: Optional[Mapping[int, Tuple[float, ...]]] = None) -> Setting:
+    """The setting in force at ``now`` (the first period of a composite schedule starting now); ``phase_shares``:
+    see :attr:`_Ctx.phase_shares`."""
+    ctx = _ctx(store, now, transactions, number_phases, voltage, priority, soc, grid)
+    if phase_shares:
+        ctx.phase_shares = phase_shares
+    return _setting(ctx, evse_id, now)
 
 
 def composite_schedule(store: ProfileStore21, evse_id: int, start: datetime, duration: int,
@@ -415,7 +486,8 @@ def composite_schedule(store: ProfileStore21, evse_id: int, start: datetime, dur
     rel_origins = [start, *(tx.start for tx in ctx.transactions.values())]
     offsets = {0}
     for ip in store.profiles():
-        for b in _boundaries(ip.profile, rel_origins, start, end):
+        tx_ids = _draw_tx_ids(store, ip.profile, ip.evse_id or evse_id, ctx.transactions)
+        for b in _effective_boundaries(store, ip.profile, tx_ids, rel_origins, start, end):
             if start < b < end:
                 offsets.add(math.ceil((b - start).total_seconds()))
     periods: List[CompositePeriod21] = []

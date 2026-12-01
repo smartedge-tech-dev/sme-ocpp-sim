@@ -9,12 +9,14 @@ A free, open-source OCPP charging station simulator (a charge point / EV charger
 hundreds of AC chargers in one process, plug in virtual EVs, start and stop transactions, and watch how the
 charging power follows the Smart Charging profiles your CSMS sends.
 
+![Live charging power, frames and EVSE states](../assets/screenshots/en/live.gif)
+
 ## Features
 
 - **OCPP 1.6J, 2.0.1 and 2.1**, mixed freely in one process: transactions with offline queueing, Device Model and variable monitoring, local authorization, reservations, simulated firmware update and log upload. See [OCPP messages](messages.md).
 - **Smart Charging with a closed power loop** (1.6, 2.0.1 and 2.1): the power limit comes from the same function that answers GetCompositeSchedule, so schedule and meter values never diverge. See [Smart Charging](smart-charging.md).
-- **OCPP 2.1 V2X and DER**: discharging, operation modes, frequency response on a simulated grid frequency and voltage, per-phase and reactive setpoints, DER controls, priority charging, tariffs and periodic event streams. See [OCPP 2.1](messages.md#ocpp-21).
-- **EV and power model**: battery, SoC, charging curve, phases, ramps and Japanese 200 V supplies, with 200+ chargers in one process.
+- **OCPP 2.1 V2X and DER**: discharging, operation modes, frequency response on a simulated grid frequency and voltage, per-phase and reactive setpoints, DER controls, priority charging, tariffs and cost calculation, battery swap, a payment terminal (pay by card, VAT number, settlement) and periodic event streams. See [OCPP 2.1](messages.md#ocpp-21).
+- **Charger, EV and power model**: EVSE / connector tree with connector types, AC and DC charging, battery, SoC, charging curve, per-phase load, ramps, Japanese 200 V supplies and signed meter values, with 200+ chargers in one process.
 - **Security profiles 0 to 3**: `ws://`, HTTP Basic, `wss://` and TLS client certificates, with certificate management and the 1.6 Security Whitepaper. See [Security profiles](security-profiles.md).
 - **Built-in Mini CSMS** on port 9000: an OCPP 1.6J / 2.0.1 / 2.1 CSMS in the same process (optionally `wss://`) with a JSON editor for any CALL. See [Mini CSMS](mini-csms.md).
 - **Scenarios and traffic**: YAML test scenarios on a fast sim clock with JSON / JUnit verdicts, a seeded traffic generator and fault / anomaly injection. See [Scenarios](scenarios.md).

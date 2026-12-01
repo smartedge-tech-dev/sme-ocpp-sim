@@ -139,6 +139,8 @@ def _do(b: _Builder, sid: str, st: Step, rest: List[Step], station: str, track: 
         add(sid, "physical", EV, station, f"unplug{conn}", track=track)
     elif d == "swipe":
         add(sid, "physical", EV, station, f"present {st.id_tag or 'token'}{conn}", track=track)
+    elif d == "master_pass":
+        add(sid, "physical", EV, station, f"master pass {st.id_tag or 'token'}, stop{conn}", track=track)
     elif d == "start":
         add(sid, "physical", EV, station, f"local start{' ' + st.id_tag if st.id_tag else ''}{conn}", track=track)
     elif d == "stop":

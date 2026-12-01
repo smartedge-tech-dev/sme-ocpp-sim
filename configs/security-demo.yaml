@@ -1,0 +1,42 @@
+# OCPPSim v0.6 security / maintenance demo: real signed meter values, real HTTP(S) firmware / log transfer,
+# CSR re-sending and Basic Auth on challenge. Start: sme-ocpp-sim --config configs/security-demo.yaml
+csms_defaults:
+  url: ws://localhost:9000/ocpp
+  ocpp_version: "2.0.1"
+  security_profile: 1                  # Basic Auth over ws:// (use wss:// and 2 in production)
+
+chargers:
+  # OCPP 2.0.1: OCMF signed meter values (ECDSA-secp256r1-SHA256), the key is created on the first start.
+  - id: SEC-201
+    password: "0123456789abcdef"
+    basic_auth_on_challenge: true      # first handshake without credentials, Basic Auth after HTTP 401
+    meter:
+      signed: true
+      signing_key_file: keys/SEC-201-meter-key.pem
+    variables:
+      - component: SampledDataCtrlr
+        variable: PublicKeyWithSignedMeterValue
+        value: OncePerTransaction
+      - component: SecurityCtrlr
+        variable: CertSigningWaitMinimum
+        value: "30"
+      - component: SecurityCtrlr
+        variable: CertSigningRepeatTimes
+        value: "3"
+    maintenance:
+      real_transfer: true              # UpdateFirmware / PublishFirmware / GetLog over HTTP(S); ftp:// fails
+      transfer_timeout_s: 30
+      max_download_bytes: 67108864
+      upload_method: PUT
+
+  # OCPP 1.6: SignedData sampled values from the same signer; CSR re-sending with the 1.6 configuration keys.
+  - id: SEC-16
+    ocpp_version: "1.6"
+    password: "fedcba9876543210"
+    meter:
+      signed: true
+    config_keys:
+      CertSigningWaitMinimum: "30"
+      CertSigningRepeatTimes: "3"
+    maintenance:
+      real_transfer: true

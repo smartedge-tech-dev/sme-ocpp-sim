@@ -3,6 +3,8 @@
 SME OCPPSim 模拟的是**充电桩（Charge Point）**一侧，需要一个 CSMS（中央系统）供充电桩连接。下面的示例使用开源的
 OCPP 1.6 CSMS [SteVe](https://github.com/steve-community/steve)；任何支持 OCPP 1.6J 的 CSMS 都可以。
 
+![充电桩列表、充电功率与帧日志](../assets/screenshots/zh/overview.png)
+
 ## Windows 可执行文件
 
 从 [最新发布](https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest) 下载
@@ -12,7 +14,7 @@ OCPP 1.6 CSMS [SteVe](https://github.com/steve-community/steve)；任何支持 O
 写回该文件。启动时控制台日志会显示正在使用的配置文件（`config file: ...`）。
 
 ```powershell
-.\sme-ocpp-sim-v0.5.1-windows.exe -c my-site.yaml
+.\sme-ocpp-sim-v0.6.0-windows.exe -c my-site.yaml
 ```
 
 ## pip
@@ -77,6 +79,10 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway \
 6. 从 SteVe 向正在充电的 connector 下发 SetChargingProfile，在 Smart Charging 面板中观察功率跟随限值变化。
 
 要改用其它 CSMS，请在 YAML 文件或 UI 的设置对话框中修改 `csms_defaults.url`。充电桩 ID 会作为最后一段路径追加到 URL 上。
+
+![充电桩详情：按 EVSE 分组的连接器卡片](../assets/screenshots/zh/charger.png)
+
+![帧日志（展开一帧）](../assets/screenshots/zh/frames.png)
 
 ## OCPP 2.0.1 充电桩 { #ocpp-201 }
 

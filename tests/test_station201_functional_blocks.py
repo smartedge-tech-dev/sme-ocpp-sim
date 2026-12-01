@@ -31,10 +31,13 @@ def test_get_transaction_status():
         assert r.ongoing_indicator is None and r.messages_in_queue is False
         # a queued TransactionEvent of that transaction counts
         st = rt.station
+        held = rt.impairments
+        rt.impairments = held.model_copy(update={"hold_queue": True})  # the live sender must not drain it
         st._outq.append(_queued(st, st.evses[1]))
         r = await peer.request(CP, call.GetTransactionStatus(transaction_id=tx_id))
         assert r.messages_in_queue is True
         st._outq.clear()
+        rt.impairments = held
     _scenario(body, cfg_kw={"auth_mode": "accept_all"})
 
 

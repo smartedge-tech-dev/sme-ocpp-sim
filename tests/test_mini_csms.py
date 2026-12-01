@@ -611,6 +611,9 @@ def test_caps(monkeypatch):
     for i in range(session_mod.MAX_STATUSES + 20):
         s.status(str(i), "Available", None, None)
     assert len(s.statuses) == session_mod.MAX_STATUSES and str(session_mod.MAX_STATUSES + 19) in s.statuses
+    s.started_tx["uid-1"] = {"transactionId": "A", "evseId": 1}  # its CALLRESULT never went out
+    s.closed()
+    assert s.started_tx == {}
 
     monkeypatch.setattr(server_mod, "MAX_SESSIONS", 3)
     csms = MiniCsms(_cfg(), clock=lambda: 1_700_000_123.5)
@@ -654,8 +657,25 @@ def test_call_to_disconnected_station_is_409():
         assert r.status_code == 409 and "not connected" in r.text
 
 
+def _listen_port() -> int:
+    """A free port below the ephemeral range (Windows 49152+, Linux 32768+) for a CSMS that is stopped and bound
+    again later: an ephemeral port (``_free_port``) can be handed out meanwhile as the local port of any outgoing
+    connection or another test's ``bind(0)`` under a parallel run, and then the re-bind on 0.0.0.0 fails."""
+    import random
+    rnd = random.Random()
+    for _ in range(200):
+        port = rnd.randrange(20000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("0.0.0.0", port))
+            except OSError:
+                continue
+            return port
+    return _free_port()
+
+
 def test_engine_csms_port_change_with_connected_stations(caplog):
-    p1, p2 = _free_port(), _free_port()
+    p1, p2 = _listen_port(), _listen_port()
 
     async def main():
         data = _demo_config(p1, "1.6").model_dump()
@@ -752,3 +772,67 @@ def test_stop_cancels_pending_send_later():
         await csms.stop()
         assert task.cancelled() and not csms._tasks
     asyncio.run(main())
+
+
+TX_PLAN201 = {"at_s": 0, "after": "transaction", "ocpp_version": "2.0.1", "action": "GetTransactionStatus",
+              "payload": {"transactionId": "${transactionId}"}}
+
+
+def _tx_event(uid, kind, tx_id, seq, **extra):
+    return json.dumps([2, uid, "TransactionEvent", {
+        "eventType": kind, "timestamp": "2026-01-01T00:00:00Z", "triggerReason": "Authorized", "seqNo": seq,
+        "transactionInfo": {"transactionId": tx_id}, **extra}])
+
+
+def test_plan_transaction_trigger_fires_only_with_the_answer_to_the_starting_call():
+    """The trigger is tied to the MessageId of the CALL that started the transaction: when that CALL is answered
+    with a CALLERROR, a later CALLRESULT (another TransactionEvent of the same transaction) does not fire it."""
+    async def main():
+        async def with_csms(csms, url):
+            ws = await connect(f"{url}/T1", subprotocols=["ocpp2.0.1"])
+            # meterValue of the wrong type: the handler fails after the transaction was recorded -> CALLERROR.
+            await ws.send(_tx_event("m1", "Started", "TX-1", 0, evse={"id": 1}, meterValue=5))
+            err = json.loads(await ws.recv())
+            assert err[0] == 4 and err[1] == "m1"
+            s = csms.sessions["T1"]
+            assert not s.started_tx
+            await ws.send(_tx_event("m2", "Updated", "TX-1", 1, evse={"id": 1}))
+            assert json.loads(await ws.recv())[:2] == [3, "m2"]
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.3):
+                    await ws.recv()
+            assert s.plan[0]["status"] == "waiting"
+            # A new transaction answered normally fires it with its id.
+            await ws.send(_tx_event("m3", "Started", "TX-2", 0, evse={"id": 1}))
+            assert json.loads(await ws.recv())[:2] == [3, "m3"]
+            call = json.loads(await ws.recv())
+            assert call[2] == "GetTransactionStatus" and call[3] == {"transactionId": "TX-2"}
+            await ws.close()
+        await _with_csms(_cfg(plan=[TX_PLAN201]), with_csms)
+    asyncio.run(main())
+
+
+def test_plan_transaction_item_with_an_unavailable_placeholder_is_an_error_not_sent():
+    plan = [{"at_s": 0, "after": "transaction", "ocpp_version": "2.0.1", "action": "TriggerMessage",
+             "payload": {"requestedMessage": "MeterValues", "evse": {"id": "${evseId}"}}}, TX_PLAN201]
+
+    async def main():
+        async def with_csms(csms, url):
+            ws = await connect(f"{url}/T2", subprotocols=["ocpp2.0.1"])
+            await ws.send(_tx_event("m1", "Started", "TX-1", 0))  # no evse: ${evseId} has no value
+            assert json.loads(await ws.recv())[:2] == [3, "m1"]
+            call = json.loads(await ws.recv())  # only the item without ${evseId} goes out
+            assert call[2] == "GetTransactionStatus" and call[3] == {"transactionId": "TX-1"}
+            s = csms.sessions["T2"]
+            assert s.plan[0]["status"] == "error" and "${evseId}" in s.plan[0]["error"]
+            assert s.plan[0]["sent_at"] is None
+            await ws.close()
+        await _with_csms(_cfg(plan=plan), with_csms)
+    asyncio.run(main())
+
+
+def test_config_rejects_placeholders_outside_the_transaction_trigger():
+    for after in ("boot", "connect"):
+        with pytest.raises(ValueError, match=r"plan\[0\].*\$\{transactionId\}.*after: transaction"):
+            MiniCsmsConfig(plan=[{**TX_PLAN201, "after": after}])
+    assert MiniCsmsConfig(plan=[TX_PLAN201])

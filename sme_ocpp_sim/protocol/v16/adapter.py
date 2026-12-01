@@ -55,7 +55,7 @@ from __future__ import annotations
 import functools
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from . import profiles as cp
 from ...rpc.errors import OCPP16_ERRORS, CallError
@@ -63,6 +63,7 @@ from .. import base as d
 from . import models as m
 from .codec import dump, parse
 from .config_keys import KEYS
+from .enums import ValueFormat
 
 log = logging.getLogger(__name__)
 
@@ -89,9 +90,24 @@ def _fmt(value: float) -> str:
     return f"{v:.3f}".rstrip("0").rstrip(".")
 
 
-def _sampled(samples: Sequence[d.Sample], context: str) -> List[m.SampledValue]:
-    return [m.SampledValue(value=_fmt(s.value), context=context, measurand=s.measurand, unit=s.unit,
-                           phase=s.phase, location=s.location) for s in samples]
+#: ``(timestamp, context, sample, transaction id) -> OCMF text or None``: the signed meter value of a station with
+#: ``meter.signed`` (v0.6, see ``Station16._sign``).
+MeterSigner16 = Callable[[datetime, str, d.Sample, Optional[str]], Optional[str]]
+
+
+def _sampled(samples: Sequence[d.Sample], context: str, signer: Optional[MeterSigner16] = None,
+             ts: Optional[datetime] = None, tx_id: Optional[str] = None) -> List[m.SampledValue]:
+    """The SampledValues of ``samples``; with ``signer`` one more per signed reading with ``format`` SignedData
+    (the hex of the OCMF text as the value, no unit), right after the plain one."""
+    out: List[m.SampledValue] = []
+    for s in samples:
+        out.append(m.SampledValue(value=_fmt(s.value), context=context, measurand=s.measurand, unit=s.unit,
+                                  phase=s.phase, location=s.location))
+        signed = signer(ts, context, s, tx_id) if signer is not None and ts is not None else None
+        if signed is not None:
+            out.append(m.SampledValue(value=signed, context=context, format=ValueFormat.signed_data,
+                                      measurand=s.measurand, phase=s.phase, location=s.location))
+    return out
 
 
 def _id_info(info: m.IdTagInfo) -> d.IdTokenInfo:
@@ -100,10 +116,10 @@ def _id_info(info: m.IdTagInfo) -> d.IdTokenInfo:
 
 
 def _meter_values(evse_id: int, tx_id: Optional[str], ts: datetime, samples: Sequence[d.Sample],
-                  context: str) -> m.MeterValuesRequest:
+                  context: str, signer: Optional[MeterSigner16] = None) -> m.MeterValuesRequest:
     return m.MeterValuesRequest(
         connector_id=evse_id, transaction_id=int(tx_id) if tx_id is not None else None,
-        meter_value=[m.MeterValueNonEmpty(timestamp=ts, sampled_value=_sampled(samples, context))])
+        meter_value=[m.MeterValueNonEmpty(timestamp=ts, sampled_value=_sampled(samples, context, signer, ts, tx_id))])
 
 
 def _utc(t: Optional[datetime]) -> Optional[datetime]:
@@ -180,6 +196,8 @@ class Adapter16(d.VersionAdapter):
     subprotocol = "ocpp1.6"
     error_codes = OCPP16_ERRORS
     config_keys = KEYS
+    #: Signed meter values (``meter.signed``, v0.6): set by the station.
+    meter_signer: Optional[MeterSigner16] = None
 
     # ------------------------------------------------------------------ inbound
 
@@ -223,7 +241,7 @@ class Adapter16(d.VersionAdapter):
     async def _remote_start(self, runtime: d.CommandSink, payload: dict) -> dict:
         req = self._parse("RemoteStartTransaction", payload)
         if req.connector_id is not None:
-            # TODO(spec): connectorId 0 on RemoteStartTransaction is treated as out of range (must be > 0).
+            # §6.33: "connectorId SHALL be > 0"; 0 is out of range.
             _check_connector(req.connector_id, runtime, allow_zero=False)
         profile = None
         if req.charging_profile is not None:
@@ -258,7 +276,8 @@ class Adapter16(d.VersionAdapter):
     async def _trigger(self, runtime: d.CommandSink, payload: dict) -> dict:
         req = self._parse("TriggerMessage", payload)
         if req.connector_id is not None:
-            # TODO(spec): connectorId 0 is accepted for TriggerMessage (charger-wide request).
+            # §5.17: "a request for a statusNotification for connectorId 0 is a request for the status of the
+            # Charge Point", so 0 is accepted although the §6.51 table says connectorId > 0.
             _check_connector(req.connector_id, runtime, allow_zero=True)
         what = d.TriggerWhat(req.requested_message.value)
         st = await runtime.handle(d.Trigger(what, req.connector_id))
@@ -268,7 +287,9 @@ class Adapter16(d.VersionAdapter):
 
     async def _unlock(self, runtime: d.CommandSink, payload: dict) -> dict:
         req = self._parse("UnlockConnector", payload)
-        _check_connector(req.connector_id, runtime, allow_zero=False)
+        if req.connector_id > runtime.connector_count:  # errata 3.87: an unknown connectorId -> NotSupported
+            return dump(m.UnlockConnectorResponse(status=d.UnlockStatus.NOT_SUPPORTED.value))
+        _check_connector(req.connector_id, runtime, allow_zero=False)  # 0 / negative: §6.53 connectorId > 0
         st: d.UnlockStatus = await runtime.handle(d.Unlock(req.connector_id))
         return dump(m.UnlockConnectorResponse(status=st.value))
 
@@ -446,13 +467,17 @@ class Adapter16(d.VersionAdapter):
     async def send_tx_updated(self, ev: d.TxUpdated) -> None:
         if not ev.samples:
             return  # 1.6 needs at least one sampledValue
-        await self._send("MeterValues", _meter_values(ev.evse_id, ev.tx_id, ev.timestamp, ev.samples, ev.context))
+        await self._send("MeterValues", _meter_values(ev.evse_id, ev.tx_id, ev.timestamp, ev.samples, ev.context,
+                                                        self.meter_signer))
 
     async def send_tx_ended(self, ev: d.TxEnded) -> Optional[d.IdTokenInfo]:
-        data = [m.MeterValue(timestamp=r.timestamp, sampled_value=_sampled(r.samples, r.context))
+        sign = self.meter_signer
+        data = [m.MeterValue(timestamp=r.timestamp, sampled_value=_sampled(r.samples, r.context, sign, r.timestamp,
+                                                                           ev.tx_id))
                 for r in ev.readings if r.samples]
         if ev.samples:
-            data.append(m.MeterValue(timestamp=ev.timestamp, sampled_value=_sampled(ev.samples, "Transaction.End")))
+            data.append(m.MeterValue(timestamp=ev.timestamp, sampled_value=_sampled(
+                ev.samples, "Transaction.End", sign, ev.timestamp, ev.tx_id)))
         resp = await self._send("StopTransaction", m.StopTransactionRequest(
             transaction_id=int(ev.tx_id), timestamp=ev.timestamp, meter_stop=ev.meter_stop_wh,
             id_tag=ev.id_token, reason=_REASON_16[ev.reason] if ev.reason is not None else None,
@@ -462,7 +487,8 @@ class Adapter16(d.VersionAdapter):
     async def send_meter_sample(self, ev: d.MeterSample) -> None:
         if not ev.samples:
             return
-        await self._send("MeterValues", _meter_values(ev.evse_id, ev.tx_id, ev.timestamp, ev.samples, ev.context))
+        await self._send("MeterValues", _meter_values(ev.evse_id, ev.tx_id, ev.timestamp, ev.samples, ev.context,
+                                                        self.meter_signer))
 
     async def send_data_transfer(self, cmd: d.DataTransfer) -> d.DataTransferResult:
         resp = await self._send("DataTransfer", m.DataTransferRequest(

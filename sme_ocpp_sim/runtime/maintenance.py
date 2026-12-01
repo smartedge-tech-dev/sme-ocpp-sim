@@ -29,6 +29,13 @@ Interpretations (not defined by the spec)
   refused until it has ended (2.0.1 L01.FR.27 MAY respond Rejected).
 - Stopping the charger abandons a running update / upload (no status is sent for it) and forgets its last status:
   a status asked for afterwards is Idle.
+
+Real transfer (v0.6, ``MaintenanceConfig.real_transfer``, :mod:`.transfer`): each download attempt fetches the
+``location`` over HTTP(S) instead of waiting ``download_s`` (a failure or a file over ``max_download_bytes`` fails
+the attempt; an unsupported scheme such as ftp:// fails the whole download at once, retrying cannot help). A signed
+job is then verified against its signing certificate (InvalidSignature when it does not match). Each upload attempt
+PUTs / POSTs a generated log text to the ``remoteLocation``. Installing stays simulated. The ``fail_*`` switches of
+the transferred steps do not apply then.
 """
 
 from __future__ import annotations
@@ -41,6 +48,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, FrozenSet, Optional
 
 from ..protocol.base import FirmwareState as F
 from ..protocol.base import FirmwareStatus, LogState, LogStatus
+from . import transfer
 
 if TYPE_CHECKING:
     from ..config import MaintenanceConfig
@@ -91,13 +99,20 @@ class Maintenance:
                  send_firmware: Callable[[FirmwareStatus], Awaitable[Any]],
                  send_log: Callable[[LogStatus], Awaitable[Any]], busy: Callable[[], bool],
                  hold_changed: Callable[[], None], reboot: Callable[[], Awaitable[Any]],
-                 verify_signature: Optional[Callable[[FirmwareJob], bool]] = None) -> None:
+                 verify_signature: Optional[Callable[[FirmwareJob], bool]] = None, verify_tls: bool = True,
+                 ca_file: Optional[str] = None, log_text: Optional[Callable[[LogJob], str]] = None) -> None:
         self.settings = settings
         self._clock = clock
         self._states = self._default_states = firmware_states
-        #: Signature check of a signed job (the hook for a real verification): ``True`` = valid. The default
-        #: takes every signature as valid unless ``MaintenanceConfig.fail_signature`` is set.
-        self._verify = verify_signature or (lambda job: not self.settings.fail_signature)
+        #: Signature check of a signed job: ``True`` = valid. The default checks the downloaded file with
+        #: ``real_transfer``, else takes every signature as valid unless ``MaintenanceConfig.fail_signature`` is set.
+        self._verify = verify_signature or self._default_verify
+        #: TLS settings of an https:// transfer (the charger's ``verify_tls`` / ``ca_file``).
+        self._tls = (verify_tls, ca_file)
+        #: The text a real log upload sends.
+        self._log_text = log_text or (lambda job: f"OCPPSim log {job.file_name}\ngenerated {self._clock().isoformat()}\n")
+        #: The file of the running real firmware download, kept only until its signature check (``None`` otherwise).
+        self.firmware_data: Optional[bytearray] = None
         self._send_firmware, self._send_log = send_firmware, send_log
         self._busy, self._hold_changed, self._reboot = busy, hold_changed, reboot
         #: Last firmware status entered (``None``: no update since the start) and the request it belongs to.
@@ -211,6 +226,35 @@ class Maintenance:
         await asyncio.sleep(delay)
         return True
 
+    def _default_verify(self, job: FirmwareJob) -> bool:
+        if self.settings.real_transfer:
+            return self.firmware_data is not None and transfer.verify_firmware(
+                self.firmware_data, job.signature, job.signing_certificate)
+        return not self.settings.fail_signature
+
+    async def _fetch(self, url: str) -> Optional[bool]:
+        """One real download attempt: ``True`` = done, ``False`` = failed, ``None`` = cannot succeed (scheme)."""
+        s = self.settings
+        try:
+            self.firmware_data = await transfer.download(url, timeout_s=s.transfer_timeout_s,
+                                                         max_bytes=s.max_download_bytes, verify_tls=self._tls[0],
+                                                         ca_file=self._tls[1])
+            return True
+        except transfer.TransferError as e:
+            log.warning("firmware download %s failed: %s", url, e)
+            return None if e.kind == "unsupported" else False
+
+    async def _put_log(self, job: LogJob) -> Optional[bool]:
+        s = self.settings
+        try:
+            await transfer.upload(job.location, job.file_name, self._log_text(job).encode("utf-8"),
+                                  method=s.upload_method, timeout_s=s.transfer_timeout_s, verify_tls=self._tls[0],
+                                  ca_file=self._tls[1])
+            return True
+        except transfer.TransferError as e:
+            log.warning("log upload %s failed: %s", job.location, e)
+            return None if e.kind == "unsupported" else False
+
     def _attempts(self, retries: Optional[int]) -> int:
         return 1 + max(0, retries or 0)
 
@@ -244,11 +288,20 @@ class Maintenance:
             await self._firmware(F.DOWNLOAD_SCHEDULED, rid)  # L02.FR.07
             await self._wait_until(job.retrieve_at)
         attempts = self._attempts(job.retries)
+        self.firmware_data = None
         for attempt in range(attempts):
             await self._firmware(F.DOWNLOADING, rid)
-            await asyncio.sleep(s.download_s)
-            if not s.fail_download:
-                break
+            if s.real_transfer:
+                ok = await self._fetch(job.location)
+                if ok is None:
+                    await self._firmware(F.DOWNLOAD_FAILED, rid)
+                    return False
+                if ok:
+                    break
+            else:
+                await asyncio.sleep(s.download_s)
+                if not s.fail_download:
+                    break
             if attempt + 1 < attempts:
                 await asyncio.sleep(self._interval(job.retry_interval_s))
         else:  # no ``break``: every attempt failed
@@ -256,10 +309,13 @@ class Maintenance:
             return False
         await self._firmware(F.DOWNLOADED, rid)
         if job.signed:
-            if not self._verify(job):  # L01.FR.03, WP ed.4 §4: the update ends with InvalidSignature
+            verified = self._verify(job)
+            self.firmware_data = None  # the image is only needed for the signature check
+            if not verified:  # L01.FR.03, WP ed.4 §4: the update ends with InvalidSignature
                 await self._firmware(F.INVALID_SIGNATURE, rid)
                 return False
             await self._firmware(F.SIGNATURE_VERIFIED, rid)  # L01.FR.04
+        self.firmware_data = None
         return True
 
     async def _wait_install_window(self, job: FirmwareJob) -> None:
@@ -310,8 +366,14 @@ class Maintenance:
         attempts = self._attempts(job.retries)
         for attempt in range(attempts):
             await self._log(LogState.UPLOADING, rid)
-            await asyncio.sleep(s.upload_s)
-            if not s.fail_upload:
+            if s.real_transfer:
+                ok = await self._put_log(job)
+                if ok is None:
+                    break
+            else:
+                await asyncio.sleep(s.upload_s)
+                ok = not s.fail_upload
+            if ok:
                 await self._log(LogState.UPLOADED, rid)
                 return
             if attempt + 1 < attempts:

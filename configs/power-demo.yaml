@@ -1,0 +1,87 @@
+# SME OCPPSim power model demo (v0.6): DC charging, an unbalanced 3-phase EV and behaviors.
+#
+# Replace ws://localhost:9000/ocpp with the charging-station endpoint of your CSMS; the station id is appended as
+# the last path segment.
+#
+# DC (model level L2): an EVSE charges DC with current_type: DC, or when all its connectors have a DC type
+# (cCCS1, cCCS2, cG105 = CHAdeMO, cChaoJi). The EV's max_dc_kw and dc_curve (SoC taper) decide what it takes; the
+# battery voltage rises with SoC (battery_voltage_v: [V at 0 %, V at 100 %]), so the DC current is P / V and an
+# A limit of a charging profile is A x battery voltage. Meter values: Voltage (battery), Current.Import (DC),
+# Power.Active.Import, SoC - never per phase. No power sharing between guns, no thermal derating.
+#
+# phase_split: relative current per EV phase (L1, L2, L3). max_current_a and an A limit apply to the most loaded
+# phase; per-phase Current.Import (meter.phase_values) follows the split; OCPP 2.1 _L2 / _L3 limits apply per phase.
+#
+# behaviors: sme_sim_common behaviors (same syntax as SME BACnet / Modbus Sim) on four channels, stepped every
+# tick on the simulated clock: grid_voltage_v (meter Voltage; 2.1 DER), grid_frequency_hz (2.1 only),
+# available_power_w (caps each EVSE's max_power_w), ev_max_power_w (caps what the EV takes).
+#
+# Always quote ids, id tags and passwords ("0123", "ON" and "1e5" are not strings in unquoted YAML).
+
+simulation:
+  tick_seconds: 1
+  time_scale: 1
+  running: true
+
+csms_defaults:
+  url: "ws://localhost:9000/ocpp"
+  ocpp_version: "2.0.1"
+  security_profile: 0
+
+ev_models:
+  - id: "dc-suv"
+    capacity_kwh: 80
+    max_ac_kw: 11
+    max_current_a: 16
+    phases: 3
+    max_dc_kw: 120
+    max_dc_current_a: 300
+    dc_curve: [[0, 1.0], [60, 1.0], [80, 0.5], [100, 0.05]]
+    battery_voltage_v: [340, 410]
+  - id: "unbalanced-van"
+    capacity_kwh: 75
+    max_ac_kw: 11
+    max_current_a: 16
+    phases: 3
+    phase_split: [1.0, 0.7, 0.7]
+
+chargers:
+  # OCPP 1.6 DC charger (1.6 has no connector types: current_type: DC)
+  - id: "DC-16"
+    ocpp_version: "1.6"
+    model: "SIM-DC50"
+    current_type: "DC"
+    max_power_w: 50000
+    voltage_v: 400
+    phases: 3
+    session: { ev_model: "dc-suv", initial_soc: 20, target_soc: 80 }
+
+  # OCPP 2.0.1: EVSE 1 CCS2 (DC, by connector type), EVSE 2 CHAdeMO (DC), EVSE 3 AC Type 2
+  - id: "DC-MULTI"
+    model: "SIM-DC-MULTI"
+    max_power_w: 50000
+    voltage_v: 400
+    phases: 3
+    evses:
+      - id: 1
+        connectors: [{ id: 1, type: "cCCS2" }]
+      - id: 2
+        connectors: [{ id: 1, type: "cG105" }]
+      - id: 3
+        max_power_w: 22000
+        voltage_v: 230
+        connectors: [{ id: 1, type: "sType2" }]
+    session: { ev_model: "dc-suv", initial_soc: 30, target_soc: 90 }
+
+  # OCPP 2.1 AC charger: unbalanced EV, grid voltage / frequency and available power from behaviors
+  - id: "AC-GRID"
+    ocpp_version: "2.1"
+    max_power_w: 22000
+    voltage_v: 230
+    phases: 3
+    meter: { phase_values: "L-N" }
+    session: { ev_model: "unbalanced-van" }
+    behaviors:
+      grid_voltage_v: { type: "sine", min: 225, max: 235, period: 600, noise: 0.5 }
+      grid_frequency_hz: { type: "random_walk", min: 49.9, max: 50.1, step: 0.01 }
+      available_power_w: { type: "expr", expr: "22000 if hour < 18 else 11000" }

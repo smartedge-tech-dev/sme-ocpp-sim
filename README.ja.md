@@ -21,14 +21,15 @@ Windows / Linux / Docker で動作します。数十〜数百台の AC 充電器
 
 - **OCPP 1.6J・2.0.1・2.1** を 1 プロセスで自由に混在。オフラインキュー付きトランザクション、Device Model と変数監視、ローカル認証、予約、模擬ファームウェア更新・ログアップロード。[OCPP メッセージ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/) を参照。
 - **電力の閉ループを持つ Smart Charging**（1.6・2.0.1・2.1）。制限値は GetCompositeSchedule に応答するのと同じ関数で求めるため、計画と MeterValues が食い違いません。[Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/smart-charging/) を参照。
-- **OCPP 2.1 の V2X と DER**。放電、operation mode、模擬系統周波数・電圧への周波数応答、相別・無効電力の setpoint、DER 制御、優先充電、料金（tariff）、定期イベントストリーム。[OCPP 2.1](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/#ocpp-21) を参照。
-- **EV と電力のモデル**。電池、SoC、充電カーブ、相数、ランプ、日本の 200 V 電源。1 プロセスで 200 台以上を動かせます。
+- **OCPP 2.1 の V2X と DER**。放電、operation mode、模擬系統周波数・電圧への周波数応答、相別・無効電力の setpoint、DER 制御、優先充電、料金（tariff）と料金計算、バッテリー交換、決済端末（カード決済・VAT 番号・精算）、定期イベントストリーム。[OCPP 2.1](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/#ocpp-21) を参照。
+- **充電器・EV・電力のモデル**。コネクタ種別付きの EVSE / コネクタ構成、AC・DC 充電、電池、SoC、充電カーブ、相別負荷、ランプ、日本の 200 V 電源、署名付きメーター値。1 プロセスで 200 台以上を動かせます。
 - **セキュリティプロファイル 0〜3**。`ws://`、HTTP Basic、`wss://`、TLS クライアント証明書に加え、証明書管理と 1.6 Security Whitepaper。[セキュリティプロファイル](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/security-profiles/) を参照。
 - **内蔵 Mini CSMS**（ポート 9000）。同じプロセスで動く OCPP 1.6J / 2.0.1 / 2.1 の CSMS（`wss://` も可）で、任意の CALL を JSON エディターから送信できます。[Mini CSMS](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/mini-csms/) を参照。
 - **シナリオとトラフィック**。高速なシミュレーション時計で動く YAML テストシナリオと JSON / JUnit の判定、シード付きトラフィック生成、故障・異常の注入。[シナリオ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/scenarios/) を参照。
 - **事前チェック（プレチェック。認証ではありません）**。`cert/1.6` と `cert/2.0.1` の OCA テストケースを CLI または Web UI のプレチェック画面から CSMS に対して実行。[プレチェック](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/certification-precheck/) を参照。
 - **フレームログ・トレース・リプレイ**。全 OCPP フレームの絞り込みとエクスポート、バージョン付きトレース形式、`analyze` と別の CSMS への `replay`。[トレースとリプレイ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/trace-replay/) を参照。
 - **自動化と設定**。HTTP API と WebSocket、AI アシスタント向け MCP エンドポイント、Excel インポート / エクスポート、充電器テンプレート、ブラウザで編集できる YAML 設定。UI は英語・日本語・簡体字中国語、ライト / ダークテーマ。[HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/http-api/) と [Excel インポート / エクスポート](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/excel-templates/) を参照。
+- **非対応**：ISO 15118 / Plug & Charge、TLS 1.2 未満、FTP / SFTP 転送、DC の電力分配。[非対応の機能](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/#not-supported) を参照。
 
 SME OCPPSim は無償の MIT ライセンスで、[smart-edge (智届科技)](https://smartedge-tech.com) が開発しています —
 カスタム開発も承っています。[商用サポートとカスタム開発](#商用サポートとカスタム開発) をご覧ください。

@@ -9,12 +9,14 @@ CSMS や EMS の試験に使える、ライブ Web UI 付きの無料・オー�
 AC 充電器を模擬し、仮想 EV の接続、トランザクションの開始・停止を行いながら、CSMS が送る Smart Charging
 プロファイルに充電電力が追従する様子を確認できます。
 
+![充電電力・フレーム・EVSE 状態のライブ表示](../assets/screenshots/ja/live.gif)
+
 ## 機能
 
 - **OCPP 1.6J・2.0.1・2.1** を 1 プロセスで自由に混在。オフラインキュー付きトランザクション、Device Model と変数監視、ローカル認証、予約、模擬ファームウェア更新・ログアップロード。[OCPP メッセージ](messages.md) を参照。
 - **電力の閉ループを持つ Smart Charging**（1.6・2.0.1・2.1）。制限値は GetCompositeSchedule に応答するのと同じ関数で求めるため、計画と MeterValues が食い違いません。[Smart Charging](smart-charging.md) を参照。
-- **OCPP 2.1 の V2X と DER**。放電、operation mode、模擬系統周波数・電圧への周波数応答、相別・無効電力の setpoint、DER 制御、優先充電、料金（tariff）、定期イベントストリーム。[OCPP 2.1](messages.md#ocpp-21) を参照。
-- **EV と電力のモデル**。電池、SoC、充電カーブ、相数、ランプ、日本の 200 V 電源。1 プロセスで 200 台以上を動かせます。
+- **OCPP 2.1 の V2X と DER**。放電、operation mode、模擬系統周波数・電圧への周波数応答、相別・無効電力の setpoint、DER 制御、優先充電、料金（tariff）と料金計算、バッテリー交換、決済端末（カード決済・VAT 番号・精算）、定期イベントストリーム。[OCPP 2.1](messages.md#ocpp-21) を参照。
+- **充電器・EV・電力のモデル**。コネクタ種別付きの EVSE / コネクタ構成、AC・DC 充電、電池、SoC、充電カーブ、相別負荷、ランプ、日本の 200 V 電源、署名付きメーター値。1 プロセスで 200 台以上を動かせます。
 - **セキュリティプロファイル 0〜3**。`ws://`、HTTP Basic、`wss://`、TLS クライアント証明書に加え、証明書管理と 1.6 Security Whitepaper。[セキュリティプロファイル](security-profiles.md) を参照。
 - **内蔵 Mini CSMS**（ポート 9000）。同じプロセスで動く OCPP 1.6J / 2.0.1 / 2.1 の CSMS（`wss://` も可）で、任意の CALL を JSON エディターから送信できます。[Mini CSMS](mini-csms.md) を参照。
 - **シナリオとトラフィック**。高速なシミュレーション時計で動く YAML テストシナリオと JSON / JUnit の判定、シード付きトラフィック生成、故障・異常の注入。[シナリオ](scenarios.md) を参照。

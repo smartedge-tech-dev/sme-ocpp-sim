@@ -69,6 +69,7 @@ until: "+4h"                              # 任意の終了時刻（シミュレ
 |---|---|---|
 | `plug` / `unplug` | `connector`（既定 1） | EV ケーブルを挿す / 抜く（抜くとトランザクション終了） |
 | `swipe` | `connector`、`id_tag` | ID タグを提示（開始または停止） |
+| `master_pass` | `connector`、`id_tag` | OCPP 2.0.1 / 2.1 の C16（UI あり）：マスターパス `id_tag` を提示し、`connector` の取引だけを停止（StopAuthorized / MasterPass）。トークンのグループは AuthCtrlr.MasterPassGroupId であること |
 | `start` | `connector`、`id_tag`（既定：充電器の最初のタグ） | `plug` + `swipe` |
 | `stop` | `connector` | トランザクションをローカルで停止 |
 | `fault` / `clear_fault` | `connector`、`error_code` | コネクター故障の発生 / 解除 |
@@ -200,6 +201,8 @@ sme-ocpp-sim scenario run builtin:plug-charge-unplug -c configs/mini-csms-demo.y
 HTTP では `GET /api/scenarios/builtin` で一覧、`POST /api/scenarios/builtin/{name}/run`（または
 `POST /api/scenarios/run` の本文 `builtin:<name>`）で開始。MCP では `list_builtin_scenarios` のあと
 `run_scenario` に `body: "builtin:<name>"`。参照する充電器が実行中の設定に存在する必要があります。
+
+![組み込みシナリオを読み込んだシナリオパネル](../assets/screenshots/ja/scenario.png)
 
 ## HTTP API と MCP
 

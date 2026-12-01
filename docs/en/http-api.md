@@ -9,10 +9,13 @@ Successful requests answer `{"ok": true, ...}` (GET routes return the data itsel
 
 ## Common routes
 
+Connector numbers (`connector` in bodies and paths, `id` of a snapshot connector): 1, 2, ... through all connectors of all EVSEs in order. With `connectors: N` connector i is EVSE i; with an OCPP 2.0.1 / 2.1 [`evses` tree](configuration.md#evses-and-connectors-evses-ocpp-201-21) each snapshot connector carries `evse_id`, `connector_id`, `connector_type` and `in_use_by`, and operations on an EVSE (external limit, composite schedule, installed profiles) act on the EVSE of the given connector (0 = the station).
+
 | Method | Path | Meaning |
 |---|---|---|
 | GET | `/healthz` | Liveness check (`200` `{"status": "ok", ...}`, see [Health check](mcp.md#health-check)) |
 | GET | `/api/version` | Version |
+| GET | `/openapi.json`, `/docs`, `/redoc` | The generated OpenAPI schema of every route and its Swagger UI / ReDoc pages |
 | GET | `/api/state` | Full state snapshot: chargers, connectors, values |
 | GET / PUT | `/api/config` | Current configuration (PUT applies a new one; only changed chargers reconnect) |
 | POST | `/api/config/save` | Write the configuration back to the YAML file (see [Configuration](configuration.md#saving-from-the-web-ui)); `500` when the file cannot be written |
@@ -66,6 +69,7 @@ See [Excel import / export and charger templates](excel-templates.md) for the wo
 | POST | `/api/chargers/{id}/plug` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/unplug` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/swipe` | `{"connector": 1, "id_tag": "04A1B2C3"}` — `id_tag` is required |
+| POST | `/api/chargers/{id}/master-pass` | `{"connector": 1, "id_tag": "MASTER1"}` — OCPP 2.0.1 / 2.1, C16 with a UI: a master pass token (group = AuthCtrlr.MasterPassGroupId) stops the chosen connector's transaction (no `connector`: all); `status` Stopped / Unavailable / Invalid |
 | POST | `/api/chargers/{id}/start` | `{"connector": 1, "id_tag": "04A1B2C3"}` — plug in and swipe; `id_tag` defaults to the first configured tag (`400` when there is none); `400` when the connector already has a transaction or is faulted |
 | POST | `/api/chargers/{id}/stop` | `{"connector": 1}` |
 | POST | `/api/chargers/{id}/fault` | `{"connector": 1, "error_code": "OtherError"}` — one of the charger's `fault_codes` (1.6: `ChargePointErrorCode`; 2.0.1: the fault values of `ReasonEnumType`), `400` otherwise; ends a running transaction (1.6: reason `Other`; 2.0.1: `stoppedReason` = the code) and reports `Faulted` |
@@ -123,6 +127,8 @@ MeterValues, read at the stop, after the StopTransaction (the late end reading).
 
 ### Network impairments
 
+![Network impairments dialog](../assets/screenshots/en/impair.png)
+
 The same `impairments` block also holds the latency (`latency_ms`, `jitter_ms`, `direction`, `seed`) and the
 periodic drops (`drop_every_s`, `drop_jitter_s`, `drop_mode`, `down_s`), see
 [Configuration](configuration.md#chargers). `PUT` takes the whole block (fields left out get their defaults;
@@ -165,7 +171,11 @@ the simulator would not send on its own:
 | POST | `/api/grid/frequency` | Body `{"hz": 49.8, "charger": null}` (`hz` 40 - 70; `null` or omitted = back to the config `grid_frequency_hz`; `charger` omitted = every OCPP 2.1 charger). Sets the simulated grid frequency that OCPP 2.1 LocalFrequency transactions follow. Answers `{"ok": true, "hz": ..., "chargers": {"<id>": <Hz applied>}, "last_seq": n}`; 409 when no OCPP 2.1 charger is affected (e.g. all chargers run 1.6 / 2.0.1); 400 for `charger` naming a non-2.1 charger or an out-of-range value, 404 for an unknown charger. The snapshot of an OCPP 2.1 charger carries `grid_frequency_hz` (the set frequency) and `applied_frequency_hz` (the one the station acts on after the `LocalFrequencyUpdateThreshold` hysteresis; `hz` null resets both to the config value exactly), its connectors `evse_sleep` |
 | POST | `/api/grid/voltage` | Body `{"v": 245, "charger": null}` (`v` > 0 and <= 1000 V, in the terms of `voltage_v`; `null` or omitted = back to the config `grid_voltage_v`, else `voltage_v`; `charger` omitted = every OCPP 2.1 charger). Sets the simulated grid voltage that the OCPP 2.1 DER VoltWatt / VoltVar controls act on; the meter Voltage follows it. Answers `{"ok": true, "v": ..., "chargers": {"<id>": <V applied>}, "last_seq": n}`; 409 when no OCPP 2.1 charger is affected; 400 for `charger` naming a non-2.1 charger or an out-of-range value, 404 for an unknown charger. The snapshot of an OCPP 2.1 charger carries `grid_voltage_v` |
 | POST | `/api/chargers/{id}/priority-charging` | Body `{"connector": 1, "on": true}`. OCPP 2.1: start / end local priority charging (K22) for the connector's transaction; sends NotifyPriorityCharging when it changes. Answers `{"ok": true, "connector": 1, "priority_charging": true, "changed": true, "last_seq": n}`; 409 without a transaction or, when switching on, without a PriorityCharging profile; 400 for a non-2.1 charger |
+| POST | `/api/chargers/{id}/battery-swap` | Body `{"id_tag": "T1", "batteries": 2, "in_delay_s": 0, "out_delay_s": 0}` (`id_tag` or `batteries` needed; the delays: the driver's seconds to insert / take, default the charger config, with one the swap goes on in the background). OCPP 2.1: `batteries` sets the charged batteries first; with `id_tag` the token is authorized and a battery swap runs (BatterySwap BatteryIn / BatteryOut, S01 / S03). Answer `{"status": "Accepted" \| "NoBatteryAvailable" \| "NoSlotAvailable" \| <authorization status>, "batteries": n}`; 400 for 1.6 / 2.0.1 |
 | POST | `/api/chargers/{id}/der-alarm` | Body `{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage", "alarm_ended": false, "extra_info": null}`. OCPP 2.1 only: sends NotifyDERAlarm (not while offline; the answer's `online` says whether it could be sent); another version or an unknown enum value answers 400 |
+| POST | `/api/chargers/{id}/card-payment` | Body `{"connector": 1, "psp_ref": "PSP-1", "amount": 30, "settlement": "Settled"}` (all optional; `psp_ref` default: generated; `amount` > 0, the authorization amount, default PaymentCtrlr.AuthorizationAmount; `settlement` `Settled` \| `Rejected` \| `Failed`, the result the terminal reports when it settles, C22). OCPP 2.1 only (C18): pay by card at the simulated payment terminal; the transaction's idToken is the PSP reference (type `DirectPayment`, no Authorize) and NotifySettlement follows when it ends (C21), see [Messages](messages.md). Answer `{"ok": true, "status": "Accepted" \| "Busy" \| "Unavailable" \| "Reserved", "last_seq": n}`; 400 for 1.6 / 2.0.1 or an unknown connector |
+| POST | `/api/chargers/{id}/vat-number-validation` | Body `{"vat_number": "DE123456789", "evse_id": 1}` (`vat_number` 1 - 20 characters, required; `evse_id` optional). OCPP 2.1 only (C18.FR.08): sends VatNumberValidation. Answer `{"ok": true, "vat_number", "evse_id", "sent", "status", "company", "status_info", "at", "last_seq"}` (`sent` false = offline or no answer); kept as `last_vat_validation` in the snapshot; 400 for 1.6 / 2.0.1 or an unknown EVSE |
+| POST | `/api/chargers/{id}/settlement` | Body `{"psp_ref": "PSP-1", "status": "Settled", "amount": 12.5, "settlement_time"?, "transaction_id"?, "status_info"?, "receipt_id"?, "receipt_url"?, "vat_number"?, "vat_company"?}` (`psp_ref` required; `status` Settled / Canceled / Rejected / Failed, default Settled; `amount` default 0; `settlement_time` default now; `vat_company` `{"name", "address1", "address2"?, "city", "postal_code"?, "country"}`). OCPP 2.1 only (C21 / C24): sends a NotifySettlement now. Answer `{"ok": true, "sent", "settlement", "last_seq"}`, kept as `last_settlement` in the snapshot; 400 for 1.6 / 2.0.1 or an invalid request |
 
 For an OCPP 2.0.1 charger `connector` is the EVSE id (0 = the whole station).
 

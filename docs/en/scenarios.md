@@ -70,6 +70,7 @@ parameter's type (number, bool). Quote clock times (`"08:00"`): YAML reads an un
 |---|---|---|
 | `plug` / `unplug` | `connector` (default 1) | EV cable in / out (unplug ends a transaction) |
 | `swipe` | `connector`, `id_tag` | Present an id tag (start or stop) |
+| `master_pass` | `connector`, `id_tag` | OCPP 2.0.1 / 2.1 C16 with a UI: present the master pass token `id_tag` and stop only `connector`'s transaction (StopAuthorized / MasterPass); the token's group must be AuthCtrlr.MasterPassGroupId |
 | `start` | `connector`, `id_tag` (default: the charger's first) | `plug` + `swipe` |
 | `stop` | `connector` | Stop the transaction locally |
 | `fault` / `clear_fault` | `connector`, `error_code` | Connector fault on / off |
@@ -210,6 +211,8 @@ sme-ocpp-sim scenario run builtin:plug-charge-unplug -c configs/mini-csms-demo.y
 Over HTTP: `GET /api/scenarios/builtin` lists them, `POST /api/scenarios/builtin/{name}/run` (or the body
 `builtin:<name>` for `POST /api/scenarios/run`) starts one; MCP: `list_builtin_scenarios`, then `run_scenario`
 with `body: "builtin:<name>"`. The chargers they name must exist in the running config.
+
+![Scenario panel with a built-in scenario loaded](../assets/screenshots/en/scenario.png)
 
 ## HTTP API and MCP
 

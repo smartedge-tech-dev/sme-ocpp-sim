@@ -17,13 +17,14 @@ from sme_ocpp_sim.web import create_app
 DEAD_URL = "ws://127.0.0.1:9/ocpp"  # nothing listens: chargers stay offline
 ACCEPT = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"}
 TOOLS = {
-    "set_frequency", "set_voltage", "set_priority_charging",
+    "set_frequency", "set_voltage", "set_priority_charging", "battery_swap",
+    "card_payment", "vat_number_validation", "notify_settlement",
     "list_precheck_suites", "list_precheck_cases", "run_precheck", "get_precheck_status", "precheck_next_step",
     "precheck_operator", "abort_precheck", "get_precheck_result",
     "precheck_set_mode", "get_precheck_step",
     "get_version", "start_replay", "get_replay", "get_state", "export_config", "set_simulation", "get_charger", "get_charger_settings",
     "get_charging_profiles", "get_composite_schedule", "get_frames", "get_impairments", "connect_charger",
-    "disconnect_charger", "plug_in", "unplug", "authorize", "start_transaction", "stop_transaction", "set_fault",
+    "disconnect_charger", "plug_in", "unplug", "authorize", "start_transaction", "stop_transaction", "master_pass_stop", "set_fault",
     "clear_fault", "set_external_limit", "set_impairments", "drop_connection", "send_frame", "mini_csms_status",
     "mini_csms_call", "data_transfer", "mini_csms_actions", "run_scenario", "get_scenario_status",
     "get_scenario_result", "abort_scenario", "list_builtin_scenarios", "expect_frame", "get_traffic", "set_traffic", "start_traffic",
@@ -124,6 +125,9 @@ def test_foreign_host_accepted_on_a_lan_host():
 # validation; a domain error of the route (offline charger, Mini CSMS off, 1.6 ...) is fine.
 MINIMAL = {
     "set_frequency": {"hz": 50}, "set_voltage": {"v": 200}, "set_priority_charging": {"cid": "CP001"},
+    "battery_swap": {"cid": "CP001", "batteries": 1},
+    "card_payment": {"cid": "CP001"}, "vat_number_validation": {"cid": "CP001", "vat_number": "DE1"},
+    "notify_settlement": {"cid": "CP001", "psp_ref": "P1"},
     "get_version": {}, "get_state": {}, "export_config": {}, "set_simulation": {"time_scale": 1},
     "get_charger": {"cid": "CP001"}, "get_charger_settings": {"cid": "CP001"},
     "get_charging_profiles": {"cid": "CP001"}, "get_composite_schedule": {"cid": "CP001", "duration": 60},
@@ -131,6 +135,7 @@ MINIMAL = {
     "connect_charger": {"cid": "CP001"}, "disconnect_charger": {"cid": "CP001"},
     "plug_in": {"cid": "CP001"}, "unplug": {"cid": "CP001"}, "authorize": {"cid": "CP001", "id_tag": "TAG1"},
     "start_transaction": {"cid": "CP001"}, "stop_transaction": {"cid": "CP001"},
+    "master_pass_stop": {"cid": "CP001", "id_tag": "MASTER"},
     "data_transfer": {"cid": "CP001", "vendor_id": "acme"}, "set_fault": {"cid": "CP001"},
     "clear_fault": {"cid": "CP001"}, "set_external_limit": {"cid": "CP001"}, "set_impairments": {"cid": "CP001"},
     "drop_connection": {"cid": "CP001"}, "send_frame": {"cid": "CP001", "action": "Heartbeat"},

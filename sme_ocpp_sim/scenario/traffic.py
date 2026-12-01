@@ -81,6 +81,15 @@ class Arrival:
         return d
 
 
+def _runtime(engine: Any, cid: str) -> Any:
+    """The runtime of ``cid`` or ``None`` (``engine.chargers`` builds a dict per access: too slow per poll)."""
+    state = getattr(engine, "state", None)
+    if state is None:  # a stand-in engine (tests) with a plain ``chargers`` dict
+        return engine.chargers.get(cid)
+    entry = state.get(cid)
+    return entry.runtime if entry is not None else None
+
+
 def merged(config: SimConfig, generate: Dict[str, Any], seed: Optional[int] = None) -> TrafficConfig:
     """The traffic settings of a ``generate:`` block: ``use: traffic`` starts from the config's ``traffic:``
     block, else from the defaults; then the scenario ``seed``, then the block's own fields."""
@@ -228,12 +237,19 @@ class Generator:
             return "busy"
         if self.paused(cid):
             return "scenario"
-        rt = self.engine.chargers.get(cid)
+        rt = _runtime(self.engine, cid)
         if rt is None or not rt.online:
             return "offline"
         if rt.faulted(c) or rt.has_transaction(c):
             return "not available"
-        conn = next((x for x in rt.station.snapshot().get("connectors", []) if x.get("id") == c), {})
+        conns = rt.station.snapshot().get("connectors", [])
+        conn = next((x for x in conns if x.get("id") == c), {})
+        if conn.get("in_use_by"):  # another connector of its EVSE is in use (evses tree)
+            return "EVSE in use"
+        evse = conn.get("evse_id")   # 2.x only; 1.6 connectors have none
+        if evse is not None and any(x.get("evse_id") == evse and (cid, x.get("id")) in self.active
+                                    for x in conns if x.get("id") != c):
+            return "EVSE in use"     # a sibling connector's session was just started (same tick)
         return None if conn.get("status") == "Available" else f"status {conn.get('status')}"
 
     async def run_charger(self, cid: str) -> None:
@@ -263,8 +279,7 @@ class Generator:
         await self.engine.clock.sleep_sim(min(step_sim, max(POLL_SIM_S, POLL_WALL_S / scale)))
 
     def _soc(self, rt, c: int) -> Optional[float]:
-        conn = next((x for x in rt.station.snapshot().get("connectors", []) if x.get("id") == c), {})
-        return conn.get("soc_pct")
+        return next((soc for i, _, soc in rt.station.connector_power() if i == c), None)
 
     async def _session(self, a: Arrival) -> None:
         eng, cid, c, t = self.engine, a.charger, a.connector, self.t
@@ -296,7 +311,7 @@ class Generator:
                 limit = min(limit, a.duration_s)
             want_soc = t.stop_by != "remote_only" and t.stop_after in ("soc_target", "first")
             while rt.has_transaction(c):
-                if eng.chargers.get(cid) is not rt:
+                if _runtime(eng, cid) is not rt:
                     raise ops.OpError("conflict", "the charger was restarted by a config change")
                 left = limit - (eng.clock.total_sim() - s0)
                 if left <= 0:
@@ -312,7 +327,7 @@ class Generator:
                     await ops.stop(eng, cid, c)
             if a.idle_s > 0:
                 await eng.clock.sleep_sim(a.idle_s)
-            if eng.chargers.get(cid) is not rt:
+            if _runtime(eng, cid) is not rt:
                 raise ops.OpError("conflict", "the charger was restarted by a config change")
             await ops.unplug(eng, cid, c)
             if ended:
@@ -342,8 +357,11 @@ class Generator:
     async def _clear(self, rt, cid: str, c: int) -> None:
         """Best effort: end our transaction and unplug (a cancelled / failed / preempted session); nothing when
         the charger has been rebuilt meanwhile (never touch the new runtime)."""
-        if self.engine.chargers.get(cid) is not rt:
+        if _runtime(self.engine, cid) is not rt:
             return
+        conn = next((x for x in rt.station.snapshot().get("connectors", []) if x.get("id") == c), {})
+        if conn.get("in_use_by"):
+            return   # the EVSE's transaction / cable belongs to a sibling connector: never touch it
 
         async def go() -> None:
             if rt.has_transaction(c):
@@ -369,10 +387,11 @@ class Generator:
 
     def power_w(self) -> float:
         total = 0.0
+        runtimes = self.engine.chargers  # a dict built per access: once, not per charger
         for cid in self.chargers:
-            rt = self.engine.chargers.get(cid)
+            rt = runtimes.get(cid)
             if rt is not None:
-                total += sum(x.get("power_w") or 0 for x in rt.station.snapshot().get("connectors", []))
+                total += sum(p for _, p, _ in rt.station.connector_power())
         return round(total, 1)
 
     def status(self) -> Dict[str, Any]:

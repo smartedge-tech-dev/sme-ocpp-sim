@@ -2,6 +2,7 @@
 templates, id counting and the bulk create route."""
 
 import pytest
+from pydantic_core import to_jsonable_python
 import yaml
 from fastapi.testclient import TestClient
 
@@ -28,11 +29,15 @@ def user_dir(tmp_path):
 @pytest.mark.parametrize("name", REGISTRY.names())
 @pytest.mark.parametrize("version", ["1.6", "2.0.1"])
 def test_builtin_templates_make_valid_chargers(name, version):
+    fields = REGISTRY.builtins[name]["extras"]
+    if "evses" in fields and version == "1.6":  # the evses tree is OCPP 2.0.1 / 2.1 only
+        with pytest.raises(ValueError, match="evses is for OCPP 2.0.1 / 2.1"):
+            _cfg({"id": "CP1", "template": name, "ocpp_version": version})
+        return
     cfg = _cfg({"id": "CP1", "template": name, "ocpp_version": version})
     c = cfg.chargers[0]
-    fields = REGISTRY.builtins[name]["extras"]
     assert set(fields) <= set(TEMPLATE_FIELDS)
-    assert all(getattr(c, k) == v for k, v in fields.items())
+    assert all(to_jsonable_python(getattr(c, k), exclude_none=True) == v for k, v in fields.items())
     assert c.max_power_w <= c.voltage_v * c.phases * 32  # a plausible AC rating (<= 32 A per phase)
 
 

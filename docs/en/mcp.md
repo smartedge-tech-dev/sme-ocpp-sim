@@ -43,12 +43,17 @@ id as `cid`; connector numbers start at 1.
 | `plug_in` / `unplug` | `POST /api/chargers/{id}/plug` / `unplug` | EV cable |
 | `authorize` | `POST /api/chargers/{id}/swipe` | Present an id tag (start / stop) |
 | `start_transaction` / `stop_transaction` | `POST /api/chargers/{id}/start` / `stop` | Plug in + id tag / local stop |
+| `master_pass_stop` | `POST /api/chargers/{id}/master-pass` | C16: stop the chosen transaction with a master pass token |
 | `data_transfer` | `POST /api/chargers/{id}/datatransfer` | Send a DataTransfer to the CSMS |
 | `set_fault` / `clear_fault` | `POST /api/chargers/{id}/fault` / `clear-fault` | Connector fault |
 | `set_external_limit` | `POST /api/chargers/{id}/external-limit` | External charging limit (2.0.1 / 2.1) |
 | `set_frequency` | `POST /api/grid/frequency` | Simulated grid frequency (`hz`, optional: omit or null = back to the config value; optional `charger`; OCPP 2.1; 409 when no OCPP 2.1 charger is affected) |
 | `set_voltage` | `POST /api/grid/voltage` | Simulated grid voltage (`v`, optional: omit or null = back to the config value; optional `charger`; OCPP 2.1 DER VoltWatt / VoltVar; 409 when no OCPP 2.1 charger is affected) |
 | `set_priority_charging` | `POST /api/chargers/{id}/priority-charging` | Local priority charging on / off (`cid`, `connector`, `on`; OCPP 2.1) |
+| `battery_swap` | `POST /api/chargers/{id}/battery-swap` | Local battery swap (`cid`, `id_tag`, `batteries`, `in_delay_s`, `out_delay_s`; OCPP 2.1) |
+| `card_payment` | `POST /api/chargers/{id}/card-payment` | Pay by card at the simulated payment terminal (`cid`, `connector`, `psp_ref`, `amount`, `settlement` Settled / Rejected / Failed; OCPP 2.1 C18, settled with NotifySettlement at the end, C21 / C22) |
+| `vat_number_validation` | `POST /api/chargers/{id}/vat-number-validation` | Send VatNumberValidation (`cid`, `vat_number`, `evse_id`; OCPP 2.1 C18.FR.08) |
+| `notify_settlement` | `POST /api/chargers/{id}/settlement` | Send a NotifySettlement now (`cid`, `psp_ref`, `status`, `amount`, `settlement_time`, `transaction_id`, `status_info`, `receipt_id`, `receipt_url`, `vat_number`, `vat_company`; OCPP 2.1 C21 / C24) |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | Command blocking, latency, periodic drops, remote start / meter value / slow response anomalies |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | Drop the connection now |
 | `send_frame` | `POST /api/chargers/{id}/send` | Inject a CALL or a raw frame (expert use) |

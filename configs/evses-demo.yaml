@@ -1,0 +1,55 @@
+# SME OCPPSim evses tree demo: OCPP 2.0.1 / 2.1 charging stations whose EVSEs have more than one connector.
+#
+# Replace ws://localhost:9000/ocpp with the charging-station endpoint of your OCPP 2.0.1 / 2.1 CSMS; the station
+# id is appended as the last path segment.
+#
+# evses: EVSE ids 1, 2, ... and connector ids 1, 2, ... per EVSE, in order. Only one connector of an EVSE is used
+# at a time (OCPP 2.0.1 E01.FR.14). The operator APIs (Web UI, HTTP API, scenarios, MCP) number the connectors
+# 1, 2, ... through the EVSEs: in CS-TWIN below, connector 1 = EVSE 1 connector 1, connector 2 = EVSE 1
+# connector 2, connector 3 = EVSE 2 connector 1.
+# connector type: OCPP ConnectorEnumType (cType2, sType2, cCCS2, cG105 = CHAdeMO, ...); used for ReserveNow
+# connectorType and reported as Connector.ConnectorType in the Device Model.
+#
+# Always quote ids, id tags and passwords ("0123", "ON" and "1e5" are not strings in unquoted YAML).
+
+simulation:
+  tick_seconds: 1
+  time_scale: 1
+  running: true
+
+csms_defaults:
+  url: "ws://localhost:9000/ocpp"
+  ocpp_version: "2.0.1"
+  security_profile: 0
+
+chargers:
+  # EVSE 1: Type 2 socket + tethered Type 2 cable (22 kW, 3 phase); EVSE 2: one 7.4 kW 1-phase socket
+  - id: "CS-TWIN"
+    model: "SIM-AC22T"
+    max_power_w: 22000
+    voltage_v: 230
+    phases: 3
+    evses:
+      - id: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+          - { id: 2, type: "cType2" }
+      - id: 2
+        max_power_w: 7400
+        phases: 1
+        connectors:
+          - { id: 1, type: "sType2" }
+    id_tags: ["TAG001", "TAG002"]
+
+  # The built-in template: one EVSE with a socket and a cable
+  - id: "CS-TPL"
+    template: "eu-ac-22kw-twin"
+    ocpp_version: "2.1"
+    # OCPP 2.1 LocalLoadBalancing (Q09): the station keeps its total load between these thresholds (W)
+    llb_upper_threshold_w: 11000
+    llb_lower_threshold_w: -5000
+
+  # connectors: N = N EVSEs with one connector each; connector_type sets the type of all of them
+  - id: "CS-FLAT"
+    connectors: 2
+    connector_type: "cType2"

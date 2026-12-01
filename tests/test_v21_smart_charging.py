@@ -8,6 +8,7 @@ answers and the Mini CSMS answers are checked against the bundled 2.1 JSON schem
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -323,6 +324,46 @@ def test_invalid_dynamic_update_is_rejected_over_the_wire():
     asyncio.run(main())
 
 
+V2X_PLAN = {"at_s": 0, "after": "transaction", "ocpp_version": "2.1", "action": "SetChargingProfile",
+            "payload": {"evseId": "${evseId}", "chargingProfile": {
+                "id": 21, "stackLevel": 0, "chargingProfilePurpose": "TxProfile", "chargingProfileKind": "Relative",
+                "transactionId": "${transactionId}", "chargingSchedule": [{
+                    "id": 1, "chargingRateUnit": "W", "chargingSchedulePeriod": [
+                        {"startPeriod": 0, "operationMode": "CentralSetpoint", "setpoint": -4000,
+                         "dischargeLimit": -6000}]}]}}}
+
+
+def test_plan_transaction_trigger_substitutes_the_ids():
+    from sme_ocpp_sim.csms.plan import substitute
+    out = substitute(V2X_PLAN["payload"], {"transactionId": "TX-9", "evseId": 2})
+    assert out["evseId"] == 2 and out["chargingProfile"]["transactionId"] == "TX-9"
+    assert substitute({"a": ["${evseId}", "x${evseId}"]}, {"evseId": 1}) == {"a": [1, "x${evseId}"]}
+    _cfg(plan=[V2X_PLAN])  # checked with sample ids at load
+    with pytest.raises(ValueError, match="plan"):  # a placeholder is only replaced for the transaction trigger
+        _cfg(plan=[{**V2X_PLAN, "after": "boot"}])
+
+
+def test_plan_transaction_trigger_makes_the_ev_discharge():
+    v = _validator()
+
+    async def main():
+        async def with_csms(csms, url):
+            async def body(rt):
+                tx = await _charging(rt, csms)
+                s = csms.sessions["CP1"]
+                await _until(lambda: s.plan[0]["status"] == "ok")
+                assert s.plan[0]["result"] == {"status": "Accepted"}
+                sent = s.calls[-1]
+                assert sent["source"] == "plan" and sent["payload"]["evseId"] == 1
+                assert sent["payload"]["chargingProfile"]["transactionId"] == tx
+                v.validate("SetChargingProfile", sent["payload"], "request")
+                await _until(lambda: _conn(rt)["power_w"] == -4000.0)
+                assert _conn(rt)["operation_mode"] == "CentralSetpoint"
+            await _with_charger(url, "2.1", body, **METERED)
+        await _with_csms(_cfg(plan=[V2X_PLAN]), with_csms)
+    asyncio.run(main())
+
+
 def test_v2x_discharge_round_trip():
     v = _validator()
 
@@ -353,6 +394,36 @@ def test_v2x_discharge_round_trip():
                 await _until(lambda: _conn(rt)["power_w"] > 0)
                 await _until(lambda: any("OperationModeChanged" in f and "ChargingOnly" in f
                                          for f in _frames(csms, "TransactionEvent")))
+                # FiscalMetering (v0.6): charging again, the export register holds; the device model reads the
+                # same Energy.Active.Export.Register the MeterValues carry, and EnergyExport is this transaction's.
+                e = rt.station.evses[1]
+                [sample] = [x for x in rt.station._samples(e, ["Energy.Active.Export.Register"])
+                            if x.measurand == "Energy.Active.Export.Register"]
+                assert sample.value == round(e.export_wh) > 0
+
+                def gv(name, evse=None):
+                    comp = {"name": "FiscalMetering", **({"evse": {"id": evse}} if evse else {})}
+                    return {"component": comp, "variable": {"name": name}}
+                r = await _call(csms, v, "GetVariables", {"getVariableData": [
+                    gv("EnergyExportRegister"), gv("EnergyExportRegister", 1), gv("EnergyExport", 1)]})
+                assert [x["attributeValue"] for x in r["getVariableResult"]] == [str(sample.value)] * 3
+                # idle after the discharge: the clock-aligned MeterValues carry the same carried-over Export.Register
+                # as FiscalMetering.EnergyExportRegister (not 0 because there is no power state any more)
+                assert (await _call(csms, v, "RequestStopTransaction", {"transactionId": tx}))["status"] == \
+                    "Accepted"
+                await _until(lambda: e.tx is None)
+                r = await _call(csms, v, "GetVariables", {"getVariableData": [gv("EnergyExportRegister", 1)]})
+                [register] = [x["attributeValue"] for x in r["getVariableResult"]]
+                def calls():
+                    raw = [json.loads(f.raw) for f in csms.frame_log.since(0, charger="CP1", action="MeterValues")]
+                    return [x[3] for x in raw if x[0] == 2]
+                seen = len(calls())
+                await rt.station._send_aligned(datetime.now(timezone.utc))
+                await _until(lambda: any(x["evseId"] == 1 for x in calls()[seen:]))
+                [idle] = [x for x in calls()[seen:] if x["evseId"] == 1]
+                exported = [sv["value"] for mv in idle["meterValue"] for sv in mv["sampledValue"]
+                            if sv.get("measurand") == "Energy.Active.Export.Register"]
+                assert exported == [int(register)] and int(register) > 0
             await _with_charger(url, "2.1", body, **METERED)
         await _with_csms(_cfg(), with_csms)
     asyncio.run(main())

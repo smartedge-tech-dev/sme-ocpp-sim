@@ -131,9 +131,13 @@ def test_unlock(st):
     assert out == {"status": st.value} and cmds == [d.Unlock(1)]
 
 
-@pytest.mark.parametrize("cid", [0, 3])
-def test_unlock_out_of_range(cid):
-    assert _error("UnlockConnector", {"connectorId": cid}, d.UnlockStatus.UNLOCKED) == PCV
+def test_unlock_connector_zero_is_out_of_range():
+    assert _error("UnlockConnector", {"connectorId": 0}, d.UnlockStatus.UNLOCKED) == PCV  # §6.53: > 0
+
+
+def test_unlock_unknown_connector_is_not_supported():
+    out, cmds = _call("UnlockConnector", {"connectorId": 3}, d.UnlockStatus.UNLOCKED)
+    assert out == {"status": "NotSupported"} and cmds == []  # errata 3.87
 
 
 @pytest.mark.parametrize("st", list(d.AvailabilityStatus))

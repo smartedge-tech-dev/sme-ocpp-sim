@@ -148,7 +148,9 @@ Interpretations (not defined by the spec)
   as timestamp, variable EnergyImportRegister (Appendices: the cumulative import reading) with the Wh register as
   actualValue; the component carries the EVSE (none for evseId 0, the station-level meter). Interpretation: the
   cases name only the component and the trigger, so the variable is the one billing reading the Appendices list
-  for FiscalMetering; it is not a device model variable (FiscalMetering is optional there).
+  for FiscalMetering. v0.6: the FiscalMetering component is in the device model (ReadOnly, live; see
+  ``_fiscal_variables``): EnergyImportRegister there reads the same register as the event's actualValue, and
+  EnergyExportRegister the per-EVSE Energy.Active.Export.Register of the MeterValues (2.1 discharge; 0 on 2.0.1).
 - Operator fault codes are the fault-type values of ``ReasonEnumType`` (:attr:`Station201.fault_codes`): a 2.0.1
   StatusNotification has no error code, so the code is only the ``stoppedReason`` of an interrupted transaction
   (NotifyEvent is not sent).
@@ -184,8 +186,9 @@ Interpretations (not defined by the spec)
   (O01.FR.11). Otherwise the message is stored (``Accepted``): one with a known id replaces it, a new
   AlwaysFront replaces the other AlwaysFront messages (O01.FR.16). A message bound to a transaction is removed
   when that transaction ends (O02.FR.02); one past its ``endDateTime`` is removed (O01.FR.07, checked whenever
-  the list is used). Simplification: nothing is rendered; the configured messages (with ``shown``: the start
-  time has passed) are ``display_messages`` in the snapshot; they survive a Reset (O01.FR.10) but not a restart
+  the list is used). The configured messages are ``display_messages`` in the snapshot (``shown``: the start time
+  has passed; ``active``: shown and its ``state`` holds now, see :meth:`Station201._display_states`), the active
+  ones first in display order (AlwaysFront, InFront, NormalCycle); the Web UI renders the active ones; they survive a Reset (O01.FR.10) but not a restart
   of the simulator. GetDisplayMessages (O03 / O04): ``id`` / ``priority`` / ``state`` all have to match (no
   filter: every message); no match -> ``Unknown``, else ``Accepted`` and NotifyDisplayMessages parts of
   :data:`DISPLAY_MESSAGES_PER_PART` messages (``tbc`` on all but the last; interpretation: no variable sets the
@@ -195,8 +198,9 @@ Interpretations (not defined by the spec)
   ``Downloaded``, ``ChecksumVerified``, ``Published`` with the location the station serves the file at
   (``http://<charger id>.local/firmware/<checksum>``; interpretation: one protocol, L03.FR.04). Failure
   injection: ``maintenance.fail_download`` -> ``DownloadFailed``, ``fail_checksum`` -> ``InvalidChecksum``,
-  ``fail_publish`` -> ``PublishFailed`` (L03.FR.06 - FR.08). Nothing is downloaded or checked; ``retries`` /
-  ``retryInterval`` are not modelled (one attempt). One file at a time: a new PublishFirmware replaces a publish
+  ``fail_publish`` -> ``PublishFailed`` (L03.FR.06 - FR.08). v0.6: ``retries`` / ``retryInterval`` as for
+  UpdateFirmware (``Downloading`` per attempt, ``DownloadFailed`` after the last); with ``maintenance.real_transfer``
+  the file is downloaded over HTTP(S) and its MD5 compared with ``checksum``, else nothing is downloaded. One file at a time: a new PublishFirmware replaces a publish
   in progress and the published file. UnpublishFirmware: ``DownloadOngoing`` while the publish has not ended
   (interpretation of L04.FR.04: the station's own download), ``Unpublished`` for the published file's checksum
   (L04.FR.01 / FR.02), else ``NoFirmware`` (L04.FR.03). TriggerMessage PublishFirmwareStatusNotification sends
@@ -282,10 +286,13 @@ Interpretations (not defined by the spec)
   LogStatusNotification sends ``Uploading`` (with the requestId) while a log upload runs, else ``Idle`` (F06.FR.13 /
   FR.14, N01.FR.13); FirmwareStatusNotification sends the last sent status with its requestId, ``Idle`` when that
   was ``Installed`` or none was sent (L02.FR.16 / FR.17, F06.FR.16; a stopped charger forgets an unfinished
-  update, so it answers ``Idle``). An unknown EVSE or a connector other than 1 is ``Rejected``.
+  update, so it answers ``Idle``). An unknown EVSE or a connector other than 1 is ``Rejected`` for
+  StatusNotification / MeterValues / TransactionEvent; for the other messages ``evse`` is not relevant and is
+  ignored, the message is still sent (F06.FR.03, v0.6).
   SignChargingStationCertificate is ``Accepted`` and sends a SignCertificateRequest (M8, below);
   PublishFirmwareStatusNotification: see PublishFirmware below. The other ``requestedMessage`` values
-  (SignV2GCertificate, SignCombinedCertificate: ISO 15118) answer ``NotImplemented``.
+  (SignV2GCertificate, SignCombinedCertificate, 2.1 SignV2G20Certificate: ISO 15118) answer ``NotImplemented``
+  (F06.FR.08).
 - Security (M8, A02 / A04 / M03 - M05; ``runtime.security`` has the shared interpretations): the CSR of a
   SignCertificateRequest (``certificateType`` ChargingStationCertificate) has CN = ``serial`` (the charger id
   without one, A00.FR.511) and O = SecurityCtrlr.OrganizationName (A00.FR.509). CertificateSigned is ``Accepted``
@@ -294,8 +301,8 @@ Interpretations (not defined by the spec)
   (``NotSupported``). With security profile 3 the station then reconnects with the new certificate (A02.FR.08),
   falls back to the old one when that connection fails (A02.FR.28, DiscardedRenewedClientCertificate, A02.FR.29)
   and discards the old one once a boot is accepted (A02.FR.10); with profile 1 / 2 the certificate is only stored.
-  CertSigningWaitMinimum / CertSigningRepeatTimes (A02.FR.17 - FR.19, optional variables) are not modelled: an
-  unanswered CSR is not resent. InstallCertificate / DeleteCertificate / GetInstalledCertificateIds (M03 - M05)
+  CertSigningWaitMinimum / CertSigningRepeatTimes (A02.FR.17 - FR.19, v0.6, default 0 = off): an unanswered CSR
+  is resent with a new key, the wait doubling each time (see ``_sign_certificate``). InstallCertificate / DeleteCertificate / GetInstalledCertificateIds (M03 - M05)
   manage CSMSRootCertificate / ManufacturerRootCertificate / V2GRootCertificate / MORootCertificate entries;
   V2GCertificateChain is always ``NotFound``. SecurityEventNotification (A04): StartupOfTheDevice (the station is
   created), ResetOrReboot (a Reset or the firmware reboot), FirmwareUpdated (Installed), InvalidCsmsCertificate
@@ -348,8 +355,12 @@ Interpretations (not defined by the spec)
   (``UnknownEvse``) or an ``expiryDateTime`` that is not in the future; else ``Faulted`` / ``Unavailable`` /
   ``Occupied`` (a transaction, a cable, a waiting token or a reservation on it) for the EVSE, or for every EVSE
   without ``evseId`` (H01.FR.11 - FR.14), else ``Accepted``. The same ``id`` replaces a reservation (H01.FR.02;
-  checked as if the old one did not exist, kept when the new one is refused). ``connectorType`` is not modelled:
-  such a request is handled as one without ``evseId`` (TODO(spec): H01.FR.06 / FR.09 / FR.24). A reserved EVSE
+  checked as if the old one did not exist, kept when the new one is refused). ``connectorType`` (v0.6, the
+  connector ``type`` of the ``evses`` tree): with ``evseId`` the EVSE must have a connector of that type, else
+  ``Rejected`` (``UnknownConnectorType``); without ``evseId`` it is a reservation for any EVSE with such a
+  connector (H01.FR.06 / FR.09): ``Rejected`` when no EVSE has one, else answered and held as one without
+  ``evseId`` but counted only on those EVSEs (H01.FR.24: the last free EVSEs of that type report ``Reserved``
+  on all their connectors), and only an EVSE with that type serves it (H03.FR.02 / FR.05). A reserved EVSE
   reports ``Reserved`` (H01.FR.23) and starts only for the reserved ``idToken`` or a token whose group matches
   the reservation's ``idToken`` / ``groupIdToken`` (H03; the group comes from the authorization, the list or the
   cache, else an AuthorizeRequest, H03.FR.07 / FR.08); any other token is refused (``Reserved``), also a
@@ -378,12 +389,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import copy
 import functools
 import logging
 import uuid
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
@@ -393,6 +405,7 @@ from ...charging.power import PowerState
 from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary, union
 from ...rpc import CallError, wait_event
 from ...runtime.local_auth import AuthCache, ListUpdate, LocalAuthList, Reservation
+from ...runtime import meter_signing, transfer
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
 from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
@@ -435,6 +448,8 @@ log = logging.getLogger(__name__)
 
 ENERGY, POWER, CURRENT, VOLTAGE, SOC = dm.ENERGY, dm.POWER, dm.CURRENT, dm.VOLTAGE, dm.SOC
 POWER_DECIMALS = 1
+#: O01 display order of the message priorities (AlwaysFront, InFront, NormalCycle).
+_MESSAGE_RANK = {p.value: i for i, p in enumerate(MessagePriorityEnumType)}
 CURRENT_DECIMALS = 3
 SOC_DECIMALS = 1
 LOCATION = "Outlet"
@@ -442,6 +457,10 @@ SOC_LOCATION = "EV"
 #: The NotifyEvent sent with each clock-aligned MeterValues (TC_J_01 / TC_J_02_CSMS, see the module docstring).
 FISCAL_METERING = "FiscalMetering"
 FISCAL_REGISTER = "EnergyImportRegister"
+FISCAL_SESSION = "EnergyImport"
+FISCAL_EXPORT_REGISTER = "EnergyExportRegister"
+FISCAL_EXPORT_SESSION = "EnergyExport"
+FISCAL_PUBLIC_KEY = "PublicKey"
 
 #: Connector id of every EVSE (one connector per EVSE, plan §11.1 Q11).
 CONNECTOR_ID = 1
@@ -518,12 +537,17 @@ REASON_INVALID_CERTIFICATE = "InvalidCertificate"
 TRIGGERABLE = frozenset({MT.boot_notification, MT.heartbeat, MT.status_notification, MT.meter_values,
                          MT.transaction_event, MT.log_status_notification, MT.firmware_status_notification,
                          MT.sign_charging_station_certificate, MT.publish_firmware_status_notification})
+#: TriggerMessage values the ``evse`` field is relevant to; for the others it is ignored (F06.FR.03).
+EVSE_TRIGGERS = frozenset({MT.status_notification, MT.meter_values, MT.transaction_event})
 #: idToken types a RequestStartTransaction never authorizes, also with AuthorizeRemoteStart (F01.FR.02).
 NOT_AUTHORIZED_TYPES = frozenset({IdTokenEnumType.central, IdTokenEnumType.no_authorization})
 _ACCEPTED, _PENDING = d.BootStatus.ACCEPTED.value, d.BootStatus.PENDING.value
 def _reservation_view(r: Reservation) -> Dict[str, Any]:
     return {"id": r.id, "connector": r.connector, "id_tag": r.id_token, "parent_id_token": r.parent_id_token,
-            "expiry": r.expiry.isoformat()}
+            "expiry": r.expiry.isoformat(), "connector_type": r.connector_type}
+
+
+REASON_UNKNOWN_CONNECTOR_TYPE = "UnknownConnectorType"
 
 
 _SUSPENSION = {"SuspendedEV": ChargingStateEnumType.suspended_ev, "SuspendedEVSE": ChargingStateEnumType.suspended_evse}
@@ -558,10 +582,16 @@ class _Tx:
 
 @dataclass
 class _Evse:
+    """One EVSE (the state machine: one transaction at a time, E01.FR.14) and its connectors (v0.6 ``evses``)."""
     id: int
     status: S = S.AVAILABLE
-    #: connectorStatus last reported (sent or queued) in this session; ``None`` = not yet.
-    reported: Optional[ConnectorStatusEnumType] = None
+    #: connectorStatus last reported (sent or queued) in this session, per connector id; missing = not yet.
+    reported: Dict[int, ConnectorStatusEnumType] = field(default_factory=dict)
+    #: connector id -> connector type (``None`` = not configured).
+    connectors: Dict[int, Optional[str]] = field(default_factory=lambda: {CONNECTOR_ID: None})
+    #: The connector in use: the plugged one; while none is plugged, the one the last operator swipe chose, else the
+    #: last one used (connector 1 at start). A RequestStartTransaction with ``evseId`` uses it as it is.
+    active: int = CONNECTOR_ID
     plugged: bool = False
     operative: bool = True
     fault: Optional[str] = None
@@ -577,11 +607,21 @@ class _Evse:
     pending_reservation: Optional[int] = None  # the reservation ``pending_tag`` used (H03.FR.09)
     tx: Optional[_Tx] = None
     meter_wh: float = 0.0
+    session_wh: int = 0  # Wh of the last ended transaction (FiscalMetering.EnergyImport)
+    #: Energy.Active.Export.Register (Wh): the cumulative discharge (2.1 V2X; stays 0 on 2.0.1), seeded into
+    #: every transaction's PowerState like ``meter_wh`` so MeterValues and FiscalMetering read the same register.
+    export_wh: float = 0.0
+    export_start_wh: int = 0  # ``export_wh`` at the start of the running transaction
+    session_export_wh: int = 0  # exported Wh of the last ended transaction (FiscalMetering.EnergyExport)
     pw: Optional[PowerState] = None
     vehicle: Optional[Vehicle] = None  # EV of the running session (``host.vehicle``), with ``pw``
     last_mono: Optional[float] = None
     meter_task: Optional[asyncio.Task] = None
     reset_pending: bool = False  # an OnIdle EVSE Reset waits for the transaction to end
+    #: I01 - I03: the driver texts of the last transaction (``driver_tx``) shown on the display until the next
+    #: one: ``tariff`` (personalMessage), ``cost`` (updatedPersonalMessage), ``total`` (totalCost + currency).
+    driver_texts: Dict[str, str] = field(default_factory=dict)
+    driver_tx: Optional[str] = None
     resetting: bool = False  # an EVSE Reset runs (Unavailable for EVSE_RESET_S)
     reset_timer: Optional[asyncio.TimerHandle] = None  # ends ``resetting`` after EVSE_RESET_S
 
@@ -621,9 +661,27 @@ class Station201(VersionStation):
         cfg = self.cfg = host.cfg
         self.ev, self.supply = host.ev, host.supply
         self._adapter = self.adapter_cls(strict=strict)
-        #: v0.4 signed meter value stub (``meter.signed``): also used for MeterValues outside a transaction.
+        #: Signed meter values (``meter.signed``, v0.6 real OCMF signatures): also used for MeterValues outside a
+        #: transaction. ``_key_sent``: transactions whose publicKey went out (OncePerTransaction).
+        self.meter_signer = meter_signing.signer_for(cfg) if cfg.meter.signed else None
+        self._key_sent: Dict[str, None] = {}
+        #: CSR re-sending (A02.FR.17 - FR.19, v0.6): the running re-send task and whether a CertificateSigned came.
+        self._csr_task: Optional[asyncio.Task] = None
+        self._csr_signed = False
         self._adapter.meter_signer = self._sign if cfg.meter.signed else None
-        self.evses: Dict[int, _Evse] = {i: _Evse(i) for i in range(1, cfg.connectors + 1)}
+        #: EVSEs by id, and the operator-API connector numbers (1 .. n through the EVSEs) -> (EVSE id, connector id).
+        self.evses: Dict[int, _Evse] = {}
+        self._cpoints: Dict[int, Tuple[int, int]] = {}
+        for p in cfg.connector_points():
+            self.evses.setdefault(p.evse_id, _Evse(p.evse_id, connectors={})).connectors[p.connector_id] = p.type
+            self._cpoints[p.index] = (p.evse_id, p.connector_id)
+        #: EVSEs whose own ``voltage_v`` / ``phases`` differ from the charger's supply.
+        self._evse_supplies: Dict[int, power.AcSupply] = {}
+        for i in self.evses:
+            v, ph = cfg.evse_supply(i)
+            dc = cfg.evse_dc(i) if cfg.evses is not None else self.supply.dc
+            if (v, ph, dc) != (cfg.voltage_v, cfg.phases, self.supply.dc):
+                self._evse_supplies[i] = power.AcSupply(v, ph, cfg.line_to_line, dc=dc)
         self._meter_faults: Dict[int, MeterFaults] = {}  # impairments.meter per EVSE
         #: Local Authorization List / Authorization Cache / reservations by id (M6).
         self.local_list = LocalAuthList(dm.LOCAL_LIST_MAX)
@@ -639,12 +697,13 @@ class Station201(VersionStation):
         #: The Device Model (M4); ``ValueError`` when the charger's ``variables`` do not apply.
         self.dm = dm.build(cfg, message_timeout_s=host.call_timeout, url=getattr(host, "csms_url", "") or "",
                            availability=lambda i: connector_status(self.evses[i].status).value,
+                           connector_availability=lambda i, c: self._connector_wire(self.evses[i], c).value,
                            power_w=self._power_w, profile_count=lambda: len(self.profiles.profiles()),
                            list_entries=lambda: len(self.local_list),
                            certificate_entries=lambda: self.security.certificate_entries,
                            extra=self._extra_variables(cfg)
                            + dm.display_message_variables(lambda: len(self._live_messages()))
-                           + dm.monitoring_variables())
+                           + dm.monitoring_variables() + self._fiscal_variables())
         self.dm.models = self.models
         #: Variable monitors (v0.4, N02 - N08; ``monitoring``); events held while offline (N07.FR.04).
         self.monitors = MonitorStore(self.dm)
@@ -657,7 +716,7 @@ class Station201(VersionStation):
         self.dm.on_change(dm.BASIC_AUTH_PASSWORD, self._password_changed)
         self.dm.on_change(dm.RESERVATION_ENABLED, lambda v: self.host.after_reply(self._refresh_all))
         #: Charging profiles (M5), keyed by EVSE id (0 = the station).
-        self.profiles = ProfileStore(cfg.connectors)
+        self.profiles = ProfileStore(cfg.evse_count)
         #: (vendorId, messageId or None) -> answer for inbound DataTransfer; default UnknownVendorId.
         self.data_transfer_rules: Dict[Tuple[str, Optional[str]], d.DataTransferResult] = {}
         self._outq: Deque[_Out] = deque()
@@ -674,6 +733,7 @@ class Station201(VersionStation):
         #: Firmware update / log upload (M7).
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
+            verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
             send_firmware=self._send_firmware_status, send_log=self._send_log_status,
             busy=lambda: any(e.tx is not None for e in self.evses.values()),
             hold_changed=self._refresh_all,
@@ -742,6 +802,49 @@ class Station201(VersionStation):
         replaces them with its 2.1 set."""
         return dm.tariff_cost_variables()
 
+    def _fiscal_variables(self) -> List[dm.Variable]:
+        """The FiscalMetering component (v0.6; Appendices dm_components_vars, Part 2 §2.8.26), ReadOnly, live, at
+        the station tier (the grid meter, evseId 0 of the aligned MeterValues: the EVSE sum) and per EVSE:
+        EnergyImportRegister (the Wh register, the actualValue of the FiscalMetering NotifyEvent), EnergyImport (Wh
+        of the running transaction, else of the last ended one; per EVSE only), their export counterparts
+        EnergyExportRegister (``_Evse.export_wh``, the Energy.Active.Export.Register of the MeterValues: grows only
+        while a 2.1 EVSE discharges, stays 0 on 2.0.1) and EnergyExport, and, with ``meter.signed``, PublicKey
+        (the meter signing key)."""
+        def ro(name: str, getter: Callable[[], str], evse_id: Optional[int] = None,
+               data_type: Any = dm.DT.decimal, unit: Optional[str] = "Wh") -> dm.Variable:
+            return dm.Variable(FISCAL_METERING, name, data_type, {dm.AT.actual: getter()}, evse_id=evse_id,
+                               mutability=dm.MU.read_only, derived=True, unit=unit, getter=getter)
+
+        def register(i: Optional[int]) -> str:
+            evses = self.evses.values() if i is None else [self.evses[i]]
+            return dm._decimal(sum(round(e.meter_wh) for e in evses))
+
+        def session(i: int) -> str:
+            e = self.evses[i]
+            return dm._decimal(round(e.meter_wh) - e.tx.meter_start_wh if e.tx is not None else e.session_wh)
+
+        def export_register(i: Optional[int]) -> str:
+            evses = self.evses.values() if i is None else [self.evses[i]]
+            return dm._decimal(sum(round(e.export_wh) for e in evses))
+
+        def export_session(i: int) -> str:
+            e = self.evses[i]
+            return dm._decimal(round(e.export_wh) - e.export_start_wh if e.tx is not None else e.session_export_wh)
+
+        signer = self.meter_signer
+        out = [ro(FISCAL_REGISTER, functools.partial(register, None)),
+               ro(FISCAL_EXPORT_REGISTER, functools.partial(export_register, None))]
+        if signer is not None:
+            out.append(ro(FISCAL_PUBLIC_KEY, lambda: signer.public_key, data_type=dm.DT.string, unit=None))
+        for i in self.evses:
+            out += [ro(FISCAL_REGISTER, functools.partial(register, i), i),
+                    ro(FISCAL_SESSION, functools.partial(session, i), i),
+                    ro(FISCAL_EXPORT_REGISTER, functools.partial(export_register, i), i),
+                    ro(FISCAL_EXPORT_SESSION, functools.partial(export_session, i), i)]
+            if signer is not None:
+                out.append(ro(FISCAL_PUBLIC_KEY, lambda: signer.public_key, i, dm.DT.string, None))
+        return out
+
     # ================================================================== session (called by the shell)
 
     @property
@@ -750,16 +853,36 @@ class Station201(VersionStation):
 
     @property
     def connector_count(self) -> int:
-        return len(self.evses)
+        """The operator-API connectors (all connectors of all EVSEs)."""
+        return len(self._cpoints)
+
+    def connector_index(self, evse_id: int, connector_id: int) -> int:
+        """The operator-API connector number of EVSE ``evse_id`` connector ``connector_id``."""
+        return next(i for i, p in self._cpoints.items() if p == (evse_id, connector_id))
+
+    def _sup(self, e: Optional[_Evse]) -> Any:
+        """The supply of ``e`` (its own ``voltage_v`` / ``phases`` in the ``evses`` tree), else the charger's."""
+        return self._evse_supplies.get(e.id, self.supply) if e is not None else self.supply
+
+    def _hw_max_w(self, e: Optional[_Evse]) -> float:
+        """The hardware limit of ``e`` (``None``: the station, the sum of the EVSEs')."""
+        return self.cfg.station_max_power_w if e is None else self.cfg.evse_max_power_w(e.id)
+
+    def _hw(self, e: _Evse) -> Dict[str, Any]:
+        """``host.step_power`` keywords for an EVSE with its own limit / supply (none otherwise)."""
+        if self.cfg.evses is None:
+            return {}
+        return {"evse_max_w": self._hw_max_w(e), "supply": self._sup(e)}
 
     async def on_online(self) -> None:
         # Bring every state up to date first (a transaction may have ended while offline), then report.
         # ``reported`` is set for every EVSE before the first await, so a refresh meanwhile queues no duplicate.
+        events = []
         for e in self.evses.values():
             e.status = self._target(e)
-            e.reported = connector_status(e.status)
-        for e in self.evses.values():
-            await self.host.safe(self._send_status(self._status_event(e)), "StatusNotification")
+            events += self._status_events(e, force=True)
+        for ev in events:
+            await self.host.safe(self._send_status(ev), "StatusNotification")
         self._adapter.boot_reason = BootReasonEnumType.power_up  # a RemoteReset boot has been accepted
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
@@ -789,7 +912,7 @@ class Station201(VersionStation):
         self._start_offline_poll()
         for e in self.evses.values():
             e.meter_task = None  # cancelled with the other session tasks
-            e.reported = None
+            e.reported = {}
         for item in [x for x in self._outq if not x.transactional]:
             self._outq.remove(item)
 
@@ -870,7 +993,14 @@ class Station201(VersionStation):
         return frames
 
     def snapshot(self) -> Dict[str, Any]:
-        def evse(e: _Evse) -> Dict[str, Any]:
+        def evse(index: int, e: _Evse, c: int) -> Dict[str, Any]:
+            if c != e.active and (e.plugged or e.tx is not None):  # another connector of the EVSE is in use
+                return {"id": index, "evse_id": e.id, "connector_id": c, "connector_type": e.connectors[c],
+                        "status": self._connector_wire(e, c).value,
+                        "connector_status": self._connector_wire(e, c).value, "error_code": e.fault,
+                        "plugged": False, "operative": self._operative(e), "pending_operative": e.pending_operative,
+                        "pending_tag": None, "meter_wh": 0.0, "power_w": 0.0, "soc_pct": None, "transaction": None,
+                        "reservation": None, "in_use_by": self.connector_index(e.id, e.active)}
             tx = None
             if e.tx is not None:
                 tx = {"tx_id": e.tx.tx_id, "id_tag": e.tx.id_token, "meter_start_wh": e.tx.meter_start_wh,
@@ -878,7 +1008,8 @@ class Station201(VersionStation):
                       "total_cost": e.tx.total_cost,
                       "charging_state": e.tx.charging_state.value if e.tx.charging_state else None}
             r = self._specific(e)
-            return {"id": e.id, "evse_id": e.id, "connector_id": CONNECTOR_ID, "status": e.status.value,
+            return {"id": index, "evse_id": e.id, "connector_id": c, "connector_type": e.connectors[c],
+                    "in_use_by": None, "status": e.status.value,
                     "connector_status": connector_status(e.status).value, "error_code": e.fault,
                     "plugged": e.plugged, "operative": self._operative(e), "pending_operative": e.pending_operative,
                     "pending_tag": e.pending_tag, "meter_wh": round(e.meter_wh, 3),
@@ -902,10 +1033,21 @@ class Station201(VersionStation):
             # 2.0.1 has no station-level status; the 1.6-shaped key keeps the Web UI working.
             "station": {"status": S.AVAILABLE.value if self.station_operative else S.UNAVAILABLE.value,
                         "operative": self.station_operative},
-            "connectors": [evse(e) for e in self.evses.values()],
+            "connectors": [evse(i, self.evses[ev], c) for i, (ev, c) in self._cpoints.items()],
             **self.maint.snapshot(),
             "security": self.security.snapshot(),
+            "meter_public_key": self.meter_signer.public_key if self.meter_signer is not None else None,
         }
+
+    def connector_power(self) -> List[Tuple[int, float, Optional[float]]]:
+        out: List[Tuple[int, float, Optional[float]]] = []
+        for i, (ev, c) in self._cpoints.items():
+            e = self.evses[ev]
+            if e.pw is None or (c != e.active and (e.plugged or e.tx is not None)):  # as snapshot()
+                out.append((i, 0.0, None))
+            else:
+                out.append((i, round(e.pw.power_w, POWER_DECIMALS), round(e.pw.soc_pct, SOC_DECIMALS)))
+        return out
 
     def configuration(self) -> List[d.ConfigEntry]:
         return []  # no 1.6 configuration keys: see variables()
@@ -966,6 +1108,13 @@ class Station201(VersionStation):
             if not item.transactional:
                 log.warning("%s: %s failed: %r", self.cfg.id, item.what, e)
                 return _Delivery.DONE, None
+            codes = self._adapter.error_codes
+            if (not item.tx_event and isinstance(e, CallError)
+                    and e.code in (codes.not_implemented, codes.not_supported)):
+                # A queued non-TransactionEvent message (2.1 NotifySettlement / NotifyPriorityCharging) the CSMS
+                # does not implement or support: retrying cannot help, so it does not hold up the queue.
+                log.warning("%s: %s discarded: the CSMS does not support it (%r)", self.cfg.id, item.what, e)
+                return _Delivery.DONE, None
             item.failures += 1
             attempts = self.dm.int_value(dm.MESSAGE_ATTEMPTS, dm.INSTANCE_TX_EVENT)
             if item.failures >= attempts:
@@ -992,6 +1141,12 @@ class Station201(VersionStation):
     def _on_tx_answer(self, item: _Out, res: m.TransactionEventResponse) -> None:
         """A CSMS that does not accept the token of a running transaction ends it (TxCtrlr.StopTxOnInvalidId)."""
         e, tx, req = item.evse, item.tx, item.req
+        if e is not None and tx is not None and e.driver_tx == tx.tx_id:  # I01 - I03: texts for the display
+            info = res.id_token_info
+            if info is not None and info.personal_message is not None and info.status.value == A.ACCEPTED.value:
+                e.driver_texts["tariff"] = info.personal_message.content
+            if res.updated_personal_message is not None:
+                e.driver_texts["cost"] = res.updated_personal_message.content
         if res.total_cost is not None and tx is not None:
             self._record_cost(tx.tx_id, res.total_cost, tx)  # I02: the cost shown to the driver
         if res.id_token_info is not None and req is not None and req.id_token is not None:
@@ -1036,8 +1191,25 @@ class Station201(VersionStation):
             return S.RESERVED
         return S.AVAILABLE
 
-    def _status_event(self, e: _Evse) -> d.ConnectorStatus:
-        return d.ConnectorStatus(e.id, CONNECTOR_ID, e.status, timestamp=self.host.clock())
+    def _connector_wire(self, e: _Evse, c: int) -> ConnectorStatusEnumType:
+        """The connectorStatus of connector ``c`` of ``e``: the EVSE's, except Occupied, which only the connector in
+        use takes - the others stay Available (G01.FR.08: no status for them when a cable is plugged in)."""
+        wire = connector_status(e.status)
+        if wire is ConnectorStatusEnumType.occupied and c != e.active:
+            return ConnectorStatusEnumType.available
+        return wire
+
+    def _status_events(self, e: _Evse, *, force: bool = False) -> List[d.ConnectorStatus]:
+        """The connector status changes of ``e`` not yet reported (``force``: all of its connectors), marked as
+        reported. Each event is captured now: the state may change before it is sent."""
+        out = []
+        for c in e.connectors:
+            wire = self._connector_wire(e, c)
+            if force or e.reported.get(c) != wire:
+                e.reported[c] = wire
+                status = e.status if c == e.active or wire is not ConnectorStatusEnumType.available else S.AVAILABLE
+                out.append(d.ConnectorStatus(e.id, c, status, timestamp=self.host.clock()))
+        return out
 
     def _refresh(self, e: _Evse) -> None:
         """Move ``e`` to its target state; when online and the connectorStatus changed, queue the
@@ -1053,12 +1225,10 @@ class Station201(VersionStation):
 
     def _refresh_one(self, e: _Evse) -> None:
         e.status = self._target(e)
-        wire = connector_status(e.status)
-        if self.host.online and wire != e.reported:
-            e.reported = wire
-            ev = self._status_event(e)  # captured now: the state may change before it is sent
-            for what, send in self._status_sends(ev):  # one outbox item per message: a resend never repeats one
-                self._push(_Out(what, send))
+        if self.host.online:
+            for ev in self._status_events(e):
+                for what, send in self._status_sends(ev):  # one outbox item per message: a resend never repeats one
+                    self._push(_Out(what, send))
 
     def _status_sends(self, ev: d.ConnectorStatus) -> List[Tuple[str, Callable[[], Awaitable[Any]]]]:
         """The messages that report a connector status change (2.0.1: StatusNotification; 2.1 may use
@@ -1076,13 +1246,33 @@ class Station201(VersionStation):
         return e.vehicle.ev if e.vehicle is not None else self.ev
 
     def _scale_voltage(self, samples: List[d.Sample]) -> List[d.Sample]:
-        """Hook for a simulated grid voltage (OCPP 2.1); the nominal supply voltage as is here."""
-        return samples
+        """Voltage samples follow a ``behaviors`` grid voltage (scaled from the nominal ``voltage_v``); as is
+        without one. OCPP 2.1 overrides this with its own grid voltage."""
+        v = self.behavior_voltage_v
+        if v is None or v == float(self.cfg.voltage_v):
+            return samples
+        ratio = v / float(self.cfg.voltage_v)
+        return [replace(x, value=round(float(x.value) * ratio, 1)) if x.measurand == VOLTAGE else x for x in samples]
+
+    def _basis(self, e: Optional[_Evse]) -> Tuple[int, float]:
+        """``(phases, volts)`` that turn an A limit into W for ``e``: the charging EV's (:func:`power.limit_basis`:
+        DC = the battery voltage, an unbalanced EV's most loaded phase), else the supply's phases and voltage."""
+        sup = self._sup(e)
+        if e is not None and e.pw is not None:
+            return power.limit_basis(sup, self._ev(e), e.pw.soc_pct)
+        if sup.dc:  # no EV charging: the battery voltage of the EV that would start (at its initial SoC)
+            v = e.vehicle if e is not None else None
+            ev, soc = (v.ev, v.initial_soc_pct) if v is not None else (self.ev, self.cfg.session.initial_soc)
+            return 1, power.battery_voltage_v(ev, soc)
+        return sup.phases, sup.phase_voltage_v()
 
     def _samples(self, e: _Evse, measurands: Sequence[str]) -> List[d.Sample]:
         """Readings of ``measurands``; Voltage / Current.Import once without a phase unless
-        ``meter.phase_values`` asks for one value per phase (SampledValue.phase)."""
-        r = power.meter_reading(e.pw, self._ev(e), self.supply) if e.pw is not None else None
+        ``meter.phase_values`` asks for one value per phase (SampledValue.phase). A DC EVSE reports the DC
+        Voltage (battery) / Current.Import once (0 V when no EV charges)."""
+        if self._sup(e).dc:
+            return self._faults(e).noisy(self._dc_samples(e, measurands))
+        r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
         watts = r.power_active_import_w if r else 0.0
         amps = r.current_import_a if r else 0.0
         mode = self.cfg.meter.phase_values
@@ -1090,12 +1280,12 @@ class Station201(VersionStation):
         for name in measurands:
             if mode != "off" and name == VOLTAGE:
                 out += [d.Sample(name, v, "V", phase=p, location=LOCATION)
-                        for p, v in power.phase_voltages(self.supply, mode)]
+                        for p, v in power.phase_voltages(self._sup(e), mode)]
                 continue
             if mode != "off" and name == CURRENT:
-                used = r.phases if r else self.supply.phases_used(self._ev(e))
+                used = r.phases if r else self._sup(e).phases_used(self._ev(e))
                 out += [d.Sample(name, round(a, CURRENT_DECIMALS), "A", phase=p, location=LOCATION)
-                        for p, a in power.phase_currents(amps, self.supply, used)]
+                        for p, a in power.phase_currents(amps, self._sup(e), used, r.shares if r else None)]
                 continue
             if name == ENERGY:
                 out.append(d.Sample(name, round(e.meter_wh), "Wh", location=LOCATION))
@@ -1104,10 +1294,29 @@ class Station201(VersionStation):
             elif name == CURRENT:
                 out.append(d.Sample(name, round(amps, CURRENT_DECIMALS), "A", location=LOCATION))
             elif name == VOLTAGE:
-                out.append(d.Sample(name, self.supply.voltage_v, "V", location=LOCATION))
+                out.append(d.Sample(name, self._sup(e).voltage_v, "V", location=LOCATION))
             elif name == SOC and r is not None:
                 out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
         return self._faults(e).noisy(self._scale_voltage(out))  # scaled before the meter faults, which then override exactly
+
+    def _dc_samples(self, e: _Evse, measurands: Sequence[str]) -> List[d.Sample]:
+        """DC EVSE readings: Voltage = battery voltage, Current.Import = P / V, no phases (OCPP: DC has none)."""
+        r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
+        out: List[d.Sample] = []
+        for name in measurands:
+            if name == ENERGY:
+                out.append(d.Sample(name, round(e.meter_wh), "Wh", location=LOCATION))
+            elif name == POWER:
+                out.append(d.Sample(name, round(r.power_active_import_w if r else 0.0, POWER_DECIMALS), "W",
+                                    location=LOCATION))
+            elif name == CURRENT:
+                out.append(d.Sample(name, round(r.current_import_a if r else 0.0, CURRENT_DECIMALS), "A",
+                                    location=LOCATION))
+            elif name == VOLTAGE:
+                out.append(d.Sample(name, round(r.voltage_v if r else 0.0, 1), "V", location=LOCATION))
+            elif name == SOC and r is not None:
+                out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
+        return out
 
     def _faults(self, e: _Evse) -> MeterFaults:
         return meter_faults(self._meter_faults, self.host, self.cfg.id, e.id)
@@ -1131,12 +1340,12 @@ class Station201(VersionStation):
         e = self.evses[evse_id]
         if e.pw is None:
             return 0.0
-        return round(power.meter_reading(e.pw, self._ev(e), self.supply).power_active_import_w, POWER_DECIMALS)
+        return round(power.meter_reading(e.pw, self._ev(e), self._sup(e)).power_active_import_w, POWER_DECIMALS)
 
     def _phases(self, evse_id: int) -> int:
         """Phases a limit in A applies to: the EV's while one charges, else the supply's."""
         e = self.evses.get(evse_id)
-        return self.supply.phases_used(self._ev(e)) if e is not None and e.pw is not None else self.supply.phases
+        return self._sup(e).phases_used(self._ev(e)) if e is not None and e.pw is not None else self._sup(e).phases
 
     def _transactions(self) -> Dict[int, ActiveTransaction]:
         return {e.id: ActiveTransaction(e.tx.tx_id, e.tx.started_at) for e in self.evses.values() if e.tx is not None}
@@ -1144,8 +1353,9 @@ class Station201(VersionStation):
     def _limit_w(self, e: _Evse) -> Optional[float]:
         if e.tx is not None and (e.tx.deauthorized or not self._power_path(e)):
             return 0.0
+        phases, volts = self._basis(e)
         return limit_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
-                        number_phases=self._phases(e.id), voltage=self.supply.phase_voltage_v())
+                        number_phases=phases, voltage=volts)
 
     def _advance(self, e: _Evse) -> None:
         """Step the power model of a charging EVSE up to now and restart the interval."""
@@ -1153,12 +1363,12 @@ class Station201(VersionStation):
         if e.pw is not None and not self.host.paused:  # paused: frozen, the interval just restarts
             dt = max(0.0, now - e.last_mono) if e.last_mono is not None else 0.0
             self._step_power(e, dt)
-            e.meter_wh = e.pw.energy_wh
+            e.meter_wh, e.export_wh = e.pw.energy_wh, e.pw.energy_export_wh
         e.last_mono = now
 
     def _step_power(self, e: _Evse, dt: float) -> None:
         """Step the power model of ``e`` by ``dt`` s with what applies now (2.1 adds the setpoint)."""
-        e.pw = self.host.step_power(e.pw, dt, self._limit_w(e), e.vehicle)
+        e.pw = self.host.step_power(e.pw, dt, self._limit_w(e), e.vehicle, **self._hw(e))
 
     def settle(self) -> None:
         for e in self.evses.values():
@@ -1306,15 +1516,16 @@ class Station201(VersionStation):
         only build it (its ``seqNo`` is taken) and return it."""
         now = self.host.clock()
         if readings is not None:
-            values = [meter_value(r.timestamp, r.samples, r.context, models=self.models, signer=self._adapter.meter_signer)
-                      for r in readings if r.samples] or None
+            values = [meter_value(r.timestamp, r.samples, r.context, models=self.models, signer=self._adapter.meter_signer,
+                                  tx_id=tx.tx_id) for r in readings if r.samples] or None
         else:
-            values = ([meter_value(now, samples, context.value, models=self.models, signer=self._adapter.meter_signer)]
+            values = ([meter_value(now, samples, context.value, models=self.models, signer=self._adapter.meter_signer,
+                                   tx_id=tx.tx_id)]
                       if samples and context else None)
         req = self.models.TransactionEventRequest(
             event_type=event, timestamp=now, trigger_reason=trigger, seq_no=tx.seq(),
             offline=True if not self.host.connected else None, transaction_info=info,
-            evse=None if tx.evse_sent else self.models.EVSEType(id=e.id, connector_id=CONNECTOR_ID),
+            evse=None if tx.evse_sent else self.models.EVSEType(id=e.id, connector_id=e.active),
             id_token=id_token(token, token_type, models=self.models) if token is not None else None, reservation_id=reservation_id,
             meter_value=values)
         tx.evse_sent = True
@@ -1323,6 +1534,11 @@ class Station201(VersionStation):
         if push:
             self._push(out)
         return out
+
+    def _new_vehicle(self, e: _Evse) -> Any:
+        """The EV (``charging.ev.Vehicle``) of a transaction starting on ``e``: the host's, by operator-API
+        connector number (2.1 replaces it for a battery swap slot)."""
+        return self.host.vehicle(self.connector_index(e.id, e.active))
 
     def _start_tx(self, e: _Evse, tag: Optional[str], trigger: TriggerReasonEnumType, *,
                   token_type: IdTokenEnumType = LOCAL_TOKEN_TYPE, remote_start_id: Optional[int] = None,
@@ -1338,8 +1554,14 @@ class Station201(VersionStation):
         tx = e.tx = _Tx(str(uuid.uuid4()), tag or "", int(round(e.meter_wh)), self.host.clock(),
                         token_type=token_type, remote_start_id=remote_start_id, reservation_id=reservation_id,
                         authorized=tag is not None)
-        e.vehicle = self.host.vehicle(e.id)  # a fresh EV session (drawn from the pool for ev_model: pool)
-        e.pw = PowerState(soc_pct=e.vehicle.initial_soc_pct, energy_wh=e.meter_wh)
+        e.driver_tx, e.driver_texts = tx.tx_id, {}
+        personal = self._adapter.authorize_messages.pop(tag, None) if tag else None
+        if personal:  # I01: the tariff text of the token's AuthorizeResponse
+            e.driver_texts["tariff"] = personal
+        # a fresh EV session (drawn from the pool for ev_model: pool), by operator-API connector number
+        e.vehicle = self._new_vehicle(e)
+        e.pw = PowerState(soc_pct=e.vehicle.initial_soc_pct, energy_wh=e.meter_wh, energy_export_wh=e.export_wh)
+        e.export_start_wh = int(round(e.export_wh))
         e.last_mono = None
         if profile is not None:
             self._bind_profile(e, tx, *profile)
@@ -1371,7 +1593,7 @@ class Station201(VersionStation):
         readings = tx.data.all(end) if tx.data is not None else [end]
         tx.data = None
         faults = self._faults(e)
-        late = (self._samples(e, self.dm.list_value(dm.TX_UPDATED_MEASURANDS))
+        late = (self._samples(e, self._updated_measurands(e))
                 if faults.cfg.end_after_stop else [])
         for out in faults.flush():  # periodic events held by impairments.meter.reorder_window go first
             self._push_held(out)
@@ -1380,8 +1602,10 @@ class Station201(VersionStation):
         if e.meter_task is not None and e.meter_task is not asyncio.current_task():
             e.meter_task.cancel()
         e.meter_task = None
+        e.session_wh = round(e.meter_wh) - tx.meter_start_wh
+        e.session_export_wh = round(e.export_wh) - e.export_start_wh
         e.tx, e.pw, e.vehicle, e.last_mono, e.finishing = None, None, None, None, e.plugged
-        self.profiles.end_transaction(e.id)
+        self.profiles.end_transaction(e.id, tx.tx_id)
         self._queue_event(e, tx, TransactionEventEnumType.ended, trigger,
                           self.models.TransactionType(transaction_id=tx.tx_id, charging_state=self._charging_state(e),
                                             stopped_reason=reason),
@@ -1422,7 +1646,7 @@ class Station201(VersionStation):
             if self.tx_updated_interval_s <= 0:
                 return  # switched off meanwhile (SetVariables)
             self._advance(e)
-            samples = self._samples(e, self.dm.list_value(dm.TX_UPDATED_MEASURANDS))
+            samples = self._samples(e, self._updated_measurands(e))
             if not samples:
                 continue  # TxUpdatedMeasurands is empty: nothing to report
             faults = self._faults(e)
@@ -1506,8 +1730,23 @@ class Station201(VersionStation):
         return next((r for r in self._active() if r.connector == e.id), None)
 
     def _general(self) -> List[Reservation]:
-        """Reservations without ``evseId``."""
+        """Reservations without ``evseId`` (with or without ``connectorType``)."""
         return [r for r in self._active() if r.connector == 0]
+
+    @staticmethod
+    def _serves(e: _Evse, r: Reservation) -> bool:
+        """``e`` may serve the reservation without ``evseId`` ``r`` (its ``connectorType``, if any, H03.FR.02)."""
+        return r.connector_type is None or r.connector_type in e.connectors.values()
+
+    def _short(self, general: Sequence[Reservation], free: Sequence[_Evse]) -> bool:
+        """The ``free`` EVSEs cannot serve the reservations without ``evseId`` ``general``: fewer free EVSEs than
+        reservations in all, or than the reservations of one connector type among the EVSEs with that type."""
+        if len(free) < len(general):
+            return True
+        for t in {r.connector_type for r in general if r.connector_type is not None}:
+            if sum(1 for x in free if t in x.connectors.values()) < sum(1 for r in general if r.connector_type == t):
+                return True
+        return False
 
     def _free(self, e: _Evse) -> bool:
         """``e`` could serve a reservation without ``evseId`` now: no fault, operative, no transaction, no waiting
@@ -1517,8 +1756,14 @@ class Station201(VersionStation):
 
     def _held_for_zero(self, e: _Evse) -> bool:
         """``e`` is free and the free EVSEs are no more than the reservations without ``evseId`` (H01.FR.20)."""
-        n = len(self._general())
-        return n > 0 and self._free(e) and sum(1 for x in self.evses.values() if self._free(x)) <= n
+        general = self._general()
+        if not general or not self._free(e):
+            return False
+        mine = [r for r in general if self._serves(e, r)]
+        if not mine:  # e serves none of them: it is never held for them
+            return False
+        others = [x for x in self.evses.values() if x is not e and self._free(x)]
+        return self._short(mine, others) or self._short(general, others)
 
     def _reservation_for(self, e: _Evse, tag: str, group: Optional[str]) -> Tuple[bool, Optional[Reservation]]:
         """May ``tag`` (of ``group``) start on ``e``; the reservation it uses, if any (H03)."""
@@ -1526,12 +1771,12 @@ class Station201(VersionStation):
         if r is not None:
             return (True, r) if r.matches(tag, group) else (False, None)
         general = self._general()
-        mine = next((x for x in general if x.matches(tag, group)), None)
+        mine = next((x for x in general if x.matches(tag, group) and self._serves(e, x)), None)
         if mine is not None:
             return True, mine
         # H01.FR.07 "one EVSE remains available": refused only when this start takes the last free EVSE(s).
-        left = sum(1 for x in self.evses.values() if self._free(x)) - (1 if self._free(e) else 0)
-        return left >= len(general), None
+        left = [x for x in self.evses.values() if x is not e and self._free(x)]
+        return not self._short(general, left), None
 
     def _group_may_help(self, e: _Evse) -> bool:
         r = self._specific(e)
@@ -1644,16 +1889,23 @@ class Station201(VersionStation):
             return answer(RS.rejected, REASON_DISABLED)  # H01.FR.01
         if req.expiry_date_time <= self.host.clock():
             return answer(RS.rejected, REASON_INVALID_EXPIRY)
+        ct = getattr(req.connector_type, "value", req.connector_type)
+        if not any(t for x in self.evses.values() for t in x.connectors.values()):
+            ct = None  # no connector has a configured type: connectorType is ignored (as before v0.6)
         if req.evse_id is None:
             if not self.dm.bool_value(dm.RESERVATION_NON_EVSE_SPECIFIC):
                 return answer(RS.rejected, REASON_NOT_SUPPORTED)  # H01.FR.19
             connector = 0
+            if ct is not None and not any(ct in x.connectors.values() for x in self.evses.values()):
+                return answer(RS.rejected, REASON_UNKNOWN_CONNECTOR_TYPE)
         elif req.evse_id in self.evses:
             connector = req.evse_id
+            if ct is not None and ct not in self.evses[connector].connectors.values():
+                return answer(RS.rejected, REASON_UNKNOWN_CONNECTOR_TYPE)
         else:
             return answer(RS.rejected, REASON_UNKNOWN_EVSE)
         old = self.reservations.pop(req.id, None)  # checked as if it did not exist (H01.FR.02)
-        status = self._reservation_status(connector)
+        status = self._reservation_status(connector, ct)
         if status is not RS.accepted:
             if old is not None:
                 self.reservations[old.id] = old
@@ -1661,17 +1913,19 @@ class Station201(VersionStation):
         if old is not None:
             old.cancel_timer()
         group = req.group_id_token.id_token if req.group_id_token is not None else None
-        r = Reservation(req.id, connector, req.id_token.id_token, req.expiry_date_time, group)
+        r = Reservation(req.id, connector, req.id_token.id_token, req.expiry_date_time, group,
+                        connector_type=ct if connector == 0 else None)
         self._arm(r)
         self.reservations[r.id] = r
         self.host.after_reply(self._refresh_all)  # Reserved after the answer (H01.FR.20 / FR.23)
         return answer(RS.accepted)
 
-    def _reservation_status(self, connector: int) -> ReserveNowStatusEnumType:
+    def _reservation_status(self, connector: int, connector_type: Optional[str] = None) -> ReserveNowStatusEnumType:
         RS = ReserveNowStatusEnumType
         if connector == 0:
-            evses = list(self.evses.values())
-            if sum(1 for e in evses if self._free(e)) > len(self._general()):
+            evses = [e for e in self.evses.values() if connector_type is None or connector_type in e.connectors.values()]
+            new = Reservation(0, 0, "", self.host.clock(), connector_type=connector_type)
+            if not self._short([*self._general(), new], [e for e in self.evses.values() if self._free(e)]):
                 return RS.accepted
             if all(e.fault for e in evses):
                 return RS.faulted  # H01.FR.12
@@ -1763,6 +2017,9 @@ class Station201(VersionStation):
             tx.total_cost = total
         currency = self.dm.value(dm.TARIFF_CURRENCY)
         self.last_cost = {"transaction_id": tx_id, "total_cost": total, "currency": currency}
+        for e in self.evses.values():
+            if e.driver_tx == tx_id:  # I02 / I03: the running / final cost on the display
+                e.driver_texts["total"] = f"{total} {currency or ''}".strip()
         log.info("%s: total cost of transaction %s: %s %s", self.cfg.id, tx_id, total, currency)
 
     def _set_network_profile(self, req: m.SetNetworkProfileRequest) -> m.SetNetworkProfileResponse:
@@ -1841,18 +2098,54 @@ class Station201(VersionStation):
             del self.display_messages[mid]
         return self.display_messages
 
+    def _display_states(self) -> set:
+        """The MessageStateEnumType values the station is in now (a message with a ``state`` is displayed only
+        then): Charging (an EVSE draws power), Faulted, Unavailable (station or an EVSE inoperative) and Idle (no
+        transaction). Several can hold at once (one display for all EVSEs)."""
+        states = set()
+        for e in self.evses.values():
+            if e.fault:
+                states.add("Faulted")
+            if not self._operative(e):
+                states.add("Unavailable")
+            if e.tx is not None and e.pw is not None and e.pw.power_w > 0:
+                states.add("Charging")
+        if all(e.tx is None for e in self.evses.values()):
+            states.add("Idle")
+        return states
+
     def _message_views(self) -> List[Dict[str, Any]]:
+        """The configured messages, the displayed ones first in display order: AlwaysFront, InFront, NormalCycle
+        (then by id). ``shown``: its startDateTime has passed; ``active``: shown and its ``state`` (if any) holds
+        now (O01: the Web UI renders the active ones, the first in front)."""
+        live = self._live_messages()
+        out: List[Dict[str, Any]] = []
+        if live:  # (the snapshot runs for every charger on each Web UI push: skip the work without messages)
+            self._configured_message_views(live, out)
+        for e in self.evses.values():  # I01 - I03 driver texts after them (Web UI only, not GetDisplayMessages)
+            text = " · ".join(e.driver_texts[k] for k in ("tariff", "cost", "total", "receipt")
+                              if e.driver_texts.get(k)) if e.driver_texts else ""  # receipt: 2.1 C21 terminal
+            if text:
+                out.append({"id": f"D{e.id}", "priority": "NormalCycle", "state": None, "format": "UTF8",
+                            "language": None, "content": text, "transaction_id": e.driver_tx, "start": None,
+                            "end": None, "shown": True, "active": True, "source": "driver"})
+        return out
+
+    def _configured_message_views(self, live: Dict[int, Any], out: List[Dict[str, Any]]) -> None:
+        """The views of the configured (SetDisplayMessage) messages ``live`` into ``out``, in display order."""
         now = self.host.clock()
-        out = []
-        for msg in self._live_messages().values():
+        states = self._display_states()
+        for msg in live.values():
             start, end = _aware(msg.start_date_time), _aware(msg.end_date_time)
+            shown = start is None or start <= now
             out.append({"id": msg.id, "priority": msg.priority.value,
                         "state": msg.state.value if msg.state is not None else None,
                         "format": msg.message.format.value, "language": msg.message.language,
                         "content": msg.message.content, "transaction_id": msg.transaction_id,
                         "start": start.isoformat() if start else None, "end": end.isoformat() if end else None,
-                        "shown": start is None or start <= now})
-        return out
+                        "shown": shown, "active": shown and (msg.state is None or msg.state.value in states)})
+        rank = _MESSAGE_RANK
+        out.sort(key=lambda v: (not v["active"], rank.get(v["priority"], len(rank)), v["id"]))
 
     def _set_display_message(self, req: m.SetDisplayMessageRequest) -> m.SetDisplayMessageResponse:
         """O01 / O02 (see the module docstring for the order of the checks)."""
@@ -2107,9 +2400,13 @@ class Station201(VersionStation):
         if evse.id == 0:
             return list(self.evses.values()) if evse.connector_id is None else None
         e = self.evses.get(evse.id)
-        if e is None or evse.connector_id not in (None, CONNECTOR_ID):
+        if e is None or (evse.connector_id is not None and evse.connector_id not in e.connectors):
             return None
         return [e]
+
+    def _updated_measurands(self, e: _Evse) -> Tuple[str, ...]:
+        """The measurands of an ``Updated`` TransactionEvent of ``e``: SampledDataCtrlr.TxUpdatedMeasurands."""
+        return self.dm.list_value(dm.TX_UPDATED_MEASURANDS)
 
     def _start_blocker(self, e: _Evse, token: Optional[str] = None, group: Optional[str] = None) -> Optional[str]:
         """Why a RequestStartTransaction (of ``token`` / ``group``) cannot use ``e`` now (``None`` = it can)."""
@@ -2265,7 +2562,7 @@ class Station201(VersionStation):
 
     def _unlock(self, req: m.UnlockConnectorRequest) -> m.UnlockConnectorResponse:
         e = self.evses.get(req.evse_id)
-        if e is None or req.connector_id != CONNECTOR_ID:
+        if e is None or req.connector_id not in e.connectors:
             return self.models.UnlockConnectorResponse(status=UnlockStatusEnumType.unknown_connector,
                                              status_info=self._info(REASON_UNKNOWN_EVSE))
         if e.tx is not None:
@@ -2412,7 +2709,8 @@ class Station201(VersionStation):
         what = req.requested_message
         if what not in TRIGGERABLE:
             return answer(TriggerMessageStatusEnumType.not_implemented)
-        targets = self._addressed(req.evse)
+        # F06.FR.03: an evse not relevant to the requested message is ignored and the message still sent.
+        targets = self._addressed(req.evse if what in EVSE_TRIGGERS else None)
         if targets is None:
             return answer(TriggerMessageStatusEnumType.rejected, REASON_UNKNOWN_EVSE)
         if what is MT.boot_notification:
@@ -2444,7 +2742,9 @@ class Station201(VersionStation):
         elif what is MT.heartbeat:
             self.host.after_reply(self.host.heartbeat)
         elif what is MT.status_notification:
-            self.host.after_reply(functools.partial(self._trigger_statuses, targets))
+            self.host.after_reply(functools.partial(
+                self._trigger_statuses, targets,
+                connector=req.evse.connector_id if req.evse is not None and req.evse.id else None))
         elif what is MT.meter_values:
             self.host.after_reply(functools.partial(self._trigger_meter_values, targets))
         else:  # TransactionEvent
@@ -2458,12 +2758,41 @@ class Station201(VersionStation):
 
     async def _sign_certificate(self) -> None:
         """A02.FR.02 / FR.03: a new key pair and its CSR in a SignCertificateRequest; Rejected drops the key (a
-        timeout or CALLERROR keeps it: the CSMS may still send the CertificateSigned)."""
+        timeout or CALLERROR keeps it: the CSMS may still send the CertificateSigned). v0.6 A02.FR.17 - FR.19:
+        with SecurityCtrlr.CertSigningWaitMinimum > 0, no accepted CertificateSigned within that many seconds
+        sends a new SignCertificateRequest, at most CertSigningRepeatTimes times, the wait doubling each time; a
+        Rejected answer ends the re-sending."""
+        self._csr_signed = False
+        if not await self._send_csr():
+            return
+        wait = self.dm.int_value(dm.CERT_SIGNING_WAIT_MINIMUM)
+        repeat = self.dm.int_value(dm.CERT_SIGNING_REPEAT_TIMES)
+        # A new SignCertificate cycle restarts the re-sending: the running task (of an earlier CSR) is cancelled.
+        # The task is a connection task, cancelled on disconnect: re-sending does not resume after a reconnect.
+        if self._csr_task is not None and not self._csr_task.done():
+            self._csr_task.cancel()
+        self._csr_task = None
+        if wait > 0 and repeat > 0:
+            self._csr_task = self.host.spawn(self._csr_resend(wait, repeat))
+
+    async def _send_csr(self) -> bool:
         csr = self.security.new_csr(self.cfg.serial or self.cfg.id, self.dm.value(dm.ORGANIZATION_NAME) or None)
         req = self.models.SignCertificateRequest(csr=csr, certificate_type=CertificateSigningUseEnumType.charging_station_certificate)
         res = await self.host.safe(self._adapter.send_sign_certificate(req), "SignCertificate")
         if res is not None and res.status is not GenericStatusEnumType.accepted:
             self.security.drop_csr(csr)
+            return False
+        return True
+
+    async def _csr_resend(self, wait: float, repeat: int) -> None:
+        for n in range(repeat):
+            await asyncio.sleep(wait * (2 ** n))
+            if self._csr_signed:
+                return
+            log.info("%s: no CertificateSigned after %ss, SignCertificate again (%d/%d)", self.cfg.id,
+                     wait * (2 ** n), n + 1, repeat)
+            if not await self._send_csr():
+                return
 
     def _certificate_signed(self, req: m.CertificateSignedRequest) -> m.CertificateSignedResponse:
         def rejected(code: str, why: str) -> m.CertificateSignedResponse:
@@ -2476,6 +2805,7 @@ class Station201(VersionStation):
         if st is not d.CertStatus.ACCEPTED:  # A02.FR.07
             self.security.record(SE.INVALID_CHARGING_STATION_CERTIFICATE, why, connected=self.host.connected)
             return rejected(REASON_INVALID_CERTIFICATE, why or "")
+        self._csr_signed = True  # A02.FR.17: no more re-sending
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, "new client certificate",
                              connected=self.host.connected)
         if self.cfg.client_cert_file is not None:  # profile 3: switch by reconnecting (A02.FR.08)
@@ -2546,9 +2876,19 @@ class Station201(VersionStation):
                                             status_info=self._info(REASON_INSTALLING if self.maint.installing
                                                                    else REASON_UNCANCELLABLE))
         fw = req.firmware
+        if self.cfg.maintenance.real_transfer and fw.signature is not None:  # L01.FR.02
+            why = transfer.check_signing_certificate(fw.signing_certificate,
+                                                     self.security.roots.get(d.CertUse.MANUFACTURER_ROOT) or [],
+                                                     self.host.clock())
+            if why is not None:
+                self.security.record(SE.INVALID_FIRMWARE_SIGNING_CERTIFICATE, why, connected=self.host.connected)
+                return self.models.UpdateFirmwareResponse(
+                    status=UpdateFirmwareStatusEnumType.invalid_certificate,
+                    status_info=self.models.StatusInfoType(reason_code="InvalidCertificate", additional_info=why))
         job = FirmwareJob(fw.location, _aware(fw.retrieve_date_time), install_at=_aware(fw.install_date_time),
                           retries=req.retries, retry_interval_s=req.retry_interval, request_id=req.request_id,
-                          signed=fw.signature is not None)
+                          signed=fw.signature is not None, signature=fw.signature,
+                          signing_certificate=fw.signing_certificate)
         canceled = self.maint.cancel_firmware()  # L02.FR.15
         self.host.after_reply(functools.partial(self.maint.start_firmware, job))
         return self.models.UpdateFirmwareResponse(status=UpdateFirmwareStatusEnumType.accepted_canceled if canceled
@@ -2578,7 +2918,8 @@ class Station201(VersionStation):
         if self._publishing():
             self._publish_task.cancel()
         self.published_firmware = None
-        job = {"location": req.location, "checksum": req.checksum, "request_id": req.request_id}
+        job = {"location": req.location, "checksum": req.checksum, "request_id": req.request_id,
+               "retries": req.retries, "retry_interval": req.retry_interval}
 
         def start() -> None:
             self._publish_task = self.host.spawn(self._run_publish(job))
@@ -2587,14 +2928,38 @@ class Station201(VersionStation):
         return self.models.PublishFirmwareResponse(status=GenericStatusEnumType.accepted)
 
     async def _run_publish(self, job: Dict[str, Any]) -> None:
+        """L03: Downloading (each attempt, ``retries`` / ``retryInterval`` as for UpdateFirmware) -> Downloaded ->
+        ChecksumVerified -> Published; DownloadFailed after the last failed attempt, InvalidChecksum, PublishFailed.
+        With ``maintenance.real_transfer`` the file is fetched over HTTP(S) and its MD5 compared with ``checksum``."""
         P, mc, rid = PublishFirmwareStatusEnumType, self.cfg.maintenance, job["request_id"]
-        await self._send_publish_status(P.downloading, rid)
-        await asyncio.sleep(mc.download_s)
-        if mc.fail_download:
+        attempts = 1 + max(0, job.get("retries") or 0)
+        interval = job.get("retry_interval")
+        interval = interval if interval is not None and interval >= 0 else mc.retry_interval_s
+        data: Optional[bytes] = None
+        for attempt in range(attempts):
+            await self._send_publish_status(P.downloading, rid)
+            if mc.real_transfer:
+                try:
+                    data = await transfer.download(job["location"], timeout_s=mc.transfer_timeout_s,
+                                                   max_bytes=mc.max_download_bytes, verify_tls=self.cfg.verify_tls,
+                                                   ca_file=self.cfg.ca_file)
+                    break
+                except transfer.TransferError as e:
+                    log.warning("%s: PublishFirmware download failed: %s", self.cfg.id, e)
+                    if e.kind == "unsupported":
+                        break
+            else:
+                await asyncio.sleep(mc.download_s)
+                if not mc.fail_download:
+                    break
+            if attempt + 1 < attempts:
+                await asyncio.sleep(interval)
+        if (data is None) if mc.real_transfer else mc.fail_download:
             await self._send_publish_status(P.download_failed, rid)
             return
         await self._send_publish_status(P.downloaded, rid)
-        if mc.fail_checksum:
+        bad = (hashlib.md5(data).hexdigest() != job["checksum"].lower()) if data is not None else mc.fail_checksum
+        if bad:
             await self._send_publish_status(P.invalid_checksum, rid)
             return
         await self._send_publish_status(P.checksum_verified, rid)
@@ -2630,14 +2995,14 @@ class Station201(VersionStation):
     async def _trigger_send(self, what: str, send: Callable[[], Awaitable[Any]]) -> None:
         await self.host.safe(send(), what)
 
-    async def _trigger_statuses(self, targets: Sequence[_Evse]) -> None:
-        """Send the current connectorStatus of ``targets`` (also when unchanged): queued while Accepted, directly
-        while Pending (the outbox runs only once the boot is accepted)."""
+    async def _trigger_statuses(self, targets: Sequence[_Evse], connector: Optional[int] = None) -> None:
+        """Send the current connectorStatus of ``targets`` (also when unchanged; only ``connector`` when the request
+        names one): queued while Accepted, directly while Pending (the outbox runs only once the boot is accepted)."""
         events = []  # captured now: a state change during the direct sends below is reported by _refresh
         for e in targets:
             e.status = self._target(e)
-            e.reported = connector_status(e.status)
-            events.append(self._status_event(e))
+            events += [ev for ev in self._status_events(e, force=True)
+                       if connector is None or ev.connector_id == connector]
         for ev in events:
             send = functools.partial(self._adapter.send_connector_status, ev)
             if self.host.online:
@@ -2739,7 +3104,7 @@ class Station201(VersionStation):
             tx.charging_state = self._charging_state(e)
             self._queue_event(e, tx, TransactionEventEnumType.updated, T.trigger,
                               self.models.TransactionType(transaction_id=tx.tx_id, charging_state=tx.charging_state),
-                              samples=self._samples(e, self.dm.list_value(dm.TX_UPDATED_MEASURANDS)),
+                              samples=self._samples(e, self._updated_measurands(e)),
                               context=ReadingContextEnumType.trigger)
 
     # ================================================================== Device Model (M4)
@@ -2842,13 +3207,13 @@ class Station201(VersionStation):
 
     def _composite(self, evse_id: int, duration: int,
                    unit: Optional[ChargingRateUnitEnumType]) -> d.GetCompositeResult:
-        if not 0 <= evse_id <= self.connector_count or duration < 1:
+        if not 0 <= evse_id <= len(self.evses) or duration < 1:
             return d.GetCompositeResult(d.CommandStatus.REJECTED)
         now = self.host.clock()
-        phases, volts = self._phases(evse_id), self.supply.phase_voltage_v()
+        phases, volts = self._basis(self.evses.get(evse_id))
         sched = composite_schedule(self.profiles, evse_id, now, duration, unit, transactions=self._transactions(),
                                    number_phases=phases, voltage=volts)
-        max_w = self.cfg.max_power_w * (self.connector_count if evse_id == 0 else 1)
+        max_w = self._hw_max_w(self.evses.get(evse_id))
 
         def cap(p: CompositePeriod) -> CompositePeriod:
             # The hardware maximum caps every period and stands for "no limit" (see the module docstring).
@@ -2868,7 +3233,7 @@ class Station201(VersionStation):
                                                   status_info=self._info(REASON_UNSUPPORTED_RATE_UNIT))
         res = self._composite(req.evse_id, req.duration, unit)
         if res.schedule is None:
-            code = REASON_UNKNOWN_EVSE if not 0 <= req.evse_id <= self.connector_count else REASON_INVALID_DURATION
+            code = REASON_UNKNOWN_EVSE if not 0 <= req.evse_id <= len(self.evses) else REASON_INVALID_DURATION
             return self.models.GetCompositeScheduleResponse(status=GenericStatusEnumType.rejected,
                                                   status_info=self._info(code))
         return self.models.GetCompositeScheduleResponse(status=GenericStatusEnumType.accepted,
@@ -2914,16 +3279,30 @@ class Station201(VersionStation):
 
     # ================================================================== operator API (engine / Web API)
 
-    def _evse(self, connector: int) -> _Evse:
+    def _point(self, connector: int) -> Tuple[_Evse, int]:
+        """The EVSE and connector id of operator-API connector ``connector`` (1 .. all connectors of all EVSEs;
+        with ``connectors: N`` connector i is EVSE i)."""
         try:
-            return self.evses[connector]
+            evse_id, c = self._cpoints[connector]
         except KeyError:
-            raise ValueError(f"no EVSE {connector} (1..{self.connector_count})") from None
+            raise ValueError(f"no connector {connector} (1..{self.connector_count})") from None
+        return self.evses[evse_id], c
+
+    def _evse(self, connector: int) -> _Evse:
+        """The EVSE of operator-API connector ``connector``."""
+        return self._point(connector)[0]
+
+    def _evse_id(self, connector: int) -> int:
+        """The EVSE id of operator-API connector ``connector`` (0 = the station)."""
+        return self._evse(connector).id if connector else 0
 
     async def plug(self, connector: int) -> None:
-        e = self._evse(connector)
+        e, c = self._point(connector)
+        if c != e.active and (e.plugged or e.tx is not None):
+            raise ValueError(f"EVSE {e.id} is in use on connector {e.active}: one connector of an EVSE at a time")
         if e.plugged:
             return
+        e.active = c
         if e.tx is not None:  # started before the cable, or kept over an unplug (E10)
             self._advance(e)
             e.plugged = True
@@ -2947,8 +3326,8 @@ class Station201(VersionStation):
 
     async def unplug(self, connector: int) -> None:
         """Never waits for the CSMS."""
-        e = self._evse(connector)
-        if not e.plugged:
+        e, c = self._point(connector)
+        if not e.plugged or c != e.active:
             return
         tx = e.tx
         if tx is not None:
@@ -2967,11 +3346,35 @@ class Station201(VersionStation):
         else:  # E10: the transaction stays, the next plug resumes it
             self._tx_update(e, T.ev_communication_lost)
 
+    async def master_pass(self, connector: Optional[int], id_tag: str) -> A:
+        """C16 with a UI (v0.6): a master pass token is presented and the operator chooses the transaction of
+        ``connector`` (``None``: all of them, C16.FR.02) to stop, ``StopAuthorized`` / ``MasterPass``. ``Stopped``
+        when one was stopped, ``Unavailable`` when the chosen connector has none, ``Invalid`` when the token is not
+        accepted or not in AuthCtrlr.MasterPassGroupId (also when no MasterPassGroupId is set). An unknown
+        ``connector`` is ``Unavailable`` (nothing is asked of the CSMS)."""
+        if connector is not None and connector not in self._cpoints:
+            log.warning("%s: master pass on unknown connector %s (1..%d)", self.cfg.id, connector,
+                        self.connector_count)
+            return A.UNAVAILABLE
+        master = self.dm.value(dm.MASTER_PASS_GROUP_ID)
+        targets = [self._point(connector)[0]] if connector is not None else list(self.evses.values())
+        if not master:
+            return A.INVALID
+        pre = await self._authorize_info(id_tag)
+        if pre[0].status is not A.ACCEPTED or await self._group_of(id_tag, pre[0], pre[1]) != master:
+            return pre[0].status if pre[0].status is not A.ACCEPTED else A.INVALID
+        running = [x for x in targets if x.tx is not None]
+        for x in running:
+            self._ask_stop(x, T.stop_authorized, ReasonEnumType.master_pass, token=id_tag)
+        return A.STOPPED if running else A.UNAVAILABLE
+
     async def swipe(self, connector: int, id_tag: str) -> A:
         """Present an id token. ``Accepted`` = a transaction started (or the token waits for the cable),
         ``Stopped`` = it ended its own transaction; the authorization status when refused; ``Busy`` /
         ``Unavailable`` / ``Offline`` / ``Error`` when no transaction could be started."""
-        e = self._evse(connector)
+        e, c = self._point(connector)
+        if not e.plugged and e.tx is None:
+            e.active = c  # the connector the driver means to use
         tx = e.tx
         pre: Optional[Tuple[d.IdTokenInfo, bool]] = None
         master = self.dm.value(dm.MASTER_PASS_GROUP_ID)
@@ -3116,22 +3519,46 @@ class Station201(VersionStation):
             raise ValueError(f"cache_token: {tag} is in the Local Authorization List (C13.FR.01: not cached)")
         self.cache.update(tag, d.IdTokenInfo(result), self.host.clock())
 
-    def _sign(self, ts: datetime, context: str, sv: Any) -> Any:
-        """The signed meter value **stub** of ``meter.signed`` (J01 / J02 / E01 DataSigned): a
-        ``signedMeterValue`` whose ``signedMeterData`` is base64 of a plain text restating the reading, for the
-        readings whose SampledDataCtrlr / AlignedDataCtrlr.SignReadings is true; ``None`` otherwise. It is not a
-        signature: the configured signing / encoding method and public key are reported as they are."""
+    def _sign(self, ts: datetime, context: str, sv: Any, tx_id: Optional[str] = None) -> Any:
+        """The ``signedMeterValue`` of ``meter.signed`` (J01 / J02 / E01 DataSigned, :mod:`.runtime.meter_signing`):
+        an OCMF reading signed with ECDSA-secp256r1-SHA256, for the energy register readings whose SampledDataCtrlr /
+        AlignedDataCtrlr.SignReadings is true; ``None`` otherwise. The publicKey follows
+        SampledDataCtrlr.PublicKeyWithSignedMeterValue: ``Never`` leaves it out (2.0.1: empty, the field is
+        required), ``OncePerTransaction`` sends it with the first signed value of each transaction (outside a
+        transaction: every time), ``EveryMeterValue`` always. OncePerTransaction details (simulator choices): the
+        key counts as sent when the value is *built* here, not when the message is delivered (a message lost or
+        refused later does not make the next one carry it again), and in a message with several signed
+        sampledValues (e.g. import and export registers) only the first one built carries it."""
         name = dm.ALIGNED_SIGN_READINGS if context == ReadingContextEnumType.sample_clock.value \
             else dm.SAMPLED_SIGN_READINGS
-        if not self.dm.bool_value(name):
+        signer = self.meter_signer
+        measurand = sv.measurand.value if sv.measurand is not None else None
+        if signer is None or not self.dm.bool_value(name) or not signer.signs(measurand):
             return None
+        unit = sv.unit_of_measure.unit if sv.unit_of_measure is not None else None
+        tx = self._tx_by_id(tx_id) if tx_id is not None else None
+        text = signer.ocmf(ts, context, measurand, float(sv.value), unit, tx_id=tx_id,
+                           id_token=tx.id_token if tx is not None else None)
         opts = self.cfg.meter
-        measurand = sv.measurand.value if sv.measurand is not None else "Energy.Active.Import.Register"
-        text = f"OCPPSim-unsigned;{self.cfg.id};{ts.isoformat()};{context};{measurand};{sv.value}"
+        mode = self.dm.value(dm.PUBLIC_KEY_WITH_SIGNED_METER_VALUE) or "EveryMeterValue"
+        send_key = mode == "EveryMeterValue" or (mode == "OncePerTransaction"
+                                                 and (tx_id is None or tx_id not in self._key_sent))
+        if send_key and tx_id is not None:
+            self._key_sent[tx_id] = None
+            while len(self._key_sent) > 64:  # only the running transactions matter
+                del self._key_sent[next(iter(self._key_sent))]
+        key = (opts.public_key or signer.public_key) if send_key else None
+        if key is None and self.models is m:
+            key = ""  # 2.0.1 SignedMeterValueType.publicKey is required
         return self.models.SignedMeterValueType(
             signed_meter_data=base64.b64encode(text.encode("utf-8")).decode("ascii"),
-            signing_method=opts.signing_method, encoding_method=opts.encoding_method, public_key=opts.public_key)
+            signing_method=opts.signing_method, encoding_method=opts.encoding_method, public_key=key)
 
+    def _tx_by_id(self, tx_id: str) -> Optional["_Tx"]:
+        for e in self.evses.values():
+            if e.tx is not None and e.tx.tx_id == tx_id:
+                return e.tx
+        return None
     # ------------------------------------------------------------ network configuration slots (B10, v0.4)
 
     def _apply_network_priority(self) -> None:
@@ -3186,26 +3613,24 @@ class Station201(VersionStation):
         return self._evse(connector).fault
 
     def installed_profiles(self, connector: Optional[int] = None) -> Tuple[InstalledProfile, ...]:
-        """Installed charging profiles (all, or those of EVSE ``connector``; 0 = the station)."""
-        if connector:
-            self._evse(connector)
-        return self.profiles.profiles(connector)
+        """Installed charging profiles (all, or those of the EVSE of ``connector``; 0 = the station)."""
+        return self.profiles.profiles(self._evse_id(connector) if connector is not None else None)
 
     def composite(self, connector: int, duration: int, unit: Optional[str] = None) -> d.GetCompositeResult:
         """The GetCompositeSchedule answer for EVSE ``connector`` (0 = the station) right now, without a CSMS;
         ``unit`` is ``"W"`` / ``"A"``, ``None`` = W."""
         if unit not in (None, "W", "A"):
             raise ValueError(f"unit {unit!r}: W or A")
-        return self._composite(connector, duration, ChargingRateUnitEnumType(unit) if unit else None)
+        evse_id = self._evse_id(connector) if connector in self._cpoints or connector == 0 else -1  # -1: Rejected
+        return self._composite(evse_id, duration, ChargingRateUnitEnumType(unit) if unit else None)
 
     async def set_external_limit(self, connector: int, limit_w: Optional[float]) -> None:
         """Set (``limit_w`` in W) or remove (``None``) the external constraints of EVSE ``connector`` (0 = the
         station); see the module docstring. ``ValueError`` for an unknown EVSE, a negative limit or while
         SmartChargingCtrlr.ExternalControlSignalsEnabled is false."""
-        if connector:
-            self._evse(connector)
-        if not 0 <= connector <= self.connector_count:
-            raise ValueError(f"no EVSE {connector} (0..{self.connector_count})")
+        if connector < 0:
+            raise ValueError(f"no connector {connector} (0..{self.connector_count})")
+        connector = self._evse_id(connector)  # the EVSE of the connector from here on
         if not self.dm.bool_value(dm.EXTERNAL_CONTROL_SIGNALS_ENABLED):
             raise ValueError("SmartChargingCtrlr.ExternalControlSignalsEnabled is false")
         if limit_w is not None and limit_w < 0:
@@ -3240,7 +3665,8 @@ class Station201(VersionStation):
         for e in self.evses.values():
             if e.tx is not None:
                 limit = self._limit_w(e)
-                out[e.id] = self.cfg.max_power_w if limit is None else min(limit, self.cfg.max_power_w)
+                hw = self._hw_max_w(e)
+                out[e.id] = hw if limit is None else min(limit, hw)
         return out
 
     def _report_rate_changes(self, before: Dict[int, float]) -> None:
@@ -3258,8 +3684,11 @@ class Station201(VersionStation):
                               self.models.TransactionType(transaction_id=e.tx.tx_id))
 
     def external_limit(self, connector: int) -> Optional[float]:
-        """The operator external limit in W of EVSE ``connector`` (0 = the station), ``None`` = none."""
-        for ip in self.profiles.profiles(connector):
+        """The operator external limit in W of the EVSE of ``connector`` (0 = the station), ``None`` = none (also
+        for an unknown connector)."""
+        if connector and connector not in self._cpoints:
+            return None
+        for ip in self.profiles.profiles(self._evse_id(connector)):
             if ip.profile.purpose is PURPOSE.charging_station_external_constraints:
                 return ip.profile.schedule.periods[0].limit
         return None

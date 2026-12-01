@@ -8,7 +8,7 @@ from typing import Any, Awaitable, Callable, Optional, Sequence, Tuple
 from ...rpc.errors import OCPP21_ERRORS
 from .. import base as d
 from ..v201.codec import dump
-from ..v201.adapter import REMOTE_ACTIONS, Adapter201, id_token, id_token_info
+from ..v201.adapter import LOCAL_TOKEN_TYPE, REMOTE_ACTIONS, Adapter201, id_token, id_token_info
 from . import codec as codec21
 from . import models as m
 from .tariff import tariff_key, with_utc
@@ -31,13 +31,24 @@ class Adapter21(Adapter201):
     def __init__(self, *, strict: bool = False) -> None:
         super().__init__(strict=strict)
         self.driver_tariffs: "OrderedDict[Tuple[str, str], m.TariffType]" = OrderedDict()
+        #: idToken -> idTokenInfo.personalMessage of its last Accepted AuthorizeResponse (shown with the tariff).
+        self.personal_messages: "OrderedDict[Tuple[str, str], Any]" = OrderedDict()
 
     async def send_authorize(self, ev: d.AuthorizeRequest) -> d.IdTokenInfo:
         """As 2.0.1; the ``tariff`` of an Accepted answer is kept for the idToken (I08.FR.04), see the station."""
-        token = id_token(ev.id_token, models=self.models)
+        token = id_token(ev.id_token, ev.token_type or LOCAL_TOKEN_TYPE, models=self.models)  # type: ignore[arg-type]
+        if ev.additional_info:  # C18.FR.04: the card's PaymentDetails
+            token.additional_info = [self.models.AdditionalInfoType(additional_id_token=v, type=k)
+                                     for k, v in ev.additional_info]
         res: m.AuthorizeResponse = await self._send("Authorize", self.models.AuthorizeRequest(id_token=token))
         key = tariff_key(ev.id_token, token.type)
         self.driver_tariffs.pop(key, None)  # every answer replaces the cached tariff, also one without a tariff
+        self.personal_messages.pop(key, None)
+        personal = res.id_token_info.personal_message
+        if personal is not None and res.id_token_info.status.value == "Accepted":
+            self.personal_messages[key] = personal
+            while len(self.personal_messages) > self.MAX_DRIVER_TARIFFS:
+                self.personal_messages.popitem(last=False)
         if res.tariff is not None and res.id_token_info.status.value == "Accepted":
             self.driver_tariffs[key] = with_utc(res.tariff)
             while len(self.driver_tariffs) > self.MAX_DRIVER_TARIFFS:
@@ -84,6 +95,18 @@ class Adapter21(Adapter201):
         """CS -> CSMS PullDynamicScheduleUpdate (K28 scenario #2); returns the parsed response."""
         return await self._send("PullDynamicScheduleUpdate",
                                 self.models.PullDynamicScheduleUpdateRequest(charging_profile_id=profile_id))
+
+    async def send_battery_swap(self, req: m.BatterySwapRequest) -> Any:
+        """CS -> CSMS BatterySwap (S03.FR.01 / FR.03)."""
+        return await self._send("BatterySwap", req)
+
+    async def send_vat_number_validation(self, req: m.VatNumberValidationRequest) -> m.VatNumberValidationResponse:
+        """CS -> CSMS VatNumberValidation (C18.FR.08 - FR.10)."""
+        return await self._send("VatNumberValidation", req)
+
+    async def send_notify_settlement(self, req: m.NotifySettlementRequest) -> m.NotifySettlementResponse:
+        """CS -> CSMS NotifySettlement (C21.FR.02, C24)."""
+        return await self._send("NotifySettlement", req)
 
     async def send_notify_priority_charging(self, transaction_id: str, activated: bool) -> Any:
         """CS -> CSMS NotifyPriorityCharging (K21.FR.05 / FR.08, K22)."""

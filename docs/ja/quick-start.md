@@ -4,6 +4,8 @@ SME OCPPSim が模擬するのは **Charge Point（充電器）** 側です。�
 以下の例ではオープンソースの OCPP 1.6 CSMS である [SteVe](https://github.com/steve-community/steve) を使いますが、
 OCPP 1.6J に対応した CSMS であれば何でも使えます。
 
+![充電器一覧、充電電力、フレームログ](../assets/screenshots/ja/overview.png)
+
 ## Windows 実行ファイル
 
 [最新リリース](https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest) から
@@ -14,7 +16,7 @@ OCPP 1.6J に対応した CSMS であれば何でも使えます。
 保存もそのファイルに書き戻します。使用中の設定ファイルは起動時のコンソールログ（`config file: ...`）に表示されます。
 
 ```powershell
-.\sme-ocpp-sim-v0.5.1-windows.exe -c my-site.yaml
+.\sme-ocpp-sim-v0.6.0-windows.exe -c my-site.yaml
 ```
 
 ## pip
@@ -82,6 +84,10 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway \
 
 別の CSMS を使う場合は、YAML ファイルまたは UI の設定ダイアログで `csms_defaults.url` を変更します。
 充電器 ID は URL の最後のパスセグメントとして付加されます。
+
+![充電器の詳細: EVSE ごとにまとめたコネクタカード](../assets/screenshots/ja/charger.png)
+
+![フレームログ（1 フレームを展開）](../assets/screenshots/ja/frames.png)
 
 ## OCPP 2.0.1 の充電器 { #ocpp-201 }
 

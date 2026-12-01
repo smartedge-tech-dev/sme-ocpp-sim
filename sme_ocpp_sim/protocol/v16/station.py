@@ -104,8 +104,35 @@ D02.FR.03). ClearCache is Rejected while AuthorizationCacheEnabled is
 false (as 2.0.1 C11.FR.04). ReserveNow with an expiryDate that is not in the future is Rejected. A replacing
 ReserveNow is checked as if the old reservation did not exist; when it is refused, the old one stays. RemoteStartTransaction on a reserved connector compares the request's idTag with the reservation's
 idTag / parentIdTag only (no parent lookup). The expiry timer runs on the wall clock (not scaled, not paused).
-TODO(spec): the LocalListConflict StatusNotification (§3.5.2) and the cache update "upon receipt of a
-ReserveNow.conf" (§5.13, which reads like an Authorize.conf) are not sent / done.
+LocalListConflict (§3.5.2, v0.6): an IdTagInfo received for a tag of the (enabled) Local Authorization List
+(Authorize.conf, StartTransaction.conf, StopTransaction.conf) whose status differs from the entry's (an Accepted
+entry past its expiryDate counts as Expired) sends a StatusNotification for connectorId 0 with the charge point's
+current status and errorCode LocalListConflict; the list itself is not changed (§3.5.2: only SendLocalList changes
+it) and the connector-0 state keeps NoError. The cache update "upon receipt of a ReserveNow.conf" (§5.13) has no
+IdTagInfo to take (neither ReserveNow.req nor .conf carries one); the cache is updated by the Authorize.conf of the
+reserved tag (§5.13 recommends one before the start), as for any other IdTagInfo.
+
+Transaction rules (v0.6, M1):
+
+* StopTransactionOnEVSideDisconnect (§4.9 p.42, errata 3.80): false = unplugging during a transaction does not stop
+  it; the connector reports SuspendedEV with info ``EV side disconnected``, no energy flows, and plugging in again
+  resumes charging. true (default) = the transaction stops with reason EVDisconnected.
+* StartTransaction.conf not Accepted (§3.5.4, §9.1.14, errata 3.17): MaxEnergyOnInvalidId 0 (default) acts at
+  once; else the transaction keeps charging until its energy since meterStart reaches MaxEnergyOnInvalidId Wh
+  (checked every tick, so it may overshoot by one tick) and then acts. Acting = StopTransactionOnInvalidId true:
+  stop with reason DeAuthorized; false: stop the energy delivery only (limit 0 W, SuspendedEVSE; the transaction
+  keeps running until it is stopped otherwise).
+* Stopping with another tag (§3.10, §4.10): a presented tag that is not the start tag is authorized
+  (list / cache / Authorize.req, as for a start; an Authorize.req is allowed since the tag differs) and stops the
+  transaction (reason Local, StopTransaction.req idTag = that tag) when it is Accepted and its parentIdTag equals
+  the start tag's (from the StartTransaction.conf, the list / cache, else an Authorize.req for the start tag).
+  Otherwise the swipe is refused (``Busy``).
+* UnlockConnector (§5.18, errata 3.87): the answer is the charger option ``unlock_result`` (Unlocked by default).
+  Unlocked / UnlockFailed first stop a running transaction (reason UnlockCommand, §5.18: "finish the transaction
+  first"); NotSupported (no connector lock) leaves it running.
+* Clock-aligned MeterValues (§3.16.2): with ClockAlignedDataInterval > 0 and MeterValuesAlignedData not empty, every
+  connector sends a MeterValues with context ``Sample.Clock`` at each interval boundary from midnight UTC, with the
+  transactionId while a transaction runs (then it goes through the outbox like the periodic readings).
 
 Firmware Management (M7, §4.4, §4.5, §5.9, §5.19, errata 3.12 / 3.31 / 3.47): the steps run in
 ``runtime.maintenance`` (see there for the shared interpretations). UpdateFirmware: Downloading -> Downloaded ->
@@ -140,7 +167,14 @@ FailedToAuthenticateAtCentralSystem (HTTP 401 / client certificate refused), Inv
 ReconfigurationOfSecurityParameters (a new client certificate or AuthorizationKey), DiscardedRenewedClientCertificate
 InvalidFirmwareSignature (a signed update with ``maintenance.fail_signature``)
 (names and the critical flag as in WP §8). The security keys (WP §7: SecurityProfile RW, derived and raised by A05;
-AuthorizationKey W; CpoName RW; CertificateStoreMaxLength R; AdditionalRootCertificateCheck R false) are in ``config_keys``.
+AuthorizationKey W; CpoName RW; CertificateStoreMaxLength R; AdditionalRootCertificateCheck R) are in ``config_keys``.
+AdditionalRootCertificateCheck (WP §7.1, M05.FR.08 - .13; R, set by the charger's ``config_keys`` or the scenario op
+``set_variable``): while true an InstallCertificate CentralSystemRootCertificate replaces the one installed CSMS
+root and must be signed by it (else Rejected, M05.FR.10); the old root is kept as a fallback (not listed by
+GetInstalledCertificateIds). The next connections trust the new root only; a TLS server check failure (tls_verify)
+switches the next attempt to the fallback (M05.FR.13) and the one after back to the new root. An accepted boot
+over a connection that trusted the new root removes the fallback (M05.FR.12). Installing the first CSMS root, or
+the installed one again, needs no signature.
 ChangeConfiguration of AuthorizationKey (A01) is Accepted for 16 - 40 characters (WP §7.2: at least 16 bytes, at
 most 40 hexadecimal digits; the characters are not checked) while profile 0 - 2 is in use, else Rejected (A01
 prerequisite: profile 1 or 2; profile 3 sends no Basic Auth); the charger then reconnects with the new password
@@ -185,17 +219,22 @@ import functools
 import logging
 from collections import deque
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Tuple
+
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
 
 from ...charging import power
 from ...charging.ev import EvModel, Vehicle
 from ...charging.power import PowerState
-from ...charging.tx_data import TxDataBuffer, TxReading
+from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary
 from ...rpc import CallError, wait_event
 from ...rpc.transport import derived_security_profile
 from ...runtime.local_auth import AuthCache, LocalAuthList, Reservation
+from ...runtime import meter_signing, transfer
 from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
 from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
@@ -240,15 +279,22 @@ MAX_TX_QUEUE = 1000
 
 HEARTBEAT_KEY = "HeartbeatInterval"
 SAMPLE_KEY = "MeterValueSampleInterval"
-_INTERVAL_KEYS = (HEARTBEAT_KEY, SAMPLE_KEY)
 CONNECTORS_KEY = "NumberOfConnectors"
 SAMPLED_DATA_KEY = "MeterValuesSampledData"
 STOP_SAMPLED_DATA_KEY = "StopTxnSampledData"
 STOP_ALIGNED_DATA_KEY = "StopTxnAlignedData"
 ALIGNED_INTERVAL_KEY = "ClockAlignedDataInterval"
+ALIGNED_DATA_KEY = "MeterValuesAlignedData"
+_INTERVAL_KEYS = (HEARTBEAT_KEY, SAMPLE_KEY, ALIGNED_INTERVAL_KEY)
 ATTEMPTS_KEY = "TransactionMessageAttempts"
 RETRY_INTERVAL_KEY = "TransactionMessageRetryInterval"
 STOP_ON_INVALID_KEY = "StopTransactionOnInvalidId"
+MAX_ENERGY_INVALID_KEY = "MaxEnergyOnInvalidId"
+STOP_ON_EV_SIDE_KEY = "StopTransactionOnEVSideDisconnect"
+ROOT_CHECK_KEY = "AdditionalRootCertificateCheck"
+#: StatusNotification info of a transaction suspended by an unplugged cable (§4.9).
+EV_SIDE_INFO = "EV side disconnected"
+LOCAL_LIST_CONFLICT = "LocalListConflict"
 CONNECTION_TIMEOUT_KEY = "ConnectionTimeOut"
 OFFLINE_UNKNOWN_KEY = "AllowOfflineTxForUnknownId"
 #: Keys the charger derives itself: ``set_variable`` refuses them (set the charger's settings instead).
@@ -263,6 +309,8 @@ SEND_LIST_MAX_KEY = "SendLocalListMaxLength"
 RESERVE_ZERO_KEY = "ReserveConnectorZeroSupported"
 SECURITY_PROFILE_KEY = "SecurityProfile"
 CPO_NAME_KEY = "CpoName"
+CSR_WAIT_KEY = "CertSigningWaitMinimum"
+CSR_REPEAT_KEY = "CertSigningRepeatTimes"
 CERT_STORE_MAX_KEY = "CertificateStoreMaxLength"
 AUTH_KEY_KEY = "AuthorizationKey"
 #: AuthorizationKey length (WP ed.4 §7.2 / A00.FR.205: minimal 16 bytes, at most 40 hexadecimal digits).
@@ -299,6 +347,10 @@ class _Tx:
     data: Optional[TxDataBuffer] = None   # readings for transactionData (StopTxnSampledData / AlignedData)
     begin_sent: bool = False              # meter.begin_end_messages: the Transaction.End MeterValues pairs it
     offline: bool = False                 # started while offline: charging before the StartTransaction answer
+    parent_id_tag: Optional[str] = None   # parentIdTag of the start tag (StartTransaction.conf), if known
+    stop_tag: Optional[str] = None        # another tag of the same group that stopped it (§3.10)
+    invalid_limit_wh: Optional[int] = None  # StartTransaction.conf not Accepted: MaxEnergyOnInvalidId
+    energy_blocked: bool = False          # invalid id, StopTransactionOnInvalidId false: no energy (§3.5.4)
 
 
 @dataclass
@@ -368,6 +420,16 @@ class Station16(VersionStation):
         self.ev, self.supply = host.ev, host.supply
         self.profiles = ProfileStore(cfg.connectors)
         self._adapter = Adapter16(strict=strict)
+        #: CSR re-sending (v0.6): the running re-send task and whether a CertificateSigned came.
+        self._csr_task: Optional[asyncio.Task] = None
+        self._csr_signed = False
+        #: Signed meter values (``meter.signed``, v0.6): OCMF SampledValues with format SignedData.
+        self.meter_signer = meter_signing.signer_for(cfg) if cfg.meter.signed else None
+        #: tx id -> id tag of ended transactions, for the IS / ID of their signed readings sent later.
+        self._signed_tags: Dict[str, str] = {}
+        if self.meter_signer is not None:
+            self._adapter.meter_signer = self._sign
+            log.info("%s: meter public key %s", cfg.id, self.meter_signer.public_key)
         names = {k.name for k in self._adapter.config_keys}
         url = getattr(host, "csms_url", "") or ""
         profile = derived_security_profile(cfg.password, url, cfg.client_cert_file is not None)
@@ -398,6 +460,7 @@ class Station16(VersionStation):
         #: Firmware update / diagnostics upload (M7).
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
+            verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
             send_firmware=self._send_firmware,
             send_log=self._send_log,
             busy=lambda: any(c.tx is not None for c in self.conns.values()),
@@ -408,6 +471,15 @@ class Station16(VersionStation):
                                  max_certificates=self.store.get_int(CERT_STORE_MAX_KEY),
                                  hash_algorithm=cfg.certificate_hash_algorithm)
         self.security.record(SE.STARTUP_OF_THE_DEVICE, connected=False)
+        #: AdditionalRootCertificateCheck (M05.FR.11 - .13): the replaced CSMS root kept as a fallback, and whether
+        #: the current connection attempt trusts it instead of the new root.
+        self._root_fallback: Optional[x509.Certificate] = None
+        self._on_fallback = False
+        #: UnlockConnector answer (charger option ``unlock_result``; tests may change it at run time).
+        self.unlock_result = d.UnlockStatus(cfg.unlock_result)
+        #: The clock-aligned loop of the session and the last boundary it sent (§3.16.2).
+        self._aligned_task: Optional[asyncio.Task] = None
+        self._aligned_last: Optional[datetime] = None
 
         self._outq: Deque[_OutMsg] = deque()
         self._outq_wake = asyncio.Event()
@@ -463,10 +535,12 @@ class Station16(VersionStation):
         # Bring every state up to date first (a transaction may have ended while offline), then report.
         self._apply(self.cp_state, self._station_target())
         for c in self.conns.values():
-            self._apply(c.state, self._target(c), c.fault)
-        await self._send_status(self.cp_state)
-        for c in self.conns.values():
-            await self._send_status(c.state)
+            self._apply(c.state, self._target(c), c.fault, self._info(c))
+        # Every event is captured before the first await: the charger is already online, so a status change while
+        # these are sent is queued (and sent after them by the outbox worker) - never also picked up live here.
+        events = [self._status_event(self.cp_state)] + [self._status_event(c.state) for c in self.conns.values()]
+        for ev in events:
+            await self.host.safe(self._adapter.send_connector_status(ev), "StatusNotification")
         self.host.spawn(self._outbox_worker())
         self.host.start_ticks()
         for c in self.conns.values():
@@ -475,16 +549,24 @@ class Station16(VersionStation):
         for r in list(self.reservations.values()):
             if r.timer is None:  # cancelled by close(): the charger was stopped and started again
                 self._arm(r)
+        self._start_aligned()
         self.maint.on_online()
         self.security.confirm()
+        self._root_connected()
         self.host.spawn(self.security.deliver(self._adapter.send_security_event))
 
     def on_session_ended(self) -> None:
         for c in self.conns.values():
             c.meter_task = None  # cancelled with the other session tasks
+        if self._aligned_task is not None:
+            self._aligned_task.cancel()  # a session task anyway; explicit so no second loop can survive
+            self._aligned_task = None
         self._outq_session_ended()
 
     def on_connect_failed(self, kind: str, message: str) -> None:
+        if kind == "tls_verify" and self._root_fallback is not None:
+            self._on_fallback = not self._on_fallback  # M05.FR.13: try the other root next time
+            self.host.set_trusted_roots(self._trusted_roots())
         files = self.security.connect_failed(kind, message)
         if files is not None:
             self.host.use_client_certificate(*files, reconnect=False)
@@ -556,7 +638,38 @@ class Station16(VersionStation):
             "connectors": [conn(c) for c in self.conns.values()],
             **self.maint.snapshot(),
             "security": self.security.snapshot(),
+            "meter_public_key": self.meter_signer.public_key if self.meter_signer is not None else None,
         }
+
+    def connector_power(self) -> List[Tuple[int, float, Optional[float]]]:
+        return [(c.id, round(c.pw.power_w, POWER_DECIMALS) if c.pw is not None else 0.0,
+                 round(c.pw.soc_pct, SOC_DECIMALS) if c.pw is not None else None) for c in self.conns.values()]
+
+    def _sign(self, ts: datetime, context: str, s: d.Sample, tx_id: Optional[str]) -> Optional[str]:
+        """The SignedData ``value`` of an energy register reading (``meter.signed``); ``None`` for other measurands.
+
+        Encoding: OCPP 1.6 §7.47 ValueFormat defines SignedData as "a signed binary data block, encoded as hex
+        data" (the 1.6 Security Whitepaper ed.4 does not cover signed meter values), so the value is the hex of the
+        UTF-8 OCMF text. ``IS`` / ``ID`` come from the transaction's id tag, also for the readings sent after the
+        connector's transaction was cleared (StopTransaction ``transactionData``, queued MeterValues):
+        :meth:`_remember_tag` captures it before."""
+        signer = self.meter_signer
+        if signer is None or not signer.signs(s.measurand):
+            return None
+        tag = None
+        if tx_id is not None:
+            tag = next((c.tx.id_tag for c in self.conns.values() if c.tx is not None and c.tx.tx_id == tx_id),
+                       None) or self._signed_tags.get(tx_id)
+        text = signer.ocmf(ts, context, s.measurand, s.value, s.unit, tx_id=tx_id, id_token=tag)
+        return text.encode("utf-8").hex()
+
+    def _remember_tag(self, tx: "_Tx") -> None:
+        """Keep the id tag of an ending transaction for its signed readings sent later (bounded)."""
+        if self.meter_signer is None or tx.tx_id is None or not tx.id_tag:
+            return
+        self._signed_tags[tx.tx_id] = tx.id_tag
+        while len(self._signed_tags) > 64:
+            del self._signed_tags[next(iter(self._signed_tags))]
 
     # ================================================================== configuration changes
 
@@ -594,9 +707,9 @@ class Station16(VersionStation):
 
     def _outq_session_ended(self) -> None:
         """Drop stale StatusNotifications; tell StartTransaction callers that the answer is pending."""
-        # TODO(spec): any in-flight item whose answer was lost with the connection (StartTransaction,
-        # StopTransaction, MeterValues) stays queued and is resent after the next accepted boot (§3.7 p.17); 1.6
-        # has no idempotency key, so the CSMS may see it twice.
+        # Any in-flight item whose answer was lost with the connection (StartTransaction, StopTransaction,
+        # MeterValues) stays queued and is resent after the next accepted boot (§3.7 p.17: "SHALL ... deliver ...
+        # in chronological order"); 1.6 has no idempotency key, so the CSMS may see it twice.
         for msg in list(self._outq):
             if not msg.transactional:
                 self._outq.remove(msg)
@@ -683,7 +796,7 @@ class Station16(VersionStation):
             if msg.result is not None and not msg.result.done():
                 msg.result.set_result(outcome)
         elif msg.kind is _Kind.STOP and msg.tx is not None:
-            self._remember(msg.tx.id_tag, value)  # §3.5.1: StopTransaction.conf idTagInfo
+            self._remember(msg.tx.stop_tag or msg.tx.id_tag, value)  # §3.5.1: StopTransaction.conf idTagInfo
 
     # ================================================================== status
 
@@ -700,6 +813,8 @@ class Station16(VersionStation):
             # Charging only once the CSMS answered StartTransaction; then the power model may suspend it.
             if c.tx.tx_id is None and not c.tx.offline:
                 return S.PREPARING
+            if not c.plugged:  # StopTransactionOnEVSideDisconnect false: the transaction waits for the cable
+                return S.SUSPENDED_EV
             return S(c.pw.suspension) if c.pw is not None and c.pw.suspension else S.CHARGING
         if c.plugged and c.finishing:
             return S.FINISHING
@@ -712,15 +827,22 @@ class Station16(VersionStation):
     def _station_target(self) -> S:
         return S.AVAILABLE if self._station_operative else S.UNAVAILABLE
 
-    def _apply(self, st: ConnectorState, new: S, error_code: Optional[str] = None) -> bool:
+    def _apply(self, st: ConnectorState, new: S, error_code: Optional[str] = None,
+               info: Optional[str] = None) -> bool:
         try:
-            return st.transition(new, error_code=error_code)
+            return st.transition(new, error_code=error_code, info=info)
         except IllegalTransition as e:
-            # TODO(spec): a transition outside the (unverified) 1.6 table is forced instead of refused, so the
-            # simulator never gets stuck; it is logged for review.
+            # Interpretation (messages.md): a transition outside the §4.9 table is forced instead of refused, so
+            # the simulator never gets stuck (the table lists the expected transitions, not a refusal rule); it
+            # is logged for review.
             log.warning("%s: %s (forced)", self.cfg.id, e)
-            st.force(new, error_code=error_code)
+            st.force(new, error_code=error_code, info=info)
             return True
+
+    def _info(self, c: _Conn) -> Optional[str]:
+        """StatusNotification info: ``EV side disconnected`` while a transaction is suspended by an unplugged
+        cable (§4.9)."""
+        return EV_SIDE_INFO if self._target(c) is S.SUSPENDED_EV and c.tx is not None and not c.plugged else None
 
     def _refresh(self, c: _Conn) -> None:
         """Move ``c`` to its target state; when online, queue the StatusNotification (never waits). With
@@ -730,7 +852,7 @@ class Station16(VersionStation):
             self._refresh_all(skip=c)
 
     def _refresh_one(self, c: _Conn) -> None:
-        if self._apply(c.state, self._target(c), c.fault) and self.host.online:
+        if self._apply(c.state, self._target(c), c.fault, self._info(c)) and self.host.online:
             self._queue_status(c.state)
 
     def _refresh_all(self, skip: Optional[_Conn] = None) -> None:
@@ -773,8 +895,25 @@ class Station16(VersionStation):
     def _remember(self, tag: str, info: Optional[d.IdTokenInfo]) -> None:
         """§3.5.1: a received IdTagInfo updates the cache, except for a tag in the Local Authorization List
         (§3.5.3)."""
-        if info is not None and self.store.get_bool(CACHE_ENABLED_KEY) and self.local_list.get(tag) is None:
-            self.cache.update(tag, info, self.host.clock())
+        if info is None:
+            return
+        entry = self.local_list.get(tag)
+        if entry is None:
+            if self.store.get_bool(CACHE_ENABLED_KEY):
+                self.cache.update(tag, info, self.host.clock())
+            return
+        known = self._known(tag)  # the effective list entry (Expired past its expiryDate)
+        if known is not None and self.store.get_bool(LIST_ENABLED_KEY) and known.status != info.status:
+            self._local_list_conflict(tag, known.status, info.status)
+
+    def _local_list_conflict(self, tag: str, listed: A, received: A) -> None:
+        """§3.5.2: report a conflict between the Local Authorization List and a received IdTagInfo."""
+        log.info("%s: LocalListConflict for %s (list %s, CSMS %s)", self.cfg.id, tag, listed.value, received.value)
+        if not self.host.online:
+            return
+        st = self.cp_state
+        ev = d.ConnectorStatus(0, 0, st.status, LOCAL_LIST_CONFLICT, None, None, self.host.clock())
+        self._outq_push(_OutMsg(_Kind.STATUS, lambda: self._adapter.send_connector_status(ev)))
 
     async def _authorize_info(self, tag: str) -> Tuple[d.IdTokenInfo, bool]:
         """Authorize ``tag`` (module docstring): ``(info, asked)``, ``asked`` = the info is a CSMS answer."""
@@ -988,13 +1127,25 @@ class Station16(VersionStation):
     def _samples(self, c: _Conn, measurands: Iterable[str]) -> List[d.Sample]:
         """Readings of the configured measurands (others are skipped; SoC only while an EV charges).
         Current.Import is the balanced per-phase current, reported once without a phase unless
-        ``meter.phase_values`` asks for one value per phase (Voltage too)."""
+        ``meter.phase_values`` asks for one value per phase (Voltage too). DC (``current_type: DC``): Voltage is the
+        battery voltage (0 V when no EV charges), Current.Import the DC current, never per phase."""
         r = power.meter_reading(c.pw, self._ev(c), self.supply) if c.pw is not None else None
         watts = r.power_active_import_w if r else 0.0
         amps = r.current_import_a if r else 0.0
-        mode = self.cfg.meter.phase_values
+        dc = self.supply.dc
+        mode = "off" if dc else self.cfg.meter.phase_values
+        ratio = 1.0 if dc or self.behavior_voltage_v is None else self.behavior_voltage_v / self.supply.voltage_v
         out: List[d.Sample] = []
         for name in measurands:
+            if name == VOLTAGE and (dc or ratio != 1.0):
+                if dc:
+                    out.append(d.Sample(name, round(r.voltage_v if r else 0.0, 1), "V", location=LOCATION))
+                elif mode != "off":
+                    out += [d.Sample(name, round(v * ratio, 1), "V", phase=p, location=LOCATION)
+                            for p, v in power.phase_voltages(self.supply, mode)]
+                else:
+                    out.append(d.Sample(name, round(self.supply.voltage_v * ratio, 1), "V", location=LOCATION))
+                continue
             if mode != "off" and name == VOLTAGE:
                 out += [d.Sample(name, v, "V", phase=p, location=LOCATION)
                         for p, v in power.phase_voltages(self.supply, mode)]
@@ -1002,7 +1153,7 @@ class Station16(VersionStation):
             if mode != "off" and name == CURRENT:
                 used = r.phases if r else self.supply.phases_used(self._ev(c))
                 out += [d.Sample(name, round(a, CURRENT_DECIMALS), "A", phase=p, location=LOCATION)
-                        for p, a in power.phase_currents(amps, self.supply, used)]
+                        for p, a in power.phase_currents(amps, self.supply, used, r.shares if r else None)]
                 continue
             if name == ENERGY:
                 out.append(d.Sample(name, round(c.meter_wh), "Wh", location=LOCATION))
@@ -1040,13 +1191,29 @@ class Station16(VersionStation):
         return self.supply.phases_used(self._ev(c)) if c is not None and c.pw is not None else self.supply.phases
 
     def _transactions(self) -> Dict[int, ActiveTransaction]:
-        # TODO(spec): 1.6 transaction ids are integers; 2.0.1 string ids need a mapping in charging.profiles.
+        # 1.6 transactionId is an integer (§6.46); the domain keeps ids as strings (2.0.1 uses strings).
         return {c.id: ActiveTransaction(int(c.tx.tx_id), c.tx.started_at)
                 for c in self.conns.values() if c.tx is not None and c.tx.tx_id is not None}
 
     def _limit_w(self, c: _Conn) -> Optional[float]:
+        tx = c.tx
+        if tx is not None and (tx.energy_blocked or not c.plugged):
+            return 0.0  # invalid id without StopTransactionOnInvalidId / cable unplugged at the EV side
+        phases, volts = self._basis(c.id)
         return limit_at(self.profiles, c.id, self.host.clock(), transactions=self._transactions(),
-                        number_phases=self._phases(c.id), voltage=self.supply.phase_voltage_v())
+                        number_phases=phases, voltage=volts)
+
+    def _basis(self, connector_id: int) -> Tuple[int, float]:
+        """``(phases, volts)`` that turn an A limit into W: the charging EV's (:func:`power.limit_basis`: DC = the
+        battery voltage, an unbalanced EV's most loaded phase), else the supply's."""
+        c = self.conns.get(connector_id)
+        if c is not None and c.pw is not None:
+            return power.limit_basis(self.supply, self._ev(c), c.pw.soc_pct)
+        if self.supply.dc:  # no EV charging: the battery voltage of the EV that would start (at its initial SoC)
+            v = c.vehicle if c is not None else None
+            ev, soc = (v.ev, v.initial_soc_pct) if v is not None else (self.ev, self.cfg.session.initial_soc)
+            return 1, power.battery_voltage_v(ev, soc)
+        return self._phases(connector_id), self.supply.phase_voltage_v()
 
     def _advance(self, c: _Conn) -> None:
         """Step the power model of a charging connector up to now (power, energy register, SoC, suspension) and
@@ -1067,8 +1234,30 @@ class Station16(VersionStation):
         for c in self.conns.values():
             if c.pw is not None:
                 self._advance(c)
+                self._check_invalid_energy(c)
                 self._refresh(c)  # Charging <-> SuspendedEV / SuspendedEVSE
             self._collect_tx_data(c)
+
+    def _check_invalid_energy(self, c: _Conn) -> None:
+        """MaxEnergyOnInvalidId reached by a transaction whose id was invalidated: act (§3.5.4)."""
+        tx = c.tx
+        if tx is None or tx.invalid_limit_wh is None or tx.energy_blocked:
+            return
+        if c.meter_wh - tx.meter_start_wh >= tx.invalid_limit_wh:
+            self._invalid_act(c, tx)
+
+    def _invalid_act(self, c: _Conn, tx: _Tx) -> None:
+        if self.store.get_bool(STOP_ON_INVALID_KEY):
+            self._end_tx_now(c, R.DE_AUTHORIZED, tx)
+        else:
+            self._block_energy(c, tx)
+
+    def _block_energy(self, c: _Conn, tx: _Tx) -> None:
+        """Stop the energy delivery of ``tx`` (limit 0 W): integrate up to now at the old limit, then a zero-length
+        step drops the power at once (the power model would otherwise ramp it down over the next tick)."""
+        self._advance(c)
+        tx.energy_blocked = True
+        self._advance(c)
 
     def _collect_tx_data(self, c: _Conn) -> None:
         """Take the due transactionData readings of ``c`` (StopTxnSampledData / StopTxnAlignedData)."""
@@ -1164,11 +1353,16 @@ class Station16(VersionStation):
                     self._outq_push(msg, front=True)
             return A.ACCEPTED
         tx.tx_id = res.tx_id
-        if not res.id_token_info.accepted and self.store.get_bool(STOP_ON_INVALID_KEY):
-            # TODO(spec): MaxEnergyOnInvalidId / suspending instead of stopping is not simulated.
-            # An offline transaction (already charging) ends DeAuthorized here too, once its answer arrived.
-            self._end_tx_now(c, R.DE_AUTHORIZED, tx)
-            return res.id_token_info.status
+        tx.parent_id_tag = res.id_token_info.parent_id_token or tx.parent_id_tag
+        if not res.id_token_info.accepted:
+            # §3.5.4 / §9.1.14: up to MaxEnergyOnInvalidId Wh first, then stop (StopTransactionOnInvalidId) or
+            # stop the energy only. An offline transaction (already charging) counts from its meterStart.
+            tx.invalid_limit_wh = max(0, self.store.get_int(MAX_ENERGY_INVALID_KEY))
+            if c.meter_wh - tx.meter_start_wh >= tx.invalid_limit_wh:
+                if self.store.get_bool(STOP_ON_INVALID_KEY):
+                    self._end_tx_now(c, R.DE_AUTHORIZED, tx)
+                    return res.id_token_info.status
+                self._block_energy(c, tx)
         if tx.profile is not None:
             self._bind_profile(c, tx)
         if c.pw is None:  # an offline transaction is already charging
@@ -1194,8 +1388,46 @@ class Station16(VersionStation):
         if c.meter_task is None or c.meter_task.done():
             c.meter_task = self.host.spawn(self._meter_loop(c))
 
+    async def _aligned_loop(self) -> None:
+        """§3.16.2: a MeterValues (context Sample.Clock, MeterValuesAlignedData) per connector at every
+        ClockAlignedDataInterval boundary from midnight UTC; 0 = none."""
+        while True:
+            interval = self.store.get_int(ALIGNED_INTERVAL_KEY)
+            if interval <= 0:
+                await self._wait_interval(ALIGNED_INTERVAL_KEY, 0)  # until the key changes
+                continue
+            now = self.host.clock()
+            due = aligned_boundary(now, interval) + timedelta(seconds=interval)
+            if self._aligned_last is not None and due <= self._aligned_last:
+                # The wait runs on the monotonic clock and may end a little before the wall clock reaches the
+                # boundary: never send a boundary twice.
+                due = aligned_boundary(self._aligned_last, interval) + timedelta(seconds=interval)
+            if await wait_event(self._wake[ALIGNED_INTERVAL_KEY], max(0.0, (due - now).total_seconds())):
+                continue  # interval changed: re-align
+            self._aligned_last = due
+            measurands = self.store.get_csl(ALIGNED_DATA_KEY)
+            if measurands:
+                self._send_aligned(due, measurands)
+
+    def _start_aligned(self) -> None:
+        """One clock-aligned loop per session: a second accepted boot (a triggered BootNotification, Pending ->
+        Accepted) replaces the running one."""
+        if self._aligned_task is not None and not self._aligned_task.done():
+            self._aligned_task.cancel()
+        self._aligned_task = self.host.spawn(self._aligned_loop())
+
+    def _send_aligned(self, at: datetime, measurands: List[str]) -> None:
+        for c in self.conns.values():
+            self._advance(c)
+            tx = c.tx
+            tx_id = tx.tx_id if tx is not None else None
+            ev = d.MeterSample(c.id, at, self._samples(c, measurands), "Sample.Clock", tx_id)
+            if tx is not None and tx_id is not None:  # transaction-related: ordered with the transaction
+                self._outq_push(_OutMsg(_Kind.METER, lambda ev=ev: self._adapter.send_meter_sample(ev), c, tx))
+            else:
+                self.host.spawn(self.host.safe(self._adapter.send_meter_sample(ev), "MeterValues"))
+
     async def _meter_loop(self, c: _Conn) -> None:
-        # TODO(spec): clock-aligned readings (ClockAlignedDataInterval / MeterValuesAlignedData) are not sent yet.
         while c.tx is not None:
             if await self._wait_interval(SAMPLE_KEY, self.store.get_int(SAMPLE_KEY)):
                 continue  # interval changed: restart the wait with the new value
@@ -1229,7 +1461,8 @@ class Station16(VersionStation):
                          self.host.monotonic() + delay if delay > 0 else None, late)
         tx.data = None
         if tx.tx_id is not None:
-            # TODO(spec): StopTransaction is sent before the Finishing / Available StatusNotification.
+            # Interpretation (messages.md): StopTransaction goes out before the Finishing / Available
+            # StatusNotification (§4.9 / §4.10 do not order them; the CSMS learns why the state changed first).
             for msg in self._stop_msgs(c, tx):
                 self._outq_push(msg)
         # else: StartTransaction is still queued; its answer queues the StopTransaction (_on_started).
@@ -1264,7 +1497,9 @@ class Station16(VersionStation):
         st = tx.ended
         assert st is not None and tx.tx_id is not None
         out: List[_OutMsg] = self._faults(c).flush()
-        ev = d.TxEnded(c.id, tx.tx_id, st.meter_stop_wh, st.timestamp, st.reason, tx.id_tag, st.samples,
+        self._remember_tag(tx)  # before the connector's tx is cleared: transactionData still carries IS / ID
+        ev = d.TxEnded(c.id, tx.tx_id, st.meter_stop_wh, st.timestamp, st.reason, tx.stop_tag or tx.id_tag,
+                       st.samples,
                        readings=st.readings)
         stop = _OutMsg(_Kind.STOP, lambda: self._adapter.send_tx_ended(ev), c, tx, not_before=st.not_before)
         end: List[_OutMsg] = []
@@ -1304,7 +1539,7 @@ class Station16(VersionStation):
         if not 0 <= cmd.evse_id <= self.connector_count or cmd.duration < 1:
             return d.GetCompositeResult(d.CommandStatus.REJECTED)
         now = self.host.clock()
-        phases, volts = self._phases(cmd.evse_id), self.supply.phase_voltage_v()
+        phases, volts = self._basis(cmd.evse_id)
         sched = composite_schedule(self.profiles, cmd.evse_id, now, cmd.duration, cmd.unit,
                                    transactions=self._transactions(), number_phases=phases, voltage=volts)
         max_w = self.cfg.max_power_w * (self.connector_count if cmd.evse_id == 0 else 1)
@@ -1389,10 +1624,13 @@ class Station16(VersionStation):
         return d.CommandStatus.ACCEPTED
 
     def _unlock(self, cmd: d.Unlock) -> d.UnlockStatus:
+        """§5.18: finish a running transaction first, then answer ``unlock_result`` (NotSupported = the charger
+        has no connector lock: nothing happens)."""
         c = self.conns[cmd.evse_id]
-        if c.tx is not None:
+        result = self.unlock_result
+        if c.tx is not None and result is not d.UnlockStatus.NOT_SUPPORTED:
             self.host.after_reply(functools.partial(self._end_tx, c, R.UNLOCK_COMMAND, tx=c.tx))
-        return d.UnlockStatus.UNLOCKED  # TODO(spec): UnlockFailed / NotSupported answers are not configurable yet
+        return result
 
     def _data_transfer(self, cmd: d.DataTransfer) -> d.DataTransferResult:
         rule = (self.data_transfer_rules.get((cmd.vendor_id, cmd.message_id))
@@ -1401,7 +1639,9 @@ class Station16(VersionStation):
 
     def _remote_start(self, cmd: d.RequestStart) -> d.CommandStatus:
         if not self.host.online:
-            return d.CommandStatus.REJECTED  # TODO(spec): RemoteStart before an accepted boot is rejected
+            # Interpretation (messages.md): before an accepted boot (offline / Pending) a RemoteStartTransaction
+            # is Rejected: its StartTransaction could not be sent (§4.2: while Pending no other request is sent).
+            return d.CommandStatus.REJECTED
         if impairments_of(self.host).remote_start == "accept_no_tx":
             log.info("%s: RemoteStartTransaction accepted without a transaction (impairments.remote_start)",
                      self.cfg.id)
@@ -1412,7 +1652,8 @@ class Station16(VersionStation):
                     and self._reservation_for(c, cmd.id_token, None)[0])
 
         if cmd.evse_id is None:
-            # TODO(spec): without connectorId the first free connector is used.
+            # Interpretation (messages.md): without connectorId the first free connector is used (§5.11 leaves
+            # the choice to the charger).
             c = next((x for x in self.conns.values() if free(x)), None)
         else:
             c = self.conns[cmd.evse_id]
@@ -1444,8 +1685,9 @@ class Station16(VersionStation):
         return d.CommandStatus.REJECTED
 
     async def _do_reset(self, kind: d.ResetKind) -> None:
-        # TODO(spec): both Soft and Hard reset stop running transactions before closing (reason SoftReset /
-        # HardReset); a real Hard reset may send StopTransaction only after the reboot.
+        # Soft reset: stop the transactions gracefully first (§5.14 "SHALL"). Hard reset: §5.14 allows a
+        # StopTransaction after the reboot ("if possible"); interpretation (messages.md): it is sent before closing
+        # too, with reason HardReset, so no transaction is left open.
         self.security.record(SE.RESET_OR_REBOOT, f"{kind.value} reset", connected=False)
         try:
             reason = R.SOFT_RESET if kind is d.ResetKind.SOFT else R.HARD_RESET
@@ -1468,7 +1710,7 @@ class Station16(VersionStation):
     def _trigger(self, cmd: d.Trigger) -> d.CommandStatus:
         what = cmd.what
         if what is d.TriggerWhat.BOOT:
-            # TODO(spec): §5.17 TriggerMessage does not say what the answer to a triggered BootNotification
+            # Interpretation (messages.md): §5.17 does not say what the answer to a triggered BootNotification
             # changes once the charger is registered; the shell keeps the registration of a triggered boot (a
             # Pending / Rejected answer would otherwise take an accepted charger offline with no boot loop running).
             if self.host.registration != d.BootStatus.ACCEPTED.value:
@@ -1482,7 +1724,8 @@ class Station16(VersionStation):
                 c.state for c in self.conns.values() if cmd.evse_id in (None, c.id)]
             self.host.after_reply(functools.partial(self._send_statuses, targets))
         elif what is d.TriggerWhat.METER_VALUES:
-            # TODO(spec): connectorId 0 / absent triggers a reading per connector (no main meter is simulated).
+            # §5.17: absent = "for all allowed connectorId values" (one reading per connector). Interpretation
+            # (messages.md): connectorId 0 does the same, since no main meter is simulated (§4.7).
             targets = [c for c in self.conns.values() if cmd.evse_id in (None, 0, c.id)]
             self.host.after_reply(functools.partial(self._send_readings, targets))
         elif what is d.TriggerWhat.FIRMWARE_STATUS and cmd.extended:
@@ -1520,16 +1763,44 @@ class Station16(VersionStation):
 
     async def _sign_certificate(self) -> None:
         """A new key pair and its CSR in a SignCertificate; a Rejected answer drops the key (a timeout or
-        CALLERROR keeps it: the CSMS may still send the CertificateSigned)."""
+        CALLERROR keeps it: the CSMS may still send the CertificateSigned). v0.6 (WP ed.4 §7 CertSigningWaitMinimum /
+        CertSigningRepeatTimes, A02.FR.17 - FR.19): no accepted CertificateSigned within the wait sends a new
+        SignCertificate, at most RepeatTimes times, the wait doubling each time; Rejected ends the re-sending."""
+        self._csr_signed = False
+        if not await self._send_csr():
+            return
+        wait, repeat = self.store.get_int(CSR_WAIT_KEY), self.store.get_int(CSR_REPEAT_KEY)
+        # A new SignCertificate cycle restarts the re-sending: the running task (of an earlier CSR) is cancelled.
+        # The task is a connection task, cancelled on disconnect: re-sending does not resume after a reconnect.
+        if self._csr_task is not None and not self._csr_task.done():
+            self._csr_task.cancel()
+        self._csr_task = None
+        if wait > 0 and repeat > 0:
+            self._csr_task = self.host.spawn(self._csr_resend(wait, repeat))
+
+    async def _send_csr(self) -> bool:
         csr = self.security.new_csr(self.cfg.serial or self.cfg.id, self.store.value(CPO_NAME_KEY) or None)
         if await self.host.safe(self._adapter.send_sign_certificate(csr), "SignCertificate") is False:
             self.security.drop_csr(csr)
+            return False
+        return True
+
+    async def _csr_resend(self, wait: float, repeat: int) -> None:
+        for n in range(repeat):
+            await asyncio.sleep(wait * (2 ** n))
+            if self._csr_signed:
+                return
+            log.info("%s: no CertificateSigned after %ss, SignCertificate again (%d/%d)", self.cfg.id,
+                     wait * (2 ** n), n + 1, repeat)
+            if not await self._send_csr():
+                return
 
     def _certificate_signed(self, cmd: d.CertificateSigned) -> d.CertStatus:
         st, why = self.security.accept_signed(cmd.chain)
         if st is not d.CertStatus.ACCEPTED:
             self.security.record(SE.INVALID_CHARGING_STATION_CERTIFICATE, why, connected=self.host.connected)
             return st
+        self._csr_signed = True  # no more re-sending
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, "new client certificate",
                              connected=self.host.connected)
         if self.cfg.client_cert_file is not None:  # profile 3: switch by reconnecting (A02.FR.08)
@@ -1538,15 +1809,57 @@ class Station16(VersionStation):
         return st
 
     def _install_certificate(self, cmd: d.InstallCertificate) -> d.CertStatus:
-        st = self.security.install(cmd.use, cmd.certificate)
+        old = list(self.security.roots.get(d.CertUse.CSMS_ROOT) or [])
+        check = cmd.use is d.CertUse.CSMS_ROOT and self.store.get_bool(ROOT_CHECK_KEY) and old
+        if check and not self._signed_by_current(cmd.certificate, old[-1]):
+            return d.CertStatus.REJECTED  # M05.FR.10 (or not exactly one PEM certificate)
+        st = self.security.install(cmd.use, cmd.certificate, replace=bool(check))
         if st is d.CertStatus.ACCEPTED:
-            self.host.set_trusted_roots(self.security.trusted_pem())
+            if check and self.security.roots[d.CertUse.CSMS_ROOT] != old:
+                # M05.FR.09 / .11: the old root was replaced; keep it as the fallback
+                self._root_fallback, self._on_fallback = old[-1], False
+            self.host.set_trusted_roots(self._trusted_roots())
         return st
+
+    @staticmethod
+    def _signed_by_current(pem: str, current: x509.Certificate) -> bool:
+        """M05.FR.09: the new CSMS root is ``current`` itself or signed by it."""
+        try:
+            certs = x509.load_pem_x509_certificates(pem.encode("ascii"))
+        except (ValueError, UnicodeEncodeError):
+            return False
+        if len(certs) != 1:
+            return False
+        if certs[0] == current:
+            return True
+        try:
+            certs[0].verify_directly_issued_by(current)
+        except (ValueError, TypeError, InvalidSignature):
+            return False
+        return True
+
+    def _trusted_roots(self) -> Optional[str]:
+        """The CSMS roots the next connection trusts: the installed ones, or the fallback while trying it."""
+        if self._root_fallback is not None and self._on_fallback:
+            return self._root_fallback.public_bytes(serialization.Encoding.PEM).decode("ascii")
+        return self.security.trusted_pem()
+
+    def _root_connected(self) -> None:
+        """An accepted boot: with the new root, the fallback is removed (M05.FR.12); with the fallback, the next
+        connection tries the new root again. A ws:// session used no root at all: nothing changes."""
+        if self._root_fallback is None or not (getattr(self.host, "csms_url", "") or "").lower().startswith("wss://"):
+            return
+        if not self._on_fallback:
+            self._root_fallback = None
+        self._on_fallback = False
+        self.host.set_trusted_roots(self._trusted_roots())
 
     def _delete_certificate(self, cmd: d.DeleteCertificate) -> d.CertStatus:
         st = self.security.delete(cmd.hash_data)
         if st is d.CertStatus.ACCEPTED:
-            self.host.set_trusted_roots(self.security.trusted_pem())
+            if not self.security.roots.get(d.CertUse.CSMS_ROOT):  # the CSMS root is gone: no fallback either
+                self._root_fallback, self._on_fallback = None, False
+            self.host.set_trusted_roots(self._trusted_roots())
         return st
 
     def _installed_certificates(self, cmd: d.GetInstalledCertificateIds) -> Tuple[d.CertStatus, tuple]:
@@ -1595,6 +1908,13 @@ class Station16(VersionStation):
         if self.maint.firmware_locked:
             log.info("%s: SignedUpdateFirmware rejected: the running firmware update cannot be cancelled", self.cfg.id)
             return d.MaintAnswer.REJECTED
+        if self.cfg.maintenance.real_transfer:  # WP ed.4 §4 / L01.FR.02: the signing certificate is checked first
+            why = transfer.check_signing_certificate(cmd.signing_certificate,
+                                                     self.security.roots.get(d.CertUse.MANUFACTURER_ROOT) or [],
+                                                     self.host.clock())
+            if why is not None:
+                self.security.record(SE.INVALID_FIRMWARE_SIGNING_CERTIFICATE, why, connected=self.host.connected)
+                return d.MaintAnswer.INVALID_CERTIFICATE
         job = FirmwareJob(cmd.location, cmd.retrieve_at, install_at=cmd.install_at, retries=cmd.retries,
                           retry_interval_s=cmd.retry_interval_s, request_id=cmd.request_id, signed=True,
                           signature=cmd.signature, signing_certificate=cmd.signing_certificate,
@@ -1636,7 +1956,8 @@ class Station16(VersionStation):
         changed: List[_Conn] = []
         for c in targets:
             if c.tx is not None and c.operative != cmd.operative:
-                # TODO(spec): Scheduled is applied right after the transaction ends (StopTransaction queued).
+                # §5.2: Scheduled = applied once the transaction has finished (right after its StopTransaction
+                # is queued).
                 c.pending_operative = cmd.operative
                 scheduled = True
             else:
@@ -1702,6 +2023,12 @@ class Station16(VersionStation):
         c = self._conn(connector)
         if c.plugged:
             return
+        if c.tx is not None:  # a transaction suspended by an unplugged cable resumes (§4.9)
+            self._advance(c)
+            c.plugged = True
+            self._advance(c)  # zero-length step: the power comes back now
+            self._refresh(c)
+            return
         c.plugged = True
         if c.pending_tag and self._usable(c) and not c.fault:
             await self._start_tx(c, c.pending_tag, c.pending_profile)  # with its pending_reservation
@@ -1713,9 +2040,16 @@ class Station16(VersionStation):
         c = self._conn(connector)
         if not c.plugged:
             return
+        tx = c.tx
+        if (tx is not None and not self.store.get_bool(STOP_ON_EV_SIDE_KEY)
+                and (tx.tx_id is not None or tx.offline)):
+            self._advance(c)  # the energy so far at the old limit
+            c.plugged, c.finishing = False, False
+            self._advance(c)  # zero-length step: no power without the EV
+            self._refresh(c)  # SuspendedEV, info "EV side disconnected" (§4.9); the transaction goes on
+            return
         c.plugged, c.finishing = False, False
         if c.tx is not None:
-            # TODO(spec): StopTransactionOnEVSideDisconnect=false (SuspendedEV) is not simulated; always stop.
             self._end_tx(c, R.EV_DISCONNECTED)
         else:
             self._refresh(c)
@@ -1732,10 +2066,10 @@ class Station16(VersionStation):
         c = self._conn(connector)
         tx = c.tx
         if tx is not None:
-            if tx.id_tag == id_tag:
+            if tx.id_tag == id_tag:  # §4.10: no Authorize.req for the start tag
                 self._end_tx(c, R.LOCAL, tx=tx)
                 return A.STOPPED
-            return A.BUSY  # TODO(spec): stopping with a different tag of the same parent id is not simulated
+            return await self._stop_by_group(c, tx, id_tag)
         if c.fault or not self._usable(c):
             return A.UNAVAILABLE
         if not self._reservation_for(c, id_tag, None)[0] and not self._parent_may_help(c, id_tag):
@@ -1751,6 +2085,21 @@ class Station16(VersionStation):
                 return A.RESERVED
         return await self._start_tx(c, id_tag, reservation=r)
 
+    async def _stop_by_group(self, c: _Conn, tx: _Tx, id_tag: str) -> A:
+        """§3.10: another tag of the start tag's group (same parentIdTag) stops the transaction."""
+        info, asked = await self._authorize_info(id_tag)
+        if not info.accepted:
+            return A.BUSY
+        parent = await self._parent_of(id_tag, info, asked)
+        if parent is None or c.tx is not tx:
+            return A.BUSY
+        own = tx.parent_id_tag or await self._parent_of(tx.id_tag, d.IdTokenInfo(A.ACCEPTED), False)
+        if own != parent or c.tx is not tx:  # re-checked after the awaits
+            return A.BUSY
+        tx.stop_tag = id_tag
+        self._end_tx(c, R.LOCAL, tx=tx)
+        return A.STOPPED
+
     async def stop_tx(self, connector: int) -> bool:
         """Never waits for the CSMS: the StopTransaction is queued before this returns."""
         c = self._conn(connector)
@@ -1764,7 +2113,9 @@ class Station16(VersionStation):
         c = self._conn(connector)
         c.fault = error_code
         if c.tx is not None:
-            self._end_tx(c, R.OTHER)  # TODO(spec): a fault ends the transaction with reason Other
+            # Interpretation (messages.md): a connector fault ends the transaction with reason Other (§7.36 Reason has no
+            # fault reason; EmergencyStop / PowerLoss name specific causes).
+            self._end_tx(c, R.OTHER)
         self._drop_reservations_of([c])  # §5.13 (3)
         self._refresh(c)
 

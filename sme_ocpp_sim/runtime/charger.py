@@ -31,7 +31,10 @@ import logging
 import random
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Coroutine, Dict, List, Optional, Set, Tuple, Union
+
+from sme_sim_common.behaviors import make_behavior
 
 from ..trace.format import url_path
 from ..charging import power
@@ -99,6 +102,8 @@ class ChargerRuntime:
         time_scale: float = 1.0,
         station: Optional[Callable[..., VersionStation]] = None,
         vehicle_seed: int = 0,
+        behavior_dir: Optional[Path] = None,
+        sim_clock: Optional[Any] = None,
     ) -> None:
         """``ev`` defaults to the preset ``cfg.session.ev_model`` (``SimConfig.resolve_ev`` also knows
         ``ev_models``); a :class:`.VehiclePool` (``session.ev_model: pool``, default: the presets) makes
@@ -121,7 +126,21 @@ class ChargerRuntime:
         #: Vehicles set for the next session of a connector (scenario ``set_ev``); used once, then drawn again.
         self.next_vehicle: Dict[int, Vehicle] = {}
         self.ev: EvModel = (self.pool.default_ev if self.pool is not None else ev) or PRESETS[cfg.session.ev_model]
-        self.supply = AcSupply(cfg.voltage_v, cfg.phases, cfg.line_to_line)
+        dc = cfg.evse_dc(1) if cfg.evses is None else cfg.current_type == "DC"
+        self.supply = AcSupply(cfg.voltage_v, cfg.phases, cfg.line_to_line, dc=dc)
+        #: ``behaviors`` (v0.6): channel -> behavior, stepped every tick; :attr:`channels` holds their values. A
+        #: relative replay file is resolved against ``behavior_dir`` (the config file's directory), else the cwd.
+        self._behaviors: Dict[str, Any] = {}
+        for ch, spec in cfg.behaviors.items():
+            try:
+                self._behaviors[ch] = make_behavior(spec, base_dir=behavior_dir)
+            except Exception as e:  # noqa: BLE001 - e.g. a missing replay CSV: a clear config error
+                raise ValueError(f"charger {cfg.id!r}: behaviors.{ch}: {e}") from None
+        self.channels: Dict[str, float] = {}
+        #: The engine's SimClock (``t`` / ``hour`` of the behaviors); ``None``: a private accumulator + ``clock``.
+        self._sim_clock = sim_clock
+        self._behavior_t: Optional[float] = None
+        self._behavior_failing: Set[str] = set()
         self._tick_s, self._time_scale = tick_s, time_scale
         self._paused = False
         self.call_timeout = call_timeout
@@ -156,7 +175,8 @@ class ChargerRuntime:
             csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password, ca_file=cfg.ca_file,
             verify_tls=cfg.verify_tls, require_subprotocol=cfg.require_subprotocol,
             client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file,
-            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols)
+            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols,
+            auth_on_challenge=cfg.basic_auth_on_challenge)
         #: Transport of every security profile this charger used (1.6 SecurityProfile upgrade, A05): ``do: connect``
         #: with ``security_profile`` reconnects with an older one.
         self._profile_transports: Dict[int, TransportConfig] = {}
@@ -610,13 +630,61 @@ class ChargerRuntime:
             self._vehicle_rngs.clear()
 
     def step_power(self, pw: PowerState, dt_s: float, evse_limit_w: Optional[float],
-                   vehicle: Optional[Vehicle] = None, *, setpoint_w: Optional[float] = None) -> PowerState:
+                   vehicle: Optional[Vehicle] = None, *, setpoint_w: Optional[float] = None,
+                   evse_max_w: Optional[float] = None, supply: Optional[AcSupply] = None) -> PowerState:
         ev, target = (vehicle.ev, vehicle.target_soc_pct) if vehicle else (self.ev, self.cfg.session.target_soc)
+        hw_w = self.cfg.max_power_w if evse_max_w is None else evse_max_w
+        available = self.channels.get("available_power_w")
+        if available is not None:  # behaviors: the power available to each EVSE caps its hardware maximum
+            hw_w = min(hw_w, max(0.0, available))
         return power.step(pw, dt_s=dt_s, ev=ev, target_soc_pct=target,
-                          evse_limit_w=evse_limit_w, evse_max_w=self.cfg.max_power_w, supply=self.supply,
+                          evse_limit_w=evse_limit_w,
+                          evse_max_w=hw_w, ev_limit_w=self.channels.get("ev_max_power_w"),
+                          supply=self.supply if supply is None else supply,
                           ramp_up_w_per_s=self.cfg.ramp_up_w_per_s,
                           ramp_down_w_per_s=self.cfg.ramp_down_w_per_s, time_scale=self._time_scale,
                           setpoint_w=setpoint_w)
+
+    def step_behaviors(self, sim_dt_s: float) -> Dict[str, float]:
+        """Advance the ``behaviors`` by ``sim_dt_s`` simulated seconds and apply the new channel values: the power
+        model reads ``available_power_w`` / ``ev_max_power_w`` from :attr:`channels`; ``grid_voltage_v`` /
+        ``grid_frequency_hz`` go to the station (:meth:`VersionStation.apply_channels`). A behavior that fails
+        keeps its last value (logged once per failure)."""
+        if self._sim_clock is not None:  # the engine's simulated time (follows time_scale, pause, clock.start_at)
+            t = float(self._sim_clock.total_sim())
+            dt = sim_dt_s if self._behavior_t is None else max(0.0, t - self._behavior_t)
+            now = self._sim_clock.now_sim().astimezone(timezone.utc)
+        else:
+            t = (self._behavior_t or 0.0) + sim_dt_s
+            dt, now = sim_dt_s, self._clock()
+        self._behavior_t = t
+        local_tz = getattr(self.station, "local_tz", None)  # OCPP 2.1: ClockCtrlr.TimeZone when set
+        tz = local_tz() if local_tz is not None else None
+        if tz is not None:
+            now = now.astimezone(tz)
+        # hour: time of day (0-24) of the simulated clock in the charger's local time (2.1 ClockCtrlr.TimeZone),
+        # else in UTC, as ``hour`` in SME Modbus Sim (there: local time);
+        # pv(device, point) has no counterpart here (a charger has no peer points): it always gives None.
+        names: Dict[str, Any] = {"t": t, "dt": dt, "hour": now.hour + now.minute / 60 + now.second / 3600,
+                                 "pv": lambda *_: None, **self.channels}
+        for ch, b in self._behaviors.items():
+            if b is None:
+                continue
+            try:
+                v = b.step(names, self.channels.get(ch), dt)
+            except Exception as e:  # noqa: BLE001 - a bad expression must not stop the power model
+                if ch not in self._behavior_failing:  # logged once until the behavior works again
+                    self._behavior_failing.add(ch)
+                    log.warning("%s: behaviors.%s failed (keeps its last value): %r", self.cfg.id, ch, e)
+                continue
+            self._behavior_failing.discard(ch)
+            if v is not None:
+                self.channels[ch] = float(v)
+                names[ch] = float(v)
+        grid = {k: self.channels[k] for k in ("grid_voltage_v", "grid_frequency_hz") if k in self.channels}
+        if grid:
+            self.station.apply_channels(grid)
+        return dict(self.channels)
 
     def start_ticks(self) -> None:
         self._spawn(self._tick_loop())
@@ -837,6 +905,8 @@ class ChargerRuntime:
         while True:
             await asyncio.sleep(self._tick_s)
             try:
+                if self._behaviors and not self._paused:
+                    self.step_behaviors(self._tick_s * self._time_scale)
                 self.station.tick()
             except Exception:  # a local bug must not stop the power model for the rest of the session
                 log.exception("%s: power model tick failed", self.cfg.id)
@@ -853,6 +923,10 @@ class ChargerRuntime:
     async def swipe(self, connector: int, id_tag: str) -> d.AuthResult:
         """Present an id tag (see the station's ``swipe`` for the result values)."""
         return await self.station.swipe(connector, id_tag)
+
+    async def master_pass(self, connector: Optional[int], id_tag: str) -> d.AuthResult:
+        """C16 with a UI: stop the chosen connector's transaction (``None``: all) with a master pass token."""
+        return await self.station.master_pass(connector, id_tag)
 
     async def stop_tx(self, connector: int) -> bool:
         """Never waits for the CSMS."""
@@ -904,6 +978,7 @@ class ChargerRuntime:
         return {
             "id": self.cfg.id,
             "ocpp_version": self.adapter.version,
+            "behavior_channels": sorted(self.cfg.behaviors),
             "connected": self.connected,
             "registration": self.registration,
             "last_error": dict(self.last_error) if self.last_error else None,

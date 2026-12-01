@@ -1,13 +1,15 @@
 """Simulator configuration (YAML, design §7).
 
 Scope: top-level ``simulation`` / ``frame_log`` / ``csms_defaults`` / ``ev_models`` / ``mini_csms`` (built-in
-CSMS, M9) and a flat per-charger model (``connectors`` count instead of the ``evses`` tree; every connector has
-the same supply and ``max_power_w``).
+CSMS, M9) and the per-charger model: ``connectors: N`` (N EVSEs with one connector each) or, OCPP 2.0.1 / 2.1 only,
+the ``evses`` tree (:class:`EvseConfig`: EVSEs with one or more connectors, a connector ``type``, and an optional
+per-EVSE ``max_power_w`` / ``phases`` / ``voltage_v``).
 A 2.0.1 / 2.1 charger takes Device Model ``variables`` (:class:`VariableConfig`) instead of the 1.6 ``config_keys``.
 The EV plugged into a connector is ``session.ev_model`` (a built-in preset of :mod:`.charging.ev` or an
 ``ev_models`` entry), or ``pool``: every transaction draws one from the vehicle pool (:mod:`.charging.vehicles`:
 presets + ``ev_models`` by ``weight``, with their ``initial_soc`` / ``target_soc`` distributions). A charger may take its model defaults from a charger template (``template`` / ``params``,
-:mod:`.templates_builtin`). Not supported: the ``evses`` tree (plan Q11: ``connectors: N``) and ``behaviors`` (v0.3).
+:mod:`.templates_builtin`). ``behaviors`` (v0.6) drive the whitelisted :data:`BEHAVIOR_CHANNELS` with
+``sme_sim_common.behaviors``; ``current_type`` / DC connector types make an EVSE charge DC.
 
 YAML pitfall: unquoted ``0123``, ``1e5``-like numbers, ``ON`` / ``OFF`` / ``yes`` / ``no`` are not strings in
 YAML 1.1. Identity / text fields therefore only accept real strings and tell the user to quote the value,
@@ -32,7 +34,7 @@ from __future__ import annotations
 import codecs
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 
 import yaml
 from pydantic import (AfterValidator, BeforeValidator, Discriminator, Field, SerializationInfo, Tag, field_validator,
@@ -41,7 +43,7 @@ from pydantic_core import to_jsonable_python
 from sme_sim_common.config import StrictModel, atomic_write_text, replace_yaml_block, splice_yaml_block
 from typing_extensions import Annotated
 
-from .charging.ev import PRESETS, EvModel, validate_curve
+from .charging.ev import PRESETS, EvModel, validate_curve, validate_phase_split
 from .charging.vehicles import SocSpec, VehiclePool, build_pool
 from .protocol.registry import check_version
 
@@ -237,9 +239,17 @@ class EvModelConfig(StrictModel):
     capacity_kwh: float = Field(gt=0)
     max_ac_kw: float = Field(gt=0)
     max_current_a: float = Field(32.0, gt=0)
-    #: Accepted for the design §7 shape; DC charging is not modelled in v0.1.
+    #: DC charging (v0.6): max DC power; ``None`` = no DC inlet (0 W on a DC EVSE).
     max_dc_kw: Optional[float] = Field(None, gt=0)
+    #: DC current cap (A); ``None`` = only ``max_dc_kw``.
+    max_dc_current_a: Optional[float] = Field(None, gt=0)
+    #: DC taper SoC% -> fraction of ``max_dc_kw``; None = ev.DEFAULT_DC_CURVE.
+    dc_curve: Optional[List[Tuple[float, float]]] = None
+    #: Battery voltage [at 0 % SoC, at 100 % SoC] (V); None = ev.DEFAULT_BATTERY_V.
+    battery_voltage_v: Optional[Tuple[float, float]] = None
     phases: Literal[1, 2, 3] = 1
+    #: Unbalanced AC load (v0.6): relative current weight per EV phase (L1, L2, L3), each in (0, 1].
+    phase_split: Optional[List[float]] = None
     min_current_a: float = Field(6.0, ge=0)
     efficiency: float = Field(0.9, gt=0, le=1)
     curve: Optional[List[Tuple[float, float]]] = None  # SoC% -> fraction of max; None = ev.DEFAULT_CURVE
@@ -254,7 +264,7 @@ class EvModelConfig(StrictModel):
             raise ValueError(f"{POOL!r} is reserved (session.ev_model: {POOL} draws from the vehicle pool)")
         return v
 
-    @field_validator("curve")
+    @field_validator("curve", "dc_curve")
     @classmethod
     def _curve(cls, v: Optional[List[Tuple[float, float]]]) -> Optional[List[Tuple[float, float]]]:
         if v is not None:
@@ -265,13 +275,27 @@ class EvModelConfig(StrictModel):
     def _currents(self) -> "EvModelConfig":
         if self.min_current_a > self.max_current_a:
             raise ValueError("min_current_a must be <= max_current_a")
+        if self.battery_voltage_v is not None and not 0 < self.battery_voltage_v[0] <= self.battery_voltage_v[1]:
+            raise ValueError("battery_voltage_v must be [V at 0 % SoC, V at 100 % SoC], 0 < first <= second")
+        if self.phase_split is not None:
+            validate_phase_split(tuple(self.phase_split), self.phases)
         return self
 
     def to_model(self) -> EvModel:
-        extra = {"curve": tuple(tuple(p) for p in self.curve)} if self.curve is not None else {}
+        extra: Dict[str, Any] = {}
+        if self.curve is not None:
+            extra["curve"] = tuple(tuple(p) for p in self.curve)
+        if self.dc_curve is not None:
+            extra["dc_curve"] = tuple(tuple(p) for p in self.dc_curve)
+        if self.battery_voltage_v is not None:
+            extra["battery_voltage_v"] = tuple(self.battery_voltage_v)
+        if self.phase_split is not None:
+            extra["phase_split"] = tuple(self.phase_split)
         return EvModel(self.id, capacity_kwh=self.capacity_kwh, max_ac_w=self.max_ac_kw * 1000.0,
                        max_current_a=self.max_current_a, phases=self.phases, min_current_a=self.min_current_a,
-                       efficiency=self.efficiency, **extra)
+                       efficiency=self.efficiency,
+                       max_dc_w=None if self.max_dc_kw is None else self.max_dc_kw * 1000.0,
+                       max_dc_current_a=self.max_dc_current_a, **extra)
 
 
 class SessionConfig(StrictModel):
@@ -308,6 +332,17 @@ class MaintenanceConfig(StrictModel):
     #: OCPP 2.0.1 PublishFirmware (L03, the station as a Local Controller): the MD5 check / the publishing fails.
     fail_checksum: bool = False
     fail_publish: bool = False
+    #: v0.6: really transfer the files over HTTP(S) (``runtime.transfer``): UpdateFirmware / SignedUpdateFirmware /
+    #: PublishFirmware download from ``location`` (a signed firmware is verified against its signing certificate),
+    #: GetLog / GetDiagnostics upload a generated log to ``remoteLocation``. Other schemes (ftp://, sftp://) are not
+    #: supported: the attempt fails (DownloadFailed / UploadFailure). ``false`` = the simulated steps above.
+    real_transfer: bool = False
+    #: Timeout of one HTTP request (connect + transfer), seconds.
+    transfer_timeout_s: float = Field(30.0, gt=0, le=3600)
+    #: A download larger than this fails (DownloadFailed).
+    max_download_bytes: int = Field(64 * 1024 * 1024, ge=1)
+    #: HTTP method of a log upload.
+    upload_method: Literal["PUT", "POST"] = "PUT"
 
 
 class MeterOptions(StrictModel):
@@ -325,12 +360,18 @@ class MeterOptions(StrictModel):
     - ``tx_data_max_samples``: at most this many sampled and as many clock-aligned readings are kept for one
       transaction's StopTransaction ``transactionData`` / Ended ``meterValue`` (the oldest is dropped first, with
       one warning per transaction).
-    - ``signed`` (OCPP 2.0.1 / 2.1, v0.4): a signed meter value **stub**. The Device Model gets
-      SampledDataCtrlr.SignReadings / AlignedDataCtrlr.SignReadings (default true) and every sampled value of a
-      reading whose SignReadings is true carries a ``signedMeterValue`` with ``signing_method``,
-      ``encoding_method``, ``public_key`` and a base64 ``signedMeterData`` that only restates the value (no real
-      signature: a CSMS that verifies signatures rejects it). TxStartPoint ``DataSigned`` then starts the
-      transaction with triggerReason ``SignedDataReceived`` (otherwise it acts as ``PowerPathClosed``).
+    - ``signed`` (v0.6: real signatures, :mod:`.runtime.meter_signing`): every energy register reading is signed
+      as OCMF with ECDSA-secp256r1-SHA256 by the charger's own EC P-256 key. OCPP 2.0.1 / 2.1: the Device Model gets
+      SampledDataCtrlr / AlignedDataCtrlr.SignReadings (default true) and SampledDataCtrlr.PublicKeyWithSignedMeterValue
+      (Never / OncePerTransaction / EveryMeterValue, default EveryMeterValue); such a value carries a
+      ``signedMeterValue``. TxStartPoint ``DataSigned`` then starts the transaction with triggerReason
+      ``SignedDataReceived`` (otherwise it acts as ``PowerPathClosed``). OCPP 1.6: each MeterValue (and
+      StopTransaction ``transactionData``) gets one more SampledValue per energy register with ``format``
+      SignedData and the hex of the OCMF text as its value (1.6 §7.47 ValueFormat).
+    - ``signing_key_file``: PEM file of the EC P-256 key (created when missing); ``None`` = next to
+      ``client_key_file`` as ``<id>-meter-key.pem``, or in memory for the run when there is none.
+    - ``signing_method`` / ``encoding_method`` / ``public_key``: reported as given (pre-check knobs: a wrong method or
+      key must make a verifying CSMS fail); ``public_key`` ``None`` = the signing key's (base64 DER).
     """
 
     begin_end_messages: bool = False
@@ -338,10 +379,10 @@ class MeterOptions(StrictModel):
     post_tx_delay_s: float = Field(0.0, ge=0)
     tx_data_max_samples: int = Field(1000, ge=1, le=10000)
     signed: bool = False
-    signing_method: str = Field("OCPPSim-unsigned", min_length=1, max_length=50)
-    encoding_method: str = Field("OCPPSim", min_length=1, max_length=50)
-    #: Base64 text; the default decodes to ``OCPPSim dummy public key``.
-    public_key: str = Field("T0NQUFNpbSBkdW1teSBwdWJsaWMga2V5", min_length=1, max_length=2500)
+    signing_key_file: Optional[QuotedStr] = None
+    signing_method: str = Field("ECDSA-secp256r1-SHA256", min_length=1, max_length=50)
+    encoding_method: str = Field("OCMF", min_length=1, max_length=50)
+    public_key: Optional[str] = Field(None, min_length=1, max_length=2500)
 
 
 class MeterImpairment(StrictModel):
@@ -446,8 +487,88 @@ class ImpairmentConfig(StrictModel):
 #: What the Web API shows instead of a charger password; sent back unchanged it keeps the stored password.
 PASSWORD_MASK = "********"
 
-#: Upper bound for ``connectors`` (simulator limit, not an OCPP one).
+#: Upper bound for ``connectors`` / the connectors of the ``evses`` tree (simulator limit, not an OCPP one).
 MAX_CONNECTORS = 32
+
+
+class ConnectorConfig(StrictModel):
+    """One connector of an ``evses`` entry (OCPP 2.0.1 / 2.1). ``type``: a ConnectorEnumType value (``cType2``,
+    ``cCCS2``, ``cG105`` = CHAdeMO, ``sType2`` ...; 2.1 also takes any other string up to 20 characters);
+    ``None`` = the charger's ``connector_type``. It is Connector.ConnectorType in the Device Model and is matched
+    by a ReserveNow ``connectorType``."""
+    id: int = Field(ge=1)
+    type: Optional[Annotated[QuotedStr, Field(min_length=1, max_length=20)]] = None
+
+
+class EvseConfig(StrictModel):
+    """One EVSE of the ``evses`` tree. Ids are 1, 2, ... in order, the connector ids of an EVSE too (OCPP 2.0.1
+    Part 1: sequential, none skipped). Only one connector of an EVSE is used at a time (E01.FR.14). The supply
+    fields default to the charger's."""
+    id: int = Field(ge=1)
+    connectors: List[ConnectorConfig] = Field(default_factory=lambda: [ConnectorConfig(id=1)], min_length=1)
+    max_power_w: Optional[float] = Field(None, gt=0)
+    phases: Optional[Literal[1, 2, 3]] = None
+    voltage_v: Optional[float] = Field(None, gt=0)
+    #: ``AC`` / ``DC``; ``None`` = DC when every connector type is a DC one (:data:`DC_CONNECTOR_TYPES`), else the
+    #: charger's ``current_type``.
+    current_type: Optional[Literal["AC", "DC"]] = None
+
+    @model_validator(mode="after")
+    def _sequential(self) -> "EvseConfig":
+        ids = [c.id for c in self.connectors]
+        if ids != list(range(1, len(ids) + 1)):
+            raise ValueError(f"evses: EVSE {self.id}: connector ids must be 1, 2, ... in order (got {ids})")
+        return self
+
+
+#: Connector types that only carry DC (CCS Combo 1 / 2, CHAdeMO = cG105, ChaoJi): an EVSE whose connectors all have
+#: one of them is a DC EVSE unless its ``current_type`` says otherwise.
+DC_CONNECTOR_TYPES = frozenset({"cCCS1", "cCCS2", "cG105", "cChaoJi"})
+
+#: ``behaviors`` channels (v0.6): what a behavior may drive (see :class:`ChargerConfig`).
+BEHAVIOR_CHANNELS = ("grid_voltage_v", "grid_frequency_hz", "available_power_w", "ev_max_power_w", "grid_load_w",
+                     "ev_discharge_w")
+
+
+#: Channels that also exist per EVSE as ``<channel>.<evseId>`` (e.g. ``ev_discharge_w.2``: the EV on EVSE 2).
+PER_EVSE_CHANNELS = ("ev_discharge_w",)
+
+
+def _per_evse_channel(ch: str) -> bool:
+    base, _, evse = ch.partition(".")
+    return base in PER_EVSE_CHANNELS and evse.isdigit() and int(evse) >= 1
+
+
+def _behaviors(v: Dict[str, Any]) -> Dict[str, Any]:
+    from sme_sim_common.behaviors import BEHAVIORS
+
+    for ch, spec in v.items():
+        if ch not in BEHAVIOR_CHANNELS and not _per_evse_channel(ch):
+            raise ValueError(f"behaviors: unknown channel {ch!r} (channels: {', '.join(BEHAVIOR_CHANNELS)})")
+        if not isinstance(spec, dict) or not spec.get("type"):
+            raise ValueError(f"behaviors.{ch}: a mapping with a 'type' ({', '.join(BEHAVIORS)})")
+        if spec["type"] not in BEHAVIORS:
+            raise ValueError(f"behaviors.{ch}: unknown behavior type {spec['type']!r} (known: {', '.join(BEHAVIORS)})")
+        if spec["type"] != "replay":  # a replay file is resolved against the config directory at run time
+            from sme_sim_common.behaviors import make_behavior
+
+            try:
+                make_behavior(spec)
+            except Exception as e:  # noqa: BLE001 - any bad spec (type, parameter, expression) is a config error
+                raise ValueError(f"behaviors.{ch}: {e}") from None
+        else:
+            missing = [k for k in ("file", "column") if k not in spec]
+            if missing:
+                raise ValueError(f"behaviors.{ch}: replay needs {', '.join(missing)}")
+    return v
+
+
+class ConnectorPoint(NamedTuple):
+    """A connector as the operator APIs number it (``index``: 1, 2, ... through the EVSEs in order)."""
+    index: int
+    evse_id: int
+    connector_id: int
+    type: Optional[str]
 
 
 def _charger_id(v: str) -> str:
@@ -479,6 +600,10 @@ class ChargerConfig(StrictModel):
     #: Basic Auth username (security profile 1 / 2); ``None`` = the charger id (the OCPP rule). Pre-certification
     #: knob: a CSMS must refuse any other username (2.0.1 TC_A_02).
     basic_auth_user: Optional[QuotedStr] = Field(None, min_length=1)
+    #: Security profile 1 / 2 (v0.6, 2.0.1 TC_A_01 variant): the first handshake of every connection goes without
+    #: the Authorization header; only when the CSMS answers HTTP 401 the charger retries at once with Basic Auth
+    #: (an HTTP client answering a challenge). ``false`` = send the credentials with the first handshake.
+    basic_auth_on_challenge: bool = False
     #: Sec-WebSocket-Protocol values the charger offers, in order; ``None`` = only its own (``ocpp1.6`` /
     #: ``ocpp2.0.1`` / ``ocpp2.1``). Pre-certification knob (1.6 TC_088): offer e.g. ``[ocpp0.1]`` and the CSMS
     #: must refuse; the CSMS must always select the charger's own subprotocol, else the connection fails.
@@ -486,6 +611,9 @@ class ChargerConfig(StrictModel):
     #: Hash algorithm of the CertificateHashData GetInstalledCertificateIds reports (the station picks one; the
     #: scenario op ``set_variable`` OCPPSim.CertificateHashAlgorithm changes it at run time).
     certificate_hash_algorithm: Literal["SHA256", "SHA384", "SHA512"] = "SHA256"
+    #: OCPP 1.6 UnlockConnector answer (§5.18): ``UnlockFailed`` = the lock did not open, ``NotSupported`` = no
+    #: connector lock. A running transaction is stopped first unless NotSupported.
+    unlock_result: Literal["Unlocked", "UnlockFailed", "NotSupported"] = "Unlocked"
     # BootNotification identity; lengths are the 1.6 CiString limits (chargePointVendor/Model 20,
     # chargePointSerialNumber 25, firmwareVersion 50).
     vendor: QuotedStr = Field("SmartEdge", min_length=1, max_length=20)
@@ -493,6 +621,12 @@ class ChargerConfig(StrictModel):
     serial: Optional[QuotedStr] = Field(None, max_length=25)
     firmware: Optional[QuotedStr] = Field("0.1.0", max_length=50)
     connectors: int = Field(1, ge=1, le=MAX_CONNECTORS)
+    #: OCPP 2.0.1 / 2.1 only: EVSEs with one or more connectors (exclusive with ``connectors``); ``None`` =
+    #: ``connectors`` EVSEs with one connector each.
+    evses: Optional[List[EvseConfig]] = Field(None, min_length=1)
+    #: OCPP 2.0.1 / 2.1 only: the connector type of every connector without its own ``type`` (``None`` = not
+    #: reported, Connector.ConnectorType ``Unknown``).
+    connector_type: Optional[Annotated[QuotedStr, Field(min_length=1, max_length=20)]] = None
     config_keys: Dict[str, Annotated[str, BeforeValidator(_key_value)]] = Field(default_factory=dict)
     auth_mode: Literal["local_only", "csms_only", "local_then_csms", "accept_all"] = "local_then_csms"
     id_tags: List[Annotated[QuotedStr, Field(min_length=1, max_length=20)]] = Field(default_factory=list)
@@ -513,6 +647,14 @@ class ChargerConfig(StrictModel):
     #: Grid voltage in V at start (OCPP 2.1 DER VoltWatt / VoltVar, R04), in the terms of ``voltage_v`` (line-to-line
     #: with ``line_to_line``); ``None`` = ``voltage_v``, the nominal. Changed at run time by set_voltage.
     grid_voltage_v: Optional[float] = Field(None, gt=0, le=1000)
+    #: ``DC`` (v0.6): every EVSE charges DC (the EV's battery voltage, DC taper and ``max_dc_kw``); ``voltage_v`` /
+    #: ``phases`` are then the AC input. ``None`` = AC, except an EVSE whose connectors are all DC types
+    #: (:data:`DC_CONNECTOR_TYPES`). An explicit value wins over the connector types; an ``evses`` entry's own
+    #: ``current_type`` wins over both.
+    current_type: Optional[Literal["AC", "DC"]] = None
+    #: Values driven by ``sme_sim_common.behaviors`` each tick (v0.6), channel -> behavior spec; channels:
+    #: :data:`BEHAVIOR_CHANNELS`.
+    behaviors: Annotated[Dict[str, Any], AfterValidator(_behaviors)] = Field(default_factory=dict)
     #: Power ramp in W per simulated second (``None`` = step change).
     ramp_up_w_per_s: Optional[float] = Field(None, gt=0)
     ramp_down_w_per_s: Optional[float] = Field(None, gt=0)
@@ -530,6 +672,25 @@ class ChargerConfig(StrictModel):
     #: OCPP 2.1 only (G01): how a connector status change is reported - StatusNotification (default, as 0.3.1),
     #: NotifyEvent (Connector.AvailabilityState) or both. Rejected for 1.6 / 2.0.1 chargers unless ``status``.
     availability_report: Literal["status", "event", "both"] = "status"
+    #: OCPP 2.1 only (Q09): initial V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] in W
+    #: (the station's total load); unset = a LocalLoadBalancing profile is Rejected ``MissingDevModelInfo``.
+    llb_upper_threshold_w: Optional[float] = None
+    llb_lower_threshold_w: Optional[float] = None
+    #: OCPP 2.1 only (F06.FR.18): the custom triggers TriggerMessage ``CustomTrigger`` accepts, reported as
+    #: CustomizationCtrlr.CustomTriggers; each sends a DataTransfer with messageId = its name.
+    custom_triggers: List[Annotated[QuotedStr, Field(min_length=1, max_length=50, pattern=r"^[^,]+$")]] = Field(
+        default_factory=list)
+    #: OCPP 2.1 battery swap (S01 - S04): how long the driver takes to insert the returned battery / to take the
+    #: offered one (s, station clock; 0 = at once; BatterySwapCtrlr.Timeout[In] / [Out] apply), and the time a
+    #: returned battery needs to recharge from 0 to 100 % SoC (S04).
+    battery_swap_in_delay_s: float = Field(0.0, ge=0)
+    battery_swap_out_delay_s: float = Field(0.0, ge=0)
+    battery_recharge_s: float = Field(3600.0, ge=0)
+    #: OCPP 2.1 battery swap (S04): EVSE ids that are battery slots. Each holds at most one battery, which charges
+    #: in its own transaction (BatterySwapCtrlr.IdToken / NoAuthorization); no vehicle charges there. Empty (the
+    #: default) = the S01 - S03 swap uses any free EVSE and a returned battery recharges on a timer
+    #: (``battery_recharge_s``).
+    battery_swap_slots: List[Annotated[int, Field(ge=1)]] = Field(default_factory=list)
     #: Charger template (:mod:`.templates_builtin`): the template fields this charger does not set come from it.
     template: Optional[Annotated[QuotedStr, Field(min_length=1)]] = None
     #: Template parameters (``{param}`` placeholders of a user template), overriding the template's defaults.
@@ -541,8 +702,88 @@ class ChargerConfig(StrictModel):
         if isinstance(data, dict) and data.get("template") is not None:
             from .templates_builtin import expand_charger  # lazy: the templates module imports this one
 
+            own = {k for k, v in data.items() if v is not None}
             data = expand_charger(data)
+            # the charger's own ``connectors`` / ``evses`` replaces the other one coming from the template
+            for mine, theirs in (("evses", "connectors"), ("connectors", "evses")):
+                if mine in own and theirs not in own:
+                    data = {k: v for k, v in data.items() if k != theirs}
         return data
+
+    @model_validator(mode="after")
+    def _check_evses(self) -> "ChargerConfig":
+        slots = self.battery_swap_slots
+        if len(set(slots)) != len(slots) or any(s > self.evse_count for s in slots):
+            raise ValueError(f"charger {self.id!r}: battery_swap_slots must be distinct EVSE ids 1..{self.evse_count} "
+                             f"(got {slots})")
+        if self.evses is None:
+            return self
+        if "connectors" in self.model_fields_set:
+            raise ValueError(f"charger {self.id!r}: connectors and evses are exclusive (evses: the EVSEs with "
+                             "their connectors; connectors: N = N EVSEs with one connector each)")
+        ids = [e.id for e in self.evses]
+        if ids != list(range(1, len(ids) + 1)):
+            raise ValueError(f"charger {self.id!r}: evses ids must be 1, 2, ... in order (got {ids})")
+        if self.connector_total > MAX_CONNECTORS:
+            raise ValueError(f"charger {self.id!r}: {self.connector_total} connectors in evses (at most "
+                             f"{MAX_CONNECTORS})")
+        return self
+
+    @property
+    def evse_tree(self) -> List[EvseConfig]:
+        """The EVSEs: ``evses``, else ``connectors`` EVSEs with one connector each."""
+        if self.evses is not None:
+            return self.evses
+        return [EvseConfig(id=i) for i in range(1, self.connectors + 1)]
+
+    @property
+    def evse_count(self) -> int:
+        return len(self.evses) if self.evses is not None else self.connectors
+
+    @property
+    def connector_total(self) -> int:
+        """All connectors (the operator APIs' connector numbers are 1 .. this)."""
+        return sum(len(e.connectors) for e in self.evses) if self.evses is not None else self.connectors
+
+    def connector_points(self) -> List[ConnectorPoint]:
+        """Every connector in operator-API order: EVSE 1 connector 1, EVSE 1 connector 2, ..., EVSE 2 ...; with
+        ``connectors: N`` connector ``i`` is EVSE ``i`` connector 1."""
+        out: List[ConnectorPoint] = []
+        for e in self.evse_tree:
+            for c in e.connectors:
+                out.append(ConnectorPoint(len(out) + 1, e.id, c.id, c.type or self.connector_type))
+        return out
+
+    def _evse_cfg(self, evse_id: int) -> Optional[EvseConfig]:
+        return self.evses[evse_id - 1] if self.evses is not None and 1 <= evse_id <= len(self.evses) else None
+
+    def evse_max_power_w(self, evse_id: int) -> float:
+        """The hardware limit of an EVSE (its ``max_power_w``, else the charger's)."""
+        e = self._evse_cfg(evse_id)
+        return e.max_power_w if e is not None and e.max_power_w is not None else self.max_power_w
+
+    def evse_supply(self, evse_id: int) -> Tuple[float, int]:
+        """(voltage_v, phases) of an EVSE (its own, else the charger's)."""
+        e = self._evse_cfg(evse_id)
+        v = e.voltage_v if e is not None and e.voltage_v is not None else self.voltage_v
+        ph = e.phases if e is not None and e.phases is not None else self.phases
+        return v, ph
+
+    def evse_dc(self, evse_id: int) -> bool:
+        """Whether an EVSE charges DC: its own ``current_type``, else the charger's, else DC when all its connector
+        types are DC ones (:data:`DC_CONNECTOR_TYPES`)."""
+        e = self._evse_cfg(evse_id)
+        if e is not None and e.current_type is not None:
+            return e.current_type == "DC"
+        if self.current_type is not None:
+            return self.current_type == "DC"
+        types = [c.type or self.connector_type for c in e.connectors] if e is not None else [self.connector_type]
+        return all(t in DC_CONNECTOR_TYPES for t in types)
+
+    @property
+    def station_max_power_w(self) -> float:
+        """The sum of the EVSE hardware limits."""
+        return sum(self.evse_max_power_w(i) for i in range(1, self.evse_count + 1))
 
     @model_serializer(mode="wrap")
     def _without_template_values(self, handler, info: SerializationInfo):
@@ -552,6 +793,9 @@ class ChargerConfig(StrictModel):
         # template to the template's value on the next load. Dict / model fields (``config_keys``, ``session``,
         # ``maintenance``) are diffed per key, so only the keys the charger changed are written.
         out = handler(self)
+        if self.evses is not None and isinstance(out, dict):
+            # ``connectors`` (its default) and ``evses`` are exclusive: a dump with both would not load again.
+            out.pop("connectors", None)
         if self.template is None or not isinstance(out, dict):
             return out
         from .templates_builtin import template_values
@@ -575,6 +819,13 @@ class ChargerConfig(StrictModel):
     def _unique_tags(cls, v: List[str]) -> List[str]:
         if len(set(v)) != len(v):
             raise ValueError("duplicate id_tags")
+        return v
+
+    @field_validator("custom_triggers")
+    @classmethod
+    def _unique_triggers(cls, v: List[str]) -> List[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("duplicate custom_triggers")
         return v
 
 
@@ -629,8 +880,10 @@ class MiniCsmsPlanItem(StrictModel):
     """One scheduled CALL: ``action`` with ``payload`` sent ``at_s`` seconds after the trigger ``after``."""
 
     at_s: float = Field(0.0, ge=0)
-    #: ``boot`` = the first Accepted BootNotification of a connection; ``connect`` = the WebSocket connection.
-    after: Literal["boot", "connect"] = "boot"
+    #: ``boot`` = the first Accepted BootNotification of a connection; ``connect`` = the WebSocket connection;
+    #: ``transaction`` = the first transaction started on the connection (string values ``"${transactionId}"`` /
+    #: ``"${evseId}"`` in the payload are replaced by its ids, ``csms.plan.PLACEHOLDERS``).
+    after: Literal["boot", "connect", "transaction"] = "boot"
     action: QuotedStr = Field(min_length=1)
     payload: Dict[str, Any] = Field(default_factory=dict)
     #: Only stations with this id (shell-style pattern, e.g. ``"CP-*"``); ``None`` = every station.
@@ -705,11 +958,18 @@ class MiniCsmsConfig(StrictModel):
     @model_validator(mode="after")
     def _check_plan(self) -> "MiniCsmsConfig":
         from .csms.handlers import check_outbound  # lazy: config imports no protocol stack at module level
+        from .csms.plan import SAMPLE_VALUES, placeholders_in, substitute
 
         for i, item in enumerate(self.plan):
+            used = placeholders_in(item.payload) if item.after != "transaction" else []
+            if used:
+                raise ValueError(f"mini_csms.plan[{i}] ({item.action}): placeholder {', '.join(used)} needs "
+                                 f"after: transaction (it is {item.after!r})")
             for version in [item.ocpp_version] if item.ocpp_version else self.versions:
+                payload = substitute(item.payload, SAMPLE_VALUES[version]) if item.after == "transaction" \
+                    else item.payload
                 try:
-                    check_outbound(version, item.action, item.payload)
+                    check_outbound(version, item.action, payload)
                 except ValueError as e:
                     raise ValueError(f"mini_csms.plan[{i}] ({item.action}, OCPP {version}): {e}") from None
         return self
@@ -828,6 +1088,11 @@ class SimConfig(StrictModel):
             self._check_profile(c)
             self._check_variables(c)
             self._check_availability_report(c)
+            self._check_evse_tree(c)
+            version = c.ocpp_version or self.csms_defaults.ocpp_version
+            if "grid_frequency_hz" in c.behaviors and version != "2.1":
+                raise ValueError(f"charger {c.id!r}: behaviors.grid_frequency_hz is for OCPP 2.1 chargers (this one "
+                                 f"is {version}; the grid frequency only drives 2.1 LocalFrequency / DER)")
             if c.session.ev_model == POOL:
                 try:
                     self.vehicle_pool(c)
@@ -843,6 +1108,35 @@ class SimConfig(StrictModel):
         if c.availability_report != "status" and version != "2.1":
             raise ValueError(f"charger {c.id!r}: availability_report {c.availability_report!r} is for OCPP 2.1 "
                              f"chargers (this one is {version}; 1.6 / 2.0.1 report StatusNotification only)")
+        if c.custom_triggers and version != "2.1":
+            raise ValueError(f"charger {c.id!r}: custom_triggers is for OCPP 2.1 chargers (this one is {version})")
+        if c.battery_swap_slots and version != "2.1":
+            raise ValueError(f"charger {c.id!r}: battery_swap_slots is for OCPP 2.1 chargers (this one is {version})")
+        up, low = c.llb_upper_threshold_w, c.llb_lower_threshold_w
+        if (up is not None or low is not None) and version != "2.1":
+            raise ValueError(f"charger {c.id!r}: llb_upper_threshold_w / llb_lower_threshold_w are for OCPP 2.1 "
+                             f"chargers (this one is {version})")
+        if up is not None and low is not None and up <= low:
+            raise ValueError(f"charger {c.id!r}: llb_upper_threshold_w ({up:g}) must be above "
+                             f"llb_lower_threshold_w ({low:g})")
+
+    def _check_evse_tree(self, c: ChargerConfig) -> None:
+        version = c.ocpp_version or self.csms_defaults.ocpp_version
+        if version not in ("2.0.1", "2.1"):
+            for name in ("evses", "connector_type"):
+                if getattr(c, name) is not None:
+                    raise ValueError(f"charger {c.id!r}: {name} is for OCPP 2.0.1 / 2.1 chargers (this one is "
+                                     f"{version}; use connectors: N)")
+            return
+        if version == "2.0.1":  # 2.1 also takes a custom type (string[20])
+            from .protocol.v201.enums import ConnectorEnumType  # lazy: config imports no protocol stack
+
+            known = {x.value for x in ConnectorEnumType} | {"cGBT", "cChaoJi", "OppCharge"}  # + Appendices 2.13.4
+            for p in c.connector_points():
+                if p.type is not None and p.type not in known:
+                    raise ValueError(f"charger {c.id!r}: EVSE {p.evse_id} connector {p.connector_id}: unknown "
+                                     f"connector type {p.type!r} (OCPP 2.0.1 ConnectorEnumType: "
+                                     f"{', '.join(sorted(known))})")
 
     def _check_variables(self, c: ChargerConfig) -> None:
         if not c.variables:
@@ -857,6 +1151,13 @@ class SimConfig(StrictModel):
             check_charger(c)
         except ValueError as e:
             raise ValueError(f"charger {c.id!r}: {e}") from None
+
+    def slot_warnings(self) -> List[str]:
+        """Chargers with a single battery swap slot: a swap needs an empty slot for the returned battery and
+        another one holding a charged battery, so such a station can never swap (S03 / S04)."""
+        return [f"charger {c.id!r}: battery_swap_slots has a single slot ({c.battery_swap_slots[0]}): a swap needs "
+                "an empty slot and a charged battery in another one, so this station can never swap"
+                for c in self.chargers if len(c.battery_swap_slots) == 1]
 
     def soc_warnings(self) -> List[str]:
         """``ev_models`` entries whose initial SoC may reach their target (such a session starts SuspendedEV).
@@ -911,15 +1212,31 @@ class SimConfig(StrictModel):
 
 
 def parse_text(text: str) -> SimConfig:
-    """Validate a YAML document; :meth:`SimConfig.soc_warnings` are logged as warnings."""
+    """Validate a YAML document; :meth:`SimConfig.soc_warnings` / :meth:`SimConfig.slot_warnings` are logged as
+    warnings."""
     cfg = SimConfig.model_validate(yaml.safe_load(text) or {})
-    for w in cfg.soc_warnings():
+    for w in (*cfg.soc_warnings(), *cfg.slot_warnings()):
         log.warning("%s", w)
     return cfg
 
 
 def load_file(path: Union[str, Path]) -> SimConfig:
-    return parse_text(Path(path).read_text(encoding="utf-8"))
+    config = parse_text(Path(path).read_text(encoding="utf-8"))
+    check_behavior_files(config, Path(path).resolve().parent)
+    return config
+
+
+def check_behavior_files(config: SimConfig, base_dir: Path) -> None:
+    """A ``replay`` behavior's CSV must exist (a relative ``file`` is resolved against ``base_dir``, the config
+    file's directory); raises ValueError otherwise."""
+    for c in config.chargers:
+        for ch, spec in c.behaviors.items():
+            if spec.get("type") != "replay":
+                continue
+            p = Path(str(spec["file"]))
+            p = p if p.is_absolute() else base_dir / p
+            if not p.is_file():
+                raise ValueError(f"charger {c.id!r}: behaviors.{ch}: replay file {str(p)!r} not found")
 
 
 #: Top-level blocks :func:`write_back` may rewrite, and their value when everything in them is default.

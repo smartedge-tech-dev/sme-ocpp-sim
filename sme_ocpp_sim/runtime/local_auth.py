@@ -169,6 +169,8 @@ class Reservation:
     timer: Optional[asyncio.TimerHandle] = None
     #: Connector / EVSE whose waiting token claimed this reservation (module docstring), ``None`` = unclaimed.
     claimed_by: Optional[int] = None
+    #: 2.0.1 ``connectorType`` of a reservation without ``evseId`` (only an EVSE with such a connector serves it).
+    connector_type: Optional[str] = None
 
     def matches(self, token: str, parent_id_token: Optional[str] = None) -> bool:
         """The presented token is the reserved one, or its parent / group is the reservation's (module docstring)."""

@@ -58,7 +58,8 @@ mini_csms:
   enabled: true
   plan:
     - at_s: 30              # 触发后的秒数
-      after: boot           # boot = 连接后首次被接受的 BootNotification，connect = WebSocket 连接时
+      after: boot           # boot = 连接后首次被接受的 BootNotification，connect = WebSocket 连接时，
+                            # transaction = 首个开始的交易（见下文）
       ocpp_version: "1.6"   # 仅该版本的站点（省略：所有已启用版本）
       charger: "CP-*"       # 仅匹配的站点 ID（省略：所有站点）
       action: SetChargingProfile
@@ -76,6 +77,39 @@ mini_csms:
 
 载荷按报文形式（camelCase）书写，加载配置时用 schema 校验。省略 `ocpp_version` 时载荷必须适用于所有已启用版本，因此版本特有的
 动作需要指定。每项在每次连接中发送一次；站点重连后计划重新执行。
+
+### 交易触发（V2X 放电）
+
+`after: transaction` 在站点于该连接上开始的首个交易（1.6 StartTransaction，2.0.1 / 2.1 为新交易的 TransactionEvent）的应答
+（对该 CALL 的 CALLRESULT）发出后触发（以 CALLERROR 应答时不触发）。其载荷中的字符串值 `"${transactionId}"` 和
+`"${evseId}"` 会被替换为该交易的 ID 和 EVSE ID（1.6 为 connectorId），因此计划项可以指定正在进行的交易。占位符没有值
+（无 `evse` 的 TransactionEvent 的 `${evseId}`）的计划项不发送，并显示为错误；占位符只能用于 `after: transaction`。
+例如让 EV 放电（V2X）的 2.1 TxProfile：
+
+```yaml
+mini_csms:
+  plan:
+    - at_s: 5
+      after: transaction
+      ocpp_version: "2.1"
+      action: SetChargingProfile
+      payload:
+        evseId: "${evseId}"
+        chargingProfile:
+          id: 21
+          stackLevel: 0
+          chargingProfilePurpose: TxProfile
+          chargingProfileKind: Relative
+          transactionId: "${transactionId}"
+          chargingSchedule:
+            - id: 1
+              chargingRateUnit: W
+              chargingSchedulePeriod:
+                - { startPeriod: 0, operationMode: CentralSetpoint, setpoint: -5000, dischargeLimit: -7000 }
+```
+
+之后充电桩报告负功率（放电，`Energy.Active.Export.Register` 增加），直到 EV 达到最低 SoC 或 profile 被清除。加载配置时用示例
+ID 校验载荷。同一连接上之后的交易不会再次触发。
 
 ## 测试真实充电桩
 

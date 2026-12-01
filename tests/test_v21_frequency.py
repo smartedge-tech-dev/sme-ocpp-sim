@@ -145,6 +145,43 @@ def test_local_frequency_afrr_and_evse_sleep_round_trip():
     asyncio.run(main())
 
 
+def test_snapshot_fast_paths_match_the_full_evaluation():
+    """The snapshot (built for every charger on each Web UI push) skips the composite while no installed period
+    has evseSleep, and the display-message ordering while there is no message. Each mutation shows at once in
+    the very next snapshot (no cache) and equals the full evaluation."""
+    v = _validator()
+
+    async def main():
+        async def with_csms(csms, url):
+            async def body(rt):
+                tx = await _charging(rt, csms)
+                st, e = rt.station, rt.station.evses[1]
+
+                def evse_sleep():
+                    c = next(x for x in rt.snapshot()["connectors"] if x["evse_id"] == 1 and not x["in_use_by"])
+                    assert c["evse_sleep"] == (e.tx is not None and st._setting(e).evse_sleep)  # the full path
+                    return c["evse_sleep"]
+                assert evse_sleep() is False
+                plain = _wire([{"startPeriod": 0, "limit": 3000}], tx=tx, pid=4)
+                assert (await _call(csms, v, "SetChargingProfile", _set(1, plain)))["status"] == "Accepted"
+                assert evse_sleep() is False
+                sleep = _wire([{"startPeriod": 0, "operationMode": "Idle", "evseSleep": True}], tx=tx, pid=5,
+                              stack=1)
+                assert (await _call(csms, v, "SetChargingProfile", _set(1, sleep)))["status"] == "Accepted"
+                assert evse_sleep() is True
+                assert (await _call(csms, v, "ClearChargingProfile", {"chargingProfileId": 5}))["status"] == \
+                    "Accepted"
+                assert evse_sleep() is False
+                assert [m for m in rt.snapshot()["display_messages"] if m.get("source") is None] == []
+                msg = {"message": {"id": 7, "priority": "InFront", "message": {"format": "UTF8", "content": "hi"}}}
+                assert (await _call(csms, v, "SetDisplayMessage", msg))["status"] == "Accepted"
+                views = rt.snapshot()["display_messages"]
+                assert views[0]["id"] == 7 and views[0]["active"] and views[0]["content"] == "hi"
+            await _with_charger(url, "2.1", body, **METERED)
+        await _with_csms(_cfg(), with_csms)
+    asyncio.run(main())
+
+
 def test_notify_priority_charging_is_queued_while_offline():
     v = _validator()
 

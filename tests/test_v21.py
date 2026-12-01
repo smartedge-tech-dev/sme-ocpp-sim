@@ -241,17 +241,19 @@ def _station21():
     return rt, rt.station
 
 
-@pytest.mark.parametrize("reset_type", ["Immediate", "ImmediateAndResume"])
-def test_reset_immediate_and_resume_behaves_like_immediate(reset_type):
+def test_reset_immediate_and_resume_needs_a_resumption_timeout():
     rt, st = _station21()
     later = []
     rt.after_reply = later.append
-    res = c21.dump(asyncio.run(st.handle(c21.parse("Reset", {"type": reset_type})[0])))
-    assert res == {"status": "Accepted"}
-    assert later == [st._do_reset]
+    res = c21.dump(asyncio.run(st.handle(c21.parse("Reset", {"type": "ImmediateAndResume"})[0])))
+    assert res == {"status": "Rejected", "statusInfo": {"reasonCode": "NoTxResumption"}}  # B13.FR.01
+    st.dm.put(("TxCtrlr", "TxResumptionTimeout"), "60")
+    res = c21.dump(asyncio.run(st.handle(c21.parse("Reset", {"type": "ImmediateAndResume"})[0])))
+    assert res == {"status": "Accepted"}  # no transaction: as Immediate (B13.FR.02)
+    assert later == [st._prepare_resume, st._do_reset]
 
 
-def test_trigger_message_custom_trigger_is_not_implemented():
+def test_trigger_message_undeclared_custom_trigger_is_not_implemented():
     rt, st = _station21()
     req = {"requestedMessage": "CustomTrigger", "customTrigger": "x"}
     assert c21.dump(asyncio.run(st.handle(c21.parse("TriggerMessage", req)[0])))["status"] == "NotImplemented"
@@ -342,11 +344,10 @@ def test_store_and_ack_answers_are_schema_valid():
     assert call("ClearDERControl", {"isDefault": False, "controlId": "C1"}) == {"status": "NotFound"}
 
 
-@pytest.mark.parametrize("action", ["RequestBatterySwap", "NotifyWebPaymentStarted"])
-def test_not_implemented_2_1_messages(action):
-    with pytest.raises(CallError) as ei:
-        c21.parse(action, {})
-    assert ei.value.code == "NotImplemented"
+def test_every_2_1_csms_message_has_a_model():
+    for action in ("RequestBatterySwap", "NotifyWebPaymentStarted"):
+        assert action in c21.ACTIONS and action not in c21.CS_ACTIONS
+    assert "BatterySwap" in c21.CS_ACTIONS
 
 
 # ---------------------------------------------------------------------- outbound messages vs the 2.1 schemas
