@@ -22,10 +22,13 @@ NEW_ACTIONS = (
     # periodic event streams (NotifyPeriodicEventStream is a SEND without a Request / Response model pair)
     "ReportDERControl", "PullDynamicScheduleUpdate", "NotifyPriorityCharging", "NotifyDERStartStop",
     "NotifyDERAlarm", "OpenPeriodicEventStream", "ClosePeriodicEventStream", "BatterySwap",
+    # CS -> CSMS, payment (C18 / C21)
+    "VatNumberValidation", "NotifySettlement",
 )
 #: CS -> CSMS actions among :data:`NEW_ACTIONS` (not answered by the station).
 CS_ACTIONS = ("ReportDERControl", "PullDynamicScheduleUpdate", "NotifyPriorityCharging", "NotifyDERStartStop",
-              "NotifyDERAlarm", "OpenPeriodicEventStream", "ClosePeriodicEventStream", "BatterySwap")
+              "NotifyDERAlarm", "OpenPeriodicEventStream", "ClosePeriodicEventStream", "BatterySwap",
+              "VatNumberValidation", "NotifySettlement")
 ACTIONS = tuple(m201.ACTIONS) + NEW_ACTIONS
 
 REQUESTS = {a: getattr(m, f"{a}Request") for a in ACTIONS}

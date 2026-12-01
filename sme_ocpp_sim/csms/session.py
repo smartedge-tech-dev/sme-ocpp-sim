@@ -62,6 +62,10 @@ class CpSession:
         self.warnings: deque = deque(maxlen=MAX_WARNINGS)
         self.calls: deque = deque(maxlen=MAX_CALLS)
         self.plan: List[dict] = []   # filled by the plan runner (its live item states)
+        #: MessageId of an inbound CALL that started a transaction -> its placeholder values (``plan.PLACEHOLDERS``).
+        #: The server fires the plan's ``transaction`` trigger with them once the CALLRESULT with that id went out
+        #: (a CALLERROR with that id drops them), so a CALL whose answer never goes out fires nothing.
+        self.started_tx: Dict[str, Dict[str, Any]] = {}
         #: 2.1: chargingProfileId -> current period values of the Dynamic profiles sent (``handlers.remember_dynamic``).
         self.dynamic_profiles: Dict[int, dict] = {}
         #: chargingProfileId -> (evseId, purpose, stackLevel) of those profiles, to match ClearChargingProfile criteria.
@@ -150,6 +154,7 @@ class CpSession:
     def closed(self) -> None:
         self.connected = False
         self.disconnected_at = self._clock()
+        self.started_tx.clear()  # no answer goes out on a closed connection: nothing left to fire
 
     # ------------------------------------------------------------ views
 

@@ -793,6 +793,9 @@ class ChargerConfig(StrictModel):
         # template to the template's value on the next load. Dict / model fields (``config_keys``, ``session``,
         # ``maintenance``) are diffed per key, so only the keys the charger changed are written.
         out = handler(self)
+        if self.evses is not None and isinstance(out, dict):
+            # ``connectors`` (its default) and ``evses`` are exclusive: a dump with both would not load again.
+            out.pop("connectors", None)
         if self.template is None or not isinstance(out, dict):
             return out
         from .templates_builtin import template_values
@@ -877,8 +880,10 @@ class MiniCsmsPlanItem(StrictModel):
     """One scheduled CALL: ``action`` with ``payload`` sent ``at_s`` seconds after the trigger ``after``."""
 
     at_s: float = Field(0.0, ge=0)
-    #: ``boot`` = the first Accepted BootNotification of a connection; ``connect`` = the WebSocket connection.
-    after: Literal["boot", "connect"] = "boot"
+    #: ``boot`` = the first Accepted BootNotification of a connection; ``connect`` = the WebSocket connection;
+    #: ``transaction`` = the first transaction started on the connection (string values ``"${transactionId}"`` /
+    #: ``"${evseId}"`` in the payload are replaced by its ids, ``csms.plan.PLACEHOLDERS``).
+    after: Literal["boot", "connect", "transaction"] = "boot"
     action: QuotedStr = Field(min_length=1)
     payload: Dict[str, Any] = Field(default_factory=dict)
     #: Only stations with this id (shell-style pattern, e.g. ``"CP-*"``); ``None`` = every station.
@@ -953,11 +958,18 @@ class MiniCsmsConfig(StrictModel):
     @model_validator(mode="after")
     def _check_plan(self) -> "MiniCsmsConfig":
         from .csms.handlers import check_outbound  # lazy: config imports no protocol stack at module level
+        from .csms.plan import SAMPLE_VALUES, placeholders_in, substitute
 
         for i, item in enumerate(self.plan):
+            used = placeholders_in(item.payload) if item.after != "transaction" else []
+            if used:
+                raise ValueError(f"mini_csms.plan[{i}] ({item.action}): placeholder {', '.join(used)} needs "
+                                 f"after: transaction (it is {item.after!r})")
             for version in [item.ocpp_version] if item.ocpp_version else self.versions:
+                payload = substitute(item.payload, SAMPLE_VALUES[version]) if item.after == "transaction" \
+                    else item.payload
                 try:
-                    check_outbound(version, item.action, item.payload)
+                    check_outbound(version, item.action, payload)
                 except ValueError as e:
                     raise ValueError(f"mini_csms.plan[{i}] ({item.action}, OCPP {version}): {e}") from None
         return self

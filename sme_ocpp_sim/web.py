@@ -37,6 +37,11 @@ plug ... clear-fault, drop, impairments PUT, send - call :mod:`.scenario.ops`, s
   and sends NotifyChargingLimit / ClearedChargingLimit; a version without external limits (1.6) answers 400;
 * ``POST /api/chargers/{id}/der-alarm`` - body ``{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage",
   "alarm_ended": false}``: an OCPP 2.1 NotifyDERAlarm (R05; not sent while offline); another version answers 400;
+* ``POST /api/chargers/{id}/{priority-charging,battery-swap}`` - OCPP 2.1 local priority charging (K22) and battery
+  swap (S01 / S03); another version answers 400;
+* ``POST /api/chargers/{id}/{card-payment,vat-number-validation,settlement}`` - OCPP 2.1 payment: card payment at
+  the simulated payment terminal (C18, settled with NotifySettlement when the transaction ends, C21),
+  VatNumberValidation (C18.FR.08) and a NotifySettlement now (C21 / C24); another version answers 400;
 * ``GET /api/frames?since=&until=&charger=&action=&dir=&limit=`` / ``GET /api/frames.jsonl?<same>`` - the frame
   log (the JSON Lines export is streamed; without ``limit`` it holds every matching entry in the buffer; ``until``
   = only entries with ``seq <= until``, so ``since=n-1&until=n`` is the exact entry ``n``); ``?format=v1`` adds a
@@ -214,6 +219,44 @@ class BatterySwapBody(BaseModel):
     batteries: Optional[int] = Field(None, ge=0, le=1000)
     in_delay_s: Optional[float] = Field(None, ge=0, le=86400)
     out_delay_s: Optional[float] = Field(None, ge=0, le=86400)
+
+
+class CardPaymentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    connector: int = Field(1, ge=1)
+    psp_ref: Optional[str] = Field(None, min_length=1, max_length=255)
+    amount: Optional[float] = Field(None, gt=0)
+    settlement: Literal["Settled", "Rejected", "Failed"] = "Settled"
+
+
+class VatNumberBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    vat_number: str = Field(..., min_length=1, max_length=20)
+    evse_id: Optional[int] = Field(None, ge=1)
+
+
+class VatCompanyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(..., min_length=1, max_length=50)
+    address1: str = Field(..., min_length=1, max_length=100)
+    address2: Optional[str] = Field(None, max_length=100)
+    city: str = Field(..., min_length=1, max_length=100)
+    postal_code: Optional[str] = Field(None, max_length=20)
+    country: str = Field(..., min_length=1, max_length=50)
+
+
+class SettlementBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    psp_ref: str = Field(..., min_length=1, max_length=255)
+    status: Literal["Settled", "Canceled", "Rejected", "Failed"] = "Settled"
+    amount: float = 0.0
+    settlement_time: Optional[datetime] = None
+    transaction_id: Optional[str] = Field(None, min_length=1, max_length=36)
+    status_info: Optional[str] = Field(None, max_length=500)
+    receipt_id: Optional[str] = Field(None, max_length=50)
+    receipt_url: Optional[str] = Field(None, max_length=2000)
+    vat_number: Optional[str] = Field(None, max_length=20)
+    vat_company: Optional[VatCompanyBody] = None
 
 
 class PriorityChargingBody(BaseModel):
@@ -681,6 +724,22 @@ def _router(engine: OcppEngine) -> APIRouter:
     async def battery_swap(cid: str, body: BatterySwapBody):
         return await _act(ops.battery_swap(engine, cid, body.id_tag, body.batteries, body.in_delay_s,
                                              body.out_delay_s))
+
+    @r.post("/chargers/{cid}/card-payment", summary="Pay by card at the payment terminal (OCPP 2.1 C18 / C21)")
+    async def card_payment(cid: str, body: CardPaymentBody = Body(default_factory=CardPaymentBody)):
+        return await _act(ops.card_payment(engine, cid, body.connector, body.psp_ref, body.amount,
+                                           body.settlement))
+
+    @r.post("/chargers/{cid}/vat-number-validation", summary="Validate a VAT number (VatNumberValidation, OCPP 2.1)")
+    async def vat_number_validation(cid: str, body: VatNumberBody):
+        return await _act(ops.vat_number_validation(engine, cid, body.vat_number, body.evse_id))
+
+    @r.post("/chargers/{cid}/settlement", summary="Send a NotifySettlement (OCPP 2.1 C21 / C24)")
+    async def settlement(cid: str, body: SettlementBody):
+        opt = body.model_dump(exclude_none=True, exclude={"psp_ref", "status", "amount", "settlement_time"})
+        return await _act(ops.notify_settlement(engine, cid, body.psp_ref, body.status, body.amount,
+                                                body.settlement_time.isoformat() if body.settlement_time else None,
+                                                **opt))
 
     @r.post("/chargers/{cid}/der-alarm", summary="Send a DER alarm (NotifyDERAlarm, OCPP 2.1)")
     async def der_alarm(cid: str, body: DerAlarmBody):

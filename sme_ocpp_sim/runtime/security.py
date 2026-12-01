@@ -476,6 +476,7 @@ class Security:
 
     def snapshot(self) -> Dict[str, Any]:
         client = self.client_certificate()
+        n = len(self.events)  # the last five without copying the whole log (up to LOG_MAX) on every snapshot
         return {
             "client_certificate": subject_text(client) if client is not None else None,
             "client_certificate_expires": client.not_valid_after_utc.isoformat() if client is not None else None,
@@ -483,5 +484,5 @@ class Security:
             "certificates": {use.value: len(certs) for use, certs in self.roots.items() if certs},
             "events_queued": len(self._queue),
             "events": [{"type": e.kind.value, "timestamp": e.timestamp.isoformat(), "tech_info": e.tech_info}
-                       for e in list(self.events)[-5:]],
+                       for e in (self.events[i] for i in range(max(0, n - 5), n))],
         }

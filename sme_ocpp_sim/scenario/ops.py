@@ -31,6 +31,9 @@ action          function                                 route
 ``set_voltage`` :func:`set_voltage`                      ``/grid/voltage``
 ``priority_charging`` :func:`priority_charging`          ``/chargers/{id}/priority-charging`` (REST / MCP only)
 ``battery_swap`` :func:`battery_swap`                    ``/chargers/{id}/battery-swap`` (REST / MCP only)
+``card_payment`` :func:`card_payment`                    ``/chargers/{id}/card-payment`` (REST / MCP only)
+``vat_number_validation`` :func:`vat_number_validation`  ``/chargers/{id}/vat-number-validation`` (REST / MCP)
+``notify_settlement`` :func:`notify_settlement`          ``/chargers/{id}/settlement`` (REST / MCP only)
 ==============  =======================================  ==========================================
 
 ``wait`` and ``log`` belong to the scenario runner (:mod:`.runner`), they do not touch a charger. Request validation (field types, ranges) stays with
@@ -45,7 +48,10 @@ import inspect
 import json
 import logging
 import random
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+
+from pydantic import ValidationError
 
 from .. import framelog
 from ..charging.ev import PRESETS, Vehicle
@@ -532,6 +538,58 @@ async def battery_swap(engine: OcppEngine, cid: str, id_tag: Optional[str] = Non
             raise OpError("invalid", f"{name} must be 0 .. 86400")
     status = await st.battery_swap(id_tag, in_delay_s=in_delay_s, out_delay_s=out_delay_s)
     return {"ok": True, "status": status, "batteries": st.swap_batteries}
+
+
+def _v21(engine: OcppEngine, cid: str, what: str) -> Any:
+    rt = runtime(engine, cid)
+    if not hasattr(rt.station, "notify_settlement"):
+        raise OpError("invalid", f"{what}: not supported for OCPP {rt.adapter.version} (2.1 only)")
+    return rt.station
+
+
+@_seq
+async def card_payment(engine: OcppEngine, cid: str, connector: int = 1,
+                       psp_ref: Optional[str] = None, amount: Optional[float] = None,
+                       settlement: str = "Settled") -> Dict[str, Any]:
+    """OCPP 2.1 C18 ad hoc payment: the simulated payment terminal authorizes a card for ``amount`` (default
+    PaymentCtrlr.AuthorizationAmount), the transaction's idToken is the PSP reference (type DirectPayment); when it
+    ends NotifySettlement follows (C21) with the terminal's ``settlement`` result (Settled / Rejected / Failed,
+    C22). ``status``: Accepted / Busy / Unavailable / Reserved."""
+    st = _v21(engine, cid, "card_payment")
+    _ready(engine, cid, connector)
+    try:
+        status = await st.card_payment(connector, psp_ref, amount, settlement)
+    except ValueError as e:
+        raise OpError("invalid", str(e)) from None
+    return {"ok": True, "status": status}
+
+
+@_seq
+async def vat_number_validation(engine: OcppEngine, cid: str, vat_number: str,
+                                evse_id: Optional[int] = None) -> Dict[str, Any]:
+    """OCPP 2.1 C18.FR.08: send VatNumberValidation; the CSMS answer (status, company) is returned and kept as
+    ``last_vat_validation``."""
+    st = _v21(engine, cid, "vat_number_validation")
+    try:
+        return {"ok": True, **await st.validate_vat_number(vat_number, evse_id)}
+    except ValueError as e:
+        raise OpError("invalid", str(e)) from None
+
+
+@_seq
+async def notify_settlement(engine: OcppEngine, cid: str, psp_ref: str, status: str = "Settled",
+                            amount: float = 0.0, settlement_time: Optional[str] = None,
+                            **optional: Any) -> Dict[str, Any]:
+    """OCPP 2.1 C21 / C24: send a NotifySettlement now (``optional``: transaction_id, status_info, receipt_id,
+    receipt_url, vat_number, vat_company). The request is validated by the 2.1 model."""
+    st = _v21(engine, cid, "notify_settlement")
+    try:
+        at = datetime.fromisoformat(settlement_time.replace("Z", "+00:00")) if settlement_time else None
+        if at is not None and at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        return {"ok": True, **await st.notify_settlement(psp_ref, status, amount, at, **optional)}
+    except (ValueError, ValidationError) as e:
+        raise OpError("invalid", f"notify_settlement: {e}") from None
 
 
 @_seq

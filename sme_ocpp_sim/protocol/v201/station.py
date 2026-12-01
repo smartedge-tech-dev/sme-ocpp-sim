@@ -443,6 +443,8 @@ log = logging.getLogger(__name__)
 
 ENERGY, POWER, CURRENT, VOLTAGE, SOC = dm.ENERGY, dm.POWER, dm.CURRENT, dm.VOLTAGE, dm.SOC
 POWER_DECIMALS = 1
+#: O01 display order of the message priorities (AlwaysFront, InFront, NormalCycle).
+_MESSAGE_RANK = {p.value: i for i, p in enumerate(MessagePriorityEnumType)}
 CURRENT_DECIMALS = 3
 SOC_DECIMALS = 1
 LOCATION = "Outlet"
@@ -599,6 +601,10 @@ class _Evse:
     last_mono: Optional[float] = None
     meter_task: Optional[asyncio.Task] = None
     reset_pending: bool = False  # an OnIdle EVSE Reset waits for the transaction to end
+    #: I01 - I03: the driver texts of the last transaction (``driver_tx``) shown on the display until the next
+    #: one: ``tariff`` (personalMessage), ``cost`` (updatedPersonalMessage), ``total`` (totalCost + currency).
+    driver_texts: Dict[str, str] = field(default_factory=dict)
+    driver_tx: Optional[str] = None
     resetting: bool = False  # an EVSE Reset runs (Unavailable for EVSE_RESET_S)
     reset_timer: Optional[asyncio.TimerHandle] = None  # ends ``resetting`` after EVSE_RESET_S
 
@@ -973,6 +979,16 @@ class Station201(VersionStation):
             "meter_public_key": self.meter_signer.public_key if self.meter_signer is not None else None,
         }
 
+    def connector_power(self) -> List[Tuple[int, float, Optional[float]]]:
+        out: List[Tuple[int, float, Optional[float]]] = []
+        for i, (ev, c) in self._cpoints.items():
+            e = self.evses[ev]
+            if e.pw is None or (c != e.active and (e.plugged or e.tx is not None)):  # as snapshot()
+                out.append((i, 0.0, None))
+            else:
+                out.append((i, round(e.pw.power_w, POWER_DECIMALS), round(e.pw.soc_pct, SOC_DECIMALS)))
+        return out
+
     def configuration(self) -> List[d.ConfigEntry]:
         return []  # no 1.6 configuration keys: see variables()
 
@@ -1032,6 +1048,13 @@ class Station201(VersionStation):
             if not item.transactional:
                 log.warning("%s: %s failed: %r", self.cfg.id, item.what, e)
                 return _Delivery.DONE, None
+            codes = self._adapter.error_codes
+            if (not item.tx_event and isinstance(e, CallError)
+                    and e.code in (codes.not_implemented, codes.not_supported)):
+                # A queued non-TransactionEvent message (2.1 NotifySettlement / NotifyPriorityCharging) the CSMS
+                # does not implement or support: retrying cannot help, so it does not hold up the queue.
+                log.warning("%s: %s discarded: the CSMS does not support it (%r)", self.cfg.id, item.what, e)
+                return _Delivery.DONE, None
             item.failures += 1
             attempts = self.dm.int_value(dm.MESSAGE_ATTEMPTS, dm.INSTANCE_TX_EVENT)
             if item.failures >= attempts:
@@ -1058,6 +1081,12 @@ class Station201(VersionStation):
     def _on_tx_answer(self, item: _Out, res: m.TransactionEventResponse) -> None:
         """A CSMS that does not accept the token of a running transaction ends it (TxCtrlr.StopTxOnInvalidId)."""
         e, tx, req = item.evse, item.tx, item.req
+        if e is not None and tx is not None and e.driver_tx == tx.tx_id:  # I01 - I03: texts for the display
+            info = res.id_token_info
+            if info is not None and info.personal_message is not None and info.status.value == A.ACCEPTED.value:
+                e.driver_texts["tariff"] = info.personal_message.content
+            if res.updated_personal_message is not None:
+                e.driver_texts["cost"] = res.updated_personal_message.content
         if res.total_cost is not None and tx is not None:
             self._record_cost(tx.tx_id, res.total_cost, tx)  # I02: the cost shown to the driver
         if res.id_token_info is not None and req is not None and req.id_token is not None:
@@ -1465,6 +1494,10 @@ class Station201(VersionStation):
         tx = e.tx = _Tx(str(uuid.uuid4()), tag or "", int(round(e.meter_wh)), self.host.clock(),
                         token_type=token_type, remote_start_id=remote_start_id, reservation_id=reservation_id,
                         authorized=tag is not None)
+        e.driver_tx, e.driver_texts = tx.tx_id, {}
+        personal = self._adapter.authorize_messages.pop(tag, None) if tag else None
+        if personal:  # I01: the tariff text of the token's AuthorizeResponse
+            e.driver_texts["tariff"] = personal
         # a fresh EV session (drawn from the pool for ev_model: pool), by operator-API connector number
         e.vehicle = self._new_vehicle(e)
         e.pw = PowerState(soc_pct=e.vehicle.initial_soc_pct, energy_wh=e.meter_wh)
@@ -1921,6 +1954,9 @@ class Station201(VersionStation):
             tx.total_cost = total
         currency = self.dm.value(dm.TARIFF_CURRENCY)
         self.last_cost = {"transaction_id": tx_id, "total_cost": total, "currency": currency}
+        for e in self.evses.values():
+            if e.driver_tx == tx_id:  # I02 / I03: the running / final cost on the display
+                e.driver_texts["total"] = f"{total} {currency or ''}".strip()
         log.info("%s: total cost of transaction %s: %s %s", self.cfg.id, tx_id, total, currency)
 
     def _set_network_profile(self, req: m.SetNetworkProfileRequest) -> m.SetNetworkProfileResponse:
@@ -2019,10 +2055,24 @@ class Station201(VersionStation):
         """The configured messages, the displayed ones first in display order: AlwaysFront, InFront, NormalCycle
         (then by id). ``shown``: its startDateTime has passed; ``active``: shown and its ``state`` (if any) holds
         now (O01: the Web UI renders the active ones, the first in front)."""
+        live = self._live_messages()
+        out: List[Dict[str, Any]] = []
+        if live:  # (the snapshot runs for every charger on each Web UI push: skip the work without messages)
+            self._configured_message_views(live, out)
+        for e in self.evses.values():  # I01 - I03 driver texts after them (Web UI only, not GetDisplayMessages)
+            text = " · ".join(e.driver_texts[k] for k in ("tariff", "cost", "total", "receipt")
+                              if e.driver_texts.get(k)) if e.driver_texts else ""  # receipt: 2.1 C21 terminal
+            if text:
+                out.append({"id": f"D{e.id}", "priority": "NormalCycle", "state": None, "format": "UTF8",
+                            "language": None, "content": text, "transaction_id": e.driver_tx, "start": None,
+                            "end": None, "shown": True, "active": True, "source": "driver"})
+        return out
+
+    def _configured_message_views(self, live: Dict[int, Any], out: List[Dict[str, Any]]) -> None:
+        """The views of the configured (SetDisplayMessage) messages ``live`` into ``out``, in display order."""
         now = self.host.clock()
         states = self._display_states()
-        out = []
-        for msg in self._live_messages().values():
+        for msg in live.values():
             start, end = _aware(msg.start_date_time), _aware(msg.end_date_time)
             shown = start is None or start <= now
             out.append({"id": msg.id, "priority": msg.priority.value,
@@ -2031,9 +2081,8 @@ class Station201(VersionStation):
                         "content": msg.message.content, "transaction_id": msg.transaction_id,
                         "start": start.isoformat() if start else None, "end": end.isoformat() if end else None,
                         "shown": shown, "active": shown and (msg.state is None or msg.state.value in states)})
-        rank = {p.value: i for i, p in enumerate(MessagePriorityEnumType)}
+        rank = _MESSAGE_RANK
         out.sort(key=lambda v: (not v["active"], rank.get(v["priority"], len(rank)), v["id"]))
-        return out
 
     def _set_display_message(self, req: m.SetDisplayMessageRequest) -> m.SetDisplayMessageResponse:
         """O01 / O02 (see the module docstring for the order of the checks)."""

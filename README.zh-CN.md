@@ -18,14 +18,15 @@
 
 - **OCPP 1.6J、2.0.1 与 2.1**，可在一个进程中任意混合：带离线队列的交易、Device Model 与变量监控、本地授权、预约、模拟固件升级与日志上传。见 [OCPP 消息](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/messages/)。
 - **功率闭环的 Smart Charging**（1.6、2.0.1 与 2.1）：功率限值与应答 GetCompositeSchedule 的是同一个函数，计划与 MeterValues 不会不一致。见 [Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/smart-charging/)。
-- **OCPP 2.1 V2X 与 DER**：放电、operation mode、对模拟电网频率与电压的频率响应、分相与无功 setpoint、DER 控制、优先充电、电价（tariff）与周期事件流。见 [OCPP 2.1](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/messages/#ocpp-21)。
-- **EV 与功率模型**：电池、SoC、充电曲线、相数、功率爬坡与日本 200 V 供电；单进程 200 台以上。
+- **OCPP 2.1 V2X 与 DER**：放电、operation mode、对模拟电网频率与电压的频率响应、分相与无功 setpoint、DER 控制、优先充电、电价（tariff）与费用计算、电池更换、支付终端（刷卡支付、VAT 号、结算）与周期事件流。见 [OCPP 2.1](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/messages/#ocpp-21)。
+- **充电桩、EV 与功率模型**：带连接器类型的 EVSE / 连接器结构、AC 与 DC 充电、电池、SoC、充电曲线、分相负载、功率爬坡、日本 200 V 供电与签名计量值；单进程 200 台以上。
 - **Security Profile 0 到 3**：`ws://`、HTTP Basic、`wss://` 与 TLS 客户端证书，以及证书管理和 1.6 Security Whitepaper。见 [安全配置文件](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/security-profiles/)。
 - **内置 Mini CSMS**（端口 9000）：同一进程中的 OCPP 1.6J / 2.0.1 / 2.1 CSMS（可选 `wss://`），可用 JSON 编辑器发送任意 CALL。见 [Mini CSMS](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/mini-csms/)。
 - **场景与流量**：在加速模拟时钟上运行的 YAML 测试场景，输出 JSON / JUnit 判定；带种子的随机流量生成器与故障 / 异常注入。见 [场景](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/scenarios/)。
 - **预检（pre-certification，不是认证）**：把 `cert/1.6` 与 `cert/2.0.1` 的 OCA 测试用例从命令行或 Web UI 预检页面对你的 CSMS 运行。见 [预检](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/certification-precheck/)。
 - **帧日志、Trace 与回放**：记录每一个 OCPP 帧并可过滤、导出；带版本的 trace 格式，`analyze` 分析与对另一 CSMS 的 `replay` 回放。见 [Trace 与回放](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/trace-replay/)。
 - **自动化与配置**：HTTP API 与 WebSocket、面向 AI 助手的 MCP 端点、Excel 导入 / 导出、充电桩模板，以及可在浏览器中编辑的 YAML 配置；UI 支持英语、日语和简体中文，浅色 / 深色主题。见 [HTTP API](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/http-api/) 和 [Excel 导入 / 导出](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/excel-templates/)。
+- **不支持**：ISO 15118 / Plug & Charge、低于 1.2 的 TLS、FTP / SFTP 传输、DC 功率分配。见 [不支持的功能](https://smartedge-tech-dev.github.io/sme-ocpp-sim/zh/messages/#not-supported)。
 
 SME OCPPSim 免费且采用 MIT 许可证，由 [smart-edge (智届科技)](https://smartedge-tech.com) 开发——可提供定制开发，详见 [商业支持与定制开发](#商业支持与定制开发)。
 

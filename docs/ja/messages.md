@@ -51,7 +51,7 @@ Boot 受理後に再送されるため、CSMS が同じメッセージを 2 回�
 | ClearCache | 認証キャッシュを消去します。`AuthorizationCacheEnabled` が false の間は `Rejected` |
 | ReserveNow | コネクターの状態に応じて Faulted / Unavailable / Occupied、それ以外は Accepted。同じ `reservationId` は予約を置き換えます。コネクター 0 の予約ではコネクターを 1 つ空けておきます（`ReserveConnectorZeroSupported` が false の間は `Rejected`）。予約されたコネクターは `Reserved` を報告し、予約した `idTag` かその親タグを持つタグでのみ開始します。`reservationId` は StartTransaction で送ります。期限切れ、取り消し、コネクターの Faulted / Unavailable で終了します |
 | CancelReservation | 既知の予約なら `Accepted`、それ以外は `Rejected` |
-| UpdateFirmware | 模擬のみ（実際のダウンロードはしません）。`retrieveDate` まで待ち、ダウンロード失敗時は `retries` / `retryInterval` に従います。トランザクションのないコネクタはトランザクションがなくなるまで `Unavailable` にし、その後インストールして再起動します（Hard Reset と同じ）。各段階の時間と失敗注入は充電器ごとの `maintenance`（`download_s`、`install_s`、`upload_s`、`retry_interval_s`、`fail_download`、`fail_install`、`fail_upload`）。インストール前の更新は新しい要求で置き換え、インストール中に届いた要求は無視します（`maintenance.uncancellable: true` のときは更新の実行中ずっと無視） v0.6 `maintenance.real_transfer`：HTTP(S) で実際にダウンロード。SignedUpdateFirmware は先に署名証明書を検査し（`InvalidCertificate` + InvalidFirmwareSigningCertificate）、ダウンロード後に署名を検証（InvalidSignature）。ftp:// は失敗（DownloadFailed）。 |
+| UpdateFirmware | 既定では模擬のみ（実際のダウンロードはしません）。`retrieveDate` まで待ち、ダウンロード失敗時は `retries` / `retryInterval` に従います。トランザクションのないコネクタはトランザクションがなくなるまで `Unavailable` にし、その後インストールして再起動します（Hard Reset と同じ）。各段階の時間と失敗注入は充電器ごとの `maintenance`（`download_s`、`install_s`、`upload_s`、`retry_interval_s`、`fail_download`、`fail_install`、`fail_upload`）。インストール前の更新は新しい要求で置き換え、インストール中に届いた要求は無視します（`maintenance.uncancellable: true` のときは更新の実行中ずっと無視）。`maintenance.real_transfer` では HTTP(S) で実際にダウンロードします。SignedUpdateFirmware は先に署名証明書を検査し（`InvalidCertificate` + InvalidFirmwareSigningCertificate）、ダウンロード後に署名を検証（InvalidSignature）。ftp:// は失敗（DownloadFailed）。 |
 | GetDiagnostics | `fileName` `<id>-diagnostics-<時刻>.log` を返し、アップロードを模擬します（実際の送信はしません）。実行中の送信は新しい要求で置き換えます |
 | ExtendedTriggerMessage | Security Whitepaper。BootNotification / Heartbeat / MeterValues / StatusNotification は TriggerMessage と同じ、加えて `SignChargePointCertificate`。`FirmwareStatusNotification`（SignedFirmwareStatusNotification を指す）と `LogStatusNotification` は実行中の更新 / アップロードの現在の段階を `requestId` 付きで送り、なければ `Idle`。`connectorId` 0 は CALLERROR `PropertyConstraintViolation`（Whitepaper は `connectorId` > 0） |
 | SignedUpdateFirmware / GetLog | Security Whitepaper。UpdateFirmware / GetDiagnostics と同じく模擬のみ（`maintenance` の時間設定も共通）、通知にはすべて要求の `requestId` を付けます。SignedUpdateFirmware: `Accepted`、まだインストール前の更新を置き換えるときは `AcceptedCanceled`、インストール中は `Rejected`（`maintenance.uncancellable: true` のときは更新の実行中）。続いて SignedFirmwareStatusNotification の Downloading、Downloaded、SignatureVerified（署名と signingCertificate は検証しません。`maintenance.fail_signature: true` のときは代わりに InvalidSignature と InvalidFirmwareSignature セキュリティイベントを送り、更新を終了）、[InstallScheduled]、Installing、InstallRebooting（`maintenance.fail_install` で InstallationFailed、`maintenance.fail_install_verification` で InstallVerificationFailed）、再起動、Installed。実際のファームウェア署名検証は未実装で、`fail_signature` で代用します。GetLog（SecurityLog / DiagnosticsLog は同じ動作）: `Accepted` または実行中のアップロードを置き換える `AcceptedCanceled`、`filename` は `<id>_<logType>_<UTC 時刻>.log`。続いて LogStatusNotification の Uploading、Uploaded / UploadFailure。ExtendedTriggerMessage の LogStatusNotification / FirmwareStatusNotification は現在の段階（なければ Idle）を送ります |
@@ -174,7 +174,7 @@ Boot 受理後に再送します（CSMS は `transactionId` + `seqNo` で重複�
 | GetTransactionStatus | 対応 | `messagesInQueue` は TransactionEvent 送信キューから判定。`ongoingIndicator` は transactionId 指定時のみ |
 | GetVariables | 対応 | 属性タイプ Actual / Target / MinSet / MaxSet。`UnknownComponent` / `UnknownVariable` / `NotSupportedAttributeType`。WriteOnly の変数は `Rejected`。`DeviceDataCtrlr.ItemsPerMessage[GetVariables]` を超える件数は CALLERROR `OccurrenceConstraintViolation` |
 | InstallCertificate | 対応 | 現在有効な PEM 証明書 1 枚のみ。それ以外や CA 証明書が 20 枚に達した場合は `Rejected`。インストールした CSMS ルート証明書は次の TLS 接続で信頼される。メモリ上のみ保持 |
-| PublishFirmware | 対応 | ステーションが Local Controller として振る舞います。模擬のみ（ダウンロードも検証もしません）: `Accepted` の後、`maintenance.download_s` 経過後に PublishFirmwareStatusNotification の各段階。失敗注入: `maintenance.fail_download` / `fail_checksum` / `fail_publish`。`retries` / `retryInterval` は未モデル化。新しい要求は実行中の配信と配信済みファイルを置き換えます v0.6：`retries` / `retryInterval`（試行ごとに Downloading、最後の失敗後に DownloadFailed）。`maintenance.real_transfer` では HTTP(S) でダウンロードし MD5 を `checksum` と照合（InvalidChecksum）。 |
+| PublishFirmware | 対応 | ステーションが Local Controller として振る舞います。模擬のみ（ダウンロードも検証もしません）: `Accepted` の後、`maintenance.download_s` 経過後に PublishFirmwareStatusNotification の各段階。失敗注入: `maintenance.fail_download` / `fail_checksum` / `fail_publish`。新しい要求は実行中の配信と配信済みファイルを置き換えます。`retries` / `retryInterval`：試行ごとに Downloading、最後の失敗後に DownloadFailed。`maintenance.real_transfer` では HTTP(S) でダウンロードし MD5 を `checksum` と照合（InvalidChecksum）。 |
 | RequestStartTransaction | 対応 | `remoteStartId` と任意の `chargingProfile`（`transactionId` なしの TxProfile。新しいトランザクションに紐付けて設定）。`evseId` がなければケーブル接続済みで開始可能な最初の EVSE を使います。`AuthCtrlr.AuthorizeRemoteStart` が true ならトークンを提示時と同様に認証します。type が `Central` / `NoAuthorization` のトークンは認証しません。これで開始したトランザクションの `triggerReason` は、ケーブルが後から接続された場合も `RemoteStart` です。`TxCtrlr.EVConnectionTimeOut` を過ぎてもケーブルを待っているトークンは破棄します |
 | RequestStopTransaction | 対応 | このステーションで実行中のトランザクションなら `Accepted`（`RemoteStop` で終了）、それ以外は `Rejected` |
 | ReserveNow | 対応 | EVSE の状態に応じて Faulted / Unavailable / Occupied、それ以外は Accepted。同じ `id` は予約を置き換えます。`evseId` なしの予約では EVSE を 1 つ空けておきます（`ReservationCtrlr.NonEvseSpecific` が false の間は `Rejected`）。`connectorType`（v0.6）はその種別のコネクターを持つ EVSE が必要です（なければ `Rejected` `UnknownConnectorType`。`evseId` なしではその種別の EVSE だけで確保、H01.FR.24）。`ReservationCtrlr.Enabled` が false の間は `Rejected`。予約された EVSE は `Reserved` を報告し、予約した `idToken` かその `groupIdToken` のトークンでのみ開始します。`reservationId` は `Started` イベントで送ります |
@@ -190,7 +190,7 @@ Boot 受理後に再送します（CSMS は `transactionId` + `seqNo` で重複�
 | TriggerMessage | 対応 | BootNotification（Boot 未受理の間のみ）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（計測項目は `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification（現在の status）。それ以外の要求メッセージは `NotImplemented`。BootNotification 以外は BootNotification の応答前は `Rejected`、Accepted と Pending の間は送信します。未知の EVSE は `Rejected` |
 | UnlockConnector | 対応 | `Unlocked`。EVSE がトランザクション中なら `OngoingAuthorizedTransaction`（停止はしません）。未知の EVSE やコネクター 1 以外は `UnknownConnector` |
 | UnpublishFirmware | 対応 | 配信処理中は `DownloadOngoing`、配信済みファイルの checksum なら `Unpublished`、それ以外は `NoFirmware` |
-| UpdateFirmware | 対応 | 模擬のみ（ダウンロードも検証もしません）。DownloadScheduled（`retrieveDateTime` が未来）→ Downloading → Downloaded → SignatureVerified（`signature` があるとき）→ InstallScheduled（`installDateTime` が未来）→ トランザクションのない EVSE はトランザクションがなくなるまで `Unavailable` → Installing → InstallRebooting → 再起動（BootNotification reason `FirmwareUpdate`）→ Installed。ダウンロード失敗時は `retries` / `retryInterval`。インストール前の更新を取り消したときは `AcceptedCanceled`、インストール中は `Rejected`（reasonCode `Installing`）。時間と失敗注入は充電器ごとの `maintenance`：`fail_install: true` で InstallationFailed、`fail_install_verification: true` で InstallVerificationFailed（Installing の後、再起動なし）、`uncancellable: true` では更新の実行中に届いた要求に `Rejected`（reasonCode `UnableToCancel`）を返し、実行中の更新はそのまま続けます。ファームウェアの署名は検証しません（実際の検証は未実装）。`signature` はすべて有効とみなし、検証失敗は `fail_signature: true` で代用します（InvalidSignature） v0.6 `maintenance.real_transfer`：HTTP(S) で実際にダウンロード。署名付き要求は署名証明書が無効なら `InvalidCertificate`（+ InvalidFirmwareSigningCertificate）、署名はダウンロード後に検証（InvalidSignature）。ftp:// は失敗（DownloadFailed）。 |
+| UpdateFirmware | 対応 | 既定では模擬のみ（ダウンロードも検証もしません）。DownloadScheduled（`retrieveDateTime` が未来）→ Downloading → Downloaded → SignatureVerified（`signature` があるとき）→ InstallScheduled（`installDateTime` が未来）→ トランザクションのない EVSE はトランザクションがなくなるまで `Unavailable` → Installing → InstallRebooting → 再起動（BootNotification reason `FirmwareUpdate`）→ Installed。ダウンロード失敗時は `retries` / `retryInterval`。インストール前の更新を取り消したときは `AcceptedCanceled`、インストール中は `Rejected`（reasonCode `Installing`）。時間と失敗注入は充電器ごとの `maintenance`：`fail_install: true` で InstallationFailed、`fail_install_verification: true` で InstallVerificationFailed（Installing の後、再起動なし）、`uncancellable: true` では更新の実行中に届いた要求に `Rejected`（reasonCode `UnableToCancel`）を返し、実行中の更新はそのまま続けます。`maintenance.real_transfer` なしでは `signature` はすべて有効とみなし、検証失敗は `fail_signature: true` で代用します（InvalidSignature）。`maintenance.real_transfer` では HTTP(S) で実際にダウンロードします。署名付き要求は署名証明書が無効なら `InvalidCertificate`（+ InvalidFirmwareSigningCertificate）、署名はダウンロード後に検証（InvalidSignature）。ftp:// は失敗（DownloadFailed）。 |
 
 ## OCPP 2.1 { #ocpp-21 }
 
@@ -316,6 +316,8 @@ DER 制御（R04 / R05）:
 
 ### スマート充電と V2X（2.1-M2） { #ocpp-21-smart-charging }
 
+![OCPP 2.1 充電ステーションの詳細（系統周波数・電圧、EVSE カード）](../assets/screenshots/ja/v2x.png)
+
 OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部分をシミュレートします。仕様が実装に委ねている規則と、
 モデル化していないオプションを以下に示します。
 
@@ -415,10 +417,58 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 | RequestStartTransaction のプロファイル | 2.1 の規則（setpoint、operationMode、Dynamic。SetChargingProfile と同じ）で変換・検査し、その後 2.0.1 の RequestStart の規則で検査します |
 | `limit_L2` / `limit_L3` | TxProfile 以外（K01.FR.143 / FR.144）、または `limit` のない期間（K01.FR.145 / FR.146）では `Rejected` `PhaseConflict` |
 
-モデル化していないもの: 充電器ディスプレイ上の料金表示メッセージ（Web UI は単価と料金を表示します）。
+ディスプレイ上のドライバー向けテキスト（2.0.1 / 2.1、I01 - I03）: Accepted の AuthorizeResponse（そのトークンの次の
+トランザクションで表示）または TransactionEventResponse の `personalMessage`、TransactionEventResponse / CostUpdated の
+`updatedPersonalMessage` と `totalCost`（TariffCostCtrlr.Currency 付き）を、Web UI の充電器ディスプレイに
+SetDisplayMessage のメッセージの後に表示します（`display_messages` の source `driver`。GetDisplayMessages には含めません）。
+EVSE の次のトランザクションまで表示します。
 
-## 未対応の機能
+決済（2.1、C18 / C21 / C22 / C24）: **カード決済**（`POST /api/chargers/{id}/card-payment`、MCP `card_payment`）は、カードを
+承認する決済端末を模擬します。トランザクションの idToken は PSP 参照（`psp_ref`、省略時は自動生成）で、type は
+`DirectPayment` です。PaymentCtrlr.AuthorizeDirectPayment が false（既定）なら EV はすぐに充電できます（C18.FR.03、
+Authorize なし）。true なら先にその idToken で Authorize を送信し（C18.FR.04）、`Accepted` の応答でのみ決済を開始します
+（C18.FR.05）。それ以外はその status を返して決済を取り消します（C18.FR.07）。トランザクション終了時、
+PaymentCtrlr.SettlementByCSMS が false（既定）なら端末が料金（ローカルの料金計算、なければ CSMS の `totalCost`、
+なければ 0。C21.FR.01）を精算し、NotifySettlement（`transactionId`、`pspRef`、`status` Settled、`settlementAmount`、
+`settlementTime`）をトランザクションキューで Ended イベントの後に送信します（C21.FR.02）。PaymentCtrlr.ReceiptByCSMS が
+false（既定は true）なら、要求に端末の模擬 `receiptId` / `receiptUrl` も入れます（C21.FR.04）。SettlementByCSMS が true
+なら CSMS が精算し、NotifySettlement は送信しません（C21.FR.06）。カード決済の `settlement`（既定 `Settled`、
+`Rejected`、`Failed`）は模擬端末が報告する精算結果です。`Rejected`（PSP が拒否）/ `Failed`（PSP に接続できない）なら
+NotifySettlement はその `status`、端末のエラーコードを `statusInfo`（`PSPRejected` / `PSPUnreachable`）に入れ、
+レシート情報は付けません（C22.FR.01 / FR.02）。端末はカード決済の `amount`（既定 PaymentCtrlr.AuthorizationAmount、
+5000）を与信します（C18.FR.01）。Authorize と Started イベントは
+PaymentCtrlr.PaymentDetails（既定 PspRef、PaymentBrand、CardLast4Digits。値は模擬カード）を `idToken.additionalInfo`
+として送り、Started は与信額を `transactionLimit.maxCost` に入れます（C18.FR.04 / FR.06。CSMS の `maxCost` の方が
+低ければそちらが有効、E16.FR.04）。与信額による制限は料金が分かるときだけ働きます（ローカル料金の料金、なければ
+TransactionEventResponse の最後の `totalCost`）。どちらもなければ EV は充電を続けます。`Accepted` でも `evseId`
+リストにその EVSE がない Authorize 応答はカードを拒否します（`NotAtThisLocation`、C01.FR.21）。PaymentCtrlr.Enabled が
+false なら `Unavailable` を、ケーブル待ちまたは充電中の決済と同じ `psp_ref` には `ConcurrentTx` を返します。ケーブル待ちの
+カード決済に **停止**（`POST /api/chargers/{id}/stop`）するか、TxCtrlr.EVConnectionTimeOut の経過、その他で待ちが
+解除される（Unavailable、リセット、同じ EVSE への別のトークン）と決済を取り消し、AuthorizeDirectPayment が true なら NotifySettlement
+`Canceled`（`transactionId` なし）で CSMS に通知します（C19.FR.01 / FR.02）。料金なし（合計 0）で終了したトランザクションは
+精算せずに取り消し、その `transactionId` 付きの NotifySettlement `Canceled` を送ります（SettlementByCSMS が true でも。
+C20.FR.04 / FR.05）。PaymentCtrlr.IncrementalAuthorizationAmount > 0 なら、料金が与信額 − IncrementalAuthorizationThreshold
+を超えた時点で与信額をその分増やし、新しい `maxCost` を `LimitSet` イベントで送ります（C23）。充電器のディスプレイ
+（ドライバーテキスト `D<evse>`）には `Receipt: <url>` を表示します。SettlementByCSMS が true なら開始時から
+PaymentCtrlr.ReceiptServerUrl（C21.FR.07）、それ以外は精算のレシート URL です。CSMS が CALLERROR `NotImplemented` / `NotSupported` で
+応答した NotifySettlement はすぐに破棄し（その他のエラーは TransactionEvent と同様に再送）、トランザクションキューを
+止めません。**決済精算**（`POST /api/chargers/{id}/settlement`、
+MCP `notify_settlement`）は任意の項目（status Settled / Canceled / Rejected / Failed、レシート、VAT 番号と会社情報）で
+NotifySettlement を送信します。**VAT 番号**（`POST /api/chargers/{id}/vat-number-validation`、MCP `vat_number_validation`）
+は VatNumberValidation を送信します（C18.FR.08）。最後の要求と CSMS の応答（status / company、`receiptUrl` / `receiptId`）は
+スナップショットの `last_vat_validation` / `last_settlement` とディスプレイ下の行に表示します。Mini CSMS は
+VatNumberValidation に要求と同じ `evseId` で `Rejected`（C18.FR.10）、NotifySettlement に空のペイロードで応答します。
+Web UI（OCPP 2.1 の充電器のみ）では **カード決済** はコネクタのボタン、**VAT 番号** と **決済精算** は充電器詳細のボタンで、
+リクエスト項目を入力するダイアログを開きます。
 
-| 機能 | 状況 |
-|---|---|
-| ISO 15118 / Plug & Charge | 非対応（有償規格のため） |
+## 非対応の機能 { #not-supported }
+
+以下の機能には対応していません。CSMS からの該当要求には CALLERROR `NotImplemented` を返し、ここに挙げた
+ステーション → CSMS メッセージをステーションが送ることはありません。
+
+| 機能 | メッセージ / 範囲 | 認証事前チェック |
+|---|---|---|
+| ISO 15118 / Plug & Charge（OCPP 経由の V2G、有償規格） | Get15118EVCertificate、GetCertificateStatus、GetCertificateChainStatus（2.1）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、契約証明書、ISO 15118-20 の再ネゴシエーション | TC_A_12、TC_C_50 / 51 / 52、TC_K_53 / 55 / 57 / 58 / 59、TC_M_15 は対象外 |
+| TLS 1.2 未満 | セキュリティプロファイル 2 / 3 は TLS 1.2 以上のみ | TC_A_06 は対象外 |
+| FTP / SFTP によるファイル転送 | `maintenance.real_transfer` は HTTP(S) のみ。`ftp://` / `sftp://` の場所は失敗します（DownloadFailed / UploadFailure） | - |
+| DC のガン間電力配分、温度ディレーティング | DC の各 EVSE はそれぞれの `max_power_w` を持ちます | - |

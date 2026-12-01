@@ -204,6 +204,12 @@ class MiniCsms:
             if (info.direction == "tx" and info.action == "BootNotification" and info.message_type == 3
                     and session.boot_status == "Accepted"):
                 conn.runner.trigger("boot")
+            # Likewise "transaction": after the answer (matched by MessageId) to the CALL that started it, e.g. the
+            # one that told a 1.6 station its transactionId. A CALLERROR to that CALL drops the values.
+            if info.direction == "tx" and info.message_type in (3, 4) and info.uid in session.started_tx:
+                values = session.started_tx.pop(info.uid)
+                if info.message_type == 3:
+                    conn.runner.trigger("transaction", values)
 
         rpc = RpcConnection(ws, error_codes=spec.errors, call_timeout=self.cfg.call_timeout_s, on_frame=on_frame,
                             name=f"csms:{cp_id}")

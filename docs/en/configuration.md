@@ -222,6 +222,7 @@ charger's `session.target_soc`):
 | `impairments.meter.end_after_stop` | `false` | The last meter reading arrives after the StopTransaction / Ended event (SAP `outOfOrderEndMeterValues`): 1.6 sends the `Transaction.End` MeterValues (`meter.begin_end_messages`) or a `Sample.Periodic` one taken at the stop after the StopTransaction; 2.0.1 sends an `Updated` event (`seqNo` after the Ended one) |
 | `impairments.meter.voltage_noise_v` | `0` | Uniform ± noise (V) on every reported Voltage |
 | `impairments.response_delay_ms` | `{}` | CSMS → charger action → ms: the answer (CALLRESULT or CALLERROR) to that CALL is held that long; other frames are not delayed. Longer than the CSMS's timeout = a slow charger. Unknown actions → `400` like `block` |
+| `impairments.answer` | `{}` | CSMS → charger action → CALLRESULT payload (simulator-only): that request is answered with exactly this payload and not handled (e.g. `UnlockConnector: {status: UnlockFailed}`), so a fixed `Accepted` changes no state; the payload must match the action's response schema. The frame log marks it `fixed answer (simulated)`, see [HTTP API](http-api.md#transaction-and-response-anomalies) |
 | `availability_report` | `status` | OCPP 2.1 only (rejected for 1.6 / 2.0.1 unless `status`): how a connector status change is reported: `status` (StatusNotification), `event` (NotifyEvent `Connector.AvailabilityState`) or `both` (G01) |
 | `llb_upper_threshold_w` / `llb_lower_threshold_w` | unset | OCPP 2.1 only: initial V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] in W (the station's total load; Upper must be above Lower). Unset = a LocalLoadBalancing profile is `Rejected` `MissingDevModelInfo` until the CSMS sets them (SetVariables) |
 | `custom_triggers` | `[]` | OCPP 2.1 only: custom trigger names (1 - 50 characters, no comma, unique) that TriggerMessage `CustomTrigger` accepts; reported as CustomizationCtrlr.CustomTriggers. Each sends a DataTransfer with messageId = its name (see [Messages](messages.md#ocpp-21)). In the Excel sheet: the `extra` column |
@@ -325,6 +326,8 @@ In the web UI the **Variables (Device Model)** table of a 2.0.1 charger shows th
 A mixed 1.6 / 2.0.1 example is [`configs/mixed-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/mixed-site.yaml).
 
 ### EVSEs and connectors (`evses`, OCPP 2.0.1 / 2.1)
+
+![OCPP 2.1 DC charging station with an evses tree (CCS2 + CHAdeMO EVSE, CCS2 EVSE)](../assets/screenshots/en/evses-dc.png)
 
 `connectors: N` is a station with N EVSEs of one connector each. For EVSEs with several connectors, an OCPP
 2.0.1 / 2.1 charger takes the `evses` tree instead (exclusive with `connectors`; a 1.6 charger with `evses` or
@@ -432,7 +435,7 @@ The built-in simple CSMS, see [Mini CSMS](mini-csms.md). Off by default.
 | `strict` | `false` | Answer a payload that does not match the schema with CALLERROR (default: answer it and record a warning) |
 | `call_timeout_s` | `30` | Timeout of CALLs sent to a station |
 | `frame_log_size` | `5000` | Frames kept by the Mini CSMS's own frame log |
-| `plan` | `[]` | Scheduled CALLs: `at_s`, `after` (`boot` / `connect`), `action`, `payload`, optional `charger` (pattern) and `ocpp_version` |
+| `plan` | `[]` | Scheduled CALLs: `at_s`, `after` (`boot` / `connect` / `transaction`: the first transaction of the connection, whose ids fill the payload placeholders `${transactionId}` / `${evseId}`, e.g. a V2X discharge TxProfile; see [Mini CSMS](mini-csms.md)), `action`, `payload`, optional `charger` (pattern) and `ocpp_version` |
 | `transaction_limit` | `null` | OCPP 2.1 only: `max_energy_wh`, `max_time_s`, `max_cost`, `max_soc`, sent as `transactionLimit` in the answer to every TransactionEvent `Started` (E16 / F07) |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1: a price per kWh; the answer to a TransactionEvent `Ended` then carries `totalCost` (the energy register increase seen in the transaction's events times the price, I02) |
 | `tls` | `null` | `wss://` (security profile 2 / 3, TLS 1.2+): `cert_file`, `key_file` (PEM server certificate and key); with `client_ca_file` a client certificate signed by that CA is required (profile 3), or with `client_cert: optional` optional (profile 2 and 3 on one endpoint; a verified certificate skips Basic Auth; with `required` and `auth.basic` both are needed). Read when the Mini CSMS starts; a change restarts it. A test setup: no cipher-suite restriction beyond Python's `ssl` defaults |

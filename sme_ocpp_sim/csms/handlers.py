@@ -37,6 +37,7 @@ from ..protocol.v16 import models as models16
 from ..protocol.v201 import codec as codec201
 from ..protocol.v201 import models as models201
 from ..protocol.v21 import codec as codec21
+from ..rpc.connection import current_call_id
 from ..rpc.errors import OCPP16_ERRORS, OCPP21_ERRORS, OCPP201_ERRORS, CallError, ErrorCodes
 
 if TYPE_CHECKING:
@@ -172,6 +173,14 @@ def _boot(session: "CpSession", ctx: Ctx, payload: dict) -> dict:
     return {"currentTime": now_iso(), "interval": b.interval, "status": b.status}
 
 
+def _plan_tx(session: "CpSession", tx_id: Any, evse: Any) -> None:
+    """Remember the started transaction's placeholder values under the MessageId of the CALL being answered (the
+    server fires the plan's ``transaction`` trigger when the CALLRESULT with that id goes out)."""
+    uid = current_call_id()
+    if uid is not None:
+        session.started_tx[uid] = {"transactionId": tx_id, "evseId": evse}
+
+
 def _answers16(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], dict]]:
     def authorize(p: dict) -> dict:
         return {"idTagInfo": {"status": _auth_status(ctx, p.get("idTag"), True)}}
@@ -180,6 +189,7 @@ def _answers16(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], dic
         tx_id = ctx.next_tx_id()
         status = _auth_status(ctx, p.get("idTag"), True)
         session.tx_start(str(tx_id), p.get("connectorId"), p.get("idTag"), p.get("meterStart"), p.get("timestamp"))
+        _plan_tx(session, tx_id, p.get("connectorId"))  # the plan's transaction trigger
         return {"transactionId": tx_id, "idTagInfo": {"status": status}}
 
     def stop(p: dict) -> dict:
@@ -279,6 +289,8 @@ def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], di
         tag = tok.get("idToken") if isinstance(tok, dict) else None
         kind = p.get("eventType")
         if kind == "Started" or not session.has_tx(tx_id):
+            if kind != "Ended" and not session.has_tx(tx_id):  # the plan's transaction trigger
+                _plan_tx(session, tx_id, evse)
             session.tx_start(tx_id, evse, tag, None, p.get("timestamp"))
         session.tx_update(tx_id, tag=tag, state=info.get("chargingState"), trigger=p.get("triggerReason"))
         session.meter_values(evse, tx_id, p.get("meterValue") or [])
@@ -335,7 +347,10 @@ _ANSWERS21: Dict[str, Callable[[dict], dict]] = {
         {"certificateHashData": c.get("certificateHashData"), "source": c.get("source"), "status": "Unknown",
          "nextUpdate": "1970-01-01T00:00:00Z"} for c in p.get("certificateStatusRequests") or ()]},
     "OpenPeriodicEventStream": lambda p: {"status": "Accepted"},
-    "VatNumberValidation": lambda p: {"vatNumber": p.get("vatNumber", ""), "status": "Rejected"},
+    "NotifySettlement": lambda p: {},
+    # C18.FR.10: the same evseId as the request
+    "VatNumberValidation": lambda p: {"vatNumber": p.get("vatNumber", ""), "status": "Rejected",
+                                      **({"evseId": p["evseId"]} if "evseId" in p else {})},
 }
 
 

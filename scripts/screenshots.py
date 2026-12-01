@@ -4,8 +4,12 @@ Starts the dev CSMS peers ``tests/peers/ocpp16_peer.py`` and ``tests/peers/ocpp2
 (MobilityHouse ``ocpp``, a dev dependency; the 2.0.1 peer runs twice, once with subprotocol ``ocpp2.1``),
 runs the simulator with the mixed 1.6 / 2.0.1 / 2.1 site
 ``scripts/screenshots.yaml`` in a temporary directory on a free port of 127.0.0.1, starts a transaction on every
-charger, sends a TxDefaultProfile to the 2.0.1 station CP-0001 and sets an external (EMS) limit on it, and
-captures the web UI with Playwright in English, Japanese and Chinese (light) plus a dark overview. A second
+charger, sends a TxDefaultProfile to the 2.0.1 station CP-0001 and sets an external (EMS) limit on it (the 2.1
+station CP-0009 is on the site's own Mini CSMS, whose plan makes its EV discharge with a V2X TxProfile), and
+captures the web UI with Playwright in English, Japanese and Chinese (light) plus a dark overview: overview, live
+GIF, smart charging, frames, variables, settings, EVSE cards (charger.png), add charger, the OCPP 2.1 AC station
+(v2x.png) and DC station with an evses tree (evses-dc.png), the impairments dialog, the scenario and traffic
+panels. PNGs wider than 1280 px are scaled down. A second
 simulator runs ``configs/mini-csms-demo.yaml`` (two chargers on the built-in Mini CSMS, its port moved to a free
 one, heartbeat interval 15 s, chargers authorizing at the CSMS) for the Mini CSMS panel and, against that Mini CSMS, for the pre-check page
 (``cert/1.6`` TC_001 / TC_003 / TC_012 in auto mode, then TC_003 in step mode and one step's details).
@@ -59,7 +63,10 @@ STORAGE = "sme-ocpp-sim"           # data-storage prefix of the shell script tag
 VIEWPORT = {"width": 1440, "height": 1000}
 WIDE = {"width": 1600, "height": 1100}  # Japanese wide image (plan §9)
 FOCUS = "CP-0001"                  # the OCPP 2.0.1 station with the Smart Charging profile
-CARDS = "CP-0002"                  # the two-connector OCPP 2.0.1 station shown in charger.png
+CARDS = "CP-0002"                  # the OCPP 2.0.1 station with an evses tree shown in charger.png
+V21 = "CP-0009"                    # the OCPP 2.1 AC station shown in v2x.png
+DC = "CP-0010"                     # the OCPP 2.1 DC station (evses tree, CCS2 + CHAdeMO) shown in evses-dc.png
+MAX_WIDTH = 1280                   # PNGs wider than this are scaled down (documentation images)
 EXTERNAL_LIMIT_W = 5000            # external (EMS) limit of the whole FOCUS station
 WARMUP_S = 15                      # let power ramp and frames accumulate before the first page
 HISTORY_S = 25                     # time on the page before capturing, so the charts have a history
@@ -247,6 +254,32 @@ async def capture_lang(browser, lang: str, base: str) -> None:
     await page.wait_for_timeout(400)
     await page.screenshot(path=out / "add-charger.png", clip=await inner_rect(page, "#dlgAdd"))
     await page.keyboard.press("Escape")
+
+    # OCPP 2.1 AC station (V2X / DER part of the detail) and the 2.1 DC station with its evses tree.
+    for cid, name in ((V21, "v2x.png"), (DC, "evses-dc.png")):
+        await page.evaluate(f"openChargerDialog({cid!r})")
+        await page.wait_for_timeout(1500)
+        c = http(base, "GET", f"/api/chargers/{cid}")["connectors"][0]
+        print(lang, name, cid, "power", c["power_w"], "W, SoC", c.get("soc_pct"))
+        await page.screenshot(path=out / name, clip=await page.evaluate(CARDS_CLIP_JS))
+
+    # Network impairments dialog, scenario panel with a built-in scenario loaded, traffic panel with its plan.
+    await page.evaluate("openImpairDialog()")
+    await page.wait_for_timeout(800)
+    await page.screenshot(path=out / "impair.png", clip=await inner_rect(page, "#dlgImpair"))
+    await page.keyboard.press("Escape")
+    await page.evaluate("openScenarioPanel()")
+    await page.wait_for_function("document.getElementById('scnBuiltin').options.length > 1")
+    await page.evaluate("""() => { const s = document.getElementById('scnBuiltin');
+        s.value = s.options[1].value; s.dispatchEvent(new Event('change')); }""")
+    await page.wait_for_timeout(1200)
+    await page.screenshot(path=out / "scenario.png", clip=await inner_rect(page, "#dlgScenario"))
+    await page.keyboard.press("Escape")
+    await page.evaluate("openTrafficPanel()")
+    await page.wait_for_function("document.getElementById('trfPlan').childElementCount > 0")
+    await page.wait_for_timeout(800)
+    await page.screenshot(path=out / "traffic.png", clip=await inner_rect(page, "#dlgTraffic"))
+    await page.keyboard.press("Escape")
     await ctx.close()
 
     ctx, page = await page_for(browser, lang, "dark", VIEWPORT, base)
@@ -376,6 +409,16 @@ async def capture_precheck(browser, lang: str, base: str) -> None:
     await ctx.close()
 
 
+def shrink(path: Path) -> None:
+    """Scale a PNG down to MAX_WIDTH (the wide Japanese overview excepted) and re-save it optimised."""
+    with Image.open(path) as im:
+        im.load()  # read fully: the file is overwritten below
+        out = im
+        if im.width > MAX_WIDTH and path.name != "overview-wide.png":
+            out = im.resize((MAX_WIDTH, im.height * MAX_WIDTH // im.width), Image.LANCZOS)
+        out.save(path, optimize=True)
+
+
 def launch(tmp: Path, site: str, port: int, *extra: str):
     """Write ``site`` to ``tmp`` and start the simulator on ``port``; returns (process, log file)."""
     tmp.mkdir(parents=True, exist_ok=True)
@@ -401,6 +444,7 @@ async def start_peer201(peer: CsmsPeer201, subprotocol: str) -> None:
 
 
 async def main(parts: set) -> None:
+    run_started = time.time() - 1  # mtime granularity
     versions = charger_ids()
     ids = list(versions)
     peer = CsmsPeer(hb_interval=10, registered={c for c, v in versions.items() if v == "1.6"})
@@ -419,10 +463,11 @@ async def main(parts: set) -> None:
         raise
     peers = {"1.6": peer, "2.0.1": peer201, "2.1": peer21}
     tmp = Path(tempfile.mkdtemp(prefix="sme-ocpp-sim-shots-"))
+    port, mini_port, csms_port, site_csms_port = free_port(), free_port(), free_port(), free_port()
     site = CONFIG.read_text(encoding="utf-8").replace("__CSMS21_URL__", peer21.url).replace("__CSMS201_URL__", peer201.url).replace("__CSMS_URL__", peer.url)
-    port, mini_port, csms_port = free_port(), free_port(), free_port()
+    site = site.replace("__MINI21_URL__", f"ws://127.0.0.1:{site_csms_port}/ocpp")
     base, mini_base = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{mini_port}"
-    proc, log = launch(tmp / "site", site, port)
+    proc, log = launch(tmp / "site", site, port, "--csms-port", str(site_csms_port))
     mini_site = MINI_CONFIG.read_text(encoding="utf-8").replace(MINI_URL, f"ws://127.0.0.1:{csms_port}/ocpp")
     for old, new in MINI_EDITS:
         mini_site = mini_site.replace(old, new)
@@ -433,6 +478,11 @@ async def main(parts: set) -> None:
         mini_started = time.monotonic()
         async with asyncio.timeout(30):
             for cid in ids:
+                if cid == V21:  # on the site's own Mini CSMS
+                    while not [c for c in http(base, "GET", "/api/csms")["chargers"]
+                               if c["id"] == V21 and c["boot_status"] == "Accepted"]:
+                        await asyncio.sleep(0.2)
+                    continue
                 sessions = peers[versions[cid]].sessions
                 while cid not in sessions:
                     await asyncio.sleep(0.2)
@@ -444,6 +494,10 @@ async def main(parts: set) -> None:
         await asyncio.to_thread(http, base, "POST", f"/api/chargers/{FOCUS}/external-limit",
                                 {"connector": 0, "limit_w": EXTERNAL_LIMIT_W})
         print("fault codes of", FOCUS, http(base, "GET", f"/api/chargers/{FOCUS}")["fault_codes"])
+        async with asyncio.timeout(30):  # the Mini CSMS plan's V2X TxProfile: the EV discharges
+            while (power := http(base, "GET", f"/api/chargers/{V21}")["connectors"][0]["power_w"]) >= 0:
+                await asyncio.sleep(0.5)
+        print("V2X power of", V21, power, "W")
         for cid in ("DEMO-16", MINI_FOCUS):
             await asyncio.to_thread(http, mini_base, "POST", f"/api/chargers/{cid}/start",
                                     {"connector": 1, "id_tag": "04D3M0A1"})  # the demo chargers accept any tag
@@ -470,6 +524,9 @@ async def main(parts: set) -> None:
         await peer201.stop()
         await peer21.stop()
         shutil.rmtree(tmp, ignore_errors=True)
+    for p in sorted(OUT.rglob("*.png")):
+        if p.stat().st_mtime >= run_started:  # only this run's captures: the other parts' images stay untouched
+            shrink(p)
     for p in sorted(OUT.rglob("*.*")):
         print(f"{p.relative_to(ROOT)}  {p.stat().st_size / 1024:.0f} KiB")
 

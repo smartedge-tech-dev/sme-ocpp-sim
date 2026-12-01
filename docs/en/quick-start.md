@@ -4,6 +4,8 @@ SME OCPPSim simulates the **charge point** side. You need a CSMS (central system
 connect to. The examples use [SteVe](https://github.com/steve-community/steve), an open-source OCPP 1.6 CSMS;
 any OCPP 1.6J CSMS works. For OCPP 2.0.1 see [An OCPP 2.0.1 charger](#ocpp-201) below.
 
+![Charger list, charging power and frame log](../assets/screenshots/en/overview.png)
+
 ## Windows executable
 
 Download `sme-ocpp-sim-vX.Y.Z-windows.exe` from the
@@ -15,7 +17,7 @@ again from the demo configuration. With `-c FILE` that file is used and saved in
 the config file in use at startup (`config file: ...`).
 
 ```powershell
-.\sme-ocpp-sim-v0.5.1-windows.exe -c my-site.yaml
+.\sme-ocpp-sim-v0.6.0-windows.exe -c my-site.yaml
 ```
 
 ## pip
@@ -85,6 +87,10 @@ attached to every release.
 
 To use another CSMS, change `csms_defaults.url` in the YAML file or in the settings dialog of the UI. The
 charger id is appended to the URL as the last path segment.
+
+![Charger detail: connector cards grouped by EVSE](../assets/screenshots/en/charger.png)
+
+![Frame log with one frame opened](../assets/screenshots/en/frames.png)
 
 ## An OCPP 2.0.1 charger { #ocpp-201 }
 

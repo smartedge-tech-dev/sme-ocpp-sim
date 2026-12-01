@@ -639,6 +639,10 @@ class Station16(VersionStation):
             "meter_public_key": self.meter_signer.public_key if self.meter_signer is not None else None,
         }
 
+    def connector_power(self) -> List[Tuple[int, float, Optional[float]]]:
+        return [(c.id, round(c.pw.power_w, POWER_DECIMALS) if c.pw is not None else 0.0,
+                 round(c.pw.soc_pct, SOC_DECIMALS) if c.pw is not None else None) for c in self.conns.values()]
+
     def _sign(self, ts: datetime, context: str, s: d.Sample, tx_id: Optional[str]) -> Optional[str]:
         """The SignedData ``value`` of an energy register reading (``meter.signed``); ``None`` for other measurands.
 

@@ -213,6 +213,43 @@ def build_registry(app: Any) -> McpRegistry:
                                              "(Timeout[Out] applies: BatteryOutTimeout)"}}),
         destructive=False)
 
+    add("card_payment", "OCPP 2.1 only: pay by card at the simulated payment terminal (C18 ad hoc payment): the "
+        "transaction's idToken is the PSP reference (type DirectPayment), no Authorize is sent; when the "
+        "transaction ends the terminal settles it and NotifySettlement is sent (C21; Rejected / Failed: C22).",
+        "POST", "/api/chargers/{cid}/card-payment",
+        _obj({"connector": _CONNECTOR,
+              "psp_ref": {"type": "string", "minLength": 1, "maxLength": 255,
+                          "description": "PSP reference (default: generated)"},
+              "amount": {"type": "number", "exclusiveMinimum": 0,
+                         "description": "Authorization amount (default: PaymentCtrlr.AuthorizationAmount)"},
+              "settlement": {"type": "string", "enum": ["Settled", "Rejected", "Failed"], "default": "Settled",
+                             "description": "Settlement result the simulated terminal reports at the end (C22)"}}),
+        destructive=False)
+
+    add("vat_number_validation", "OCPP 2.1 only: send VatNumberValidation (C18.FR.08) and return the CSMS "
+        "answer (status, company address).", "POST", "/api/chargers/{cid}/vat-number-validation",
+        _obj({"vat_number": {"type": "string", "minLength": 1, "maxLength": 20},
+              "evse_id": {"type": "integer", "minimum": 1, "description": "EVSE the number was entered at"}},
+             ["vat_number"]),
+        destructive=False)
+
+    add("notify_settlement", "OCPP 2.1 only: send a NotifySettlement now (C21 / C24 payment terminal "
+        "settlement).", "POST", "/api/chargers/{cid}/settlement",
+        _obj({"psp_ref": {"type": "string", "minLength": 1, "maxLength": 255},
+              "status": {"type": "string", "enum": ["Settled", "Canceled", "Rejected", "Failed"],
+                         "default": "Settled"},
+              "amount": {"type": "number", "default": 0, "description": "settlementAmount"},
+              "settlement_time": {"type": "string", "format": "date-time", "description": "Default: now"},
+              "transaction_id": {"type": "string", "maxLength": 36},
+              "status_info": {"type": "string", "maxLength": 500},
+              "receipt_id": {"type": "string", "maxLength": 50},
+              "receipt_url": {"type": "string", "maxLength": 2000},
+              "vat_number": {"type": "string", "maxLength": 20},
+              "vat_company": {"type": "object", "description": "name, address1, address2, city, postal_code, "
+                                                               "country (name, address1, city, country required)"}},
+             ["psp_ref"]),
+        destructive=False)
+
     # ---- fault injection (expert)
     add("set_impairments", "Replace a charger's impairments block (applied live, no reconnect): block (CSMS -> "
         "charger action -> NotImplemented / NotSupported / NoReply), latency_ms / jitter_ms / direction / seed, "

@@ -61,7 +61,8 @@ mini_csms:
   enabled: true
   plan:
     - at_s: 30              # トリガーからの秒数
-      after: boot           # boot = 接続後最初に受理した BootNotification、connect = WebSocket 接続時
+      after: boot           # boot = 接続後最初に受理した BootNotification、connect = WebSocket 接続時、
+                            # transaction = 最初に開始されたトランザクション（後述）
       ocpp_version: "1.6"   # このバージョンのステーションのみ（省略: 有効な全バージョン）
       charger: "CP-*"       # 一致するステーション ID のみ（省略: 全ステーション）
       action: SetChargingProfile
@@ -79,6 +80,40 @@ mini_csms:
 
 ペイロードは電文の形（camelCase）で書き、設定の読込時にスキーマで検査されます。`ocpp_version` がない場合は有効な全バージョンに
 合う必要があるため、バージョン固有のアクションには指定してください。各項目は接続ごとに 1 回送信され、再接続すると再度実行されます。
+
+### トランザクショントリガー（V2X 放電）
+
+`after: transaction` は、その接続でステーションが最初に開始したトランザクション（1.6 StartTransaction、2.0.1 / 2.1 は新しい
+トランザクションの TransactionEvent）に対する CALLRESULT の送信後に発火します（CALLERROR で応答した場合は発火しません）。
+ペイロード中の文字列値 `"${transactionId}"` と `"${evseId}"` はそのトランザクションの ID と EVSE ID（1.6 は connectorId）に
+置き換えられるため、実行中のトランザクションを指定できます。値のないプレースホルダー（`evse` のない TransactionEvent の
+`${evseId}`）を含む項目は送信せず、エラーとして表示します。プレースホルダーは `after: transaction` でのみ使えます。
+例: EV を放電させる（V2X）2.1 の TxProfile。
+
+```yaml
+mini_csms:
+  plan:
+    - at_s: 5
+      after: transaction
+      ocpp_version: "2.1"
+      action: SetChargingProfile
+      payload:
+        evseId: "${evseId}"
+        chargingProfile:
+          id: 21
+          stackLevel: 0
+          chargingProfilePurpose: TxProfile
+          chargingProfileKind: Relative
+          transactionId: "${transactionId}"
+          chargingSchedule:
+            - id: 1
+              chargingRateUnit: W
+              chargingSchedulePeriod:
+                - { startPeriod: 0, operationMode: CentralSetpoint, setpoint: -5000, dischargeLimit: -7000 }
+```
+
+充電器は EV が最低 SoC に達するかプロファイルが解除されるまで負の電力（放電、`Energy.Active.Export.Register` が増加）を
+報告します。ペイロードは設定の読込時にサンプルの ID で検査されます。同じ接続の 2 回目以降のトランザクションでは発火しません。
 
 ## 実機ステーションの試験
 

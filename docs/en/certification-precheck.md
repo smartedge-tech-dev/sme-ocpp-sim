@@ -40,13 +40,13 @@ block (covered / partial / not covered):
 | Block | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 10 | 2 |
-| B | `provisioning` | 18 | 2 | 2 |
-| C | `authorization` | 7 | 1 | 8 |
+| B | `provisioning` | 20 | 2 | 0 |
+| C | `authorization` | 11 | 2 | 3 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 26 | 0 | 1 |
+| E | `transactions` | 27 | 0 | 0 |
 | F | `remote_control` | 14 | 1 | 0 |
 | G | `availability` | 10 | 0 | 0 |
-| H | `reservation` | 8 | 0 | 1 |
+| H | `reservation` | 9 | 0 | 0 |
 | I | `tariff_cost` | 2 | 0 | 0 |
 | J | `meter_values` | 9 | 0 | 0 |
 | K | `smart_charging` | 27 | 0 | 5 |
@@ -70,9 +70,9 @@ names what); certificate install / list / delete and the signed firmware answers
 `--param request_id` (the CSMS's UpdateFirmware requestId); TC_L_02/03_CSMS (future installDateTime / retrieveDateTime) are covered; TC_L_08_CSMS needs `maintenance.fail_install_verification: true` and TC_L_11_CSMS `maintenance.uncancellable: true` with a `download_s` long enough for the second UpdateFirmware. Real firmware signature verification is implemented with `maintenance.real_transfer: true` (v0.6: the file is downloaded over HTTP(S) and its signature checked against the signing certificate); otherwise it is simulated: every signature is taken as valid and `maintenance.fail_signature` stands in for a failed check; TC_M_24/26/28_CSMS are partial too: they need real OCSP / EXI request data.
 To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mini_csms.signing`.
 
-Not covered in 2.0.1: ISO 15118 cases, a Basic auth username other than the charger id, TLS below 1.2, the V2G
-certificate chain, and what the simulator does not implement (GetReport, SetNetworkProfile, GetTransactionStatus, NotifyEvent, variable monitoring,
-CustomerInformation, display messages, CostUpdated, PublishFirmware, signed meter values) — signed meter values are real OCMF signatures since v0.6 (`meter.signed`). v0.4 variable monitoring: 16 TC_N cases are covered (the station's hard-wired monitor on ChargingStation.Problem and pre-configured one on ChargingStation.Power serve the report and alert cases; TC_N_17_CSMS disables MonitoringCtrlr so SetMonitoringLevel is `Rejected`; TC_N_18_CSMS sets ItemsPerMessage[ClearVariableMonitoring] to 2; TC_N_49_CSMS uses a CSMS Reset as the reboot; TC_N_24/49/50_CSMS have no CSMS SetVariableMonitoring step, so their monitor is pre-configured at the station with the scenario op `set_monitor`). TC_N_48_CSMS stays not covered (the only WriteOnly variable, BasicAuthPassword, reconnects the station when it changes).
+Not covered in 2.0.1 (11): the ISO 15118 cases (TC_C_50/51/52_CSMS, TC_K_53/55/57/58/59_CSMS), TLS below 1.2
+(TC_A_06_CSMS) and the V2G certificate chain (TC_A_12_CSMS, TC_M_15_CSMS). Signed meter values are real OCMF
+signatures since v0.6 (`meter.signed`). v0.4 variable monitoring: 16 TC_N cases are covered (the station's hard-wired monitor on ChargingStation.Problem and pre-configured one on ChargingStation.Power serve the report and alert cases; TC_N_17_CSMS disables MonitoringCtrlr so SetMonitoringLevel is `Rejected`; TC_N_18_CSMS sets ItemsPerMessage[ClearVariableMonitoring] to 2; TC_N_49_CSMS uses a CSMS Reset as the reboot; TC_N_24/49/50_CSMS have no CSMS SetVariableMonitoring step, so their monitor is pre-configured at the station with the scenario op `set_monitor`). TC_N_48_CSMS stays not covered (the only WriteOnly variable, BasicAuthPassword, reconnects the station when it changes).
 TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4): the start / stop point cases set them with the scenario op `set_variable`. TC_E_11_CSMS (DataSigned) is covered with `meter.signed: true`. Also station settings (v0.4): clock-aligned meter values (AlignedDataCtrlr.Interval, TC_J_01..03_CSMS), DeviceDataCtrlr.ItemsPerMessage (TC_B_08_CSMS); EVSE-level Reset is answered (TC_B_25..27_CSMS) and the scenario op `external_limit` plays the external (EMS) control signal (TC_K_48/50/51/52_CSMS). TC_J_04_CSMS (signed) is covered with `meter.signed: true` (v0.6).
 
 ## Running it

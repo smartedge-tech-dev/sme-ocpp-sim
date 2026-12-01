@@ -218,6 +218,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `impairments.meter.end_after_stop` | `false` | 最後のメーター値を StopTransaction / Ended event の後に送る（SAP `outOfOrderEndMeterValues`）。1.6 は `Transaction.End` の MeterValues（`meter.begin_end_messages`）か停止時点の `Sample.Periodic` を StopTransaction の後に、2.0.1 は `Updated` event（`seqNo` は Ended の次）を送る |
 | `impairments.meter.voltage_noise_v` | `0` | 報告する Voltage すべてに一様分布 ± のノイズ（V）を加える |
 | `impairments.response_delay_ms` | `{}` | CSMS → 充電器のアクション名 → ms：その CALL への応答（CALLRESULT / CALLERROR）だけをその時間保留する（他のフレームは遅らせない）。CSMS のタイムアウトより長ければ「遅い充電器」。未知のアクションは `block` と同じく `400` |
+| `impairments.answer` | `{}` | CSMS → 充電器のアクション → CALLRESULT ペイロード（シミュレーター専用）：その要求には必ずこのペイロードで応答し、処理はしません（例 `UnlockConnector: {status: UnlockFailed}`）。固定の `Accepted` でも状態は変わりません。ペイロードはアクションの応答スキーマに合う必要があります。フレームログでは `fixed answer (simulated)` と表示。[HTTP API](http-api.md#transaction-and-response-anomalies) を参照 |
 | `availability_report` | `status` | OCPP 2.1 のみ（1.6 / 2.0.1 で `status` 以外はエラー）: コネクタ状態の変化の報告方法。`status`（StatusNotification）、`event`（NotifyEvent `Connector.AvailabilityState`）、`both`（G01） |
 | `llb_upper_threshold_w` / `llb_lower_threshold_w` | 未設定 | OCPP 2.1 のみ: V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] の初期値（W、充電器全体の負荷。Upper は Lower より大きいこと）。未設定なら CSMS が SetVariables で設定するまで LocalLoadBalancing のプロファイルは `Rejected` `MissingDevModelInfo` |
 | `custom_triggers` | `[]` | OCPP 2.1 のみ: TriggerMessage `CustomTrigger` で受け付けるカスタムトリガー名（1〜50 文字、カンマなし、重複なし）。CustomizationCtrlr.CustomTriggers として報告し、それぞれ messageId = その名前の DataTransfer を送ります（[メッセージ](messages.md#ocpp-21) を参照）。Excel では `extra` 列 |
@@ -317,6 +318,8 @@ Web UI では、2.0.1 の充電器の **変数（Device Model）** 表にこれ�
 1.6 / 2.0.1 混在の例は [`configs/mixed-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/mixed-site.yaml) です。
 
 ### EVSE とコネクター（`evses`、OCPP 2.0.1 / 2.1）
+
+![evses ツリーを持つ OCPP 2.1 DC 充電ステーション（CCS2 + CHAdeMO の EVSE と CCS2 の EVSE）](../assets/screenshots/ja/evses-dc.png)
 
 `connectors: N` は 1 コネクターの EVSE を N 個持つステーションです。複数コネクターの EVSE は、OCPP 2.0.1 / 2.1 の
 充電器で `evses` ツリーを使います（`connectors` とは排他。1.6 の充電器に `evses` / `connector_type` を書くと設定エラー）。
@@ -420,7 +423,7 @@ behaviors:
 | `strict` | `false` | スキーマに合わないペイロードに CALLERROR を返す（既定: 応答して警告を記録） |
 | `call_timeout_s` | `30` | ステーションへ送る CALL のタイムアウト |
 | `frame_log_size` | `5000` | Mini CSMS 専用フレームログの保持数 |
-| `plan` | `[]` | 予定 CALL: `at_s`、`after`（`boot` / `connect`）、`action`、`payload`、任意で `charger`（パターン）と `ocpp_version` |
+| `plan` | `[]` | 予定 CALL: `at_s`、`after`（`boot` / `connect` / `transaction`：接続の最初のトランザクション。その ID でペイロードのプレースホルダー `${transactionId}` / `${evseId}` を埋めます。例：V2X 放電の TxProfile。[Mini CSMS](mini-csms.md) を参照）、`action`、`payload`、任意で `charger`（パターン）と `ocpp_version` |
 | `transaction_limit` | `null` | OCPP 2.1 のみ: `max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`。TransactionEvent `Started` への応答ごとに `transactionLimit` として送信（E16 / F07） |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1: kWh 単価。設定すると TransactionEvent `Ended` への応答に `totalCost`（トランザクションのイベントで見た電力量レジスタの増分 × 単価、I02）を含めます |
 | `tls` | `null` | `wss://`（セキュリティプロファイル 2 / 3、TLS 1.2 以上）: `cert_file`、`key_file`（PEM のサーバー証明書と鍵）。`client_ca_file` を指定するとその CA が署名したクライアント証明書が必須（プロファイル 3）。`client_cert: optional` なら任意（プロファイル 2 と 3 を同じエンドポイントで受け付け、検証済みの証明書があれば Basic 認証を省略。`required` で `auth.basic` が有効なら両方が必要）。起動時に読み込み、変更すると再起動。テスト用の設定で、Python の `ssl` の既定値以上の暗号スイート制限はしない |

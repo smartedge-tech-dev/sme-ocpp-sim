@@ -51,7 +51,7 @@ messages are retried `TransactionMessageAttempts` times at `TransactionMessageRe
 | ClearCache | Clears the Authorization Cache; `Rejected` while `AuthorizationCacheEnabled` is false |
 | ReserveNow | Faulted / Unavailable / Occupied by the connector state, else Accepted; the same `reservationId` replaces a reservation; connector 0 keeps one connector free (`Rejected` while `ReserveConnectorZeroSupported` is false). A reserved connector reports `Reserved` and starts only for the reserved `idTag` or a tag with that parent; the `reservationId` goes with StartTransaction. It ends on expiry, cancel, or when the connector becomes Faulted / Unavailable |
 | CancelReservation | `Accepted` for a known reservation, else `Rejected` |
-| UpdateFirmware | Simulated, nothing is downloaded: waits for `retrieveDate`, `retries` / `retryInterval` on a download failure; connectors without a transaction are `Unavailable` until no transaction is left, then it installs and reboots (as a Hard Reset). Step durations and failure injection: `maintenance` per charger (`download_s`, `install_s`, `upload_s`, `retry_interval_s`, `fail_download`, `fail_install`, `fail_upload`). A new request replaces one that is not installing yet; one received while installing is ignored (with `maintenance.uncancellable: true`: while any update runs) v0.6 `maintenance.real_transfer`: really downloads over HTTP(S); SignedUpdateFirmware checks the signing certificate first (`InvalidCertificate` + InvalidFirmwareSigningCertificate) and the signature after the download (InvalidSignature); ftp:// fails (DownloadFailed). |
+| UpdateFirmware | Simulated by default (nothing is downloaded): waits for `retrieveDate`, `retries` / `retryInterval` on a download failure; connectors without a transaction are `Unavailable` until no transaction is left, then it installs and reboots (as a Hard Reset). Step durations and failure injection: `maintenance` per charger (`download_s`, `install_s`, `upload_s`, `retry_interval_s`, `fail_download`, `fail_install`, `fail_upload`). A new request replaces one that is not installing yet; one received while installing is ignored (with `maintenance.uncancellable: true`: while any update runs). With `maintenance.real_transfer` the firmware is really downloaded over HTTP(S); SignedUpdateFirmware checks the signing certificate first (`InvalidCertificate` + InvalidFirmwareSigningCertificate) and the signature after the download (InvalidSignature); ftp:// fails (DownloadFailed). |
 | GetDiagnostics | Answers `fileName` `<id>-diagnostics-<time>.log` and simulates the upload (nothing is uploaded); a new request replaces a running upload |
 | ExtendedTriggerMessage | Security Whitepaper: BootNotification / Heartbeat / MeterValues / StatusNotification as TriggerMessage, plus `SignChargePointCertificate`; `FirmwareStatusNotification` (it means SignedFirmwareStatusNotification) and `LogStatusNotification` send the current step of a running update / upload with its `requestId`, else `Idle`; `connectorId` 0 is CALLERROR `PropertyConstraintViolation` (the whitepaper requires `connectorId` > 0) |
 | SignedUpdateFirmware / GetLog | Security Whitepaper; simulated like UpdateFirmware / GetDiagnostics (same `maintenance` timings), every notification with the request's `requestId`. SignedUpdateFirmware: `Accepted`, `AcceptedCanceled` when it replaces an update that is not installing yet, `Rejected` while one installs (with `maintenance.uncancellable: true`: while one runs); then SignedFirmwareStatusNotification Downloading, Downloaded, SignatureVerified (no signature or signingCertificate is checked; `maintenance.fail_signature: true` sends InvalidSignature and an InvalidFirmwareSignature security event instead and the update ends), [InstallScheduled], Installing, InstallRebooting (InstallationFailed with `maintenance.fail_install`, InstallVerificationFailed with `maintenance.fail_install_verification`), reboot, Installed. Real firmware signature verification is not implemented; `fail_signature` stands in for it. GetLog (SecurityLog / DiagnosticsLog alike): `Accepted` or `AcceptedCanceled` (replaces a running upload) with `filename` `<id>_<logType>_<UTC time>.log`, then LogStatusNotification Uploading, Uploaded / UploadFailure. ExtendedTriggerMessage LogStatusNotification / FirmwareStatusNotification sends the current step (else Idle) |
@@ -175,7 +175,7 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | GetTransactionStatus | Supported | `messagesInQueue` from the TransactionEvent outbox; `ongoingIndicator` only with a transactionId |
 | GetVariables | Supported | Attribute types Actual / Target / MinSet / MaxSet; `UnknownComponent` / `UnknownVariable` / `NotSupportedAttributeType`; a WriteOnly variable is `Rejected`. More items than `DeviceDataCtrlr.ItemsPerMessage[GetVariables]` → CALLERROR `OccurrenceConstraintViolation` |
 | InstallCertificate | Supported | One PEM certificate, valid now; `Rejected` for anything else or when 20 CA certificates are installed. Installed CSMS root certificates are trusted for the next TLS connection. Kept in memory only |
-| PublishFirmware | Supported | The station plays a Local Controller; simulated, nothing is downloaded or checked: `Accepted`, then the PublishFirmwareStatusNotification steps after `maintenance.download_s`. Failure injection: `maintenance.fail_download` / `fail_checksum` / `fail_publish`. `retries` / `retryInterval` are not modelled; a new request replaces the publish in progress and the published file v0.6: `retries` / `retryInterval` (Downloading per attempt, DownloadFailed after the last); with `maintenance.real_transfer` the file is downloaded over HTTP(S) and its MD5 compared with `checksum` (InvalidChecksum). |
+| PublishFirmware | Supported | The station plays a Local Controller; simulated by default (nothing is downloaded or checked): `Accepted`, then the PublishFirmwareStatusNotification steps after `maintenance.download_s`. Failure injection: `maintenance.fail_download` / `fail_checksum` / `fail_publish`. A new request replaces the publish in progress and the published file. `retries` / `retryInterval`: Downloading per attempt, DownloadFailed after the last. With `maintenance.real_transfer` the file is downloaded over HTTP(S) and its MD5 compared with `checksum` (InvalidChecksum). |
 | RequestStartTransaction | Supported | `remoteStartId` and an optional `chargingProfile` (a TxProfile without `transactionId`, installed bound to the new transaction). Without `evseId` the first startable EVSE with a plugged cable is used. With `AuthCtrlr.AuthorizeRemoteStart` true the token is authorized like a presented one. A token of type `Central` or `NoAuthorization` is never authorized. A transaction started by it has `triggerReason` `RemoteStart`, also when the cable comes later. A token still waiting for the cable after `TxCtrlr.EVConnectionTimeOut` is dropped |
 | RequestStopTransaction | Supported | `Accepted` for a running transaction of this station (it ends with `RemoteStop`), else `Rejected` |
 | ReserveNow | Supported | Faulted / Unavailable / Occupied by the EVSE state, else Accepted; the same `id` replaces a reservation; without `evseId` one EVSE is kept free (`Rejected` while `ReservationCtrlr.NonEvseSpecific` is false); `connectorType` (v0.6) needs an EVSE with a connector of that type (`Rejected` `UnknownConnectorType` otherwise; without `evseId` it is held on the EVSEs with that type only, H01.FR.24); `Rejected` while `ReservationCtrlr.Enabled` is false. A reserved EVSE reports `Reserved` and starts only for the reserved `idToken` or a token of its `groupIdToken`; the `reservationId` goes with the `Started` event |
@@ -191,7 +191,7 @@ TransactionEvent answer (`Deauthorized`, while `TxCtrlr.StopTxOnInvalidId` is tr
 | TriggerMessage | Supported | BootNotification (only while the boot is not accepted), Heartbeat, StatusNotification, MeterValues, TransactionEvent (readings from `TxUpdatedMeasurands`), LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification (current status); other requested messages answer `NotImplemented`. All but BootNotification are `Rejected` before a BootNotification answer and served while Accepted or Pending. Unknown EVSE → `Rejected` |
 | UnlockConnector | Supported | `Unlocked`; `OngoingAuthorizedTransaction` while the EVSE has a transaction (it is not stopped); `UnknownConnector` for an unknown EVSE or a connector other than 1 |
 | UnpublishFirmware | Supported | `DownloadOngoing` while a publish runs, `Unpublished` for the published file's checksum, else `NoFirmware` |
-| UpdateFirmware | Supported | Simulated, nothing is downloaded or verified: DownloadScheduled (future `retrieveDateTime`) → Downloading → Downloaded → SignatureVerified (with `signature`) → InstallScheduled (future `installDateTime`) → EVSEs without a transaction `Unavailable` until none is left → Installing → InstallRebooting → reboot (BootNotification reason `FirmwareUpdate`) → Installed. `retries` / `retryInterval` on a download failure; `AcceptedCanceled` when it cancels an update that is not installing yet, `Rejected` while installing (reasonCode `Installing`). Timings and failure injection: `maintenance` per charger; `fail_install: true` ends with InstallationFailed, `fail_install_verification: true` with InstallVerificationFailed (after Installing, no reboot), `uncancellable: true` answers `Rejected` (reasonCode `UnableToCancel`) while any update runs and lets it go on. Firmware signatures are not verified (real verification is not implemented): every `signature` is taken as valid, and `fail_signature: true` stands in for a failed check (InvalidSignature) v0.6 `maintenance.real_transfer`: really downloads over HTTP(S); a signed request is answered `InvalidCertificate` (+ InvalidFirmwareSigningCertificate) for an invalid signing certificate, the signature is checked after the download (InvalidSignature); ftp:// fails (DownloadFailed). |
+| UpdateFirmware | Supported | Simulated by default (nothing is downloaded or verified): DownloadScheduled (future `retrieveDateTime`) → Downloading → Downloaded → SignatureVerified (with `signature`) → InstallScheduled (future `installDateTime`) → EVSEs without a transaction `Unavailable` until none is left → Installing → InstallRebooting → reboot (BootNotification reason `FirmwareUpdate`) → Installed. `retries` / `retryInterval` on a download failure; `AcceptedCanceled` when it cancels an update that is not installing yet, `Rejected` while installing (reasonCode `Installing`). Timings and failure injection: `maintenance` per charger; `fail_install: true` ends with InstallationFailed, `fail_install_verification: true` with InstallVerificationFailed (after Installing, no reboot), `uncancellable: true` answers `Rejected` (reasonCode `UnableToCancel`) while any update runs and lets it go on. Without `maintenance.real_transfer` every `signature` is taken as valid, and `fail_signature: true` stands in for a failed check (InvalidSignature). With `maintenance.real_transfer` the firmware is really downloaded over HTTP(S); a signed request is answered `InvalidCertificate` (+ InvalidFirmwareSigningCertificate) for an invalid signing certificate, the signature is checked after the download (InvalidSignature); ftp:// fails (DownloadFailed). |
 
 ## OCPP 2.1 { #ocpp-21 }
 
@@ -322,6 +322,8 @@ Periodic event streams (N11 - N15):
 
 ### Smart charging and V2X (2.1-M2) { #ocpp-21-smart-charging }
 
+![OCPP 2.1 charging station detail (grid frequency and voltage, EVSE cards)](../assets/screenshots/en/v2x.png)
+
 The basic subset of OCPP 2.1 smart charging (K) and bidirectional power transfer (Q) is simulated. Rules that the
 specification leaves to the implementation, and options that are not modelled, are listed here.
 
@@ -428,10 +430,58 @@ Not modelled:
 | RequestStartTransaction profile | Converted and checked with the 2.1 rules (setpoint, operationMode, Dynamic, as SetChargingProfile), then with the 2.0.1 RequestStart rules |
 | `limit_L2` / `limit_L3` | `Rejected` `PhaseConflict` outside a TxProfile (K01.FR.143 / FR.144) or in a period without `limit` (K01.FR.145 / FR.146) |
 
-Not modelled: the tariff / cost display messages on a charger display (the Web UI shows the prices and the cost).
+Driver texts on the display (2.0.1 and 2.1, I01 - I03): the `personalMessage` of an Accepted AuthorizeResponse
+(shown with the token's next transaction) or TransactionEventResponse, the `updatedPersonalMessage` and the
+`totalCost` (with TariffCostCtrlr.Currency) of a TransactionEventResponse / CostUpdated are shown on the charger
+display of the Web UI after the SetDisplayMessage messages (source `driver` in `display_messages`; not in
+GetDisplayMessages) until the next transaction of the EVSE.
 
-## Not supported yet
+Payment (2.1, C18 / C21 / C22 / C24): **Pay by card** (`POST /api/chargers/{id}/card-payment`, MCP `card_payment`) plays
+a payment terminal that authorizes the card: the transaction's idToken is the PSP reference (`psp_ref`, else
+generated) of type `DirectPayment`. With PaymentCtrlr.AuthorizeDirectPayment false (default) the EV may charge at once
+(C18.FR.03, no Authorize); with true the station first sends Authorize with that idToken (C18.FR.04) and only an
+`Accepted` answer starts the payment (C18.FR.05), else the card payment answers the status and is cancelled
+(C18.FR.07). When the transaction ends, with PaymentCtrlr.SettlementByCSMS false (default) the terminal settles the
+cost (the local tariff cost, else the CSMS's `totalCost`, else 0; C21.FR.01) and NotifySettlement (`transactionId`,
+`pspRef`, `status` Settled, `settlementAmount`, `settlementTime`) follows the Ended event in the transaction queue
+(C21.FR.02); with PaymentCtrlr.ReceiptByCSMS false (default true) the request also carries the terminal's simulated
+`receiptId` / `receiptUrl` (C21.FR.04). With SettlementByCSMS true the CSMS settles and no NotifySettlement is sent
+(C21.FR.06). The card payment's `settlement` (`Settled` default, `Rejected`, `Failed`) is the result the simulated
+terminal reports: with `Rejected` (the PSP rejects it) / `Failed` (the PSP cannot be reached) NotifySettlement carries
+that `status`, the terminal's error code as `statusInfo` (`PSPRejected` / `PSPUnreachable`) and no receipt
+information (C22.FR.01 / FR.02). The terminal authorizes the card payment's `amount`, default
+PaymentCtrlr.AuthorizationAmount (5000; C18.FR.01); Authorize and the Started event carry the PaymentCtrlr.PaymentDetails (default
+PspRef, PaymentBrand, CardLast4Digits, with simulated card values) as `idToken.additionalInfo`, and Started carries
+`transactionLimit.maxCost` = the authorized amount (C18.FR.04 / FR.06; a lower CSMS `maxCost` stays in force,
+E16.FR.04). The authorization amount is enforced only while a cost is known: the local tariff's cost, else the
+last `totalCost` of a TransactionEventResponse; without either the EV charges on. An `Accepted` Authorize whose
+`evseId` list lacks the EVSE still refuses the card (`NotAtThisLocation`, C01.FR.21); PaymentCtrlr.Enabled false
+answers `Unavailable`; a `psp_ref` of a payment still waiting or charging answers `ConcurrentTx`. **Stop**
+(`POST /api/chargers/{id}/stop`) on a card payment still waiting for the cable, TxCtrlr.EVConnectionTimeOut, or
+anything else that drops it (Unavailable, reset, another token on the EVSE) cancels it; with AuthorizeDirectPayment true a NotifySettlement `Canceled` (no
+`transactionId`) tells the CSMS (C19.FR.01 / FR.02). A transaction that ends without cost (total 0) is cancelled
+instead of settled: NotifySettlement `Canceled` with its `transactionId`, also with SettlementByCSMS true
+(C20.FR.04 / FR.05). With PaymentCtrlr.IncrementalAuthorizationAmount > 0 the authorization grows by that amount when
+the cost exceeds it minus IncrementalAuthorizationThreshold, and a `LimitSet` event carries the new `maxCost` (C23).
+The charger display (driver text `D<evse>`) shows `Receipt: <url>`: PaymentCtrlr.ReceiptServerUrl from the start
+with SettlementByCSMS true (C21.FR.07), else the settlement's receipt URL. A NotifySettlement the CSMS answers with CALLERROR `NotImplemented` / `NotSupported` is dropped at once
+(other errors: retried as a TransactionEvent), so it never holds up the transaction queue. **Settlement** (`POST /api/chargers/{id}/settlement`, MCP `notify_settlement`) sends a NotifySettlement
+with any fields (status Settled / Canceled / Rejected / Failed, receipt, VAT number and company). **VAT number**
+(`POST /api/chargers/{id}/vat-number-validation`, MCP `vat_number_validation`) sends VatNumberValidation
+(C18.FR.08). The last request and the CSMS answer (status / company, `receiptUrl` / `receiptId`) are
+`last_vat_validation` / `last_settlement` in the snapshot and a line under the display. The Mini CSMS answers
+VatNumberValidation `Rejected` with the request's `evseId` (C18.FR.10) and NotifySettlement with an empty payload.
+In the Web UI (OCPP 2.1 chargers only) **Pay by card** is a connector button; **VAT number** and **Settlement** are
+buttons of the charger detail that open a dialog with the request fields.
 
-| Feature | Status |
-|---|---|
-| ISO 15118 / Plug & Charge | Not supported (paid standard) |
+## Not supported { #not-supported }
+
+These functions are not supported. A CSMS request for one of them is answered with CALLERROR `NotImplemented`;
+the station never sends the station-to-CSMS messages listed here.
+
+| Feature | Messages / scope | Certification pre-check |
+|---|---|---|
+| ISO 15118 / Plug & Charge (V2G over OCPP, paid standard) | Get15118EVCertificate, GetCertificateStatus, GetCertificateChainStatus (2.1), NotifyEVChargingNeeds, NotifyEVChargingSchedule, contract certificates, ISO 15118-20 renegotiation | TC_A_12, TC_C_50 / 51 / 52, TC_K_53 / 55 / 57 / 58 / 59, TC_M_15 are not covered |
+| TLS below 1.2 | Security profiles 2 and 3 use TLS 1.2 or later only | TC_A_06 is not covered |
+| FTP / SFTP file transfer | `maintenance.real_transfer` transfers over HTTP(S) only; an `ftp://` / `sftp://` location fails (DownloadFailed / UploadFailure) | - |
+| DC power sharing between guns, thermal derating | Each DC EVSE has its own `max_power_w` | - |

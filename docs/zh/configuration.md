@@ -212,6 +212,7 @@ chargers:
 | `impairments.meter.end_after_stop` | `false` | 最后一条计量值在 StopTransaction / Ended event 之后才到（SAP `outOfOrderEndMeterValues`）：1.6 把 `Transaction.End` 的 MeterValues（`meter.begin_end_messages`）或停止时刻的一条 `Sample.Periodic` 放到 StopTransaction 之后；2.0.1 发一条 `Updated` event（`seqNo` 紧接 Ended） |
 | `impairments.meter.voltage_noise_v` | `0` | 给每个上报的 Voltage 加均匀分布 ± 噪声（V） |
 | `impairments.response_delay_ms` | `{}` | CSMS → 充电桩的 action 名 → ms：只把对该 CALL 的应答（CALLRESULT 或 CALLERROR）延迟这么久，其它帧不受影响。超过 CSMS 超时即「慢响应」。未知 action 与 `block` 一样返回 `400` |
+| `impairments.answer` | `{}` | CSMS → 充电桩的 action → CALLRESULT payload（仅模拟器）：该请求一律以此 payload 应答且不做处理（例如 `UnlockConnector: {status: UnlockFailed}`），因此固定的 `Accepted` 不改变任何状态；payload 须符合该 action 的响应 schema。帧日志标记为 `fixed answer (simulated)`，见 [HTTP API](http-api.md#transaction-and-response-anomalies) |
 | `availability_report` | `status` | 仅 OCPP 2.1（1.6 / 2.0.1 上设为 `status` 以外会报错）：连接器状态变化的上报方式：`status`（StatusNotification）、`event`（NotifyEvent `Connector.AvailabilityState`）或 `both`（G01） |
 | `llb_upper_threshold_w` / `llb_lower_threshold_w` | 未设置 | 仅 OCPP 2.1：V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] 的初始值（W，充电站总负载；Upper 必须大于 Lower）。未设置时，在 CSMS 用 SetVariables 设置之前，LocalLoadBalancing 的 profile 回 `Rejected` `MissingDevModelInfo` |
 | `custom_triggers` | `[]` | 仅 OCPP 2.1：TriggerMessage `CustomTrigger` 接受的自定义触发器名（1 - 50 字符，不含逗号，不重复），作为 CustomizationCtrlr.CustomTriggers 上报；每个发送 messageId = 该名称的 DataTransfer（见 [消息](messages.md#ocpp-21)）。Excel 中用 `extra` 列 |
@@ -306,6 +307,8 @@ chargers:
 1.6 / 2.0.1 混合站点的示例见 [`configs/mixed-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/mixed-site.yaml)。
 
 ### EVSE 与 connector（`evses`，OCPP 2.0.1 / 2.1）
+
+![带 evses 树的 OCPP 2.1 DC 充电站（CCS2 + CHAdeMO EVSE 与 CCS2 EVSE）](../assets/screenshots/zh/evses-dc.png)
 
 `connectors: N` 表示有 N 个 EVSE、每个 EVSE 一个 connector 的充电站。EVSE 有多个 connector 时，OCPP 2.0.1 / 2.1
 充电桩改用 `evses` 树（与 `connectors` 互斥；1.6 充电桩写 `evses` / `connector_type` 为配置错误）：
@@ -405,7 +408,7 @@ behaviors:
 | `strict` | `false` | 对不符合 schema 的载荷返回 CALLERROR（默认：照常应答并记录警告） |
 | `call_timeout_s` | `30` | 发往站点的 CALL 超时 |
 | `frame_log_size` | `5000` | Mini CSMS 自有帧日志保留条数 |
-| `plan` | `[]` | 计划 CALL：`at_s`、`after`（`boot` / `connect`）、`action`、`payload`，可选 `charger`（模式）与 `ocpp_version` |
+| `plan` | `[]` | 计划 CALL：`at_s`、`after`（`boot` / `connect` / `transaction`：连接的第一个交易，其 ID 填入 payload 占位符 `${transactionId}` / `${evseId}`，例如 V2X 放电的 TxProfile；见 [Mini CSMS](mini-csms.md)）、`action`、`payload`，可选 `charger`（模式）与 `ocpp_version` |
 | `transaction_limit` | `null` | 仅 OCPP 2.1：`max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`，在每个 TransactionEvent `Started` 的应答中作为 `transactionLimit` 发送（E16 / F07） |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1：每 kWh 单价；设置后 TransactionEvent `Ended` 的应答带 `totalCost`（交易事件中电能寄存器的增量 × 单价，I02） |
 | `tls` | `null` | `wss://`（安全配置 2 / 3，TLS 1.2 及以上）：`cert_file`、`key_file`（PEM 服务器证书与私钥）；指定 `client_ca_file` 时必须提供由该 CA 签发的客户端证书（配置 3），`client_cert: optional` 时为可选（配置 2 与 3 共用一个端点；提供了已验证证书的站点跳过 Basic 认证；`required` 且启用 `auth.basic` 时两者都需要）。启动时读取，修改会重启。仅供测试：除 Python `ssl` 默认值外不限制密码套件 |

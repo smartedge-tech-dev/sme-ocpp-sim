@@ -305,3 +305,13 @@ def test_per_evse_max_power_in_composite_and_der():
             assert st._der_max_w(st.evses[2]) == 3000.0 and st._der_max_w(st.evses[1]) == 11000.0
 
     _scenario(body, cfg_kw={"evses": TREE, "max_power_w": 11000, "phases": 3, "voltage_v": 230})
+
+
+def test_dump_of_an_evses_charger_validates_again():
+    # The engine (and the Web UI / scenario edits) re-validate ``model_dump()``: the default ``connectors`` must not
+    # come back next to ``evses`` (they are exclusive). Also the shipped evses demo must load and re-validate.
+    root = Path(__file__).resolve().parents[1]
+    cfg = SimConfig.model_validate(yaml.safe_load((root / "configs" / "evses-demo.yaml").read_text(encoding="utf-8")))
+    again = SimConfig.model_validate(cfg.model_dump())
+    assert [c.evse_count for c in again.chargers] == [c.evse_count for c in cfg.chargers]
+    assert "connectors" not in cfg.chargers[0].model_dump()

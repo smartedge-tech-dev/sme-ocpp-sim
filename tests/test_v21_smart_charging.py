@@ -323,6 +323,46 @@ def test_invalid_dynamic_update_is_rejected_over_the_wire():
     asyncio.run(main())
 
 
+V2X_PLAN = {"at_s": 0, "after": "transaction", "ocpp_version": "2.1", "action": "SetChargingProfile",
+            "payload": {"evseId": "${evseId}", "chargingProfile": {
+                "id": 21, "stackLevel": 0, "chargingProfilePurpose": "TxProfile", "chargingProfileKind": "Relative",
+                "transactionId": "${transactionId}", "chargingSchedule": [{
+                    "id": 1, "chargingRateUnit": "W", "chargingSchedulePeriod": [
+                        {"startPeriod": 0, "operationMode": "CentralSetpoint", "setpoint": -4000,
+                         "dischargeLimit": -6000}]}]}}}
+
+
+def test_plan_transaction_trigger_substitutes_the_ids():
+    from sme_ocpp_sim.csms.plan import substitute
+    out = substitute(V2X_PLAN["payload"], {"transactionId": "TX-9", "evseId": 2})
+    assert out["evseId"] == 2 and out["chargingProfile"]["transactionId"] == "TX-9"
+    assert substitute({"a": ["${evseId}", "x${evseId}"]}, {"evseId": 1}) == {"a": [1, "x${evseId}"]}
+    _cfg(plan=[V2X_PLAN])  # checked with sample ids at load
+    with pytest.raises(ValueError, match="plan"):  # a placeholder is only replaced for the transaction trigger
+        _cfg(plan=[{**V2X_PLAN, "after": "boot"}])
+
+
+def test_plan_transaction_trigger_makes_the_ev_discharge():
+    v = _validator()
+
+    async def main():
+        async def with_csms(csms, url):
+            async def body(rt):
+                tx = await _charging(rt, csms)
+                s = csms.sessions["CP1"]
+                await _until(lambda: s.plan[0]["status"] == "ok")
+                assert s.plan[0]["result"] == {"status": "Accepted"}
+                sent = s.calls[-1]
+                assert sent["source"] == "plan" and sent["payload"]["evseId"] == 1
+                assert sent["payload"]["chargingProfile"]["transactionId"] == tx
+                v.validate("SetChargingProfile", sent["payload"], "request")
+                await _until(lambda: _conn(rt)["power_w"] == -4000.0)
+                assert _conn(rt)["operation_mode"] == "CentralSetpoint"
+            await _with_charger(url, "2.1", body, **METERED)
+        await _with_csms(_cfg(plan=[V2X_PLAN]), with_csms)
+    asyncio.run(main())
+
+
 def test_v2x_discharge_round_trip():
     v = _validator()
 

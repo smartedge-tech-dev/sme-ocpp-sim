@@ -212,6 +212,8 @@ Over HTTP: `GET /api/scenarios/builtin` lists them, `POST /api/scenarios/builtin
 `builtin:<name>` for `POST /api/scenarios/run`) starts one; MCP: `list_builtin_scenarios`, then `run_scenario`
 with `body: "builtin:<name>"`. The chargers they name must exist in the running config.
 
+![Scenario panel with a built-in scenario loaded](../assets/screenshots/en/scenario.png)
+
 ## HTTP API and MCP
 
 | Method | Path | MCP tool | Meaning |

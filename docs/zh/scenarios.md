@@ -192,6 +192,8 @@ HTTP：`GET /api/scenarios/builtin` 列出，`POST /api/scenarios/builtin/{name}
 正文 `builtin:<name>`）启动；MCP：先 `list_builtin_scenarios`，再 `run_scenario` 传 `body: "builtin:<name>"`。
 场景引用的充电桩必须存在于当前配置中。
 
+![载入内置场景的场景面板](../assets/screenshots/zh/scenario.png)
+
 ## HTTP API 与 MCP
 
 | 方法 | 路径 | MCP 工具 | 含义 |

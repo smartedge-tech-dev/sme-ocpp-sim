@@ -172,10 +172,13 @@ from __future__ import annotations
 import asyncio
 import copy
 import functools
-import logging
-from dataclasses import replace
+import hashlib
 import json
+import logging
+import math
 import random
+import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from zoneinfo import ZoneInfo
@@ -225,6 +228,47 @@ REASON_NO_SIGNAL_WATT_CURVE = "NoSignalWattCurve"
 #: Most NotifyPriorityCharging waiting in the outbox (the oldest is dropped beyond it).
 MAX_PRIORITY_NOTICES = 10
 NOTIFY_PRIORITY = "NotifyPriorityCharging"
+NOTIFY_SETTLEMENT = "NotifySettlement"
+#: C18: the idToken type of a payment-terminal (ad hoc) transaction; its idToken is the PSP reference.
+DIRECT_PAYMENT = "DirectPayment"
+PAYMENT = "PaymentCtrlr"
+#: C18.FR.03 - FR.05 / FR.07: true = the station asks the CSMS (AuthorizeRequest, type DirectPayment) after the PSP
+#: authorized the card; false = the PSP authorization alone lets the EV charge.
+PAY_AUTHORIZE_DIRECT = (PAYMENT, "AuthorizeDirectPayment")
+#: C21.FR.03 / FR.04: true = the CSMS answers NotifySettlement with the receipt URL; false = the payment terminal
+#: provides it and the station adds receiptUrl / receiptId to the NotifySettlementRequest.
+PAY_RECEIPT_BY_CSMS = (PAYMENT, "ReceiptByCSMS")
+#: C21.FR.01 / FR.05 / FR.06: true = the CSMS settles with the PSP; the station does not settle via the terminal
+#: (no NotifySettlement).
+PAY_SETTLEMENT_BY_CSMS = (PAYMENT, "SettlementByCSMS")
+#: Base of the simulated payment terminal's receipt URLs (C21.FR.04; the receipt id is appended).
+TERMINAL_RECEIPT_URL = "https://receipts.payment-terminal.invalid/r/"
+#: C21 / C22: the settlement results the simulated payment terminal can report (a card payment's ``settlement``).
+SETTLED = "Settled"
+SETTLEMENT_RESULTS = (SETTLED, "Rejected", "Failed")
+#: C22.FR.01 / FR.02: the terminal's error code sent as statusInfo (a string) of a Rejected / Failed settlement.
+SETTLEMENT_ERROR_CODES = {"Rejected": "PSPRejected", "Failed": "PSPUnreachable"}
+#: Payment terminal support is enabled (false: card_payment answers Unavailable).
+PAY_ENABLED = (PAYMENT, "Enabled")
+#: C18.FR.01: the amount the payment terminal reserves for a card; the payment's transaction carries it as
+#: transactionLimit.maxCost (C18.FR.06).
+PAY_AUTHORIZATION_AMOUNT = (PAYMENT, "AuthorizationAmount")
+DEFAULT_AUTHORIZATION_AMOUNT = "5000"
+#: C18.FR.04 / FR.06: the card details sent as idToken.additionalInfo (valuesList: what the terminal provides).
+PAY_DETAILS = (PAYMENT, "PaymentDetails")
+PAYMENT_DETAILS = ("PspRef", "SessionRef", "MerchantRef", "PaymentBrand", "ReadingMethod", "PaymentRecognition",
+                   "CardBin", "CardLast4Digits", "CardExpiryDate", "HashedCardNr", "WalletUserId")
+DEFAULT_PAYMENT_DETAILS = ("PspRef", "PaymentBrand", "CardLast4Digits")
+#: C23: the step an authorization grows by when the cost comes within IncrementalAuthorizationThreshold of it
+#: (0 = no incremental authorization).
+PAY_INCREMENTAL_AMOUNT = (PAYMENT, "IncrementalAuthorizationAmount")
+PAY_INCREMENTAL_THRESHOLD = (PAYMENT, "IncrementalAuthorizationThreshold")
+#: C21.FR.07: where the driver finds the receipt when the CSMS settles (shown on the charger display).
+PAY_RECEIPT_SERVER_URL = (PAYMENT, "ReceiptServerUrl")
+#: The simulated card the payment terminal reads (the values of the PaymentDetails types; PspRef / SessionRef /
+#: HashedCardNr are per payment, WalletUserId is empty and never sent).
+SIM_CARD = {"PaymentBrand": "VISA", "ReadingMethod": "Contactless", "PaymentRecognition": "CC", "CardBin": "411111",
+            "CardLast4Digits": "1111", "CardExpiryDate": "12/30"}
 #: The operation modes the simulator accepts (see the module docstring for what each does).
 OPERATION_MODES = tuple(x.value for x in MODE)
 ADDITIONAL_PURPOSES = ("PriorityCharging", "LocalGeneration")
@@ -411,6 +455,14 @@ class Station21(Station201):
         self._outage_at: Optional[datetime] = None  # power loss time (E17), None after a Reset
         #: C25: EVSE id -> end of the web payment lock (NotifyWebPaymentStarted timeout).
         self.web_payment: Dict[int, datetime] = {}
+        #: C18 / C21: the last VatNumberValidation and NotifySettlement (request and CSMS answer).
+        self.last_vat_validation: Optional[Dict[str, Any]] = None
+        self.last_settlement: Optional[Dict[str, Any]] = None
+        #: C18 - C23: PSP reference -> the card payment (``amount`` authorized, ``details`` the additionalInfo
+        #: pairs, ``csms`` the CSMS authorized it), from the terminal's authorization until settled / cancelled.
+        self._payments: Dict[str, Dict[str, Any]] = {}
+        #: the idToken a transaction is starting with now (``_start_tx``): its waiting payment is not cancelled
+        self._starting_tag: Optional[str] = None
         #: S01 - S03: charged batteries ready for a swap, the local swap request ids, the last swap.
         self.swap_batteries: int = self.cfg.evse_count
         self._swap_seq = 0
@@ -823,6 +875,273 @@ class Station21(Station201):
             for i in ([req.evse_id] if req.evse_id else list(self.web_payment)):
                 self.web_payment.pop(i, None)  # C25.FR.22: the payment's RequestStartTransaction ends the lock
         return res
+
+    # ------------------------------------------------------------------ C18 - C21 payment terminal, VAT number
+
+    async def validate_vat_number(self, vat_number: str, evse_id: Optional[int] = None) -> Dict[str, Any]:
+        """C18.FR.08 - FR.10: ask the CSMS to validate a VAT number the driver entered (``evse_id``: the EVSE it
+        was entered at). The answer (status, company address) is ``last_vat_validation``; ``sent`` False =
+        offline or no answer."""
+        if evse_id is not None and evse_id not in self.evses:
+            raise ValueError(f"unknown EVSE {evse_id}")
+        req = self.models.VatNumberValidationRequest(vat_number=vat_number, evse_id=evse_id)
+        res = await self.host.safe(self._adapter.send_vat_number_validation(req), "VatNumberValidation")
+        out: Dict[str, Any] = {"vat_number": vat_number, "evse_id": evse_id, "sent": res is not None,
+                               "status": None, "company": None, "status_info": None,
+                               "at": self.host.clock().isoformat()}
+        if res is not None:
+            out["status"] = getattr(res.status, "value", res.status)
+            out["company"] = res.company.model_dump(by_alias=True, exclude_none=True, mode="json") \
+                if res.company is not None else None
+            out["status_info"] = res.status_info.reason_code if res.status_info is not None else None
+        self.last_vat_validation = out
+        return out
+
+    async def card_payment(self, connector: int, psp_ref: Optional[str] = None,
+                           amount: Optional[float] = None, settlement: str = SETTLED) -> str:
+        """C18 ad hoc payment: the (simulated) payment terminal authorizes the card for ``amount`` (default
+        PaymentCtrlr.AuthorizationAmount, C18.FR.01). With PaymentCtrlr.AuthorizeDirectPayment false the EV may
+        charge at once (C18.FR.03); with true the station first sends an AuthorizeRequest with the PSP reference,
+        type ``DirectPayment`` and the PaymentDetails as additionalInfo (C18.FR.04), and only an Accepted answer
+        that allows this EVSE (C01.FR.21) lets the EV charge (C18.FR.05); otherwise the terminal releases the
+        amount (C18.FR.07) and the answer's status is returned (``NotAtThisLocation`` for an EVSE off its
+        ``evseId`` list, ``Offline`` / ``Error`` when no answer came). The transaction's idToken is the PSP
+        reference (``psp_ref``, else generated) with type ``DirectPayment`` and the PaymentDetails, its
+        transactionLimit.maxCost the authorized amount (C18.FR.06); when it ends it is settled (C21,
+        :meth:`_settle`). As :meth:`swipe` it waits for the cable when none is plugged; :meth:`stop_tx` or
+        EVConnectionTimeOut before the transaction cancels the payment (C19). Returns ``Accepted`` / ``Busy`` /
+        ``Unavailable`` (also: PaymentCtrlr.Enabled false) / ``Reserved`` / ``ConcurrentTx`` (``psp_ref`` is the
+        reference of a payment still waiting or charging) or a refused authorization's status.
+        ``settlement`` is the result the simulated terminal reports when it settles this payment: ``Settled``
+        (default), or ``Rejected`` (the PSP rejects it) / ``Failed`` (the PSP cannot be reached) for C22."""
+        if amount is not None and not amount > 0:
+            raise ValueError("amount must be > 0")
+        if settlement not in SETTLEMENT_RESULTS:
+            raise ValueError(f"settlement must be one of {', '.join(SETTLEMENT_RESULTS)}")
+        self._vehicle_point(connector)
+        e, c = self._point(connector)
+        refused = self._card_refused(e)
+        if refused is not None:
+            return refused
+        if not self.dm.bool_value(PAY_ENABLED):
+            return A.UNAVAILABLE.value
+        if psp_ref is not None and psp_ref in self._live_payments():
+            return A.CONCURRENT_TX.value  # never overwrite the bookkeeping of a payment in use
+        value = round(float(amount if amount is not None else self.dm.value(PAY_AUTHORIZATION_AMOUNT)), 2)
+        if not value > 0:
+            raise ValueError("amount (PaymentCtrlr.AuthorizationAmount) must be > 0")
+        psp = psp_ref or f"PSP-{uuid.uuid4().hex[:12]}"
+        details = self._payment_details(psp)
+        pay = {"amount": value,
+               "details": details, "csms": self.dm.bool_value(PAY_AUTHORIZE_DIRECT), "settlement": settlement}
+        if pay["csms"]:
+            if not self.host.online:
+                return A.OFFLINE.value
+            info = await self.host.safe(
+                self._adapter.send_authorize(d.AuthorizeRequest(psp, DIRECT_PAYMENT, details)), "Authorize")
+            if info is None:
+                return A.ERROR.value
+            if info.status is not A.ACCEPTED:
+                return info.status.value  # C18.FR.07: the terminal releases the amount, the payment is cancelled
+            if info.evse_ids and e.id not in info.evse_ids:
+                return "NotAtThisLocation"  # C18.FR.05 / FR.07 note, C01.FR.21: still denied, amount released
+            refused = self._card_refused(e)  # the EVSE may have changed while the CSMS answered
+            if refused is not None:
+                return refused
+        allowed, r = self._reservation_for(e, psp, None)
+        if not allowed:
+            return A.RESERVED.value
+        if psp in self._live_payments():  # the same reference started meanwhile (the CSMS answer was awaited)
+            return A.CONCURRENT_TX.value
+        self._payments[psp] = pay
+        if len(self._payments) > 64:  # a safety net only: every way a payment ends removes it
+            live = self._live_payments() | {psp}
+            for old in [k for k in self._payments if k not in live][:len(self._payments) - 64]:
+                del self._payments[old]
+        if e.plugged:
+            self._start_tx(e, psp, self._start_trigger(True, True, T.authorized) or T.authorized,
+                           token_type=DIRECT_PAYMENT, reservation=r)  # type: ignore[arg-type]
+            return A.ACCEPTED.value
+        e.active = c
+        trigger = self._start_trigger(False, True, T.authorized)
+        if trigger is not None:  # TxStartPoint Authorized: start before the cable
+            self._start_tx(e, psp, trigger, token_type=DIRECT_PAYMENT, reservation=r)  # type: ignore[arg-type]
+            self._arm_tx_connection_timeout(e)
+            return A.ACCEPTED.value
+        self._clear_pending(e)
+        e.pending_tag, e.pending_type = psp, DIRECT_PAYMENT  # type: ignore[assignment]
+        self._claim(e, r)
+        self._arm_connection_timeout(e)
+        self._refresh(e)
+        return A.ACCEPTED.value
+
+    def _payment_details(self, psp: str) -> Tuple[Tuple[str, str], ...]:
+        """The (type, value) pairs of the PaymentDetails actual value for this card (C18.FR.04 / FR.06)."""
+        values = {**SIM_CARD, "PspRef": psp, "SessionRef": f"SES-{uuid.uuid4().hex[:12]}",
+                  "MerchantRef": self.dm.value((PAYMENT, "Merchant"), "Id"),
+                  # salted with the PSP reference: per payment, so payments cannot be linked by this value
+                  "HashedCardNr": hashlib.sha256(
+                      f"{psp}:{SIM_CARD['CardBin']}{SIM_CARD['CardLast4Digits']}".encode()).hexdigest()}
+        return tuple((k, values[k]) for k in self.dm.list_value(PAY_DETAILS) if values.get(k))
+
+    async def stop_tx(self, connector: int) -> bool:
+        """As 2.0.1; a card payment still waiting for the cable is cancelled (C19.FR.01 / FR.02)."""
+        e = self._evse(connector)
+        if e.tx is None and e.pending_tag is not None \
+                and getattr(e.pending_type, "value", e.pending_type) == DIRECT_PAYMENT:
+            self._clear_pending(e)  # cancels the payment
+            self._refresh(e)
+            return True
+        return await super().stop_tx(connector)
+
+    def _live_payments(self) -> Set[str]:
+        """PSP references of the payments in use: waiting for the cable, or a running transaction's idToken."""
+        live = {e.pending_tag for e in self.evses.values()
+                if e.pending_tag is not None and getattr(e.pending_type, "value", e.pending_type) == DIRECT_PAYMENT}
+        live |= {e.tx.id_token for e in self.evses.values() if e.tx is not None
+                 and getattr(e.tx.token_type, "value", e.tx.token_type) == DIRECT_PAYMENT}
+        return live
+
+    def _start_tx(self, e: _Evse, tag: Optional[str], trigger: Any, **kw: Any) -> None:
+        self._starting_tag = tag  # the waiting payment becomes this transaction's: _clear_pending keeps it
+        try:
+            super()._start_tx(e, tag, trigger, **kw)
+        finally:
+            self._starting_tag = None
+
+    def _clear_pending(self, e: _Evse) -> None:
+        """As 2.0.1; a card payment still waiting for the cable is cancelled (C19.FR.01 / FR.02) whatever drops
+        it (stop_tx, EVConnectionTimeOut, Unavailable, reset, another token), unless its transaction starts."""
+        psp = e.pending_tag if getattr(e.pending_type, "value", e.pending_type) == DIRECT_PAYMENT else None
+        super()._clear_pending(e)
+        if psp is not None and psp != self._starting_tag:
+            self._cancel_payment(psp)
+
+    def _cancel_payment(self, psp: str) -> None:
+        """C19.FR.01 / FR.02: the terminal releases the authorization amount; when the CSMS authorized the
+        payment (AuthorizeDirectPayment) a NotifySettlement Canceled (settlementTime now) tells it."""
+        pay = self._payments.pop(psp, None)
+        if pay is None or not pay["csms"]:
+            return
+        req = self._settlement_request(psp, "Canceled", 0.0, self.host.clock())
+        self._push(_Out(NOTIFY_SETTLEMENT, lambda: self._deliver_settlement(req), transactional=True))
+
+    def _payment_started(self, e: _Evse, tx: _Tx) -> Optional[Dict[str, Any]]:
+        """C18.FR.06 / C21.FR.07 when a card payment's transaction starts: its authorization amount becomes the
+        (local) transactionLimit.maxCost; with SettlementByCSMS the display shows PaymentCtrlr.ReceiptServerUrl."""
+        pay = self._payments.get(tx.id_token)
+        if getattr(tx.token_type, "value", tx.token_type) != DIRECT_PAYMENT or pay is None:
+            return None
+        self._local_limits.setdefault(tx.tx_id, {})["max_cost"] = pay["amount"]
+        self._merge_limits(tx.tx_id)  # a CSMS maxCost (if any) stays in force when it is lower (E16.FR.04)
+        url = self.dm.value(PAY_RECEIPT_SERVER_URL)
+        if url and self.dm.bool_value(PAY_SETTLEMENT_BY_CSMS):
+            e.driver_texts["receipt"] = f"Receipt: {url}"
+        return pay
+
+    def _increment_authorization(self, e: _Evse) -> None:
+        """C23.FR.01 / FR.02: with PaymentCtrlr.IncrementalAuthorizationAmount > 0, when the cost reaches the
+        authorization amount minus IncrementalAuthorizationThreshold, the (simulated, always successful) terminal
+        raises the authorization by as many such steps as the cost needs, and one LimitSet event carries the
+        higher maxCost. Only while the authorization is the effective maxCost: a CSMS maxCost at or below it
+        binds anyway (E16.FR.04). Reaching counts as the cost limit does (``cost >= maxCost``, ``reached``), so a
+        cost landing exactly on the amount is incremented rather than stopped. Called by :meth:`_check_limit`;
+        it does not check the limits again (no recursion)."""
+        tx = e.tx
+        pay = self._payments.get(tx.id_token) if tx is not None else None
+        if tx is None or pay is None or getattr(tx.token_type, "value", tx.token_type) != DIRECT_PAYMENT:
+            return
+        step = float(self.dm.value(PAY_INCREMENTAL_AMOUNT))
+        if step <= 0:
+            return
+        csms = self._csms_limits.get(tx.tx_id, {}).get("max_cost")
+        if csms is not None and csms <= pay["amount"]:
+            return  # the CSMS limit binds: a higher authorization would not let the EV charge on
+        meter = self._costs.get(tx.tx_id)
+        cost = meter.cost(self._local_cost()) if meter is not None else None
+        cost = cost if cost is not None else tx.total_cost
+        trigger = pay["amount"] - float(self.dm.value(PAY_INCREMENTAL_THRESHOLD))
+        if cost is None or cost < trigger:
+            return
+        steps = math.floor((cost - trigger) / step) + 1  # the fewest steps that bring the trigger above the cost
+        pay["amount"] = round(pay["amount"] + steps * step, 2)
+        log.info("%s: EVSE %d payment %s authorization increased to %s", self.cfg.id, e.id, tx.id_token,
+                 pay["amount"])
+        self._update_limits(e, tx, local={"max_cost": pay["amount"]}, confirm=True)
+
+    def _card_refused(self, e: _Evse) -> Optional[str]:
+        """Why a card payment cannot start on ``e`` now (``Busy`` / ``Unavailable``), else None."""
+        if e.tx is not None or e.pending_tag is not None or self._web_payment_until(e) is not None:
+            return A.BUSY.value
+        if e.fault or not self._operative(e) or self._resetting:
+            return A.UNAVAILABLE.value
+        return None
+
+    def _settlement_request(self, psp_ref: str, status: str, amount: float, at: datetime, **kw: Any) -> Any:
+        return self.models.NotifySettlementRequest(psp_ref=psp_ref, status=status, settlement_amount=amount,
+                                                   settlement_time=at, **{k: v for k, v in kw.items()
+                                                                          if v is not None})
+
+    async def _deliver_settlement(self, req: Any) -> Any:
+        """Send a NotifySettlement and keep it with the CSMS answer (``receiptUrl`` / ``receiptId``, C21.FR.03)
+        as ``last_settlement``."""
+        res = await self._adapter.send_notify_settlement(req)
+        self.last_settlement = {**req.model_dump(by_alias=True, exclude_none=True, mode="json"),
+                                "receiptUrlByCsms": getattr(res, "receipt_url", None),
+                                "receiptIdByCsms": getattr(res, "receipt_id", None)}
+        return res
+
+    async def notify_settlement(self, psp_ref: str, status: str = "Settled", amount: float = 0.0,
+                                settlement_time: Optional[datetime] = None, **kw: Any) -> Dict[str, Any]:
+        """Send a NotifySettlement now (an operator / test trigger, C21.FR.02 / C24): ``kw`` are the optional
+        fields (transaction_id, status_info, receipt_id, receipt_url, vat_number, vat_company). Validated by the
+        model; ``sent`` False = offline or no answer."""
+        req = self._settlement_request(psp_ref, status, amount, settlement_time or self.host.clock(), **kw)
+        res = await self.host.safe(self._deliver_settlement(req), NOTIFY_SETTLEMENT)
+        return {"sent": res is not None, "settlement": copy.deepcopy(self.last_settlement) if res is not None
+                else req.model_dump(by_alias=True, exclude_none=True, mode="json")}
+
+    def _settle(self, e: _Evse, tx: _Tx) -> None:
+        """C21.FR.01 / FR.02: with PaymentCtrlr.SettlementByCSMS false the payment terminal settles the total cost
+        of an ended DirectPayment transaction (the local tariff cost, else the CSMS's last cost, at sending time
+        also a final ``totalCost``) and NotifySettlement follows the Ended event in the transaction queue (kept
+        while offline). With ReceiptByCSMS false the terminal's receipt (a simulated receiptId and receiptUrl) is
+        in the request (C21.FR.04). With SettlementByCSMS true the CSMS settles with the PSP and the station does
+        not (C21.FR.05 / FR.06). A transaction without cost (total 0) is not settled but cancelled: the terminal
+        releases the amount and NotifySettlement Canceled follows in either case (C20.FR.04 / FR.05). The receipt
+        URL (the terminal's or the CSMS's) is shown on the display (C21.FR.03 / FR.04). When the terminal's
+        settlement result (the card payment's ``settlement``) is Rejected / Failed, NotifySettlement carries that
+        status, the terminal's error code as statusInfo and no receipt information (C22.FR.01 / FR.02)."""
+        by_csms = self.dm.bool_value(PAY_SETTLEMENT_BY_CSMS)
+        terminal_receipt = not self.dm.bool_value(PAY_RECEIPT_BY_CSMS)
+        result = (self._payments.get(tx.id_token) or {}).get("settlement", SETTLED)
+        meter = self._costs.get(tx.tx_id)
+        local = meter.cost(self._local_cost()) if meter is not None else None
+        at = self.host.clock()
+
+        async def send() -> Any:
+            amount = round(float(local if local is not None else (tx.total_cost or 0.0)), 2)
+            if amount <= 0:  # C20.FR.05: no cost incurred
+                req = self._settlement_request(tx.id_token, "Canceled", 0.0, self.host.clock(),
+                                               transaction_id=tx.tx_id)
+            elif by_csms:
+                return None  # C21.FR.06
+            elif result != SETTLED:  # C22.FR.01 / FR.02: no receipt information
+                req = self._settlement_request(tx.id_token, result, amount, at, transaction_id=tx.tx_id,
+                                               status_info=SETTLEMENT_ERROR_CODES[result])
+            else:
+                receipt: Dict[str, str] = {}
+                if terminal_receipt:
+                    receipt_id = f"RCPT-{uuid.uuid4().hex[:12]}"
+                    receipt = {"receipt_id": receipt_id, "receipt_url": TERMINAL_RECEIPT_URL + receipt_id}
+                req = self._settlement_request(tx.id_token, "Settled", amount, at, transaction_id=tx.tx_id,
+                                               **receipt)
+            res = await self._deliver_settlement(req)
+            url = getattr(res, "receipt_url", None) or req.receipt_url
+            if url and e.driver_tx == tx.tx_id:
+                e.driver_texts["receipt"] = f"Receipt: {url}"
+            return res
+        self._push(_Out(NOTIFY_SETTLEMENT, send, transactional=True))
 
     # ------------------------------------------------------------------ S01 - S03 battery swap
 
@@ -1471,12 +1790,24 @@ class Station21(Station201):
         FR.03), check them again. The effective limit is the lower of the two per key (E16.FR.04)."""
         if not local and not csms:
             return
+        self._update_limits(e, tx, local=local, csms=csms, confirm=confirm)
+        self._check_limit(e)  # E16.FR.10
+
+    def _merge_limits(self, tx_id: str) -> Dict[str, float]:
+        """Store and return the effective limits of a transaction: per key the lower of the local and the CSMS
+        one (E16.FR.04)."""
+        mine, theirs = self._local_limits.get(tx_id, {}), self._csms_limits.get(tx_id, {})
+        limits = self.tx_limits[tx_id] = {k: min(x[k] for x in (mine, theirs) if k in x)
+                                          for k in {**mine, **theirs}}
+        return limits
+
+    def _update_limits(self, e: _Evse, tx: _Tx, *, local: Optional[Dict[str, float]] = None,
+                       csms: Optional[Dict[str, float]] = None, confirm: bool) -> None:
+        """:meth:`_set_limits` without the final limit check (used from inside it by C23)."""
         self.settle()
-        mine, theirs = self._local_limits.setdefault(tx.tx_id, {}), self._csms_limits.setdefault(tx.tx_id, {})
-        mine.update(local or {})
-        theirs.update(csms or {})
-        limits = self.tx_limits[tx.tx_id] = {k: min(x[k] for x in (mine, theirs) if k in x)
-                                             for k in {**mine, **theirs}}
+        self._local_limits.setdefault(tx.tx_id, {}).update(local or {})
+        self._csms_limits.setdefault(tx.tx_id, {}).update(csms or {})
+        limits = self._merge_limits(tx.tx_id)
         if "max_cost" in limits:  # the cost limit needs a meter even when the transaction has no tariff
             self._costs.setdefault(tx.tx_id, CostMeter(None))
         if confirm:
@@ -1487,7 +1818,6 @@ class Station21(Station201):
         if (tx.tx_id in self._limit_reached and self._limit_reached[tx.tx_id] != SLOT_FULL
                 and self._reached(e) is None):  # E16.FR.14: resumes with the next tick (MaxSoc is not a limit)
             del self._limit_reached[tx.tx_id]
-        self._check_limit(e)  # E16.FR.10
 
     def set_transaction_limit(self, connector: int, **limits: Optional[float]) -> Dict[str, float]:
         """Local (EV driver) transaction limits of EVSE ``connector``: keywords ``max_energy`` (Wh), ``max_time``
@@ -1531,7 +1861,8 @@ class Station21(Station201):
                        cost=cost.cost(self._local_cost()) if cost is not None else None)
 
     def _check_limit(self, e: _Evse) -> None:
-        """E16.FR.05 / FR.06: act on a newly reached limit."""
+        """E16.FR.05 / FR.06: act on a newly reached limit (a card payment's authorization grows first, C23)."""
+        self._increment_authorization(e)
         tx = e.tx
         if tx is None or tx.tx_id in self._limit_reached:
             return
@@ -1839,6 +2170,25 @@ class Station21(Station201):
             var(TARIFF_CONDITIONS, dm.DT.boolean, "true", variable_instance="Tariff", derived=True, **ro),
             var((TARIFF, "TariffFallbackMessage"), dm.DT.string, "", variable_instance="en", max_limit=255),
             var((TARIFF, "TotalCostFallbackMessage"), dm.DT.string, "", variable_instance="en", max_limit=255),
+            # C18 - C23 payment terminal (defaults: the CSMS is not asked, gives the receipt, does not settle)
+            var(PAY_ENABLED, dm.DT.boolean, "true"),
+            var((PAYMENT, "Problem"), dm.DT.boolean, "false", **ro),
+            var(PAY_AUTHORIZE_DIRECT, dm.DT.boolean, "false"),
+            var(PAY_AUTHORIZATION_AMOUNT, dm.DT.decimal, DEFAULT_AUTHORIZATION_AMOUNT, min_limit=0.01),
+            var(PAY_INCREMENTAL_AMOUNT, dm.DT.decimal, "0", min_limit=0),
+            var(PAY_INCREMENTAL_THRESHOLD, dm.DT.decimal, "0", min_limit=0),
+            var(PAY_DETAILS, dm.DT.member_list, ",".join(DEFAULT_PAYMENT_DETAILS), values_list=PAYMENT_DETAILS),
+            var(PAY_SETTLEMENT_BY_CSMS, dm.DT.boolean, "false"),
+            var(PAY_RECEIPT_SERVER_URL, dm.DT.string, "", max_limit=512),
+            var(PAY_RECEIPT_BY_CSMS, dm.DT.boolean, "true"),
+            *(var((PAYMENT, "Merchant"), dm.DT.string, value, variable_instance=inst, max_limit=255)
+              for inst, value in (("Id", "MERCHANT-1"), ("TaxId", ""), ("Name", "SME OCPPSim"), ("Address", ""),
+                                  ("City", ""))),
+            *(var((PAYMENT, name), dm.DT.string, value, **ro)
+              for name, value in (("TerminalID", "TERM-1"), ("PaymentServiceProvider", "SimPSP"),
+                                  ("VendorName", "SME OCPPSim"), ("Model", "SimTerminal"), ("SerialNumber", "PT-0001"),
+                                  ("FirmwareVersion", "1.0"), ("IMSI", ""), ("ICCID", ""))),
+            var((PAYMENT, "Connected"), dm.DT.boolean, "true", **ro),
             # N11 (2.1-M4)
             var(MAX_STREAMS, dm.DT.integer, str(DEFAULT_MAX_STREAMS), min_limit=0, **ro),
             # v0.6 M5: B13 / E17, F06 CustomTrigger, K01 useLocalTime / randomizedDelay
@@ -1881,6 +2231,16 @@ class Station21(Station201):
 
     def _socs(self) -> Dict[int, float]:
         return {e.id: e.pw.soc_pct for e in self.evses.values() if e.pw is not None}
+
+    def _evse_sleep(self, e: _Evse) -> bool:
+        """Q10.FR.03: ``e`` is in an Idle period with evseSleep (``_setting(e).evse_sleep``). Only a schedule
+        period can ask for it, so without any installed period with evseSleep the composite (the costly part of
+        a snapshot, which the Web UI push builds for every charger) is not evaluated."""
+        if not any(getattr(p, "evse_sleep", False) for ip in self.profiles.profiles()
+                                   for sc in (ip.profile.schedule, *getattr(ip.profile, "other_schedules", ()))
+                                   for p in sc.periods):
+            return False
+        return self._setting(e).evse_sleep
 
     def _setting(self, e: _Evse) -> Setting:
         if e.tx is not None and (e.tx.deauthorized or e.tx.tx_id in self._limit_reached or e.id in self._resume
@@ -2304,6 +2664,9 @@ class Station21(Station201):
         self._pm_since.pop(e.id, None)
         self._pm_tripped.pop(e.id, None)  # the EV trip ends with its transaction
         if tx is not None:
+            if getattr(tx.token_type, "value", tx.token_type) == DIRECT_PAYMENT:
+                self._settle(e, tx)  # C21.FR.01 / FR.02, C20 (before the cost meter goes)
+                self._payments.pop(tx.id_token, None)
             self._personal.pop(tx.tx_id, None)
             self._cost_due.pop(tx.tx_id, None)
             for store in (self.tx_tariffs, self.tx_limits, self._local_limits, self._csms_limits, self._limit_reached,
@@ -2334,11 +2697,19 @@ class Station21(Station201):
             # MaxSoc) follows as usual
             tx.charging_state = ChargingStateEnumType.ev_connected
             info = info.model_copy(update={"charging_state": tx.charging_state})
+        pay = self._payment_started(e, tx) if event is TransactionEventEnumType.started else None
+        if pay is not None:  # C18.FR.06: maxCost = the card's authorization amount (or a lower CSMS one)
+            info = info.model_copy(update={"transaction_limit": self.models.TransactionLimitType(
+                max_cost=self.tx_limits[tx.tx_id]["max_cost"])})
         once = self._tx_info_once.pop(tx.tx_id, None)
         if once:
             info = info.model_copy(update={k: v for k, v in once.items() if getattr(info, k) is None})
         out = super()._queue_event(e, tx, event, trigger, info, push=False, **kw)
-        if event is not TransactionEventEnumType.ended and self._setting(e).evse_sleep:
+        if pay is not None and out.req.id_token is not None and pay["details"]:  # C18.FR.06: the PaymentDetails
+            out.req.id_token = self.models.IdTokenType(
+                id_token=tx.id_token, type=DIRECT_PAYMENT, additional_info=[
+                    self.models.AdditionalInfoType(additional_id_token=v, type=k) for k, v in pay["details"]])
+        if event is not TransactionEventEnumType.ended and self._evse_sleep(e):
             out.req.evse_sleep = True  # Q10.FR.03 / FR.04 (SupportsEvseSleep is true)
         cost = self._costs.get(tx.tx_id)
         if cost is not None and cost.tariff is not None and self._local_cost():
@@ -2819,6 +3190,8 @@ class Station21(Station201):
         snap["grid_frequency_hz"] = self.grid_frequency_hz
         snap["grid_voltage_v"] = self.grid_voltage_v
         snap["applied_frequency_hz"] = self._freq_applied
+        snap["last_vat_validation"] = copy.deepcopy(self.last_vat_validation)
+        snap["last_settlement"] = copy.deepcopy(self.last_settlement)
         snap["battery_swap"] = {"batteries": self.swap_batteries, "last": copy.deepcopy(self.last_swap),
                                 "recharging": copy.deepcopy(self.recharging)}
         if self.slot_batteries:  # S04: each slot's battery, its transaction and whether it is ready / busy
@@ -2841,7 +3214,7 @@ class Station21(Station201):
             c["allowed_energy_transfer"] = (list(self.allowed_energy_transfer.get(e.tx.tx_id, ())) or None
                                             if e.tx is not None else None)
             c["resuming"] = e.id in self._resume
-            c["evse_sleep"] = e.tx is not None and self._setting(e).evse_sleep
+            c["evse_sleep"] = e.tx is not None and self._evse_sleep(e)
             tx = e.tx
             cost = self._costs.get(tx.tx_id) if tx is not None else None
             c["tx_limit"] = dict(self.tx_limits.get(tx.tx_id, {})) or None if tx is not None else None

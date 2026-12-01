@@ -35,13 +35,13 @@ TC_079_CSMS（GetLog）与 TC_080_CSMS（SignedUpdateFirmware）为 covered，TC
 | 功能块 | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 10 | 2 |
-| B | `provisioning` | 18 | 2 | 2 |
-| C | `authorization` | 7 | 1 | 8 |
+| B | `provisioning` | 20 | 2 | 0 |
+| C | `authorization` | 11 | 2 | 3 |
 | D | `local_auth_list` | 6 | 0 | 0 |
-| E | `transactions` | 26 | 0 | 1 |
+| E | `transactions` | 27 | 0 | 0 |
 | F | `remote_control` | 14 | 1 | 0 |
 | G | `availability` | 10 | 0 | 0 |
-| H | `reservation` | 8 | 0 | 1 |
+| H | `reservation` | 9 | 0 | 0 |
 | I | `tariff_cost` | 2 | 0 | 0 |
 | J | `meter_values` | 9 | 0 | 0 |
 | K | `smart_charging` | 27 | 0 | 5 |
@@ -64,9 +64,8 @@ v0.4 功能块：TC_B_44_CSMS 为 partial（仅对当前使用的槽位 configur
 covered（TC_M_20_CSMS 执行 SHA256 / SHA384 / SHA512 各轮；TC_M_24/26/28_CSMS 为 partial，见下文；TC_A_02_CSMS 为 partial，需要充电桩设置 `basic_auth_user`）。TC_L_02/03_CSMS（未来的 installDateTime / retrieveDateTime）为 covered；TC_L_08_CSMS 需要 `maintenance.fail_install_verification: true`，TC_L_11_CSMS 需要 `maintenance.uncancellable: true` 以及足够长、能让第二个 UpdateFirmware 赶上的 `download_s`。`maintenance.real_transfer: true` 时实现了真正的固件签名校验（v0.6：通过 HTTP(S) 下载文件并用签名证书校验签名）；否则为模拟：所有签名都视为有效，校验失败用 `maintenance.fail_signature` 代替。TC_L_06_CSMS 需要 `--param request_id`（CSMS 的 UpdateFirmware requestId），TC_M_24/26/28_CSMS 因需要真实的
 OCSP / EXI 请求数据而为 partial。要用 Mini CSMS 自测，请使用可选的 `mini_csms.tls` 与 `mini_csms.signing`。
 
-2.0.1 未覆盖：ISO 15118 用例、与充电桩 ID 不同的 Basic 认证用户名、低于 1.2 的 TLS、V2G 证书链，以及模拟器未实现的功能（GetReport、
-SetNetworkProfile、GetTransactionStatus、NotifyEvent、变量监控、CustomerInformation、显示消息、CostUpdated、
-PublishFirmware、签名的计量值）——签名的计量值自 v0.6 起为 OCMF 真实签名（`meter.signed`）。v0.4 变量监控：16 个 TC_N 用例为 covered（充电桩在 ChargingStation.Problem 上的硬接线监控与 ChargingStation.Power 上的预配置监控支撑报告与告警用例；TC_N_17_CSMS 关闭 MonitoringCtrlr 使 SetMonitoringLevel 返回 `Rejected`；TC_N_18_CSMS 把 ItemsPerMessage[ClearVariableMonitoring] 设为 2；TC_N_49_CSMS 以 CSMS 的 Reset 作为重启；TC_N_24/49/50_CSMS 没有 CSMS 发送 SetVariableMonitoring 的步骤，因此用场景操作 `set_monitor` 在充电桩侧预先配置监视器）。TC_N_48_CSMS 仍不覆盖（唯一的 WriteOnly 变量 BasicAuthPassword 变更时会重连）。TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect 是充电桩侧的设置（v0.4）：开始 / 结束点的用例通过场景操作 `set_variable` 设置。TC_E_11_CSMS（DataSigned）在 `meter.signed: true` 下为 covered。v0.4 起时钟对齐计量值（AlignedDataCtrlr.Interval，TC_J_01..03_CSMS）与 DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）也是充电桩侧的设置；EVSE 级 Reset 有应答（TC_B_25..27_CSMS）；场景操作 `external_limit` 模拟外部（EMS）控制信号（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（签名）在 `meter.signed: true` 下为 covered（v0.6）。
+2.0.1 未覆盖（11）：ISO 15118 用例（TC_C_50/51/52_CSMS、TC_K_53/55/57/58/59_CSMS）、低于 1.2 的 TLS
+（TC_A_06_CSMS）以及 V2G 证书链（TC_A_12_CSMS、TC_M_15_CSMS）。签名的计量值自 v0.6 起为 OCMF 真实签名（`meter.signed`）。v0.4 变量监控：16 个 TC_N 用例为 covered（充电桩在 ChargingStation.Problem 上的硬接线监控与 ChargingStation.Power 上的预配置监控支撑报告与告警用例；TC_N_17_CSMS 关闭 MonitoringCtrlr 使 SetMonitoringLevel 返回 `Rejected`；TC_N_18_CSMS 把 ItemsPerMessage[ClearVariableMonitoring] 设为 2；TC_N_49_CSMS 以 CSMS 的 Reset 作为重启；TC_N_24/49/50_CSMS 没有 CSMS 发送 SetVariableMonitoring 的步骤，因此用场景操作 `set_monitor` 在充电桩侧预先配置监视器）。TC_N_48_CSMS 仍不覆盖（唯一的 WriteOnly 变量 BasicAuthPassword 变更时会重连）。TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect 是充电桩侧的设置（v0.4）：开始 / 结束点的用例通过场景操作 `set_variable` 设置。TC_E_11_CSMS（DataSigned）在 `meter.signed: true` 下为 covered。v0.4 起时钟对齐计量值（AlignedDataCtrlr.Interval，TC_J_01..03_CSMS）与 DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）也是充电桩侧的设置；EVSE 级 Reset 有应答（TC_B_25..27_CSMS）；场景操作 `external_limit` 模拟外部（EMS）控制信号（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（签名）在 `meter.signed: true` 下为 covered（v0.6）。
 
 `cert/2.0.1` 需要一台 `auth_mode: csms_only` 的 OCPP 2.0.1 充电桩，用
 `scenario run --suite cert/2.0.1 -c precheck201.yaml --param cp=CP001` 运行。partial 用例的原因栏写明需事先设置的

@@ -504,6 +504,10 @@ class MeterSample:
 @dataclass(frozen=True)
 class AuthorizeRequest:
     id_token: str
+    #: 2.0.1 / 2.1 IdTokenType.type (wire name); ``None`` = the station's usual local token type.
+    token_type: Optional[str] = None
+    #: 2.0.1 / 2.1 IdTokenType.additionalInfo as (type, additionalIdToken) pairs (2.1 C18.FR.04 card details).
+    additional_info: Tuple[Tuple[str, str], ...] = ()
 
 
 class FirmwareState(str, Enum):
@@ -610,6 +614,8 @@ class IdTokenInfo:
     status: AuthResult  # one of the first five (wire) values
     expiry: Optional[datetime] = None
     parent_id_token: Optional[str] = None
+    #: 2.0.1 / 2.1 ``evseId`` list: the EVSEs the token may use (C01.FR.21); ``None`` = any.
+    evse_ids: Optional[Tuple[int, ...]] = None
 
     @property
     def accepted(self) -> bool:

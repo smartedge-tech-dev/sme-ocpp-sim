@@ -51,6 +51,9 @@ stdio だけに対応したクライアント（Claude Desktop など）は `npx
 | `set_voltage` | `POST /api/grid/voltage` | シミュレートする系統電圧（`v` は任意で省略または null = 設定値に戻る、任意の `charger`。OCPP 2.1 の DER VoltWatt / VoltVar。影響を受ける OCPP 2.1 充電器がなければ 409） |
 | `set_priority_charging` | `POST /api/chargers/{id}/priority-charging` | ローカル優先充電の開始／終了（`cid`、`connector`、`on`。OCPP 2.1） |
 | `battery_swap` | `POST /api/chargers/{id}/battery-swap` | ローカルのバッテリー交換（`cid`、`id_tag`、`batteries`、`in_delay_s`、`out_delay_s`。OCPP 2.1） |
+| `card_payment` | `POST /api/chargers/{id}/card-payment` | 模擬決済端末でのカード決済（`cid`、`connector`、`psp_ref`、`amount`、`settlement` Settled / Rejected / Failed。OCPP 2.1 C18、終了時に NotifySettlement で精算、C21 / C22） |
+| `vat_number_validation` | `POST /api/chargers/{id}/vat-number-validation` | VatNumberValidation の送信（`cid`、`vat_number`、`evse_id`。OCPP 2.1 C18.FR.08） |
+| `notify_settlement` | `POST /api/chargers/{id}/settlement` | NotifySettlement の即時送信（`cid`、`psp_ref`、`status`、`amount`、`settlement_time`、`transaction_id`、`status_info`、`receipt_id`、`receipt_url`、`vat_number`、`vat_company`。OCPP 2.1 C21 / C24） |
 | `set_impairments` | `PUT /api/chargers/{id}/impairments` | コマンドブロック、遅延、定期切断、リモート開始・メーター値・応答遅延の異常 |
 | `drop_connection` | `POST /api/chargers/{id}/drop` | 接続を今すぐ切断 |
 | `send_frame` | `POST /api/chargers/{id}/send` | CALL または生フレームの注入（上級者向け） |

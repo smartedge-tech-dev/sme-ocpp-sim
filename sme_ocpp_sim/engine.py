@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import ipaddress
 import logging
 import time
@@ -82,6 +83,7 @@ log = logging.getLogger(__name__)
 VALUE_KEYS = ("power_w", "meter_wh", "soc_pct")
 #: Measured values only some versions report (OCPP 2.1: the export register); pushed with the values when present.
 OPTIONAL_VALUE_KEYS = ("energy_export_wh",)
+_ALL_VALUE_KEYS = frozenset(VALUE_KEYS + OPTIONAL_VALUE_KEYS)
 #: Push messages whose loss makes the next push to that subscriber a full one.
 _STATE_TYPES = ("charger_state", "values", "reload")
 
@@ -141,10 +143,24 @@ def _split(snap: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """A charger snapshot without the measured values, and the values per connector."""
     conns, values = [], []
     for c in snap["connectors"]:
-        conns.append({k: v for k, v in c.items() if k not in VALUE_KEYS and k not in OPTIONAL_VALUE_KEYS})
+        conns.append({k: v for k, v in c.items() if k not in _ALL_VALUE_KEYS})
         values.append({"id": c["id"], **{k: c[k] for k in VALUE_KEYS},
                        **{k: c[k] for k in OPTIONAL_VALUE_KEYS if k in c}})
     return {**snap, "connectors": conns}, values
+
+
+def _gc_freeze() -> None:
+    """Move every object alive now (config, stations, device models, ...: long-lived) out of the cyclic GC's
+    reach (``gc.freeze``). Without it each full collection walks them all: ~250 ms with 230 chargers, a stall of
+    the event loop every few seconds that every HTTP request and charger waits out. Undone by ``stop`` and
+    around ``reload`` (``gc.unfreeze``) so that replaced chargers can be collected.
+
+    A collection runs first so that garbage alive now (replaced chargers, a previous run's cycles) is freed
+    instead of being frozen for good. Note: ``gc.freeze`` / ``gc.unfreeze`` are process-global; with several
+    engines in one process (tests) one engine's unfreeze also thaws the others' objects (harmless: only the
+    stall comes back until the next freeze)."""
+    gc.collect()
+    gc.freeze()
 
 
 async def _shielded(aw: Awaitable[Any]) -> None:
@@ -166,6 +182,7 @@ class OcppEngine(BaseEngine):
     push_interval = 0.5        # seconds between incremental pushes
     max_frames_per_push = 500
     stop_grace_s = 2.0         # time a stopping charger gets to close its connection before it is cancelled
+    gc_refreeze_s = 30.0       # second gc.freeze after start, when the chargers are connected (_gc_freeze)
     call_timeout = 30.0
 
     def __init__(self, config: Optional[SimConfig] = None, **kwargs: Any):
@@ -198,6 +215,7 @@ class OcppEngine(BaseEngine):
         self._started = False
         self._push_at = 0.0
         self._push_later: Optional[asyncio.TimerHandle] = None
+        self._gc_later: Optional[asyncio.TimerHandle] = None
         self._last_state: Dict[str, Dict[str, Any]] = {}
         self._last_values: Dict[str, List[Dict[str, Any]]] = {}
         self._frame_seq = 0
@@ -428,6 +446,12 @@ class OcppEngine(BaseEngine):
                 self._launch(cid, e.runtime)
         if self.config.traffic.enabled:
             self.traffic.start_quiet(self.config)
+        _gc_freeze()
+        # once more when the chargers are connected (their connections and sessions are long-lived too)
+        if self._gc_later is not None:  # start() again without a stop(): no second pending refreeze
+            self._gc_later.cancel()
+        self._gc_later =asyncio.get_running_loop().call_later(
+            self.gc_refreeze_s, lambda: _gc_freeze() if self._started else None)
 
     async def stop_replays(self, timeout: float = 5.0) -> None:
         """Stop every running replay (their recorders write the footer), cancel what does not end in ``timeout``."""
@@ -463,6 +487,11 @@ class OcppEngine(BaseEngine):
             await csms.stop()
         await super().stop()
         self._cancel_push_later()
+        if self._gc_later is not None:
+            self._gc_later.cancel()
+            self._gc_later = None
+        gc.unfreeze()  # the stopped chargers' objects become collectable again (process-global)
+        gc.collect()   # and are freed now rather than at the next threshold-triggered collection
 
     # ------------------------------------------------------------ trace (v0.3 M5)
 
@@ -741,7 +770,12 @@ class OcppEngine(BaseEngine):
         if (any(c.password == PASSWORD_MASK for c in config.chargers)
                 or any(c.password == PASSWORD_MASK for c in config.mini_csms.auth.credentials)):
             text = None
-        await super().reload(config, text)
+        gc.unfreeze()  # the replaced chargers must stay collectable (reference cycles)
+        try:
+            await super().reload(config, text)
+        finally:
+            if self._started:
+                _gc_freeze()
 
     def validate_config(self, config: SimConfig) -> None:
         """Called by BaseEngine under the reload lock (and once by ``__init__``): replaces masked passwords in

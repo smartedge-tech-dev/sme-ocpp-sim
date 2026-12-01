@@ -241,6 +241,12 @@ class VersionStation(ABC):
         """Version part of ``ChargerRuntime.snapshot``, merged into it flat. The keys are a per-version contract
         with the Web UI (1.6: ``tx_queue``, ``station``, ``connectors``)."""
 
+    def connector_power(self) -> List[Tuple[int, float, Optional[float]]]:
+        """``(id, power_w, soc_pct)`` of every entry of ``snapshot()["connectors"]``, with the same values, without
+        building the whole snapshot (traffic's power total / SoC polls run every tick). Versions override it with a
+        cheap version; this fallback reads the snapshot."""
+        return [(c["id"], c.get("power_w") or 0.0, c.get("soc_pct")) for c in self.snapshot().get("connectors", [])]
+
     @abstractmethod
     def configuration(self) -> List[ConfigEntry]:
         """Run-time configuration as the CSMS would read it (1.6: GetConfiguration without keys)."""

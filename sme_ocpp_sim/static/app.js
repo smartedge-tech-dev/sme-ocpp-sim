@@ -311,6 +311,9 @@ function renderDetail(fresh) {
     $("dSwap").title = (swap.slots || []).map((s) =>
       `#${s.evse_id} ${s.soc == null ? "-" : `${s.soc} %${s.ready ? " ✓" : ""}`}`).join("  ");
   }
+  const pay = "last_settlement" in c; // OCPP 2.1: VatNumberValidation / NotifySettlement
+  $("dVat").hidden = $("dSettle").hidden = !pay;
+  renderPayment(c);
   $("dConnect").disabled = c.enabled !== false;
   $("dDisconnect").disabled = c.enabled === false;
   renderVersionParts(c);
@@ -330,6 +333,36 @@ function renderDisplay(c) {
   box.replaceChildren(h("div", { class: "muted small" }, t("detail.display")),
     ...shown.map((m, i) => h("div", { class: i === 0 ? "front" : null },
       h("span", { class: "meta" }, `#${m.id} ${m.priority}${m.state ? ` · ${m.state}` : ""}`), m.content)));
+}
+
+// OCPP 2.1 C18 / C21: the last VatNumberValidation and NotifySettlement with the CSMS answers.
+function renderPayment(c) {
+  const v = c.last_vat_validation, s = c.last_settlement, lines = [];
+  if (v) {
+    lines.push(t("detail.vat", { n: v.vat_number, s: v.status || t("detail.vat_unsent") })
+      + (v.company ? ` (${v.company.name}, ${v.company.city})` : ""));
+  }
+  if (s) {
+    const receipt = s.receiptUrlByCsms || s.receiptUrl;
+    lines.push(t("detail.settlement", { p: s.pspRef, s: s.status, a: s.settlementAmount })
+      + (receipt ? ` ${receipt}` : ""));
+  }
+  $("dPayment").hidden = !lines.length;
+  $("dPayment").textContent = lines.join("  ·  ");
+}
+
+async function vatThen(id) {
+  if (!(await ask($("dlgVat")))) return;
+  const evse = $("vatEvse").value;
+  op(id, "vat-number-validation", { vat_number: $("vatNumber").value.trim(), ...(evse ? { evse_id: +evse } : {}) });
+}
+
+async function settleThen(id) {
+  if (!(await ask($("dlgSettle")))) return;
+  const body = { psp_ref: $("setPsp").value.trim(), status: $("setStatus").value, amount: +$("setAmount").value || 0 };
+  if ($("setTx").value.trim()) body.transaction_id = $("setTx").value.trim();
+  if ($("setVat").value.trim()) body.vat_number = $("setVat").value.trim();
+  op(id, "settlement", body);
 }
 
 // The parts that depend on the OCPP version: keys or variables, the external limit, "Connector" or "EVSE".
@@ -464,6 +497,10 @@ function card(c, x) {
       btn("op.unplug", () => op(id, "unplug", { connector: conn }), { disabled: !x.plugged || !!x.battery_slot }),
       btn("op.swipe", () => tagThen(id, conn, "swipe"), { disabled: !!x.battery_slot }),
       btn("op.start", () => tagThen(id, conn, "start"), { disabled: !!tx || !!x.battery_slot }),
+      // OCPP 2.1 C18: pay by card at the simulated payment terminal (settled with NotifySettlement at the end)
+      "last_settlement" in c
+        ? btn("op.card_pay", () => op(id, "card-payment", { connector: conn }),
+          { disabled: !!tx || !!x.battery_slot }) : null,
       btn("op.stop", () => op(id, "stop", { connector: conn }), { disabled: !tx }),
       // C16 with a UI (2.0.1 / 2.1): a master pass token stops this connector's transaction
       tx && hasDeviceModel(c)
@@ -1319,6 +1356,8 @@ $("bulkDisconnect").addEventListener("click", () => bulk("disconnect"));
 $("btnAdd").addEventListener("click", openAddChargerDialog);
 $("dConnect").addEventListener("click", () => op(S.sel, "connect"));
 $("dSwap").addEventListener("click", () => swapThen(S.sel));
+$("dVat").addEventListener("click", () => vatThen(S.sel));
+$("dSettle").addEventListener("click", () => settleThen(S.sel));
 $("dDisconnect").addEventListener("click", () => op(S.sel, "disconnect"));
 $("dDataTransfer").addEventListener("click", openDataTransfer);
 $("dSettings").addEventListener("click", () => openSettingsDialog(S.sel));

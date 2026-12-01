@@ -8,12 +8,14 @@ description: 免费开源的 OCPP 充电桩模拟器（仿真软件），支持 
 一个带实时 Web UI 的免费开源 OCPP 充电桩模拟器（仿真软件），支持 Windows、Linux 和 Docker，用于测试 CSMS 或 EMS。可在一个进程中模拟几十到几百台 AC 充电桩，
 插入虚拟 EV、启动和停止交易，并观察充电功率如何跟随 CSMS 下发的 Smart Charging profile 变化。
 
+![实时充电功率、帧与 EVSE 状态](../assets/screenshots/zh/live.gif)
+
 ## 功能特性
 
 - **OCPP 1.6J、2.0.1 与 2.1**，可在一个进程中任意混合：带离线队列的交易、Device Model 与变量监控、本地授权、预约、模拟固件升级与日志上传。见 [OCPP 消息](messages.md)。
 - **功率闭环的 Smart Charging**（1.6、2.0.1 与 2.1）：功率限值与应答 GetCompositeSchedule 的是同一个函数，计划与 MeterValues 不会不一致。见 [Smart Charging](smart-charging.md)。
-- **OCPP 2.1 V2X 与 DER**：放电、operation mode、对模拟电网频率与电压的频率响应、分相与无功 setpoint、DER 控制、优先充电、电价（tariff）与周期事件流。见 [OCPP 2.1](messages.md#ocpp-21)。
-- **EV 与功率模型**：电池、SoC、充电曲线、相数、功率爬坡与日本 200 V 供电；单进程 200 台以上。
+- **OCPP 2.1 V2X 与 DER**：放电、operation mode、对模拟电网频率与电压的频率响应、分相与无功 setpoint、DER 控制、优先充电、电价（tariff）与费用计算、电池更换、支付终端（刷卡支付、VAT 号、结算）与周期事件流。见 [OCPP 2.1](messages.md#ocpp-21)。
+- **充电桩、EV 与功率模型**：带连接器类型的 EVSE / 连接器结构、AC 与 DC 充电、电池、SoC、充电曲线、分相负载、功率爬坡、日本 200 V 供电与签名计量值；单进程 200 台以上。
 - **Security Profile 0 到 3**：`ws://`、HTTP Basic、`wss://` 与 TLS 客户端证书，以及证书管理和 1.6 Security Whitepaper。见 [安全配置文件](security-profiles.md)。
 - **内置 Mini CSMS**（端口 9000）：同一进程中的 OCPP 1.6J / 2.0.1 / 2.1 CSMS（可选 `wss://`），可用 JSON 编辑器发送任意 CALL。见 [Mini CSMS](mini-csms.md)。
 - **场景与流量**：在加速模拟时钟上运行的 YAML 测试场景，输出 JSON / JUnit 判定；带种子的随机流量生成器与故障 / 异常注入。见 [场景](scenarios.md)。

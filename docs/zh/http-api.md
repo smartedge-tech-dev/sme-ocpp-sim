@@ -14,6 +14,7 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 |---|---|---|
 | GET | `/healthz` | 存活检查（`200` `{"status": "ok", ...}`，见[健康检查](mcp.md)） |
 | GET | `/api/version` | 版本 |
+| GET | `/openapi.json`、`/docs`、`/redoc` | 所有路由自动生成的 OpenAPI schema 及其 Swagger UI / ReDoc 页面 |
 | GET | `/api/state` | 完整状态快照：充电桩、connector、数值 |
 | GET / PUT | `/api/config` | 当前配置（PUT 应用新配置；只有变化的充电桩会重连） |
 | POST | `/api/config/save` | 把配置写回 YAML 文件（见 [配置](configuration.md#saving-from-the-web-ui)）；文件写入失败时为 `500` |
@@ -113,6 +114,8 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 
 ### Network impairments
 
+![网络损伤设置对话框](../assets/screenshots/zh/impair.png)
+
 同一个 `impairments` 块还包含延迟（`latency_ms`、`jitter_ms`、`direction`、`seed`）与周期断线（`drop_every_s`、
 `drop_jitter_s`、`drop_mode`、`down_s`），见[配置](configuration.md#chargers)。`PUT` 接收整块（省略的字段取缺省值；
 `jitter_ms` > `latency_ms` 等越界值返回 `400`），不重连即作用于当前连接：下一帧就使用新的延迟。
@@ -149,6 +152,9 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 | POST | `/api/chargers/{id}/priority-charging` | 请求体 `{"connector": 1, "on": true}`。OCPP 2.1：为该连接器的交易开始 / 结束本地优先充电（K22），状态变化时发送 NotifyPriorityCharging。返回 `{"ok": true, "connector": 1, "priority_charging": true, "changed": true, "last_seq": n}`；没有交易、或开启时没有 PriorityCharging profile 返回 409，非 2.1 充电桩返回 400 |
 | POST | `/api/chargers/{id}/battery-swap` | 请求体 `{"id_tag": "T1", "batteries": 2, "in_delay_s": 0, "out_delay_s": 0}`（`id_tag` 与 `batteries` 至少给一个；延迟为驾驶员放入 / 取走的秒数，默认取充电桩设置，指定后换电在后台进行）。OCPP 2.1：`batteries` 先设置满电电池数；给出 `id_tag` 时认证令牌并执行换电（BatterySwap BatteryIn / BatteryOut，S01 / S03）。应答 `{"status": "Accepted" \| "NoBatteryAvailable" \| "NoSlotAvailable" \| <认证状态>, "batteries": n}`；1.6 / 2.0.1 为 400 |
 | POST | `/api/chargers/{id}/der-alarm` | 请求体 `{"control_type": "VoltWatt", "grid_event_fault": "OverVoltage", "alarm_ended": false, "extra_info": null}`。仅 OCPP 2.1：发送 NotifyDERAlarm（离线时不发送，应答中的 `online` 表示能否发送）；其他版本或未知枚举值返回 400 |
+| POST | `/api/chargers/{id}/card-payment` | 请求体 `{"connector": 1, "psp_ref": "PSP-1", "amount": 30, "settlement": "Settled"}`（均可省略；`psp_ref` 默认自动生成；`amount` 为授权金额（> 0，默认 PaymentCtrlr.AuthorizationAmount）；`settlement` 为终端结算时报告的结果 `Settled` \| `Rejected` \| `Failed`（C22））。仅 OCPP 2.1（C18）：在模拟支付终端刷卡支付；交易的 idToken 为 PSP 参考号（type `DirectPayment`，不发 Authorize），交易结束时随后发送 NotifySettlement（C21），见[消息](messages.md)。应答 `{"ok": true, "status": "Accepted" \| "Busy" \| "Unavailable" \| "Reserved", "last_seq": n}`；1.6 / 2.0.1 或未知 connector 返回 400 |
+| POST | `/api/chargers/{id}/vat-number-validation` | 请求体 `{"vat_number": "DE123456789", "evse_id": 1}`（`vat_number` 1〜20 字符，必填；`evse_id` 可省略）。仅 OCPP 2.1（C18.FR.08）：发送 VatNumberValidation。应答 `{"ok": true, "vat_number", "evse_id", "sent", "status", "company", "status_info", "at", "last_seq"}`（`sent` false = 离线或无应答）；保存为快照中的 `last_vat_validation`；1.6 / 2.0.1 或未知 EVSE 返回 400 |
+| POST | `/api/chargers/{id}/settlement` | 请求体 `{"psp_ref": "PSP-1", "status": "Settled", "amount": 12.5, "settlement_time"?, "transaction_id"?, "status_info"?, "receipt_id"?, "receipt_url"?, "vat_number"?, "vat_company"?}`（`psp_ref` 必填；`status` 为 Settled / Canceled / Rejected / Failed，默认 Settled；`amount` 默认 0；`settlement_time` 默认当前时间；`vat_company` 为 `{"name", "address1", "address2"?, "city", "postal_code"?, "country"}`）。仅 OCPP 2.1（C21 / C24）：立即发送 NotifySettlement。应答 `{"ok": true, "sent", "settlement", "last_seq"}`，保存为快照中的 `last_settlement`；1.6 / 2.0.1 或无效请求返回 400 |
 
 对 OCPP 2.0.1 充电桩，`connector` 即 EVSE id（0 = 整个充电站）。
 

@@ -202,6 +202,8 @@ HTTP では `GET /api/scenarios/builtin` で一覧、`POST /api/scenarios/builti
 `POST /api/scenarios/run` の本文 `builtin:<name>`）で開始。MCP では `list_builtin_scenarios` のあと
 `run_scenario` に `body: "builtin:<name>"`。参照する充電器が実行中の設定に存在する必要があります。
 
+![組み込みシナリオを読み込んだシナリオパネル](../assets/screenshots/ja/scenario.png)
+
 ## HTTP API と MCP
 
 | メソッド | パス | MCP ツール | 意味 |

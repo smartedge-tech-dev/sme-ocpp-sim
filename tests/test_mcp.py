@@ -18,6 +18,7 @@ DEAD_URL = "ws://127.0.0.1:9/ocpp"  # nothing listens: chargers stay offline
 ACCEPT = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"}
 TOOLS = {
     "set_frequency", "set_voltage", "set_priority_charging", "battery_swap",
+    "card_payment", "vat_number_validation", "notify_settlement",
     "list_precheck_suites", "list_precheck_cases", "run_precheck", "get_precheck_status", "precheck_next_step",
     "precheck_operator", "abort_precheck", "get_precheck_result",
     "precheck_set_mode", "get_precheck_step",
@@ -125,6 +126,8 @@ def test_foreign_host_accepted_on_a_lan_host():
 MINIMAL = {
     "set_frequency": {"hz": 50}, "set_voltage": {"v": 200}, "set_priority_charging": {"cid": "CP001"},
     "battery_swap": {"cid": "CP001", "batteries": 1},
+    "card_payment": {"cid": "CP001"}, "vat_number_validation": {"cid": "CP001", "vat_number": "DE1"},
+    "notify_settlement": {"cid": "CP001", "psp_ref": "P1"},
     "get_version": {}, "get_state": {}, "export_config": {}, "set_simulation": {"time_scale": 1},
     "get_charger": {"cid": "CP001"}, "get_charger_settings": {"cid": "CP001"},
     "get_charging_profiles": {"cid": "CP001"}, "get_composite_schedule": {"cid": "CP001", "duration": 60},

@@ -52,6 +52,8 @@ chargers:
     client_key_file: "certs/cp-0001.key"
 ```
 
+![充电桩设置：CSMS URL、安全配置、密码与证书](../assets/screenshots/zh/settings.png)
+
 ## 质询时的 Basic 认证（v0.6）
 
 `basic_auth_on_challenge: true`（配置 1 / 2）时，充电桩每次连接都不带 Authorization 头，只有 CSMS 回 HTTP 401 后才发送 Basic 认证（与应答质询的 HTTP 客户端相同，TC_A_01 变体）。接受无凭据首次握手的 CSMS 在此项检查中不合格。

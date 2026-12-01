@@ -34,7 +34,8 @@ Handler = Callable[[dict], Awaitable[dict]]
 class _ReplyHooks:
     """Follow-ups registered while one inbound CALL is handled; ``done`` once its answer went out (or never will)."""
 
-    def __init__(self) -> None:
+    def __init__(self, uid: Optional[str] = None) -> None:
+        self.uid = uid  # the MessageId of the inbound CALL
         self.fns: list[Callable[[], None]] = []
         self.done = False
 
@@ -55,6 +56,12 @@ def after_this_reply(fn: Callable[[], None]) -> bool:
         return False
     hooks.fns.append(fn)
     return True
+
+
+def current_call_id() -> Optional[str]:
+    """The MessageId of the inbound CALL being handled in this context (None outside a CALL handler)."""
+    hooks = _reply_hooks.get()
+    return None if hooks is None else hooks.uid
 
 
 @dataclass(frozen=True)
@@ -371,7 +378,7 @@ class RpcConnection:
         await self._send_error(e.uid, code, e.reason)
 
     async def _handle_call(self, frame: framer.Call) -> None:
-        hooks = _ReplyHooks()
+        hooks = _ReplyHooks(frame.uid)
         _reply_hooks.set(hooks)  # this task's own context: the handler below runs in it
         try:
             await self._answer_call(frame)
