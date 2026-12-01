@@ -364,12 +364,16 @@ function renderVersionParts(c) {
 // card is replaced only when its state (status, plug, transaction, error) changed.
 const cardSig = (x) => JSON.stringify([x.status, x.plugged, x.error_code, x.transaction, x.pending_tag,
   x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id, x.in_use_by,
-  x.web_payment_until, x.allowed_energy_transfer, x.resuming]);
+  x.web_payment_until, x.allowed_energy_transfer, x.resuming, x.price, x.tariff_text]);
 // OCPP 2.1 transaction limits (E16) and cost (I12).
 const LIMIT_TEXT = { max_energy: (v) => `${kwh(v)} kWh`, max_time: (v) => `${Math.round(v / 60)} min`,
   max_cost: (v) => String(v), max_so_c: (v) => `${v} %` };
 const limitText = (l) => Object.entries(l).map(([k, v]) => (LIMIT_TEXT[k] ? LIMIT_TEXT[k](v) : `${k} ${v}`)).join(", ");
 const costText = (c) => `${c.amount} ${c.currency}`;
+// The tariff prices in force now (2.1 I12): per kWh, per charging minute, per idle minute.
+const priceText = (p) => [p.energy != null ? `${p.energy} ${p.currency}/kWh` : null,
+  p.charging_time != null ? `${p.charging_time} ${p.currency}/min` : null,
+  p.idle_time != null ? `${p.idle_time} ${p.currency}/min idle` : null].filter(Boolean).join(", ") || "-";
 // Signed power: OCPP 2.1 V2X discharge is negative (charging.power).
 const powerText = (w) => `${kw(w)} kW${w < 0 ? ` (${t("detail.discharging")})` : ""}`;
 function renderConnectors(c, fresh) {
@@ -441,6 +445,8 @@ function card(c, x) {
         x.operation_mode + (x.priority_charging ? ` (${t("detail.priority")})` : "")) : null,
       x.tx_limit ? kv("detail.tx_limit", limitText(x.tx_limit)
         + (x.limit_reached ? ` (${t("detail.limit_reached")}: ${x.limit_reached})` : "")) : null,
+      x.price ? kv("detail.price", priceText(x.price)) : null,
+      x.tariff_text ? kv("detail.tariff_text", x.tariff_text) : null,
       x.cost ? kv("detail.cost", costText(x.cost) + (x.tariff_id ? ` [${x.tariff_id}]` : ""), "cost") : null,
       x.web_payment_until ? kv("detail.web_payment", hhmmss(Date.parse(x.web_payment_until))) : null,
       x.allowed_energy_transfer ? kv("detail.allowed_transfer", x.allowed_energy_transfer.join(", ")) : null,

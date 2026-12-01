@@ -267,11 +267,11 @@ DER 制御（R04 / R05）:
 - NotifyDERAlarm（R05）: `POST /api/chargers/{id}/der-alarm`（またはシナリオ操作 `send`）が系統異常の代わりです。
 - FreqDroop と FreqWatt は系統周波数（`grid_frequency_hz`、`set_frequency`）に応じて、VoltWatt と VoltVar は系統電圧
   （`grid_voltage_v`、`set_voltage`）に応じてシミュレーションの電力を変えます。それ以外の制御（力率系、FixedVar、WattVar、
-  トリップ・瞬時停止カーブ、EnterService、Gradients、LimitMaxDischarge）は保存と報告のみです（力率・トリップのモデルはありません）。
+  トリップ・瞬時停止カーブ、EnterService、Gradients、LimitMaxDischarge）も v0.6 からシミュレーションの電力に作用します（下記「DER の動特性（v0.6）」の表）。
   - FreqDroop: `overFreq` を超えると (f - `overFreq`) / (公称 x `overDroop`) x EVSE 最大電力だけ電力を上げ、`underFreq`
     を下回ると (`underFreq` - f) / (公称 x `underDroop`) x 最大電力だけ下げます（公称 = 設定の `grid_frequency_hz`）。
     setpoint があれば setpoint をその分動かし、なければ低下は制限値を下げ（0 未満にはしない）、上昇は何も変えません。
-    `responseTime` はシミュレートしません。
+    `responseTime` は下記「DER の動特性（v0.6）」の表を参照してください。
   - FreqWatt: カーブ（x = Hz、y = %）で電力を EVSE 最大電力（`PctMaxW`）または有効な制限値（`PctWAvail`、R04.FR.50）の
     y % に制限します。他の yUnit は無視します。負の値は setpoint を下げるだけです。
   - 上記の EVSE 最大電力は実効値です: `max_power_w` を、EV 接続中はその最大値（`max_ac_w` / 使用相での
@@ -294,7 +294,7 @@ DER 制御（R04 / R05）:
   **解釈**（R04 は各カーブの yUnit を定めますが x 軸は定めていません）: VoltWatt / VoltVar カーブの x 軸は `voltage_v` に
   対する系統電圧の % とします。VoltVar の y が正 = 吸収（誘導性。DERCurvePointsType の説明が力率の y に与える符号）。
   VoltVar はプロファイルの `setpointReactive` を置き換えます（R04 シナリオ #4 はこの場合を DER 制御が引き継ぐものとして
-  扱います）。`vRef`、`autonomousVRefEnable` / `autonomousVRefTimeConstant`、`hysteresis`、`voltageParams` は保存のみです。
+  扱います）。`vRef`、`autonomousVRefEnable` / `autonomousVRefTimeConstant`、`hysteresis`、`voltageParams` は v0.6 より前は保存のみでした。現在保存のみなのは `voltageParams` だけです（下記「DER の動特性（v0.6）」の表）。
 
 周期イベントストリーム（N11 - N15）:
 
@@ -385,27 +385,37 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 
 モデル化していないもの:
 
-- LocalLoadBalancing（制限内で充電します）
-- DER 制御の `responseTime`
-- FreqDroop / FreqWatt / VoltWatt / VoltVar 以外の DER 制御（保存して報告のみ。力率・トリップのモデルがないため）、
-  DER 制御が引き継いだときの NotifyDERAlarm の自動送信、カーブの `hysteresis` / `vRef`
 - ISO 15118-20 の再ネゴシエーション
+
+### DER の動特性・トリップ・無効電力モード・LocalLoadBalancing（v0.6） { #ocpp-21-der-v06 }
+
+| 機能 | 動作 |
+|---|---|
+| `responseTime` / Gradients | DER による limit・setpoint・無効電力の変化は一次遅れで追従し、`responseTime` 秒でステップの 90 % に達します（有効な制御の最大値。0 は即時）。Gradients の `gradient`（秒）はその変化を「EVSE 最大電力 / `gradient` 秒」に制限します。`softGradient` は EnterService に `rampRate` がない場合の復帰後のランプです |
+| `hysteresis`（FreqWatt / VoltWatt） | カーブが電力を下げると、その最低値を保持し、系統値（カーブの x 軸）が `hysteresisLow`〜`hysteresisHigh` に `hysteresisDelay` 秒入ったら `hysteresisGradient` %/秒でカーブに戻します（なければ即時）。解釈: 仕様は yUnit 単位としていますが、delay の説明が系統パラメータを指すため x 軸の値として扱います |
+| `vRef` / 自律 vRef（VoltVar） | `vRef`（定格の %）でカーブをずらします（x - (vRef - 100)）。`autonomousVRefEnable` なら基準電圧は `autonomousVRefTimeConstant` 秒の一次遅れで系統電圧に追従します |
+| トリップカーブ（HF/LF/HV/LV MustTrip・MayTrip・MomCess） | x = カーブの最内側の点を超えてからの秒数、y = Hz（周波数）または定格電圧の %。MayTrip も MustTrip と同様にトリップします。トリップすると全 EVSE が全運転モードで停止し、系統が EnterService の範囲（`lowVoltage`〜`highVoltage` %、`lowFreq`〜`highFreq` Hz）に `delay` + `randomDelay` のシード付き乱数分の秒数だけ入ってから `rampRate` 秒で立ち上がります。EnterService がなければ、超えているトリップカーブがなくなった時点で復帰します。トリップと復帰は NotifyEvent `ACDERCtrlr.Tripped`（全 EVSE が DC なら `DCDERCtrlr`）`true` / `false` で報告します。瞬時停止（HVMomCess / LVMomCess）はカーブを超えている間だけ停止します |
+| 無効電力モード | FixedVar、FixedPFAbsorb、FixedPFInject、WattVar、WattPF、VoltVar のうち最初に有効なものがプロファイルの `setpointReactive` を置き換えます。FixedPF: Q = P tan(acos(`displacement`))、吸収 / 供給（`excitation` は保存のみ）。FixedVar: `setpoint` % × EVSE 最大電力（PctMaxVar / PctMaxW）または余裕 sqrt(max² - P²)（PctVarAvail）。WattVar / WattPF: x = 有効電力（EVSE 最大電力の %）、y = var / 力率（正 = 吸収） |
+| LimitMaxDischarge | 放電の setpoint と `dischargeLimit` を EVSE 最大電力の `pctMaxDischargePower` % に制限します（EV の定格放電電力は不明なため） |
+| NotifyDERAlarm の自動送信（R05） | DER 制御（またはトリップ、瞬時停止、EnterService のランプ、LimitMaxDischarge）でトランザクションがプロファイルから外れたとき 1 回送ります。`gridEventFault` は制御に応じて Over/UnderFrequency または Over/UnderVoltage。別の制御が引き継いだら新しい制御を送り（前のアラームは終了しない、R05.FR.03 / FR.04）、どれも引き継いでいなければ `alarmEnded` true を送ります。オンライン中のみ評価します。CentralFrequency / LocalFrequency / Idle ではトリップ / 瞬時停止のみ適用します（プロファイル優先） |
+| PowerMonitoringMustTrip | 有効な LimitMaxDischarge の `powerMonitoringMustTrip` カーブ（x = 秒、y = 定格放電電力の %）を `startTime` / `duration` の範囲で適用: EVSE ごとに放電電力が `pctMaxDischargePower` % を超えるとカーブが進み、それを上回る放電でその EVSE をトリップ（トランザクション終了まで電力 0）。EVSE 付きの NotifyEvent `ACDERCtrlr.Tripped` と NotifyDERAlarm で通知。放電電力は behavior チャネル `ev_discharge_w`（EV の外部メーター）があればその値、なければ EVSE 自身の値 |
+| LocalLoadBalancing（Q09） | V2XChargingCtrlr.LocalLoadBalancing [UpperThreshold, LowerThreshold, UpperOffset, LowerOffset]（W。しきい値は `llb_upper_threshold_w` / `llb_lower_threshold_w`、オフセットの既定値は 0）。しきい値が未設定、または Upper が Lower より大きくない間、LocalLoadBalancing の期間を含むプロファイルは `Rejected` `MissingDevModelInfo`（Q09.FR.02）。"Load"（上流メーター、Q09.FR.03）＝ behavior チャネル `grid_load_w`（建物・外部負荷、既定 0）＋ ステーションの全 EVSE の計測電力。Q09.FR.04 を tick ごとの閉ループとして適用: UpperThreshold 超過で DeltaSetpoint = UpperThreshold + UpperOffset - Load、LowerThreshold 未満で LowerThreshold + LowerOffset - Load、それ以外は 0。LocalLoadBalancing の EVSE の合計セットポイント＝前回値 + DeltaSetpoint（EVSE は 0 W から開始）、EVSE が出せる範囲にクランプ（ワインドアップなし）。セットポイントに追従する EV なら負荷変化の 1 tick 後に収束。`available_power_w` チャネルはステーションの受電を制限。正の合計は需要（EVSE / EV の最大、期間の `limit` 以下）で配分し、不足時は均等割り。負の合計は双方向トランザクションに放電セットポイントとして均等割りし、`dischargeLimit` があれば各 `-abs(dischargeLimit)` で頭打ち、残りを他へ再配分（Q09.FR.05） |
 
 ### 取引上限・料金・可用性（2.1-M3） { #ocpp-21-m3 }
 
 | 機能 | 動作 |
 |---|---|
 | 取引上限（E16 / F07） | TransactionEventResponse の `transactionLimit`（RequestStartTransaction で開始した Started への応答も同様、F07）で、TxCtrlr.SupportedLimits に含まれる上限（`maxCost`、`maxEnergy`、`maxTime`、`maxSoC`。それ以外は無視）を設定します。設定は triggerReason `LimitSet` と `transactionInfo.transactionLimit` を持つ `Updated` イベントで 1 回確認します（`offline` のイベントへの応答では確認しません）。上限はティックごとに検査します（電力量は 1 ティック分超えることがあります）。到達すると `chargingState` `SuspendedEVSE` と triggerReason `EnergyLimitReached` / `TimeLimitReached` / `SoCLimitReached` / `CostLimitReached` の `Updated` イベントで電力供給を停止し、上限が引き上げられると再開します。`maxEnergy` はトランザクションの受電量、`maxTime` は取引開始からのシミュレーション秒数（実時間 × `time_scale`、一時停止中は進まない）。`maxCost` は料金表があればローカルの料金、なければ CSMS が TransactionEventResponse で最後に送った `totalCost` と比較します |
-| 料金表（I07〜I11） | SetDefaultTariff は EVSE ごと（0 は全 EVSE）。`Rejected` `UnknownEVSE`、`TooManyElements`（TariffCostCtrlr.MaxElements の 10 を超える価格）、`ConditionNotSupported`（条件付きの料金表は非対応）、`DuplicateTariffId`、それ以外は `Accepted`。`validFrom` を持つ料金表はその時刻から、持たないものはそれまで適用します。GetTariffs / ClearTariffs で読み返し・削除します。ChangeTransactionTariff は `TxNotFound`、`TooManyElements`、`ConditionNotSupported`、`NoCurrencyChange`、それ以外は `Accepted` で、`tariffId` を持つ `Updated` イベント `TariffChanged` を送ります。TariffCostCtrlr.Enabled[Tariff] が false の場合、料金表のメッセージはすべて CALLERROR `NotSupported` |
-| ドライバー料金表（I08） | Accepted の AuthorizeResponse の `tariff` は、その idToken の次のトランザクションに適用します。ない場合は EVSE の既定の料金表を使います。`tariffId` は Started イベントで送ります |
-| 料金（I12） | TariffCostCtrlr.Enabled[Tariff] と [Cost] が true なら、Ended イベントに `costDetails` を付けます。概算です：電力量 × 最初の電力量単価 + 最初の固定料金を `minCost` / `maxCost` で制限した税抜額。時間・アイドル・予約の料金と税は計算せず、`chargingPeriods` は送りません。途中経過の料金更新はしません（Enabled[RunningCost] は false）。Web UI は上限と現在の料金を表示します |
+| 料金表（I07〜I11） | SetDefaultTariff は EVSE ごと（0 は全 EVSE）。`Rejected` `UnknownEVSE`、`TooManyElements`（TariffCostCtrlr.MaxElements の 10 を超える価格）、`DuplicateTariffId`、それ以外は `Accepted`。`validFrom` を持つ料金表はその時刻から、持たないものはそれまで適用します。GetTariffs / ClearTariffs で読み返し・削除します。ChangeTransactionTariff は `TxNotFound`、`TooManyElements`、`ConditionNotSupported`、`NoCurrencyChange`、それ以外は `Accepted` で、`tariffId` を持つ `Updated` イベント `TariffChanged` を送ります。TariffCostCtrlr.Enabled[Tariff] が false の場合、料金表のメッセージはすべて CALLERROR `NotSupported` |
+| ドライバー料金表（I08） | Accepted の AuthorizeResponse の `tariff` は、その idToken の次のトランザクションに適用します。ない場合は EVSE の既定の料金表を使います。`tariffId` は Started イベントで送ります。処理できないドライバー料金表は TariffCostCtrlr.Problem を true にし、HandleFailedTariff に従います（I08.FR.30〜FR.34）: `UseDefaultTariff` は既定の料金表、`CentralCost` はローカル料金計算なし、`Deauthorize` は電力供給なし（トランザクションを deauthorize）。処理できた料金表で Problem は false に戻ります |
+| 料金（I12） | TariffCostCtrlr.Enabled[Tariff] と [Cost] が true なら、Ended イベントに `chargingPeriods` 付きの `costDetails` を付けます（料金表または選択された価格要素が変わると新しい期間。次元は `Energy`、`ChargingTime`、2.1 スキーマの綴りの `IdleTIme`）。各価格リストは最初に適用可能な要素を使います。条件（現地時刻: 時刻帯（日付またぎ可）、曜日、有効日付、EVSE 種別。トランザクションの電力量・電流・電力・経過時間・充電時間・アイドル時間。min は含み max は含まない）は電力ステップごとに評価します。電力量は kWh 単価、充電時間 / アイドル時間は分単価（アイドル = 電力なし）、固定料金と予約後の reservationFixed / reservationTime（ReserveNow から開始まで）は開始時に 1 回。`taxRates` で `inclTax` をスタック順に計算します（I12.FR.13）。各次元は通貨の補助単位（ISO 4217: JPY は 0、ほとんどは 2）に丸め、`total` は丸めた次元の合計です。`maxCost`（I12.FR.39 / FR.40）: 税抜合計が `maxCost.exclTax` に、または税込合計が `maxCost.inclTax` に達したら、上限までだけ加算して以降の費用は凍結（`typeOfCost` MaxCost）。使用量と `chargingPeriods` は数え続けます。`minCost`（I12.FR.38）は Ended イベントだけに適用: `minCost.exclTax`（または `minCost.inclTax`）未満なら `totalCost` を `fixed` = `total` = minCost、`typeOfCost` MinCost に置き換えます。Started / Updated イベント、Web UI の金額、E16 の `maxCost` 上限は計算どおりの費用を使います。費用を計算できないとき（ISO 4217 でない通貨、ある step で適用できる要素のないエネルギー / 時間の価格リスト）は `failureToCalculate` / `failureReason` を設定し、TariffCostCtrlr.Problem を true にします（I12.FR.14 / FR.18 / FR.19）。Problem の変化は、それに Delta モニターがなければ NotifyEvent `Alerting` / `HardWiredNotification` で通知します（I08.FR.36 / FR.37）。日付をまたぐ時間帯の `dayOfWeek` は時間帯が始まった日の曜日、`startTimeOfDay` = `endTimeOfDay` は空の時間帯、現地時刻は夏時間に従います（I12.FR.37）。`minCurrent` / `maxCurrent` は全相の合計と比較します（フィールド定義の「sum ... over all phases」）。Enabled[RunningCost] が true なら Started イベントと Interval[Cost] 秒ごとの `Updated` イベント `RunningCost` に `chargingPeriods` なしの `costDetails` を付けます。支払ブランド / 認識方式の条件は適用しません。Web UI は現在の単価と料金を表示します |
+| 料金表示テキスト（I08 / I12） | 料金表の description（なければ TariffCostCtrlr.TariffFallbackMessage）、AuthorizeResponse の `personalMessage`、費用を表示できないときの TotalCostFallbackMessage を、スナップショット（`tariff_text`）、Web UI の行、表示（SetDisplayMessage のメッセージの後。GetDisplayMessages には含めない）に出します |
 | 可用性（G01） | 充電器設定 `availability_report`（既定 `status`）で、コネクタ状態の変化を StatusNotification（`status`）、`Connector.AvailabilityState`・trigger `Delta` の NotifyEvent（`event`）、または両方で報告します。Mini CSMS はどちらもコネクタ状態として表示します |
-| Device Model | TxCtrlr.SupportedLimits。TariffCostCtrlr: Available / Enabled [Tariff, Cost]（true。Enabled[RunningCost] は false）、Currency（`JPY`）、MaxElements[Tariff]（10）、ConditionsSupported[Tariff]（false）、TariffFallbackMessage[en] と TotalCostFallbackMessage[en]（空） |
+| Device Model | TxCtrlr.SupportedLimits。TariffCostCtrlr: Available / Enabled [Tariff, Cost]（true）と [RunningCost]（false、読み書き可）、Interval[Cost]（60 秒）/ [Tariff]（0）、Problem（読み取り専用）、HandleFailedTariff[Tariff]（`UseDefaultTariff`）、Currency（`JPY`）、MaxElements[Tariff]（10）、ConditionsSupported[Tariff]（true）、TariffFallbackMessage[en] と TotalCostFallbackMessage[en]（空） |
 | RequestStartTransaction のプロファイル | 2.1 の規則（setpoint、operationMode、Dynamic。SetChargingProfile と同じ）で変換・検査し、その後 2.0.1 の RequestStart の規則で検査します |
 | `limit_L2` / `limit_L3` | TxProfile 以外（K01.FR.143 / FR.144）、または `limit` のない期間（K01.FR.145 / FR.146）では `Rejected` `PhaseConflict` |
 
-モデル化していないもの: 料金表の条件と時間ベースの料金、税、途中経過の料金更新、
-TariffCostCtrlr.Problem / HandleFailedTariff（処理できないドライバー料金表は無視して既定の料金表を適用）、料金表示メッセージ。
+モデル化していないもの: 充電器ディスプレイ上の料金表示メッセージ（Web UI は単価と料金を表示します）。
 
 ## 未対応の機能
 

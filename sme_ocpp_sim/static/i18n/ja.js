@@ -70,6 +70,8 @@ Shell.addStrings("ja", {
   "detail.display": "表示メッセージ",
   "detail.web_payment": "Web 決済待ち (期限)",
   "detail.allowed_transfer": "許可された送電方式",
+  "detail.price": "料金単価",
+  "detail.tariff_text": "料金表示",
   "detail.resuming": "リセット後に再開待ち",
   "op.swap": "バッテリー交換",
   "op.swap.title": "バッテリー交換 - {id}",

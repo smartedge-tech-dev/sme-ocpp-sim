@@ -70,6 +70,8 @@ Shell.addStrings("en", {
   "detail.display": "Display",
   "detail.web_payment": "Web payment until",
   "detail.allowed_transfer": "Allowed transfer",
+  "detail.price": "Price",
+  "detail.tariff_text": "Tariff text",
   "detail.resuming": "resuming after reset",
   "op.swap": "Battery swap",
   "op.swap.title": "Battery swap - {id}",

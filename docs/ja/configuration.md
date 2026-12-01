@@ -219,6 +219,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `impairments.meter.voltage_noise_v` | `0` | 報告する Voltage すべてに一様分布 ± のノイズ（V）を加える |
 | `impairments.response_delay_ms` | `{}` | CSMS → 充電器のアクション名 → ms：その CALL への応答（CALLRESULT / CALLERROR）だけをその時間保留する（他のフレームは遅らせない）。CSMS のタイムアウトより長ければ「遅い充電器」。未知のアクションは `block` と同じく `400` |
 | `availability_report` | `status` | OCPP 2.1 のみ（1.6 / 2.0.1 で `status` 以外はエラー）: コネクタ状態の変化の報告方法。`status`（StatusNotification）、`event`（NotifyEvent `Connector.AvailabilityState`）、`both`（G01） |
+| `llb_upper_threshold_w` / `llb_lower_threshold_w` | 未設定 | OCPP 2.1 のみ: V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] の初期値（W、充電器全体の負荷。Upper は Lower より大きいこと）。未設定なら CSMS が SetVariables で設定するまで LocalLoadBalancing のプロファイルは `Rejected` `MissingDevModelInfo` |
 | `custom_triggers` | `[]` | OCPP 2.1 のみ: TriggerMessage `CustomTrigger` で受け付けるカスタムトリガー名（1〜50 文字、カンマなし、重複なし）。CustomizationCtrlr.CustomTriggers として報告し、それぞれ messageId = その名前の DataTransfer を送ります（[メッセージ](messages.md#ocpp-21) を参照）。Excel では `extra` 列 |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 のバッテリー交換: ドライバーが返却バッテリーを挿入する／差し出されたバッテリーを取り出すまでの秒数（ステーション時計。BatterySwapCtrlr.Timeout[In] / [Out] が適用されます。[メッセージ](messages.md#ocpp-21) 参照） |
 | `battery_recharge_s` | `3600` | OCPP 2.1 のバッテリー交換（S04）: 返却バッテリーを SoC 0 から 100 % まで再充電する秒数 |
@@ -383,6 +384,8 @@ OCPP 2.1 は相ごとの制限（`limit_L2` / `limit_L3`）を相ごとに適用
 | `grid_frequency_hz` | OCPP 2.1 のみ: 系統周波数（LocalFrequency, FreqDroop / FreqWatt、`set_frequency` と同じ） |
 | `available_power_w` | 各 EVSE が使える電力: `max_power_w` の上限 |
 | `ev_max_power_w` | EV が受け入れる電力の上限（充電・放電とも） |
+| `grid_load_w` | OCPP 2.1 のみ: LocalLoadBalancing 用の上流メーターでの建物・外部負荷（W、正 = 消費）。Load = この値 + ステーションの EVSE（既定 0） |
+| `ev_discharge_w` | OCPP 2.1 のみ: PowerMonitoringMustTrip 用の EV の外部メーター、放電電力（W、正）。既定は EVSE 自身の放電電力 |
 
 behavior が駆動しているチャネルを手動で `set_voltage` / `set_frequency`（Web UI・HTTP API・シナリオ）しても、次の tick で behavior の値に上書きされます（Web UI はその系統電圧の入力欄を無効化）。相対パスの replay `file` は設定ファイルのディレクトリ基準（設定ファイルのない充電器はカレントディレクトリ）で、ファイルがなければ設定エラーです。
 

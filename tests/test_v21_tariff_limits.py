@@ -23,7 +23,8 @@ from sme_ocpp_sim.protocol.v21 import codec as c21
 from sme_ocpp_sim.protocol.v21 import models as m
 from sme_ocpp_sim.protocol.v21.profiles import charging_profile21, reject_reason_21
 from sme_ocpp_sim.protocol.v21.station import TARIFF_ENABLED, Station21
-from sme_ocpp_sim.protocol.v21.tariff import CostMeter, has_conditions, limits_of, reached, too_many_elements
+from sme_ocpp_sim.protocol.v21.tariff import (CostMeter, Usage, has_conditions, limits_of, reached,
+                                              too_many_elements)
 from sme_ocpp_sim.rpc import CallError
 from sme_ocpp_sim.runtime.charger import ChargerRuntime
 
@@ -49,14 +50,25 @@ def test_limits_of_keeps_only_supported_limits_and_reached_picks_the_first():
     assert reached({"max_energy": -1}, energy_wh=0, elapsed_s=0, soc_pct=None, cost=None) == "max_energy"  # FR.10
 
 
+def _u(wh, **kw):
+    return Usage(at=kw.pop("at", NOW), energy_wh=wh, power_w=kw.pop("power_w", 7000.0), **kw)
+
+
 def test_cost_meter_energy_fixed_min_max_and_tariff_switch():
     c = CostMeter(_tariff(fixedFee={"prices": [{"priceFixed": 100.0}]}, maxCost={"exclTax": 500.0}))
-    assert c.total(2000) == (160.0, "NormalCost")  # 2 kWh * 30 + 100
-    assert c.total(20000) == (500.0, "MaxCost")
-    c.switch(_tariff(tariffId="T2", energy={"prices": [{"priceKwh": 10.0}]}), 2000)  # I11.FR.08: not retroactive
-    assert c.total(3000) == (70.0, "NormalCost")  # 60 (before) + 1 kWh * 10, the new tariff has no fixed fee
+    c.begin(_u(0))  # I12.FR.05: the fixed fee once at the start
+    c.step(_u(2000), 60)
+    assert c.total() == (160.0, None, "NormalCost")  # 2 kWh * 30 + 100
+    big = CostMeter(c.tariff)
+    big.step(_u(20000), 60)
+    assert big.total() == (500.0, None, "MaxCost")
+    c.switch(_tariff(tariffId="T2", energy={"prices": [{"priceKwh": 10.0}]}))  # I11.FR.08: not retroactive
+    c.step(_u(3000), 60)
+    assert c.total() == (170.0, None, "NormalCost")  # 60 (before) + 1 kWh * 10 + the fixed fee of the start
     low = CostMeter(_tariff(minCost={"exclTax": 50.0}))
-    assert low.total(100) == (50.0, "MinCost")
+    low.step(_u(100), 1)
+    assert low.total() == (3.0, None, "NormalCost")  # I12.FR.38: minCost only in the Ended event
+    assert low.details(100, final=True).total_cost.total.excl_tax == 50.0
     v = _validator()
     d = c.details(3000)
     payload = {"eventType": "Ended", "timestamp": "2026-11-28T12:00:00Z", "triggerReason": "EVDeparted",
@@ -64,7 +76,8 @@ def test_cost_meter_energy_fixed_min_max_and_tariff_switch():
                "costDetails": d.model_dump(mode="json", by_alias=True, exclude_none=True)}
     v.validate("TransactionEvent", payload, "request")
     assert payload["costDetails"]["totalUsage"]["energy"] == 3000
-    assert payload["costDetails"]["totalCost"]["total"] == {"exclTax": 70.0}
+    assert payload["costDetails"]["totalCost"]["total"] == {"exclTax": 170.0}
+    assert [p["tariffId"] for p in payload["costDetails"]["chargingPeriods"]] == ["T1", "T2"]  # I12.FR.04
 
 
 def test_tariff_element_and_condition_checks():
@@ -113,7 +126,9 @@ def test_default_tariff_answers_and_valid_from():
     many = {**TARIFF, "energy": {"prices": [{"priceKwh": 1}] * 11}}
     assert _call(st, "SetDefaultTariff", {"evseId": 1, "tariff": many}, v) == {"status": "TooManyElements"}
     cond = {**TARIFF, "energy": {"prices": [{"priceKwh": 1, "conditions": {"minEnergy": 1}}]}}
+    st.dm.put(("TariffCostCtrlr", "ConditionsSupported"), "false", "Tariff")  # a station without conditions
     assert _call(st, "SetDefaultTariff", {"evseId": 1, "tariff": cond}, v) == {"status": "ConditionNotSupported"}
+    st.dm.put(("TariffCostCtrlr", "ConditionsSupported"), "true", "Tariff")
     assert _call(st, "SetDefaultTariff", {"evseId": 1, "tariff": TARIFF}, v) == {"status": "Accepted"}
     assert _call(st, "SetDefaultTariff", {"evseId": 2, "tariff": TARIFF}, v) == {"status": "DuplicateTariffId"}
     later = {**TARIFF, "tariffId": "T2", "validFrom": "2099-01-01T00:00:00Z"}
@@ -211,8 +226,8 @@ def test_energy_limit_from_the_csms_suspends_and_cost_details_at_the_end():
                 ended = next(p for p in _payloads(csms, v, "TransactionEvent") if p["eventType"] == "Ended")
                 total = ended["costDetails"]["totalCost"]
                 assert total["currency"] == "JPY" and total["typeOfCost"] == "NormalCost"
-                assert total["total"]["exclTax"] == pytest.approx(
-                    ended["costDetails"]["totalUsage"]["energy"] / 1000 * 30.0, abs=0.01)
+                assert total["total"]["exclTax"] == pytest.approx(  # JPY: rounded to whole yen
+                    round(ended["costDetails"]["totalUsage"]["energy"] / 1000 * 30.0), abs=0.01)
                 # The frame log records the Ended event before the Mini CSMS handler stores the cost.
                 await _until(lambda: "total_cost" in csms.sessions["CP1"].transactions[tx])
                 kept = csms.sessions["CP1"].transactions[tx]

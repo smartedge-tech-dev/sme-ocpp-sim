@@ -213,6 +213,7 @@ chargers:
 | `impairments.meter.voltage_noise_v` | `0` | 给每个上报的 Voltage 加均匀分布 ± 噪声（V） |
 | `impairments.response_delay_ms` | `{}` | CSMS → 充电桩的 action 名 → ms：只把对该 CALL 的应答（CALLRESULT 或 CALLERROR）延迟这么久，其它帧不受影响。超过 CSMS 超时即「慢响应」。未知 action 与 `block` 一样返回 `400` |
 | `availability_report` | `status` | 仅 OCPP 2.1（1.6 / 2.0.1 上设为 `status` 以外会报错）：连接器状态变化的上报方式：`status`（StatusNotification）、`event`（NotifyEvent `Connector.AvailabilityState`）或 `both`（G01） |
+| `llb_upper_threshold_w` / `llb_lower_threshold_w` | 未设置 | 仅 OCPP 2.1：V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] 的初始值（W，充电站总负载；Upper 必须大于 Lower）。未设置时，在 CSMS 用 SetVariables 设置之前，LocalLoadBalancing 的 profile 回 `Rejected` `MissingDevModelInfo` |
 | `custom_triggers` | `[]` | 仅 OCPP 2.1：TriggerMessage `CustomTrigger` 接受的自定义触发器名（1 - 50 字符，不含逗号，不重复），作为 CustomizationCtrlr.CustomTriggers 上报；每个发送 messageId = 该名称的 DataTransfer（见 [消息](messages.md#ocpp-21)）。Excel 中用 `extra` 列 |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 换电：驾驶员放入归还电池 / 取走提供电池所需秒数（充电站时钟；适用 BatterySwapCtrlr.Timeout[In] / [Out]，见[消息](messages.md#ocpp-21)） |
 | `battery_recharge_s` | `3600` | OCPP 2.1 换电（S04）：归还电池从 SoC 0 充到 100 % 所需秒数 |
@@ -369,6 +370,8 @@ Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生�
 | `grid_frequency_hz` | 仅 OCPP 2.1：电网频率（LocalFrequency、FreqDroop / FreqWatt，同 `set_frequency`） |
 | `available_power_w` | 每个 EVSE 可用的功率：限制其 `max_power_w` |
 | `ev_max_power_w` | 限制 EV 接受的功率（充电与放电） |
+| `grid_load_w` | 仅 OCPP 2.1：LocalLoadBalancing 用的上游电表处建筑 / 外部负荷（W，正 = 消耗）；Load = 此值 + 本站 EVSE（默认 0） |
+| `ev_discharge_w` | 仅 OCPP 2.1：PowerMonitoringMustTrip 用的 EV 外部电表放电功率（W，正值）；默认取 EVSE 自身的放电功率 |
 
 behavior 驱动的通道上手动 `set_voltage` / `set_frequency`（Web UI、HTTP API、场景）只维持到下一个 tick，随后被 behavior 覆盖（此时 Web UI 禁用电网电压输入框）。相对路径的 replay `file` 以配置文件所在目录为基准（无配置文件的充电桩为当前目录），文件不存在即为配置错误。
 

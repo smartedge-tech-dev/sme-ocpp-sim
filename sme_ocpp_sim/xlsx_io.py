@@ -84,6 +84,8 @@ CHARGERS = Sheet("chargers", [
     ("line_to_line", "TRUE = voltage_v is line-to-line (3-phase 200 V delta)"),
     ("auth_mode", "local_only / csms_only / local_then_csms / accept_all"),
     ("availability_report", "OCPP 2.1 only: status (default) / event / both"),
+    ("llb_upper_threshold_w", "OCPP 2.1 only: LocalLoadBalancing UpperThreshold (W, station load)"),
+    ("llb_lower_threshold_w", "OCPP 2.1 only: LocalLoadBalancing LowerThreshold (W, station load)"),
     ("id_tags", "Local id tags, comma separated"),
     ("ev_model", "EV plugged in (preset or ev_models id)"),
     ("initial_soc", "SoC at transaction start (%)"),

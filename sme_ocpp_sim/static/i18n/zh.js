@@ -70,6 +70,8 @@ Shell.addStrings("zh", {
   "detail.display": "显示消息",
   "detail.web_payment": "等待网页支付至",
   "detail.allowed_transfer": "允许的能量传输",
+  "detail.price": "单价",
+  "detail.tariff_text": "资费说明",
   "detail.resuming": "复位后待恢复",
   "op.swap": "换电",
   "op.swap.title": "换电 - {id}",

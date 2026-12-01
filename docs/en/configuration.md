@@ -223,6 +223,7 @@ charger's `session.target_soc`):
 | `impairments.meter.voltage_noise_v` | `0` | Uniform ± noise (V) on every reported Voltage |
 | `impairments.response_delay_ms` | `{}` | CSMS → charger action → ms: the answer (CALLRESULT or CALLERROR) to that CALL is held that long; other frames are not delayed. Longer than the CSMS's timeout = a slow charger. Unknown actions → `400` like `block` |
 | `availability_report` | `status` | OCPP 2.1 only (rejected for 1.6 / 2.0.1 unless `status`): how a connector status change is reported: `status` (StatusNotification), `event` (NotifyEvent `Connector.AvailabilityState`) or `both` (G01) |
+| `llb_upper_threshold_w` / `llb_lower_threshold_w` | unset | OCPP 2.1 only: initial V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] in W (the station's total load; Upper must be above Lower). Unset = a LocalLoadBalancing profile is `Rejected` `MissingDevModelInfo` until the CSMS sets them (SetVariables) |
 | `custom_triggers` | `[]` | OCPP 2.1 only: custom trigger names (1 - 50 characters, no comma, unique) that TriggerMessage `CustomTrigger` accepts; reported as CustomizationCtrlr.CustomTriggers. Each sends a DataTransfer with messageId = its name (see [Messages](messages.md#ocpp-21)). In the Excel sheet: the `extra` column |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 battery swap: seconds the driver takes to insert the returned battery / to take the offered one (station clock; BatterySwapCtrlr.Timeout[In] / [Out] apply, see [Messages](messages.md#ocpp-21)) |
 | `battery_recharge_s` | `3600` | OCPP 2.1 battery swap (S04): seconds a returned battery needs to recharge from 0 to 100 % SoC |
@@ -395,6 +396,8 @@ channels exist (anything else is a configuration error):
 | `grid_frequency_hz` | OCPP 2.1 only: the grid frequency (LocalFrequency, FreqDroop / FreqWatt, as `set_frequency`) |
 | `available_power_w` | Power available to each EVSE: caps its `max_power_w` |
 | `ev_max_power_w` | Caps what the EV takes (charging and discharging) |
+| `grid_load_w` | OCPP 2.1 only: the building / external load at the upstream meter (W, positive = consumption) for LocalLoadBalancing; Load = this + the station's EVSEs (default 0) |
+| `ev_discharge_w` | OCPP 2.1 only: the EV's external meter, discharge power in W (positive), for PowerMonitoringMustTrip; default the EVSE's own discharge power |
 
 A manual `set_voltage` / `set_frequency` (Web UI, HTTP API, scenario) on a channel a behavior drives lasts only until the next tick: the behavior overrides it (the Web UI disables its grid voltage field then). A relative replay `file` is resolved against the config file's directory (the current directory for a charger without a config file); a missing file is a configuration error.
 

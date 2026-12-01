@@ -245,10 +245,10 @@ DER 控制（R04 / R05）：
 - NotifyDERAlarm（R05）：`POST /api/chargers/{id}/der-alarm`（或场景操作 `send`）代替电网异常。
 - FreqDroop 与 FreqWatt 按电网频率（`grid_frequency_hz`、`set_frequency`），VoltWatt 与 VoltVar 按电网电压
   （`grid_voltage_v`、`set_voltage`）改变模拟功率；其他控制（功率因数类、FixedVar、WattVar、脱扣与瞬时停止曲线、
-  EnterService、Gradients、LimitMaxDischarge）只存储与上报（模拟器没有功率因数 / 脱扣模型）。
+  EnterService、Gradients、LimitMaxDischarge）自 v0.6 起也作用于模拟功率（见下方“DER 动态（v0.6）”表）。
   - FreqDroop：高于 `overFreq` 时功率增加 (f - `overFreq`) / (额定 x `overDroop`) x EVSE 最大功率，低于 `underFreq`
     时减少 (`underFreq` - f) / (额定 x `underDroop`) x 最大功率（额定 = 配置的 `grid_frequency_hz`）。有 setpoint 时
-    setpoint 移动该量；没有 setpoint 时降低会压低限值（不低于 0），升高则不改变任何东西。不模拟 `responseTime`。
+    setpoint 移动该量；没有 setpoint 时降低会压低限值（不低于 0），升高则不改变任何东西。`responseTime` 见下方“DER 动态（v0.6）”表。
   - FreqWatt：曲线（x = Hz，y = %）把功率限制在 EVSE 最大功率（`PctMaxW`）或当前限值（`PctWAvail`，R04.FR.50）的
     y %；其他 yUnit 忽略。负值只会压低 setpoint。
   - 上述 EVSE 最大功率为实际有效值：`max_power_w`，连接 EV 时再受 EV 最大值（`max_ac_w` / 所用相上的
@@ -269,7 +269,7 @@ DER 控制（R04 / R05）：
   **解释**（R04 只规定各曲线的 yUnit，没有规定 x 轴）：VoltWatt / VoltVar 曲线的 x 轴取电网电压相对 `voltage_v` 的 %；
   VoltVar 的 y 为正 = 吸收（感性，即 DERCurvePointsType 说明中功率因数 y 的符号）；VoltVar 取代 profile 的
   `setpointReactive`（R04 场景 #4 把这种情况视为 DER 控制接管）。`vRef`、`autonomousVRefEnable` /
-  `autonomousVRefTimeConstant`、`hysteresis` 与 `voltageParams` 只存储。
+  `autonomousVRefTimeConstant`、`hysteresis` 与 `voltageParams` 在 v0.6 之前只存储；现在只有 `voltageParams` 只存储（见下方“DER 动态（v0.6）”表）。
 
 周期事件流（N11 - N15）：
 
@@ -351,27 +351,37 @@ DER 控制（R04 / R05）：
 
 未建模：
 
-- LocalLoadBalancing（在限值内充电）
-- DER 控制的 `responseTime`
-- FreqDroop / FreqWatt / VoltWatt / VoltVar 以外的 DER 控制（只存储与上报：没有功率因数 / 脱扣模型）、
-  DER 控制接管时自动发送 NotifyDERAlarm、曲线的 `hysteresis` / `vRef`
 - ISO 15118-20 重新协商
+
+### DER 动态、脱扣、无功模式与 LocalLoadBalancing（v0.6） { #ocpp-21-der-v06 }
+
+| 功能 | 行为 |
+|---|---|
+| `responseTime` / Gradients | DER 对 limit、setpoint 和无功功率的改变按一阶惯性跟随，`responseTime` 秒后达到阶跃的 90 %（取生效控制中的最大值；0 为立即）。Gradients 的 `gradient`（秒）把该变化限制为每 `gradient` 秒一个 EVSE 最大功率；`softGradient` 是 EnterService 没有 `rampRate` 时恢复运行后的爬坡 |
+| `hysteresis`（FreqWatt / VoltWatt） | 曲线降低功率后保持最低值，直到电网值（曲线 x 轴）在 `hysteresisLow`..`hysteresisHigh` 内持续 `hysteresisDelay` 秒，然后按 `hysteresisGradient` %/秒回到曲线（没有则立即）。解释：规范说它们采用 yUnit 单位，但 delay 字段说的是电网参数，因此按 x 轴读取 |
+| `vRef` / 自主 vRef（VoltVar） | `vRef`（额定的 %）平移曲线（x - (vRef - 100)）；`autonomousVRefEnable` 时参考电压以 `autonomousVRefTimeConstant` 秒的一阶惯性跟随电网电压 |
+| 脱扣曲线（HF/LF/HV/LV MustTrip、MayTrip、MomCess） | x = 超出曲线最内侧点后的秒数，y = Hz（频率）或额定电压的 %。MayTrip 与 MustTrip 一样脱扣。脱扣后所有 EVSE 在所有运行模式下停止，直到电网在 EnterService 范围内（`lowVoltage`..`highVoltage` %、`lowFreq`..`highFreq` Hz）持续 `delay` + `randomDelay` 的带种子随机部分秒数，再在 `rampRate` 秒内爬坡；没有 EnterService 时，一旦不再超出任何脱扣曲线即恢复。脱扣与恢复以 NotifyEvent `ACDERCtrlr.Tripped`（全部为 DC 时为 `DCDERCtrlr`）`true` / `false` 上报。瞬时停止（HVMomCess / LVMomCess）只在超出曲线期间停止 |
+| 无功模式 | FixedVar、FixedPFAbsorb、FixedPFInject、WattVar、WattPF、VoltVar 中第一个生效的替代 profile 的 `setpointReactive`。FixedPF：Q = P tan(acos(`displacement`))，吸收 / 发出（`excitation` 只存储）。FixedVar：`setpoint` % × EVSE 最大功率（PctMaxVar / PctMaxW）或余量 sqrt(max² - P²)（PctVarAvail）。WattVar / WattPF：x = 有功功率（EVSE 最大功率的 %），y = var / 功率因数（正 = 吸收） |
+| LimitMaxDischarge | 放电 setpoint 与 `dischargeLimit` 限制在 EVSE 最大功率的 `pctMaxDischargePower` %（EV 的额定放电功率未知） |
+| 自动发送 NotifyDERAlarm（R05） | DER 控制（或脱扣、瞬时停止、EnterService 爬坡、LimitMaxDischarge）使交易偏离其 profile 时发送一次，`gridEventFault` 按控制取 Over/UnderFrequency 或 Over/UnderVoltage；另一控制接管时发送新控制（之前的告警不结束，R05.FR.03 / FR.04）；不再有控制接管时发送 `alarmEnded` true。只在在线时评估。在 CentralFrequency / LocalFrequency / Idle 中只适用脱扣 / 瞬时停止（profile 优先） |
+| PowerMonitoringMustTrip | 在 `startTime` / `duration` 范围内应用当前 LimitMaxDischarge 的 `powerMonitoringMustTrip` 曲线（x = 秒，y = 额定放电功率的 %）：按 EVSE，放电功率超过 `pctMaxDischargePower` % 后曲线开始计时；放电高于曲线即令该 EVSE 跳闸（交易结束前功率为 0），以带 EVSE 的 NotifyEvent `ACDERCtrlr.Tripped` 和 NotifyDERAlarm 报告。放电功率取 behavior 通道 `ev_discharge_w`（EV 的外部电表），未设置时取 EVSE 自身 |
+| LocalLoadBalancing（Q09） | V2XChargingCtrlr.LocalLoadBalancing [UpperThreshold, LowerThreshold, UpperOffset, LowerOffset]（W；阈值来自 `llb_upper_threshold_w` / `llb_lower_threshold_w`，偏移默认为 0）；阈值缺失或 Upper 不大于 Lower 时，含 LocalLoadBalancing 时段的配置文件 `Rejected` `MissingDevModelInfo`（Q09.FR.02）。"Load"（上游电表，Q09.FR.03）= behavior 通道 `grid_load_w`（建筑 / 外部负荷，默认 0）+ 本站所有 EVSE 的实测功率。Q09.FR.04 按规范作为闭环每个 tick 计算一次：高于 UpperThreshold 时 DeltaSetpoint = UpperThreshold + UpperOffset - Load，低于 LowerThreshold 时为 LowerThreshold + LowerOffset - Load，否则为 0；LocalLoadBalancing EVSE 的总设定值 = 上次值 + DeltaSetpoint（EVSE 从 0 W 开始），并限制在 EVSE 能力范围内（无积分饱和）。EV 跟随设定值时，负荷变化后一个 tick 即收敛。`available_power_w` 通道限制本站取电。正的总值按需求（EVSE / EV 最大值，不超过时段的 `limit`）分配，不足时均分；负的总值作为放电设定值均分给双向交易，设置了 `dischargeLimit` 时每个以 `-abs(dischargeLimit)` 为下限，余量再分配给其他 EVSE（Q09.FR.05） |
 
 ### 交易限额、资费与可用性（2.1-M3） { #ocpp-21-m3 }
 
 | 功能 | 行为 |
 |---|---|
 | 交易限额（E16 / F07） | TransactionEventResponse 中的 `transactionLimit`（包括 RequestStartTransaction 启动的交易对 Started 的应答，F07）设置 TxCtrlr.SupportedLimits 中列出的限额（`maxCost`、`maxEnergy`、`maxTime`、`maxSoC`，其他忽略）。设置后发送一次 `Updated` 事件确认，triggerReason `LimitSet`，带 `transactionInfo.transactionLimit`（对 `offline` 事件的应答不确认）。每个 tick 检查一次限额（电量可能超出一个 tick 的量）：达到后发送 `Updated` 事件，`chargingState` `SuspendedEVSE`，triggerReason `EnergyLimitReached` / `TimeLimitReached` / `SoCLimitReached` / `CostLimitReached`，并暂停供电；限额提高后恢复。`maxEnergy` 按交易的受电量计，`maxTime` 按交易开始后的模拟秒数计（实际时间 × `time_scale`，暂停时不增加）。`maxCost` 有资费时用本地费用，否则用 CSMS 在 TransactionEventResponse 中最后发送的 `totalCost` |
-| 资费（I07 - I11） | SetDefaultTariff 按 EVSE（0 表示全部 EVSE）：`Rejected` `UnknownEVSE`、`TooManyElements`（价格条目超过 TariffCostCtrlr.MaxElements，即 10）、`ConditionNotSupported`（不支持带条件的资费）、`DuplicateTariffId`，否则 `Accepted`。带 `validFrom` 的资费从该时刻起生效，不带的在此之前生效。GetTariffs / ClearTariffs 读回和删除。ChangeTransactionTariff：`TxNotFound`、`TooManyElements`、`ConditionNotSupported`、`NoCurrencyChange`，否则 `Accepted` 并发送带 `tariffId` 的 `Updated` 事件 `TariffChanged`。TariffCostCtrlr.Enabled[Tariff] 为 false 时所有资费消息回 CALLERROR `NotSupported` |
-| 司机资费（I08） | Accepted 的 AuthorizeResponse 中的 `tariff` 用于该 idToken 的下一笔交易；否则交易使用其 EVSE 的默认资费。`tariffId` 在 Started 事件中发送 |
-| 费用（I12） | TariffCostCtrlr.Enabled[Tariff] 与 [Cost] 为 true 时，Ended 事件带 `costDetails`。这是粗算：电量 × 第一个电量单价 + 第一个固定费用，再按 `minCost` / `maxCost` 封顶，不含税。不计算时间、空闲、预约费用和税，不发送 `chargingPeriods`，不发送运行中费用更新（Enabled[RunningCost] 为 false）。Web UI 显示限额和当前费用 |
+| 资费（I07 - I11） | SetDefaultTariff 按 EVSE（0 表示全部 EVSE）：`Rejected` `UnknownEVSE`、`TooManyElements`（价格条目超过 TariffCostCtrlr.MaxElements，即 10）、`DuplicateTariffId`，否则 `Accepted`。带 `validFrom` 的资费从该时刻起生效，不带的在此之前生效。GetTariffs / ClearTariffs 读回和删除。ChangeTransactionTariff：`TxNotFound`、`TooManyElements`、`ConditionNotSupported`、`NoCurrencyChange`，否则 `Accepted` 并发送带 `tariffId` 的 `Updated` 事件 `TariffChanged`。TariffCostCtrlr.Enabled[Tariff] 为 false 时所有资费消息回 CALLERROR `NotSupported` |
+| 司机资费（I08） | Accepted 的 AuthorizeResponse 中的 `tariff` 用于该 idToken 的下一笔交易；否则交易使用其 EVSE 的默认资费。`tariffId` 在 Started 事件中发送。无法处理的司机资费把 TariffCostCtrlr.Problem 设为 true 并按 HandleFailedTariff 处理（I08.FR.30 - FR.34）：`UseDefaultTariff` 用默认资费，`CentralCost` 不做本地计费，`Deauthorize` 不供电（交易被 deauthorize）；处理成功的资费把 Problem 设回 false |
+| 费用（I12） | TariffCostCtrlr.Enabled[Tariff] 与 [Cost] 为 true 时，Ended 事件带含 `chargingPeriods` 的 `costDetails`（资费或所选价格条目变化时开始新时段；维度 `Energy`、`ChargingTime` 以及按 2.1 schema 拼写的 `IdleTIme`）。每个价格列表使用第一个适用条目；条件（本地时间：时段（可跨午夜）、星期、有效日期、EVSE 类型；交易的电量、电流、功率、时长、充电时间与空闲时间；min 含、max 不含）在每个功率步长评估。电量按 kWh 单价，充电时间 / 空闲时间按分钟单价（空闲 = 无功率），固定费用以及预约后的 reservationFixed / reservationTime（从 ReserveNow 到开始）在开始时计一次。`taxRates` 按 stack 计算 `inclTax`（I12.FR.13）；每个维度按货币的辅助单位取整（ISO 4217：JPY 为 0，大多数为 2），`total` 为取整后各维度之和。`maxCost`（I12.FR.39 / FR.40）：不含税合计达到 `maxCost.exclTax`，或含税合计达到 `maxCost.inclTax` 时，只加到上限为止，之后费用冻结（`typeOfCost` MaxCost）；用量与 `chargingPeriods` 继续统计。`minCost`（I12.FR.38）只用于 Ended 事件：低于 `minCost.exclTax`（或 `minCost.inclTax`）时，`totalCost` 替换为 `fixed` = `total` = minCost，`typeOfCost` MinCost；Started / Updated 事件、Web UI 金额以及 E16 的 `maxCost` 限制使用计算出的费用。无法计算费用时（货币不是 ISO 4217 代码，或某一步中能量 / 时间价格列表没有适用元素）设置 `failureToCalculate` / `failureReason`，并将 TariffCostCtrlr.Problem 置为 true（I12.FR.14 / FR.18 / FR.19）。Problem 的变化在没有 Delta 监视器时以 NotifyEvent `Alerting` / `HardWiredNotification` 通知（I08.FR.36 / FR.37）。跨午夜时段的 `dayOfWeek` 取时段开始那天；`startTimeOfDay` = `endTimeOfDay` 为空时段；本地时间跟随夏令时（I12.FR.37）；`minCurrent` / `maxCurrent` 与各相之和比较（字段定义为 "sum ... over all phases"）。Enabled[RunningCost] 为 true 时，Started 事件和每 Interval[Cost] 秒一次的 `Updated` 事件 `RunningCost` 带不含 `chargingPeriods` 的 `costDetails`。支付品牌 / 识别方式条件永不适用。Web UI 显示当前单价与费用 |
+| 资费显示文本（I08 / I12） | 资费 description（否则 TariffCostCtrlr.TariffFallbackMessage）、AuthorizeResponse 的 `personalMessage`，以及无法显示费用时的 TotalCostFallbackMessage，出现在快照（`tariff_text`）、Web UI 的一行和显示中（排在 SetDisplayMessage 消息之后；不在 GetDisplayMessages 中） |
 | 可用性（G01） | 充电桩设置 `availability_report`（默认 `status`）决定连接器状态变化用 StatusNotification（`status`）、带 `Connector.AvailabilityState` 和 trigger `Delta` 的 NotifyEvent（`event`），还是两者都发。Mini CSMS 把两者都显示为连接器状态 |
-| Device Model | TxCtrlr.SupportedLimits；TariffCostCtrlr：Available / Enabled [Tariff, Cost]（true；Enabled[RunningCost] 为 false）、Currency（`JPY`）、MaxElements[Tariff]（10）、ConditionsSupported[Tariff]（false）、TariffFallbackMessage[en] 与 TotalCostFallbackMessage[en]（空） |
+| Device Model | TxCtrlr.SupportedLimits；TariffCostCtrlr：Available / Enabled [Tariff, Cost]（true）与 [RunningCost]（false，可读写）、Interval[Cost]（60 秒）/ [Tariff]（0）、Problem（只读）、HandleFailedTariff[Tariff]（`UseDefaultTariff`）、Currency（`JPY`）、MaxElements[Tariff]（10）、ConditionsSupported[Tariff]（true）、TariffFallbackMessage[en] 与 TotalCostFallbackMessage[en]（空） |
 | RequestStartTransaction 的 profile | 先按 2.1 规则转换和检查（setpoint、operationMode、Dynamic，与 SetChargingProfile 相同），再按 2.0.1 的 RequestStart 规则检查 |
 | `limit_L2` / `limit_L3` | 在 TxProfile 以外（K01.FR.143 / FR.144），或在没有 `limit` 的时段中（K01.FR.145 / FR.146）回 `Rejected` `PhaseConflict` |
 
-未建模：资费条件与按时间计价、税、运行中费用更新、TariffCostCtrlr.Problem / HandleFailedTariff
-（无法处理的司机资费被忽略，改用默认资费）、资费与费用的显示消息。
+未建模：充电桩显示屏上的资费与费用显示消息（Web UI 显示单价与费用）。
 
 ## 尚不支持
 

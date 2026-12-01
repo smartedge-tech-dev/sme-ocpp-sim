@@ -45,6 +45,9 @@ chargers:
   - id: "CS-TPL"
     template: "eu-ac-22kw-twin"
     ocpp_version: "2.1"
+    # OCPP 2.1 LocalLoadBalancing (Q09): the station keeps its total load between these thresholds (W)
+    llb_upper_threshold_w: 11000
+    llb_lower_threshold_w: -5000
 
   # connectors: N = N EVSEs with one connector each; connector_type sets the type of all of them
   - id: "CS-FLAT"

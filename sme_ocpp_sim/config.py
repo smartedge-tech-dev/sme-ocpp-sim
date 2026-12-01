@@ -526,7 +526,8 @@ class EvseConfig(StrictModel):
 DC_CONNECTOR_TYPES = frozenset({"cCCS1", "cCCS2", "cG105", "cChaoJi"})
 
 #: ``behaviors`` channels (v0.6): what a behavior may drive (see :class:`ChargerConfig`).
-BEHAVIOR_CHANNELS = ("grid_voltage_v", "grid_frequency_hz", "available_power_w", "ev_max_power_w")
+BEHAVIOR_CHANNELS = ("grid_voltage_v", "grid_frequency_hz", "available_power_w", "ev_max_power_w", "grid_load_w",
+                     "ev_discharge_w")
 
 
 def _behaviors(v: Dict[str, Any]) -> Dict[str, Any]:
@@ -662,6 +663,10 @@ class ChargerConfig(StrictModel):
     #: OCPP 2.1 only (G01): how a connector status change is reported - StatusNotification (default, as 0.3.1),
     #: NotifyEvent (Connector.AvailabilityState) or both. Rejected for 1.6 / 2.0.1 chargers unless ``status``.
     availability_report: Literal["status", "event", "both"] = "status"
+    #: OCPP 2.1 only (Q09): initial V2XChargingCtrlr.LocalLoadBalancing[UpperThreshold] / [LowerThreshold] in W
+    #: (the station's total load); unset = a LocalLoadBalancing profile is Rejected ``MissingDevModelInfo``.
+    llb_upper_threshold_w: Optional[float] = None
+    llb_lower_threshold_w: Optional[float] = None
     #: OCPP 2.1 only (F06.FR.18): the custom triggers TriggerMessage ``CustomTrigger`` accepts, reported as
     #: CustomizationCtrlr.CustomTriggers; each sends a DataTransfer with messageId = its name.
     custom_triggers: List[Annotated[QuotedStr, Field(min_length=1, max_length=50, pattern=r"^[^,]+$")]] = Field(
@@ -1075,6 +1080,13 @@ class SimConfig(StrictModel):
                              f"chargers (this one is {version}; 1.6 / 2.0.1 report StatusNotification only)")
         if c.custom_triggers and version != "2.1":
             raise ValueError(f"charger {c.id!r}: custom_triggers is for OCPP 2.1 chargers (this one is {version})")
+        up, low = c.llb_upper_threshold_w, c.llb_lower_threshold_w
+        if (up is not None or low is not None) and version != "2.1":
+            raise ValueError(f"charger {c.id!r}: llb_upper_threshold_w / llb_lower_threshold_w are for OCPP 2.1 "
+                             f"chargers (this one is {version})")
+        if up is not None and low is not None and up <= low:
+            raise ValueError(f"charger {c.id!r}: llb_upper_threshold_w ({up:g}) must be above "
+                             f"llb_lower_threshold_w ({low:g})")
 
     def _check_evse_tree(self, c: ChargerConfig) -> None:
         version = c.ocpp_version or self.csms_defaults.ocpp_version

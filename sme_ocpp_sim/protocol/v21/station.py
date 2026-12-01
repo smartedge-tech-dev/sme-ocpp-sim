@@ -60,9 +60,12 @@ DER control and periodic event streams (2.1-M4; rules in :mod:`.der` / :mod:`.st
 - SetDERControl / GetDERControl / ClearDERControl (R04): controls kept by controlId with the priority /
   supersede rules; ReportDERControl in parts of 24 controls (``tbc``) with the real ``isSuperseded``. Scheduled
   controls start / end on the station clock with NotifyDERStartStop. :meth:`Station21.notify_der_alarm` sends a
-  NotifyDERAlarm (R05). The active FreqDroop / FreqWatt controls change the simulated power on the grid frequency
-  (:func:`.der.frequency_response`, not in CentralFrequency / LocalFrequency / Idle); the other controls are
-  stored and reported only.
+  NotifyDERAlarm (R05) by hand; :meth:`Station21._alarm_tick` sends it automatically when a control takes over
+  (R05.FR.01 - FR.04). Every control type acts on the simulated power (:meth:`Station21._der_response`, rules in
+  :mod:`.der`); a trip is also reported as NotifyEvent ``ACDERCtrlr.Tripped`` (``DCDERCtrlr`` for a DC station).
+- LocalLoadBalancing (Q09, :mod:`.llb`): V2XChargingCtrlr.LocalLoadBalancing [UpperThreshold / LowerThreshold /
+  UpperOffset / LowerOffset]; a profile with a LocalLoadBalancing period is Rejected ``MissingDevModelInfo`` while
+  they are not valid (Q09.FR.02).
 - SetVariableMonitoring ``periodicEventStream`` opens a stream (OpenPeriodicEventStream); the monitor's events
   are then sent as NotifyPeriodicEventStream SENDs; GetPeriodicEventStream / AdjustPeriodicEventStream; clearing
   the monitor closes it (ClosePeriodicEventStream); streams are dropped when the session ends.
@@ -133,12 +136,14 @@ Transaction limits, tariffs and cost, availability (2.1-M3; calculation in :mod:
   ChangeTransactionTariff: ``TxNotFound``, ``TooManyElements``, ``ConditionNotSupported``, ``NoCurrencyChange``
   (I11.FR.05), else ``Accepted`` and a TransactionEvent ``Updated`` ``TariffChanged`` with ``tariffId`` (I11.FR.07).
 - Driver tariff (I08): the ``tariff`` of an Accepted AuthorizeResponse applies to the next transaction of that
-  idToken (implicitly accepted, I08.FR.22); one that cannot be processed is ignored (HandleFailedTariff
-  ``UseDefault`` behaviour, TariffCostCtrlr.Problem is not modelled). A transaction otherwise uses the default
-  tariff of its EVSE in force when it starts; its ``tariffId`` is sent in the Started event.
-- Cost (I12, plan Q19): with Enabled[Tariff] and Enabled[Cost] true the Ended event of a transaction with a tariff
-  carries ``costDetails`` (rough local calculation, see :mod:`.tariff`). Running cost updates are not sent
-  (Enabled[RunningCost] false).
+  idToken (implicitly accepted, I08.FR.22). One that cannot be processed sets TariffCostCtrlr.Problem true and
+  follows TariffCostCtrlr.HandleFailedTariff[Tariff] (I08.FR.30 - FR.34): ``UseDefaultTariff`` (default) the
+  default tariff, ``CentralCost`` no local cost, ``Deauthorize`` no energy (the transaction is deauthorized); a
+  tariff processed sets Problem false. A transaction otherwise uses the default tariff of its EVSE in force when it
+  starts; its ``tariffId`` is sent in the Started event.
+- Cost (I12, :mod:`.tariff`): with Enabled[Tariff] and Enabled[Cost] true the Ended event of a transaction with a
+  tariff carries ``costDetails`` with chargingPeriods; with Enabled[RunningCost] true the Started event and an
+  ``Updated`` ``RunningCost`` event every Interval[Cost] s carry it without chargingPeriods (I12.FR.02 / FR.03).
 - Transaction limits (E16 / F07): a ``transactionLimit`` in a TransactionEventResponse sets the limits named in
   TxCtrlr.SupportedLimits (all four by default); they are confirmed once by an ``Updated`` ``LimitSet`` event with
   the supported values in ``transactionInfo.transactionLimit`` (E16.FR.03 / FR.13, F07.FR.03; not for the answer to
@@ -152,9 +157,7 @@ Transaction limits, tariffs and cost, availability (2.1-M3; calculation in :mod:
   StatusNotification, NotifyEvent (Connector.AvailabilityState, trigger ``Delta``) or both. TriggerMessage
   StatusNotification still sends StatusNotification.
 
-Not modelled: LocalLoadBalancing (charges within the limits), unbalanced per-phase loads (the EV draws a
-balanced load), the DER controls other than FreqDroop / FreqWatt / VoltWatt / VoltVar (no power factor or trip
-model), the automatic NotifyDERAlarm when a DER control takes over, ISO 15118-20
+Not modelled: ISO 15118-20
 renegotiation after NotifyAllowedEnergyTransfer. A RequestStartTransaction profile is
 converted and checked with the 2.1 rules (as SetChargingProfile), then with the 2.0.1 RequestStart rules.
 """
@@ -182,7 +185,8 @@ from ..base import AuthResult as A
 from ..v201.adapter import LOCAL_TOKEN_TYPE, connector_status
 from ..v201.composite import convert
 from ..v201.enums import (ChargingProfileStatusEnumType, ChargingRateUnitEnumType, ChargingStateEnumType,
-                          GenericStatusEnumType, ReasonEnumType, ResetStatusEnumType, TransactionEventEnumType,
+                          GenericStatusEnumType, MonitorEnumType, ReasonEnumType, ResetStatusEnumType,
+                          TransactionEventEnumType,
                           TriggerMessageStatusEnumType, TriggerReasonEnumType)
 from ..v201.profiles import REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT
 from ..v201.station import (CURRENT, CURRENT_DECIMALS, ENERGY, EVSE_RESET_S, LOCATION, POWER, POWER_DECIMALS,
@@ -192,11 +196,13 @@ from . import models as m
 from .adapter import Adapter21
 from .composite import CompositeSchedule21, Grid, Setting, composite_schedule, setting_at
 from .der import DerStore
+from ..v201.station import _aware
 from .profiles import (DISCHARGE_MODES, DYNAMIC, MODE, PRIORITY, ProfileStore21, UpdateRejected, charging_profile21,
-                       reject_reason_21)
+                       interpolate, reject_reason_21)
 from .streams import DEFAULT_MAX_STREAMS, StreamStore
-from .tariff import (LIMIT_FIELDS, CostMeter, has_conditions, limits_of, reached, tariff_key, too_many_elements,
-                     with_utc)
+from . import llb
+from .tariff import (LIMIT_FIELDS, CostMeter, Usage, has_conditions, limits_of, reached, tariff_key,
+                     too_many_elements, with_utc)
 
 log = logging.getLogger(__name__)
 
@@ -229,6 +235,12 @@ TARIFF = "TariffCostCtrlr"
 TARIFF_ENABLED = (TARIFF, "Enabled")  # instances Tariff / Cost / RunningCost
 TARIFF_MAX_ELEMENTS = (TARIFF, "MaxElements")  # instance Tariff
 TARIFF_CURRENCY = (TARIFF, "Currency")
+TARIFF_CONDITIONS = (TARIFF, "ConditionsSupported")  # instance Tariff
+TARIFF_PROBLEM = (TARIFF, "Problem")  # I08.FR.30 / FR.35
+TARIFF_HANDLE_FAILED = (TARIFF, "HandleFailedTariff")  # instance Tariff
+TARIFF_INTERVAL = (TARIFF, "Interval")  # instances Cost (running cost) / Tariff
+HANDLE_FAILED = ("Deauthorize", "UseDefaultTariff", "CentralCost")
+V2X_LLB = ("V2XChargingCtrlr", "LocalLoadBalancing")  # instances llb.INSTANCES (Q09)
 TX_SUPPORTED_LIMITS = (dm.TX, "SupportedLimits")
 TX_STOP_POINT = (dm.TX, "TxStopPoint")
 SUPPORTED_LIMITS = tuple(LIMIT_FIELDS.values())
@@ -343,6 +355,23 @@ class Station21(Station201):
         self._tx_info_once: Dict[str, Dict[str, Any]] = {}
         self._event_id = 0  # NotifyEvent eventId
         self.der = DerStore()  # DER controls (R04)
+        # v0.6 M6: DER dynamics (trip, responseTime / Gradients lag, hysteresis, vRef) and the automatic R05 alarm
+        self._trip = der.TripGuard()
+        self._trip_rand = random.Random(f"{self.cfg.id}/der")  # EnterService randomDelay (reproducible)
+        self._der_lag: Dict[int, der.DerLag] = {}
+        self._der_holds: Dict[str, der.CurveHold] = {}  # by controlId
+        self._vref = der.VRef()
+        self._der_takeover: Dict[int, Tuple[str, Optional[str]]] = {}  # by EVSE id, set while stepping the power
+        self._der_alarm: Optional[Tuple[str, Optional[str]]] = None  # the last NotifyDERAlarm taking over
+        self._llb_cache: Tuple[float, Dict[int, float]] = (-1.0, {})  # LocalLoadBalancing setpoints (Q09)
+        self._llb_sp: Dict[int, float] = {}  # the previous LocalLoadBalancing setpoints (Q09.FR.04 integrates)
+        self._der_setting: Dict[int, Setting] = {}  # the setting of the last power step, after the DER controls
+        self._pm_since: Dict[int, float] = {}  # PowerMonitoringMustTrip: since when an EVSE is above pctMax
+        self._pm_tripped: Dict[int, str] = {}  # EVSE -> controlId of the PowerMonitoringMustTrip that tripped it
+        self._personal: Dict[str, Any] = {}  # transactionId -> AuthorizeResponse personalMessage (I08)
+        self._tz_cache: Tuple[float, Optional[tzinfo]] = (-1.0, None)  # ClockCtrlr.TimeZone, once per instant
+        self._reserved_at: Dict[int, datetime] = {}  # accepted ReserveNow by reservation id (I12.FR.07)
+        self._cost_due: Dict[str, datetime] = {}  # next running cost update by transactionId (I12.FR.02)
         self.streams = StreamStore()  # periodic event streams (N11 - N15)
         #: Smart charging 2.1 / V2X state (2.1-M2).
         self.profiles: ProfileStore21 = ProfileStore21(self.cfg.evse_count)
@@ -1000,7 +1029,7 @@ class Station21(Station201):
         """The status for a tariff the station cannot process (I07.FR.02 / FR.03, I11.FR.02 / FR.03)."""
         if too_many_elements(tariff, self.dm.int_value(TARIFF_MAX_ELEMENTS, "Tariff")):
             return "TooManyElements"
-        if has_conditions(tariff):  # TariffCostCtrlr.ConditionsSupported is false
+        if has_conditions(tariff) and not self.dm.bool_value(TARIFF_CONDITIONS, "Tariff"):
             return "ConditionNotSupported"
         return None
 
@@ -1083,7 +1112,7 @@ class Station21(Station201):
         if e.tx is not tx:
             return
         self.settle()
-        self._costs.setdefault(tx.tx_id, CostMeter(None)).switch(tariff, self._tx_energy(e))
+        self._costs.setdefault(tx.tx_id, CostMeter(None)).switch(tariff)
         self._queue_event(e, tx, TransactionEventEnumType.updated,
                           self.models.TriggerReasonEnumTypeExt21.tariff_changed,
                           self.models.TransactionType(transaction_id=tx.tx_id, tariff_id=tariff.tariff_id))
@@ -1093,15 +1122,73 @@ class Station21(Station201):
         tariff of its EVSE (I07.FR.14)."""
         if not self._tariffs_enabled():
             return None
-        driver = self._adapter.driver_tariffs.pop(tariff_key(tx.id_token, tx.token_type), None)
+        key = tariff_key(tx.id_token, tx.token_type)
+        personal = self._adapter.personal_messages.pop(key, None)
+        if personal is not None:
+            self._personal[tx.tx_id] = personal
+        driver = self._adapter.driver_tariffs.pop(key, None)
         if driver is not None:
             problem = self._tariff_problem(driver)
             if problem is None:
+                self._set_problem(False)  # the tariff was processed: no problem (any more)
                 self.tx_tariffs[tx.tx_id] = driver
                 return driver
-            log.warning("%s: driver tariff %s of %s ignored (%s), the default tariff applies", self.cfg.id,
-                        driver.tariff_id, tx.id_token, problem)
+            # I08.FR.30 - FR.34: a driver tariff that cannot be processed
+            self._set_problem(True)
+            how = self.dm.value(TARIFF_HANDLE_FAILED, "Tariff")
+            log.warning("%s: driver tariff %s of %s cannot be processed (%s): HandleFailedTariff %s", self.cfg.id,
+                        driver.tariff_id, tx.id_token, problem, how)
+            if how == "CentralCost":  # FR.33 / FR.34: no local cost calculation, the CSMS calculates it
+                return None
+            if how == "Deauthorize":  # FR.31: not authorized for charging, no energy is delivered
+                tx.deauthorized = True
+                return None
         return self.default_tariff(e.id)
+
+    def _set_problem(self, on: bool) -> None:
+        """TariffCostCtrlr.Problem (I08.FR.30 / FR.35, I12.FR.18). A change is reported by the Delta monitor on it
+        when there is one (N07), else by NotifyEvent trigger Alerting, HardWiredNotification (I12.FR.19, I08.FR.36 /
+        FR.37 depend on that monitor)."""
+        value = "true" if on else "false"
+        if self.dm.value(TARIFF_PROBLEM) == value:
+            return
+        self.dm.put(TARIFF_PROBLEM, value)
+        var = self.dm._var(TARIFF_PROBLEM, None)
+        if any(mon.var is var and mon.type is MonitorEnumType.delta for mon in self.monitors.monitors.values()):
+            self._variable_changed(var)
+            return
+        mm, now = self.models, self.host.clock()
+        self._event_id += 1
+        req = mm.NotifyEventRequest(generated_at=now, seq_no=0, event_data=[mm.EventDataType(
+            event_id=self._event_id, timestamp=now, trigger="Alerting", actual_value=value,
+            event_notification_type="HardWiredNotification", component=mm.ComponentType(name=TARIFF),
+            variable=mm.VariableType(name="Problem"))])
+        self._notify(functools.partial(self._adapter.send_notify_event, req), "NotifyEvent")
+
+    def _reserve_now(self, req: m.ReserveNowRequest) -> m.ReserveNowResponse:
+        """2.0.1 ReserveNow; the time of an accepted reservation is kept for the reservation cost (I12.FR.07)."""
+        res = super()._reserve_now(req)
+        if getattr(res.status, "value", res.status) == "Accepted":
+            self._reserved_at[req.id] = self.host.clock()
+            while len(self._reserved_at) > 256:  # bounded: reservations that were never used
+                self._reserved_at.pop(next(iter(self._reserved_at)))
+        return res
+
+    def _usage(self, e: _Evse, *, current: bool = True) -> Usage:
+        """The values the tariff conditions of ``e``'s transaction are evaluated on (charger local time); the
+        current (a meter reading) only with ``current``."""
+        now = self.host.clock()
+        key = self.host.monotonic()
+        if self._tz_cache[0] != key:
+            self._tz_cache = (key, self._tz())
+        tz = self._tz_cache[1]
+        r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None and current else None
+        elapsed = self._tx_time.get(e.tx.tx_id) if e.tx is not None else None  # simulated s since the start
+        return Usage(at=now.astimezone(tz) if tz is not None else now,
+                     evse_kind="DC" if self._sup(e).dc else "AC", energy_wh=self._tx_energy(e),
+                     power_w=e.pw.power_w if e.pw is not None else 0.0,
+                     current_a=(r.current_import_a * r.phases if r is not None else 0.0),  # sum over phases
+                     elapsed_s=elapsed[0] if elapsed is not None else 0.0)
 
     # ------------------------------------------------------------------ E16 / F07 transaction limits
 
@@ -1177,7 +1264,7 @@ class Station21(Station201):
         energy = self._tx_energy(e)
         return reached(self.tx_limits[tx.tx_id], energy_wh=energy, elapsed_s=self._tx_elapsed(e),
                        soc_pct=e.pw.soc_pct if e.pw is not None else None,
-                       cost=cost.cost(energy, self._local_cost()) if cost is not None else None)
+                       cost=cost.cost(self._local_cost()) if cost is not None else None)
 
     def _check_limit(self, e: _Evse) -> None:
         """E16.FR.05 / FR.06: act on a newly reached limit."""
@@ -1474,13 +1561,18 @@ class Station21(Station201):
                 **ro),
             var(TARIFF_ENABLED, dm.DT.boolean, "true", variable_instance="Tariff"),
             var(TARIFF_ENABLED, dm.DT.boolean, "true", variable_instance="Cost"),
-            var(TARIFF_ENABLED, dm.DT.boolean, "false", variable_instance="RunningCost", derived=True, **ro),
+            var(TARIFF_ENABLED, dm.DT.boolean, "false", variable_instance="RunningCost"),
+            var(TARIFF_INTERVAL, dm.DT.integer, "60", variable_instance="Cost", min_limit=1),
+            var(TARIFF_INTERVAL, dm.DT.integer, "0", variable_instance="Tariff", min_limit=0),
+            var(TARIFF_PROBLEM, dm.DT.boolean, "false", **ro),
+            var(TARIFF_HANDLE_FAILED, dm.DT.option_list, "UseDefaultTariff", variable_instance="Tariff",
+                values_list=HANDLE_FAILED),
+            *(var(V2X_LLB, dm.DT.decimal, _llb_default(cfg, i), variable_instance=i) for i in llb.INSTANCES),
             var((TARIFF, "Available"), dm.DT.boolean, "true", variable_instance="Tariff", derived=True, **ro),
             var((TARIFF, "Available"), dm.DT.boolean, "true", variable_instance="Cost", derived=True, **ro),
             var(TARIFF_CURRENCY, dm.DT.string, "JPY", max_limit=3),
             var(TARIFF_MAX_ELEMENTS, dm.DT.integer, str(DEFAULT_MAX_ELEMENTS), variable_instance="Tariff", **ro),
-            var((TARIFF, "ConditionsSupported"), dm.DT.boolean, "false", variable_instance="Tariff", derived=True,
-                **ro),
+            var(TARIFF_CONDITIONS, dm.DT.boolean, "true", variable_instance="Tariff", derived=True, **ro),
             var((TARIFF, "TariffFallbackMessage"), dm.DT.string, "", variable_instance="en", max_limit=255),
             var((TARIFF, "TotalCostFallbackMessage"), dm.DT.string, "", variable_instance="en", max_limit=255),
             # N11 (2.1-M4)
@@ -1559,39 +1651,283 @@ class Station21(Station201):
         n = self._sup(e).phases_used(ev)
         return min(hw, ev.max_ac_w, ev.max_current_a * self._sup(e).phase_voltage_v() * effective_phases(ev, n))
 
+    def _takeover(self, e: Optional[_Evse], what: Optional[Tuple[str, Optional[str]]]) -> None:
+        """Record the DER control that makes a transaction deviate from its profile (R05, see :meth:`_alarm_tick`)."""
+        if e is None or e.tx is None or what is None:
+            if e is not None:
+                self._der_takeover.pop(e.id, None)
+            return
+        self._der_takeover[e.id] = what
+
     def _der_response(self, s: Setting, e: Optional[_Evse] = None) -> Setting:
-        """The setting after the active DER FreqDroop / FreqWatt (:func:`.der.frequency_response`), VoltWatt
-        (:func:`.der.volt_watt`) and VoltVar (:func:`.der.volt_var`) controls; not in CentralFrequency /
-        LocalFrequency (the profile's frequency response has precedence) nor Idle."""
-        if s.operation_mode in (MODE.idle, MODE.central_frequency, MODE.local_frequency):
+        """The setting after the DER controls (rules in :mod:`.der`): a trip / momentary cessation stops the power
+        in every operation mode. Not in CentralFrequency / LocalFrequency (the profile's frequency response has
+        precedence) nor Idle: FreqDroop, FreqWatt (with hysteresis), VoltWatt (with hysteresis), LimitMaxDischarge,
+        the first active reactive mode (:data:`.der.REACTIVE_ORDER`), responseTime / Gradients through
+        :class:`.der.DerLag` and the EnterService ramp. The control that changes the power is recorded (R05)."""
+        block = self._trip.blocking
+        if block is None and e is not None and e.id in self._pm_tripped:  # this EVSE tripped (PowerMonitoring)
+            block = ("PowerMonitoringMustTrip", None)
+        if block is not None:
+            self._takeover(e, block)
+            return replace(s, limit=0.0, setpoint=None if s.setpoint is None else 0.0, discharge_limit=None,
+                           reactive=None, phase_reactive=None, phase_setpoint=None)
+        if not self.der.entries:
+            self._der_holds.clear()
+        if not self.der.entries or s.operation_mode in (MODE.idle, MODE.central_frequency, MODE.local_frequency):
+            self._takeover(e, None)
+            if e is not None:
+                self._der_lag.pop(e.id, None)  # a later control starts from the profile again
             return s
-        active = self.der.active(self.host.clock())
-        fw, fd, vw, vv = (self.der.entries.get(active.get(k, ""))
-                          for k in ("FreqWatt", "FreqDroop", "VoltWatt", "VoltVar"))
-        if fw is None and fd is None and vw is None and vv is None:
-            return s
+        now = self.host.clock()
+        t = now.timestamp()
+        active = self.der.active(now)
+        for cid in [c for c in self._der_holds if c not in self.der.entries]:
+            del self._der_holds[cid]  # a cleared / ended control
+
+        def ctl(kind: str) -> Any:
+            entry = self.der.entries.get(active.get(kind, ""))
+            return entry.request if entry is not None else None
+
         max_w = self._der_max_w(e)
-        discharging = (s.operation_mode or MODE.charging_only) in DISCHARGE_MODES
-        limit, setpoint = s.limit, s.setpoint
-        if fw is not None or fd is not None:
-            limit, setpoint = der.frequency_response(
-                fw.request.curve if fw else None, fd.request.freq_droop if fd else None, hz=self.grid_frequency_hz,
-                nominal_hz=float(self.cfg.grid_frequency_hz), max_w=max_w, limit=limit, setpoint=setpoint,
-                discharge_limit=s.discharge_limit, discharging=discharging)
-        if vw is not None:
-            limit, setpoint = der.volt_watt(vw.request.curve, self._voltage_pct(), max_w=max_w, limit=limit,
-                                            setpoint=setpoint, discharge_limit=s.discharge_limit,
-                                            discharging=discharging)
+        hz, pct_v, nominal_hz = self.grid_frequency_hz, self._voltage_pct(), float(self.cfg.grid_frequency_hz)
+        kw = {"max_w": max_w, "discharge_limit": s.discharge_limit,
+              "discharging": (s.operation_mode or MODE.charging_only) in DISCHARGE_MODES}
+
+        def eff(lim: Optional[float], sp: Optional[float]) -> float:
+            return sp if sp is not None else (max_w if lim is None else min(lim, max_w))
+
+        limit, setpoint, dlim = s.limit, s.setpoint, s.discharge_limit
+        took: Optional[str] = None
+        response: List[float] = []
+        fd = ctl("FreqDroop")
+        if fd is not None:
+            before = eff(limit, setpoint)
+            limit, setpoint = der.frequency_response(None, fd.freq_droop, hz=hz, nominal_hz=nominal_hz, limit=limit,
+                                                     setpoint=setpoint, **kw)
+            response.append(fd.freq_droop.response_time)
+            took = "FreqDroop" if abs(eff(limit, setpoint) - before) > der.EPS_W else took
+        for kind, x in (("FreqWatt", hz), ("VoltWatt", pct_v)):
+            c = ctl(kind)
+            if c is None:
+                continue
+            pct = self._der_holds.setdefault(active[kind], der.CurveHold()).apply(c.curve, x, t)
+            before = eff(limit, setpoint)
+            if kind == "FreqWatt":
+                limit, setpoint = der.frequency_response(c.curve, None, hz=hz, nominal_hz=nominal_hz, limit=limit,
+                                                         setpoint=setpoint, curve_pct=pct, **kw)
+            else:
+                limit, setpoint = der.volt_watt(c.curve, pct_v, limit=limit, setpoint=setpoint, curve_pct=pct, **kw)
+            response.append(c.curve.response_time)
+            took = kind if abs(eff(limit, setpoint) - before) > der.EPS_W else took
+        lmd = ctl("LimitMaxDischarge")
+        if lmd is not None:
+            before = eff(limit, setpoint)
+            setpoint, dlim = der.limit_max_discharge(lmd.limit_max_discharge, max_w=max_w, setpoint=setpoint,
+                                                     discharge_limit=dlim)
+            took = "LimitMaxDischarge" if abs(eff(limit, setpoint) - before) > der.EPS_W else took
         reactive, phase_reactive = s.reactive, s.phase_reactive
-        if vv is not None:  # replaces setpointReactive (R04 scenario #4), spread evenly over the used phases
-            p_w = e.pw.power_w if e is not None and e.pw is not None else 0.0
-            q = der.volt_var(vv.request.curve, self._voltage_pct(), max_var=self._der_max_w(e), p_w=p_w)
-            if q is not None:
-                reactive, phase_reactive = q, None
-        return replace(s, limit=limit, setpoint=setpoint, reactive=reactive, phase_reactive=phase_reactive)
+        p_w = e.pw.power_w if e is not None and e.pw is not None else 0.0
+        for kind in der.REACTIVE_ORDER:  # replaces setpointReactive (R04 scenario #4), spread over the used phases
+            c = ctl(kind)
+            if c is None:
+                continue
+            x_v = self._vref.x(c.curve.reactive_power_params, pct_v, t) if kind == "VoltVar" else pct_v
+            q = der.reactive_mode(kind, c, p_w=p_w, max_w=max_w, x_v=x_v)
+            if q is None:
+                continue
+            if took is None and s.reactive is not None and abs(q - s.reactive) > der.EPS_W:
+                took = kind
+            reactive, phase_reactive = q, None
+            if getattr(c, "curve", None) is not None:
+                response.append(c.curve.response_time)
+            break
+        grad = ctl("Gradients")
+        rate = max_w / grad.gradient.gradient if grad is not None and grad.gradient.gradient > 0 else None
+        resp = max((r for r in response if r), default=None)
+        if e is not None and (resp or rate):
+            base = eff(s.limit, None)
+            lag = self._der_lag.setdefault(e.id, der.DerLag())
+            target = (eff(limit, None) - base,
+                      setpoint - s.setpoint if setpoint is not None and s.setpoint is not None else 0.0,
+                      (reactive or 0.0) - (s.reactive or 0.0) if reactive is not None else 0.0)
+            d_lim, d_sp, d_q = lag.step(t, target, resp, rate)
+            if limit is not None or abs(d_lim) > der.EPS_W:
+                limit = base + d_lim
+            if setpoint is not None and s.setpoint is not None:
+                setpoint = s.setpoint + d_sp
+            if reactive is not None:
+                reactive = (s.reactive or 0.0) + d_q
+        elif e is not None:
+            self._der_lag.pop(e.id, None)
+        es = ctl("EnterService")
+        ramp = self._trip.ramp(t, (es.enter_service.ramp_rate if es is not None else None)
+                               or (grad.gradient.soft_gradient if grad is not None else None))
+        if ramp < 1.0:
+            cap = ramp * max_w
+            limit = cap if limit is None else min(limit, cap)
+            setpoint = None if setpoint is None else min(setpoint, cap)
+            took = took or "EnterService"
+        self._takeover(e, None if took is None else
+                       (took, der.grid_fault(took, hz=hz, nominal_hz=nominal_hz, pct_v=pct_v)))
+        return replace(s, limit=limit, setpoint=setpoint, discharge_limit=dlim, reactive=reactive,
+                       phase_reactive=phase_reactive)
+
+    # ------------------------------------------------------------------ R04 trip / R05 automatic NotifyDERAlarm
+
+    def _grid_tick(self) -> None:
+        """Advance the trip / momentary cessation state on the grid values (station-wide); a trip and the return to
+        service are also reported as NotifyEvent ``<AC|DC>DERCtrlr.Tripped``."""
+        trip = self._trip
+        if not self.der.entries and trip.blocking is None and not trip.since:
+            return
+        now = self.host.clock()
+        active = self.der.active(now)
+        curves = {}
+        for kind, cid in active.items():
+            req = self.der.entries[cid].request
+            if kind in der.TRIP_CURVES and req.curve is not None and req.curve.curve_data:
+                curves[kind] = req.curve
+        es = self.der.entries.get(active.get("EnterService", ""))
+        for event, kind, fault in trip.step(now.timestamp(), curves, hz=self.grid_frequency_hz,
+                                            nominal_hz=float(self.cfg.grid_frequency_hz),
+                                            pct_v=self._voltage_pct(),
+                                            enter=es.request.enter_service if es is not None else None,
+                                            rand=self._trip_rand):
+            log.info("%s: DER %s by %s (%s)", self.cfg.id, event, kind, fault)
+            if event in ("trip", "enter"):
+                self._notify_tripped(event == "trip", now)
+
+    def _pm_tick(self) -> None:
+        """PowerMonitoringMustTrip (the curve of LimitMaxDischarge): per EVSE, once the discharge power exceeds
+        ``pctMaxDischargePower`` % of the rated discharge power the curve runs (x = seconds since then); a discharge
+        above the curve's y (% of the rated power) at that time trips that EVSE. The discharge power is the
+        ``ev_discharge_w`` behavior channel (the EV's external meter) when set, else the EVSE's own. ``startTime`` /
+        ``duration`` limit when the monitoring is active (``duration`` counts from ``startTime``, else from the
+        control's start). The trip stops that EVSE's power until its transaction ends; it is reported as NotifyEvent
+        ``<AC|DC>DERCtrlr.Tripped`` of that EVSE and by NotifyDERAlarm (R05)."""
+        if not self.der.entries:
+            self._pm_since.clear()
+            return
+        now = self.host.clock()
+        cid = self.der.active(now).get("LimitMaxDischarge")
+        entry = self.der.entries.get(cid or "")
+        lmd = entry.request.limit_max_discharge if entry is not None else None
+        curve = lmd.power_monitoring_must_trip if lmd is not None else None
+        start = _aware(lmd.start_time) if lmd is not None and lmd.start_time is not None else (
+            entry.start if entry is not None else None)
+        if (curve is None or not curve.curve_data or lmd.pct_max_discharge_power is None
+                or (lmd.start_time is not None and now < start)
+                or (lmd.duration is not None and start is not None
+                    and now >= start + timedelta(seconds=float(lmd.duration)))):
+            self._pm_since.clear()
+            return
+        t = now.timestamp()
+        external = getattr(self.host, "channels", {}).get("ev_discharge_w")
+        pts = [(p.x, p.y) for p in curve.curve_data]
+        for e in self.evses.values():
+            if e.tx is None or e.pw is None or e.id in self._pm_tripped:
+                continue
+            rated = self._der_max_w(e)
+            discharge = max(0.0, float(external) if external is not None else -e.pw.power_w)
+            pct = 100.0 * discharge / rated if rated > 0 else 0.0
+            if pct <= float(lmd.pct_max_discharge_power):
+                self._pm_since.pop(e.id, None)
+                continue
+            since = self._pm_since.setdefault(e.id, t)
+            if pct > interpolate(pts, t - since):
+                self._pm_tripped[e.id] = cid or ""
+                self._pm_since.pop(e.id, None)
+                log.info("%s: EVSE %s tripped by PowerMonitoringMustTrip (%.0f %% discharge)", self.cfg.id, e.id, pct)
+                self._notify_tripped(True, now, evse_id=e.id)
+
+    def _notify_tripped(self, on: bool, at: datetime, *, evse_id: Optional[int] = None) -> None:
+        mm = self.models
+        self._event_id += 1
+        dc = bool(self.evses) and all(self._sup(e).dc for e in self.evses.values())
+        req = mm.NotifyEventRequest(generated_at=at, seq_no=0, event_data=[mm.EventDataType(
+            event_id=self._event_id, timestamp=at, trigger="Delta", actual_value="true" if on else "false",
+            event_notification_type="HardWiredNotification",
+            component=mm.ComponentType(name="DCDERCtrlr" if dc else "ACDERCtrlr",
+                                       evse=None if evse_id is None else mm.EVSEType(id=evse_id)),
+            variable=mm.VariableType(name="Tripped"))])
+        self._notify(functools.partial(self._adapter.send_notify_event, req), "NotifyEvent")
+
+    def _alarm_tick(self) -> None:
+        """R05.FR.01 - FR.04: NotifyDERAlarm once when a DER control (or a trip) makes the station deviate, the new
+        control when another one takes over (the previous alarm is not ended), ``alarmEnded`` when none does any
+        more. Evaluated only while online: a change offline is reported on reconnection."""
+        if not self.host.online:
+            return
+        cur = self._trip.blocking or next((self._der_takeover[i] for i in sorted(self._der_takeover)), None)
+        if cur == self._der_alarm:
+            return
+        if cur is None:
+            assert self._der_alarm is not None
+            self.notify_der_alarm(self._der_alarm[0], self._der_alarm[1], alarm_ended=True)
+        else:
+            self.notify_der_alarm(cur[0], cur[1])
+        self._der_alarm = cur
+
+    # ------------------------------------------------------------------ Q09 LocalLoadBalancing
+
+    def _llb_thresholds(self) -> Optional[Tuple[float, float, float, float]]:
+        """V2XChargingCtrlr.LocalLoadBalancing [UpperThreshold, LowerThreshold, UpperOffset, LowerOffset] in W;
+        ``None`` when one is not set or UpperThreshold is not above LowerThreshold (Q09.FR.02)."""
+        try:
+            vals = tuple(float(self.dm.value(V2X_LLB, i)) for i in llb.INSTANCES)
+        except (TypeError, ValueError, KeyError):
+            return None
+        return vals if vals[0] > vals[1] else None  # type: ignore[return-value]
+
+    def _llb_reason(self, wire: Any) -> Optional[str]:
+        """Q09.FR.02: ``MissingDevModelInfo`` for a LocalLoadBalancing period without valid thresholds."""
+        periods = (p for sch in wire.charging_schedule for p in sch.charging_schedule_period)
+        if any(getattr(p.operation_mode, "value", p.operation_mode) == MODE.local_load_balancing.value
+               for p in periods) and self._llb_thresholds() is None:
+            return "MissingDevModelInfo"
+        return None
+
+    def _llb_setpoints(self) -> Dict[int, float]:
+        """The setpoint of every EVSE in LocalLoadBalancing now (:func:`.llb.allocate`), once per instant."""
+        key = self.host.monotonic()
+        if self._llb_cache[0] == key:
+            return self._llb_cache[1]
+        demands: Dict[int, float] = {}
+        minima: Dict[int, float] = {}
+        channels = getattr(self.host, "channels", {})
+        load = float(channels.get("grid_load_w") or 0.0)  # Q09.FR.03: the upstream meter
+        for x in self.evses.values():
+            if x.pw is None:
+                continue
+            load += x.pw.power_w
+            s = self._setting(x) if x.tx is not None else None
+            if s is not None and s.operation_mode is MODE.local_load_balancing:
+                cap = self._der_max_w(x)
+                demands[x.id] = cap if s.limit is None else max(0.0, min(cap, s.limit))
+                if self._tx_bidirectional(x.tx.tx_id):  # Q09.FR.05: dischargeLimit caps the negative setpoint
+                    minima[x.id] = -cap if s.discharge_limit is None else -min(cap, abs(s.discharge_limit))
+        out: Dict[int, float] = {}
+        th = self._llb_thresholds()
+        if demands and th is not None:
+            prev = {k: v for k, v in self._llb_sp.items() if k in demands}  # new EVSEs start at 0 W
+            # Q09.FR.04: setpoint = setpoint + DeltaSetpoint, clamped to what the EVSEs can do (no wind-up)
+            total = sum(prev.values()) + llb.delta(load, *th)
+            available = channels.get("available_power_w")
+            if available is not None:  # the station's draw stays within the available power
+                total = min(total, max(0.0, float(available)) - (load - sum(x.pw.power_w for x in self.evses.values()
+                                                                             if x.id in demands)))
+            total = max(sum(minima.values()), min(sum(demands.values()), total))
+            out = llb.allocate(demands, total, minima)
+        self._llb_sp = out
+        self._llb_cache = (key, out)
+        return out
 
     def _step_power(self, e: _Evse, dt: float) -> None:
-        s = self._der_response(self._setting(e), e)
+        s = self._setting(e)
+        if s.operation_mode is MODE.local_load_balancing:
+            s = replace(s, setpoint=self._llb_setpoints().get(e.id, s.setpoint))
+        s = self._der_setting[e.id] = self._der_response(s, e)
         setpoint = s.setpoint
         if setpoint is not None and setpoint < 0 and not self._tx_bidirectional(e.tx.tx_id if e.tx else None):
             setpoint = 0.0
@@ -1600,15 +1936,47 @@ class Station21(Station201):
         else:
             e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, setpoint_w=setpoint, **self._hw(e))
         cost = self._costs.get(e.tx.tx_id) if e.tx is not None and dt > 0 else None
-        if cost is not None:  # totalUsage.chargingTime / idleTime (I12)
+        if cost is not None:  # I12: cost by the tariff, totalUsage.chargingTime / idleTime
             sim = dt * self.host.time_scale  # simulated seconds
-            if e.pw.power_w != 0:
+            if cost.tariff is not None:
+                e.meter_wh = e.pw.energy_wh  # the energy up to now (the base class sets it after this step)
+                # without conditions only the time, energy and power matter (no time zone, no meter reading)
+                cost.step(self._usage(e, current=cost.uses_current) if cost.conditional else
+                          Usage(at=self.host.clock(), energy_wh=self._tx_energy(e), power_w=e.pw.power_w), sim)
+                if cost.failure is not None and not cost.failure_reported:  # I12.FR.14 / FR.18 / FR.19
+                    cost.failure_reported = True
+                    log.warning("%s: cost of %s cannot be calculated: %s", self.cfg.id, e.tx.tx_id, cost.failure)
+                    self._set_problem(True)
+            elif e.pw.power_w != 0:
                 cost.charging_s += sim
             else:
                 cost.idle_s += sim
 
+    def _running_cost_tick(self) -> None:
+        """I12.FR.02 / FR.03: with TariffCostCtrlr.Enabled[RunningCost] an ``Updated`` event with triggerReason
+        ``RunningCost`` and ``costDetails`` (no chargingPeriods) every TariffCostCtrlr.Interval[Cost] seconds."""
+        if not self._costs or not self._local_cost() or not self.dm.bool_value(TARIFF_ENABLED, "RunningCost"):
+            return
+        now = self.host.clock()
+        interval = timedelta(seconds=max(1, self.dm.int_value(TARIFF_INTERVAL, "Cost")))
+        for e in self.evses.values():
+            tx = e.tx
+            cost = self._costs.get(tx.tx_id) if tx is not None else None
+            if cost is None or cost.tariff is None:
+                continue
+            due = self._cost_due.setdefault(tx.tx_id, now + interval)
+            if now >= due:
+                self._cost_due[tx.tx_id] = now + interval
+                self._queue_event(e, tx, TransactionEventEnumType.updated,
+                                  self.models.TriggerReasonEnumTypeExt21.running_cost,
+                                  self.models.TransactionType(transaction_id=tx.tx_id), running_cost=True)
+
     def tick(self) -> None:
+        self._grid_tick()
+        self._pm_tick()
         super().tick()
+        self._running_cost_tick()
+        self._alarm_tick()
         for e in self.evses.values():
             if e.tx is None:
                 continue
@@ -1630,7 +1998,15 @@ class Station21(Station201):
         self._modes.pop(e.id, None)
         self._resume.pop(e.id, None)
         self._afrr_tick()  # the transaction's signal-curve period no longer applies
+        self._der_takeover.pop(e.id, None)
+        self._der_lag.pop(e.id, None)
+        self._der_setting.pop(e.id, None)
+        self._llb_sp.pop(e.id, None)
+        self._pm_since.pop(e.id, None)
+        self._pm_tripped.pop(e.id, None)  # the EV trip ends with its transaction
         if tx is not None:
+            self._personal.pop(tx.tx_id, None)
+            self._cost_due.pop(tx.tx_id, None)
             for store in (self.tx_tariffs, self.tx_limits, self._local_limits, self._csms_limits, self._limit_reached,
                       self._tx_time, self._costs,
                           self._tx_info_once, self.allowed_energy_transfer):
@@ -1643,12 +2019,16 @@ class Station21(Station201):
         """The 2.0.1 event plus the 2.1 transaction fields: the tariff of a new transaction (Started, I08.FR.22),
         pending once-only ``transactionInfo`` values and the final ``costDetails`` (Ended, I12.FR.01)."""
         push = kw.pop("push", True)
+        running = kw.pop("running_cost", False)
         if event is TransactionEventEnumType.started and tx.tx_id not in self._costs:
             tariff = self._start_tariff(e, tx)
-            self._costs[tx.tx_id] = CostMeter(tariff)
+            cost = self._costs[tx.tx_id] = CostMeter(tariff, last_wh=self._tx_energy(e))
             self._tx_time.setdefault(tx.tx_id, [0.0, self.host.monotonic()])
+            at = self._reserved_at.pop(tx.reservation_id, None) if tx.reservation_id is not None else None
+            cost.begin(self._usage(e), (self.host.clock() - at).total_seconds() if at is not None else None)
             if tariff is not None:
                 self._tx_info_once.setdefault(tx.tx_id, {})["tariff_id"] = tariff.tariff_id
+                running = running or self.dm.bool_value(TARIFF_ENABLED, "RunningCost")  # I12.FR.02: Started too
         once = self._tx_info_once.pop(tx.tx_id, None)
         if once:
             info = info.model_copy(update={k: v for k, v in once.items() if getattr(info, k) is None})
@@ -1656,9 +2036,12 @@ class Station21(Station201):
         if event is not TransactionEventEnumType.ended and self._setting(e).evse_sleep:
             out.req.evse_sleep = True  # Q10.FR.03 / FR.04 (SupportsEvseSleep is true)
         cost = self._costs.get(tx.tx_id)
-        if (event is TransactionEventEnumType.ended and cost is not None and cost.tariff is not None
-                and self._local_cost()):
-            out.req.cost_details = cost.details(max(0.0, e.meter_wh - tx.meter_start_wh), self.models)
+        if cost is not None and cost.tariff is not None and self._local_cost():
+            energy = max(0.0, e.meter_wh - tx.meter_start_wh)
+            if event is TransactionEventEnumType.ended:  # I12.FR.01 (with chargingPeriods, FR.04)
+                out.req.cost_details = cost.details(energy, self.models, final=True)  # minCost (I12.FR.38)
+            elif running:  # I12.FR.02: running cost without chargingPeriods
+                out.req.cost_details = cost.details(energy, self.models, periods=False)
         if push:
             self._push(out)
         return out
@@ -1673,6 +2056,8 @@ class Station21(Station201):
         reason = reject_reason_21(profile, modes=self.dm.list_value(V2X_OPERATION_MODES),
                                   purposes=self.dm.list_value(SC_ADDITIONAL_PURPOSES),
                                   bidirectional=self._bidirectional())
+        if reason is None:
+            reason = self._llb_reason(req.charging_profile)
         if reason is None:
             reason = self.profiles.reject_reason(req.evse_id or 1, profile, for_remote_start=True,
                                                  limits=self._limits())
@@ -1733,7 +2118,8 @@ class Station21(Station201):
     def _samples(self, e: _Evse, measurands: Any) -> List[d.Sample]:
         out = super()._samples(e, measurands)  # already scaled (before the meter faults)
         r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
-        s = self._der_response(self._setting(e), e) if e.pw is not None and e.tx is not None else None
+        # the setting of the last power step: sampling must not advance the DER state (lag, hold, vRef, takeover)
+        s = (self._der_setting.get(e.id) or self._setting(e)) if e.pw is not None and e.tx is not None else None
         phased = self.cfg.meter.phase_values != "off" and not self._sup(e).dc  # DC has no phases
         rep = self._report_phases(e, s)
         # an unbalanced EV (phase_split): the per-phase values follow its current shares
@@ -1792,6 +2178,8 @@ class Station21(Station201):
         reason = reject_reason_21(profile, modes=self.dm.list_value(V2X_OPERATION_MODES),
                                   purposes=self.dm.list_value(SC_ADDITIONAL_PURPOSES),
                                   bidirectional=self._tx_bidirectional(tx_id))
+        if reason is None:
+            reason = self._llb_reason(req.charging_profile)
         if reason is None:
             reason = self._install(req.evse_id, profile, wire)
         if reason is not None:
@@ -2051,6 +2439,38 @@ class Station21(Station201):
             self.recharging = copy.deepcopy(swap["recharging"])
             self._resume_recharges()
 
+    def _tariff_texts(self, e: _Evse) -> List[str]:
+        """The texts shown to the driver of ``e``'s transaction (I08 / I12): the tariff description (else
+        TariffCostCtrlr.TariffFallbackMessage), the AuthorizeResponse personalMessage, and
+        TotalCostFallbackMessage when the cost cannot be shown (no local and no CSMS cost, or I12.FR.14)."""
+        tx = e.tx
+        if tx is None:
+            return []
+        cost = self._costs.get(tx.tx_id)
+        out: List[str] = []
+        if cost is not None and cost.tariff is not None:
+            desc = cost.tariff.description
+            out.append(desc[0].content if desc else self.dm.value((TARIFF, "TariffFallbackMessage"), "en") or "")
+        personal = self._personal.get(tx.tx_id)
+        if personal is not None:
+            out.append(personal.content)
+        if self._tariffs_enabled() and (cost is None or cost.failure is not None or (
+                (cost.tariff is None or not self._local_cost()) and cost.central is None)):
+            out.append(self.dm.value((TARIFF, "TotalCostFallbackMessage"), "en") or "")
+        return [x for x in out if x]
+
+    def _message_views(self) -> List[Dict[str, Any]]:
+        """The SetDisplayMessage views plus, after them, the tariff / cost texts of every transaction (source
+        ``tariff``; the Web UI only, they are not in GetDisplayMessages)."""
+        views = super()._message_views()
+        for e in self.evses.values():
+            text = " · ".join(self._tariff_texts(e))
+            if text:
+                views.append({"id": f"T{e.id}", "priority": "NormalCycle", "state": None, "format": "UTF8",
+                              "language": None, "content": text, "transaction_id": e.tx.tx_id, "start": None,
+                              "end": None, "shown": True, "active": True, "source": "tariff"})
+        return views
+
     def snapshot(self) -> Dict[str, Any]:
         snap = super().snapshot()
         snap["grid_frequency_hz"] = self.grid_frequency_hz
@@ -2076,9 +2496,12 @@ class Station21(Station201):
             c["tx_limit"] = dict(self.tx_limits.get(tx.tx_id, {})) or None if tx is not None else None
             c["limit_reached"] = LIMIT_FIELDS.get(self._limit_reached.get(tx.tx_id, "")) if tx is not None else None
             c["tariff_id"] = cost.tariff.tariff_id if cost is not None and cost.tariff is not None else None
-            c["cost"] = None
+            c["tariff_text"] = " · ".join(self._tariff_texts(e)) or None
+            c["cost"] = c["price"] = None
+            if cost is not None and cost.tariff is not None:  # the prices in force now (energy / time)
+                c["price"] = cost.prices(self._usage(e))
             if cost is not None and cost.tariff is not None and self._local_cost():
-                c["cost"] = {"amount": cost.total(self._tx_energy(e))[0], "currency": cost.tariff.currency}
+                c["cost"] = {"amount": cost.amount(), "currency": cost.tariff.currency}
             elif cost is not None and cost.central is not None:
                 c["cost"] = {"amount": cost.central, "currency": self.dm.value(TARIFF_CURRENCY)}
         return snap
@@ -2102,6 +2525,18 @@ def composite_schedule_type21(sched: CompositeSchedule21, models: Any = m) -> m.
                                     setpoint_reactive_l3=p.setpoint_reactive_l23[1],
                                     operation_mode=None if p.operation_mode is only else p.operation_mode)
                                   for p in sched.periods])
+
+
+def _llb_default(cfg: Any, instance: str) -> str:
+    """Initial V2XChargingCtrlr.LocalLoadBalancing value: the thresholds from the charger config (empty = not
+    set, Q09.FR.02), the offsets 0."""
+    if instance == "UpperThreshold":
+        v = getattr(cfg, "llb_upper_threshold_w", None)
+    elif instance == "LowerThreshold":
+        v = getattr(cfg, "llb_lower_threshold_w", None)
+    else:
+        v = 0
+    return "" if v is None else f"{float(v):g}"
 
 
 def _wire(attr: str) -> str:

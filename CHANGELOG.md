@@ -36,7 +36,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (two EVSEs, only the selected transaction ends StopAuthorized / MasterPass) and TC_E_11/J_04/J_11_CSMS (real
   signatures, `signingMethod` ECDSA-secp256r1-SHA256 / `encodingMethod` OCMF checked) are now covered (2.0.1: 213
   covered, 27 partial, 11 not covered).
-
+- OCPP 2.1 DER complete (#112): `responseTime` (first-order lag, 90 % after responseTime), Gradients ramp limit,
+  `hysteresis` of FreqWatt / VoltWatt, VoltVar `vRef` / autonomous vRef, trip and momentary cessation curves
+  (HF/LF/HV/LV MustTrip / MayTrip / MomCess) with EnterService window, delay, randomDelay and ramp, NotifyEvent
+  `ACDERCtrlr.Tripped`, the reactive modes FixedPFAbsorb / FixedPFInject / FixedVar / WattVar / WattPF,
+  LimitMaxDischarge, and the automatic NotifyDERAlarm when a control takes over (R05.FR.01 - FR.04).
+  Interpretations in messages.md (DER dynamics, v0.6). PowerMonitoringMustTrip per EVSE (the curve of
+  LimitMaxDischarge with its startTime / duration; trips only that EVSE, NotifyEvent `Tripped` with the EVSE and
+  NotifyDERAlarm), with the new behavior channel `ev_discharge_w` for the EV's external meter. Sampling and a
+  triggered MeterValues use the setting of the last power step and no longer advance the DER state.
+- OCPP 2.1 LocalLoadBalancing (#113): V2XChargingCtrlr.LocalLoadBalancing thresholds / offsets (default 0,
+  Q09.FR.02 `MissingDevModelInfo`), Q09.FR.04 as the specification's closed loop once per tick on Load = the new
+  behavior channel `grid_load_w` (building / external load) + the station's EVSEs, an equal split when short, a
+  discharge setpoint for a bidirectional transaction capped at `-abs(dischargeLimit)` (Q09.FR.05), capped by
+  `available_power_w`. New charger keys `llb_upper_threshold_w` / `llb_lower_threshold_w` (Excel columns, YAML
+  write-back, example in `configs/evses-demo.yaml`).
+- OCPP 2.1 tariff and cost (#115): tariff conditions (ConditionsSupported true; dayOfWeek of a window over midnight
+  is that of its start day, local time with daylight saving time), time / idle / reservation prices, taxes
+  (`inclTax`), rounding to the currency's minor units, `chargingPeriods`, running cost (Enabled[RunningCost]
+  read-write, Interval[Cost]), minCost in the Ended event only (I12.FR.38), maxCost freezing the cost
+  (I12.FR.39 / FR.40, exclTax and inclTax), `failureToCalculate` / `failureReason` (I12.FR.14),
+  TariffCostCtrlr.Problem with NotifyEvent `Alerting` unless a Delta monitor covers it (I12.FR.18 / FR.19) and
+  HandleFailedTariff; the Web UI shows the prices in force and the tariff texts (description or
+  TariffFallbackMessage, the AuthorizeResponse personalMessage, TotalCostFallbackMessage).
 - DC charging (model level L2, #117): charger / EVSE option `current_type` (`AC` / `DC`; an EVSE whose connectors are
   all `cCCS1` / `cCCS2` / `cG105` (CHAdeMO) / `cChaoJi` is DC by default). `ev_models` `max_dc_kw` now takes effect,
   with the new `max_dc_current_a`, `dc_curve` (SoC taper, CC/CV-like) and `battery_voltage_v` (rising with SoC). DC

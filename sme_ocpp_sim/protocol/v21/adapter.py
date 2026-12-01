@@ -31,6 +31,8 @@ class Adapter21(Adapter201):
     def __init__(self, *, strict: bool = False) -> None:
         super().__init__(strict=strict)
         self.driver_tariffs: "OrderedDict[Tuple[str, str], m.TariffType]" = OrderedDict()
+        #: idToken -> idTokenInfo.personalMessage of its last Accepted AuthorizeResponse (shown with the tariff).
+        self.personal_messages: "OrderedDict[Tuple[str, str], Any]" = OrderedDict()
 
     async def send_authorize(self, ev: d.AuthorizeRequest) -> d.IdTokenInfo:
         """As 2.0.1; the ``tariff`` of an Accepted answer is kept for the idToken (I08.FR.04), see the station."""
@@ -38,6 +40,12 @@ class Adapter21(Adapter201):
         res: m.AuthorizeResponse = await self._send("Authorize", self.models.AuthorizeRequest(id_token=token))
         key = tariff_key(ev.id_token, token.type)
         self.driver_tariffs.pop(key, None)  # every answer replaces the cached tariff, also one without a tariff
+        self.personal_messages.pop(key, None)
+        personal = res.id_token_info.personal_message
+        if personal is not None and res.id_token_info.status.value == "Accepted":
+            self.personal_messages[key] = personal
+            while len(self.personal_messages) > self.MAX_DRIVER_TARIFFS:
+                self.personal_messages.popitem(last=False)
         if res.tariff is not None and res.id_token_info.status.value == "Accepted":
             self.driver_tariffs[key] = with_utc(res.tariff)
             while len(self.driver_tariffs) > self.MAX_DRIVER_TARIFFS:
