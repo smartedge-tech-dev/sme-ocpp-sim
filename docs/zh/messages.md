@@ -143,7 +143,7 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | 消息 | 支持 | 备注 |
 |---|---|---|
 | CancelReservation | 支持 | 已知预约应答 `Accepted`（不发送 ReservationStatusUpdate），否则 `Rejected` |
-| CertificateSigned | 支持 | 证书与未完成的 CSR 密钥一致且当前有效时 `Accepted`（不检查 CA 层级，由 CSMS 在下一次 TLS 握手中检查），否则 `Rejected` 并产生 InvalidChargingStationCertificate。Profile 3 下用新证书重连；该连接失败时回退到旧证书（DiscardedRenewedClientCertificate）。`V2GCertificate` 为 `Rejected` |
+| CertificateSigned | 支持 | 证书与未完成的 CSR 密钥一致且当前有效时 `Accepted`（v0.8：证书链须连续且通向已安装的 CA 证书（A02）；未安装任何 CA 证书时只检查证书链本身），否则 `Rejected` 并产生 InvalidChargingStationCertificate。Profile 3 下用新证书重连；该连接失败时回退到旧证书（DiscardedRenewedClientCertificate）。`V2GCertificate` 为 `Rejected` |
 | ChangeAvailability | 支持 | 无 `evse` 或 EVSE 0 设置充电站自身的可用性，与 EVSE 的可用性分开保存（EVSE `Operative` 不会解除充电站 `Inoperative`）。交易进行中（该 EVSE，或对充电站而言任一 EVSE）改为 Inoperative 应答 `Scheduled`，交易结束后生效；充电站 Inoperative 时空闲 EVSE 立即变为 Unavailable |
 | ClearCache | 支持 | 清空授权缓存；`AuthCacheCtrlr.Enabled` 为 false 时应答 `Rejected` |
 | ClearChargingProfile | 支持 | `chargingProfileId` 优先于其他条件，条件之间为 AND；外部约束不会被 CSMS 清除 |
@@ -153,7 +153,7 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | CustomerInformation | 支持 | 按 idToken：报告 Local Authorization List / Authorization Cache 条目和进行中的交易，`clear` 删除该令牌（列表版本不变）；customerIdentifier / customerCertificate 无数据。键不是恰好一个则 `Invalid`；report 与 clear 都为 false 则 `Rejected` |
 | DataTransfer | 支持 | 默认应答 `UnknownVendorId` |
 | DeleteCertificate | 支持 | 按哈希数据（SHA256 / SHA384 / SHA512）`Accepted` / `NotFound`；客户端证书不能删除（`Failed`） |
-| GetBaseReport | 支持 | ConfigurationInventory（所有非 ReadOnly 变量）、FullInventory、SummaryInventory；应答之后发送 NotifyReport 各段 |
+| GetBaseReport | 支持 | ConfigurationInventory（所有非 ReadOnly 变量）、FullInventory、SummaryInventory（B07.FR.09：充电桩的 AvailabilityState / Problem / Tripped / Overload / Fallback 与各 EVSE 的 AvailabilityState / Problem）；应答之后发送 NotifyReport 各段 |
 | GetChargingProfiles | 支持 | 有匹配的 profile 时 `Accepted`，否则 `NoProfiles`；应答之后发送 ReportChargingProfiles 各段 |
 | GetCompositeSchedule | 支持 | 与实际功率限值使用同一计算函数；各时段的值以硬件最大值封顶，该最大值也表示“无限制”。未知 EVSE 或 duration < 1 → `Rejected`；`chargingRateUnit` 不在 `SmartChargingCtrlr.RateUnit` 中 → `Rejected`（`UnsupportedRateUnit`） |
 | GetDisplayMessages | 支持 | 按 `id` / `priority` / `state` 过滤（须全部匹配）；无匹配为 `Unknown`，否则 `Accepted` 并发送 NotifyDisplayMessages |
@@ -168,7 +168,7 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | PublishFirmware | 支持 | 充电桩扮演 Local Controller；仅模拟（不下载也不校验）：`Accepted`，经过 `maintenance.download_s` 后依次发送 PublishFirmwareStatusNotification。失败注入：`maintenance.fail_download` / `fail_checksum` / `fail_publish`。新请求替换进行中的发布和已发布的文件。`retries` / `retryInterval`：每次尝试发 Downloading，最后一次失败后 DownloadFailed；`maintenance.real_transfer` 时通过 HTTP(S) 下载并与 `checksum` 比对 MD5（InvalidChecksum）。 |
 | RequestStartTransaction | 支持 | `remoteStartId` 与可选的 `chargingProfile`（不带 `transactionId` 的 TxProfile，安装后绑定到新交易）。无 `evseId` 时使用第一个已插枪且可启动的 EVSE。`AuthCtrlr.AuthorizeRemoteStart` 为 true 时，令牌与现场出示一样进行授权。type 为 `Central` / `NoAuthorization` 的令牌不授权。由它启动的交易 `triggerReason` 为 `RemoteStart`（之后才插枪也一样）。超过 `TxCtrlr.EVConnectionTimeOut` 仍在等待插枪的令牌被丢弃 |
 | RequestStopTransaction | 支持 | 本充电站进行中的交易应答 `Accepted`（以 `RemoteStop` 结束），否则 `Rejected` |
-| ReserveNow | 支持 | 按 EVSE 状态应答 Faulted / Unavailable / Occupied，否则 Accepted；相同 `id` 替换原预约；无 `evseId` 的预约会保留一个空闲 EVSE（`ReservationCtrlr.NonEvseSpecific` 为 false 时 `Rejected`）；`connectorType`（v0.6）要求 EVSE 有该类型的 connector（否则 `Rejected` `UnknownConnectorType`；无 `evseId` 时只在有该类型的 EVSE 上保留，H01.FR.24）；`ReservationCtrlr.Enabled` 为 false 时 `Rejected`。被预约的 EVSE 报告 `Reserved`，只允许预约的 `idToken` 或其 `groupIdToken` 的令牌开始；`reservationId` 随 `Started` 事件发送 |
+| ReserveNow | 支持 | 按 EVSE 状态应答 Faulted / Unavailable / Occupied，否则 Accepted；相同 `id` 替换原预约；无 `evseId` 的预约会保留一个空闲 EVSE（`ReservationCtrlr.NonEvseSpecific` 为 false 时 `Rejected`）；`connectorType`（v0.6）要求 EVSE 有该类型的 connector（否则 `Rejected` `UnknownConnectorType`；无 `evseId` 时只在有该类型的 EVSE 上保留，H01.FR.24）。充电桩所有 connector 都未设置类型时忽略 `connectorType`（解释：此时 ConnectorType 均为 `Unknown`，无法判断不匹配）；`ReservationCtrlr.Enabled` 为 false 时 `Rejected`。被预约的 EVSE 报告 `Reserved`，只允许预约的 `idToken` 或其 `groupIdToken` 的令牌开始；`reservationId` 随 `Started` 事件发送 |
 | Reset | 支持 | `Immediate` / `OnIdle`（交易进行中为 `Scheduled`）；之后的 BootNotification 的 reason 为 `RemoteReset`。EVSE 级复位 `Rejected` |
 | SendLocalList | 支持 | Full / Differential。`versionNumber` 必须大于 0（否则 CALLERROR `PropertyConstraintViolation`）；Differential 必须提高版本号（`VersionMismatch`）。条目数超过 `LocalAuthListCtrlr.ItemsPerMessage`、令牌重复、Full 的条目没有 `idTokenInfo` → `Failed`；`LocalAuthListCtrlr.Enabled` 为 false 时也应答 `Failed` |
 | SetChargingProfile | 支持 | ChargingStationMaxProfile（仅 EVSE 0）、TxDefaultProfile、TxProfile；来自 CSMS 的 ChargingStationExternalConstraints `Rejected`（`UnsupportedPurpose`）。只能有一个 `chargingSchedule`。见 [Smart Charging](smart-charging.md#ocpp-201) |
@@ -177,7 +177,7 @@ TransactionEvent 应答中拒绝令牌（`TxCtrlr.StopTxOnInvalidId` 为 true �
 | SetMonitoringLevel | 支持 | 严重度 0-9 为 `Accepted`（严重度数值更大的监控不发送事件），否则 `Rejected`；`MonitoringCtrlr.Enabled` 为 false 时 `Rejected` |
 | SetNetworkProfile | 支持 | 槽位 1-3（`NetworkConfigurationPriority` 的 valuesList）。无效槽位 / URL / 低于当前的 securityProfile 为 `Rejected`；当前连接所用槽位为 `Failed`；否则保存并 `Accepted`。站点不会切换到已保存的配置 |
 | SetVariableMonitoring | 支持 | UpperThreshold / LowerThreshold（数值变量，在 min/maxLimit 内）、Delta（> 0）、Periodic / PeriodicClockAligned；`UnknownComponent` / `UnknownVariable` / `UnsupportedMonitorType` / `Duplicate`（同类型同严重度）/ `Rejected`（未知或硬接线 id、严重度不在 0-9、监控已停用）。指定 id 即替换；触发的监控发送 NotifyEvent。超过 `MonitoringCtrlr.ItemsPerMessage[SetVariableMonitoring]` 时 CALLERROR |
-| SetVariables | 支持 | 检查取值（数据类型、上下限、取值列表）；ReadOnly 变量 `Rejected`；标记为需重启的变量应答 `RebootRequired`。修改立即生效，不会写回 YAML 文件 |
+| SetVariables | 支持 | 检查取值（数据类型、上下限、取值列表）；ReadOnly 变量 `Rejected`；标记为需重启的变量应答 `RebootRequired`。修改立即生效（`RebootRequired` 的值在下一次 Reset 时生效）；v0.8：保存在内存中的配置里（Web UI 显示未保存，保存时写入），Reset 与重新加载配置后仍保留；超过 `DeviceDataCtrlr.ConfigurationValueSize` 的值 `Rejected`（`TooLargeElement`） |
 | TriggerMessage | 支持 | BootNotification（仅在 Boot 未被接受时）、Heartbeat、StatusNotification、MeterValues、TransactionEvent（测量项取自 `TxUpdatedMeasurands`）、LogStatusNotification / FirmwareStatusNotification / PublishFirmwareStatusNotification（当前 status）、SignChargingStationCertificate（发送 SignCertificate）；SignV2GCertificate / SignCombinedCertificate（及 2.1 的 SignV2G20Certificate）应答 `NotImplemented`（ISO 15118 [不支持](#not-supported)，F06.FR.08）。除 BootNotification 外，收到 BootNotification 应答前 `Rejected`，Accepted 与 Pending 期间发送；未知 EVSE 对 StatusNotification / MeterValues / TransactionEvent `Rejected`，其他消息忽略 `evse` 照常发送（F06.FR.03，v0.6） |
 | UnlockConnector | 支持 | `Unlocked`；EVSE 交易进行中时 `OngoingAuthorizedTransaction`（不会停止交易）；未知 EVSE 或 connector 不为 1 时 `UnknownConnector` |
 | UnpublishFirmware | 支持 | 发布进行中为 `DownloadOngoing`，已发布文件的 checksum 为 `Unpublished`，否则 `NoFirmware` |

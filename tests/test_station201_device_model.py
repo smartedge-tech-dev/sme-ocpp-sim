@@ -150,9 +150,11 @@ def test_get_base_report_is_split_into_notify_report_parts():
         r = await peer.request(CP, call.GetBaseReport(request_id=9, report_base="SummaryInventory"))
         await _until(lambda: s.reports and not s.reports[-1].get("tbc", False))
         names = sorted((i["component"]["name"], i["variable"]["name"]) for i in _report_items(s.reports))
-        # B07.FR.09: the station's and each EVSE's AvailabilityState
-        assert names == [("ChargingStation", "AvailabilityState"), ("EVSE", "AvailabilityState"),
-                         ("EVSE", "AvailabilityState")]
+        # B07.FR.09: the station's AvailabilityState / Problem / Tripped / Overload / Fallback, each EVSE's
+        # AvailabilityState / Problem
+        assert names == sorted([("ChargingStation", n) for n in ("AvailabilityState", "Problem", "Tripped",
+                                                                  "Overload", "Fallback")]
+                               + [("EVSE", "AvailabilityState"), ("EVSE", "Problem")] * 2)
     _scenario(body, cfg_kw={"connectors": 2, "variables": [
         {"component": "DeviceDataCtrlr", "variable": "ItemsPerMessage", "variable_instance": "GetReport",
          "value": 4}]})

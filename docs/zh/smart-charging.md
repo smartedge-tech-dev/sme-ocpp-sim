@@ -82,7 +82,7 @@ ReportChargingProfiles，除最后一条外带 `tbc`）、NotifyChargingLimit、
 | EVSE 的限值 | min(ChargingStationMax、evseId 0 与该 EVSE 的外部约束、TxProfile 否则 TxDefaultProfile) |
 | evseId 0 | min(ChargingStationMax、evseId 0 的外部约束、各 EVSE 限值之和)；任一 EVSE 无约束则无约束 |
 | stackLevel 冲突 | 相同 EVSE、purpose、stackLevel 且有效期重叠的另一 profile（K01.FR.06）、不论有效期 stackLevel 与 `transactionId` 相同的 TxProfile（K01.FR.39）、evseId 0 与单个 EVSE 上 stackLevel 相同的 TxDefaultProfile（K01.FR.52 / FR.53）以 `DuplicateProfile` Rejected（相同 id 则替换） |
-| `chargingSchedule` 数组 | 只能有一个 schedule，多于一个 Rejected（K01.FR.34：仅 ISO 15118 时允许，不模拟）。Absolute / Recurring 必须带 `startSchedule`，Relative 不能带（K01.FR.40 / FR.41） |
+| `chargingSchedule` 数组 | 只能有一个 schedule，多于一个 Rejected（K01.FR.34：仅 ISO 15118 时允许，不模拟）。 `phaseToUse`（2.0.1）：会校验（仅 `numberPhases` 为 1 时，1..3）并在合成日程中返回，但 2.0.1 的功率模型不会把负载移到该相（2.1 充电桩会，K01.FR.46）。Absolute / Recurring 必须带 `startSchedule`，Relative 不能带（K01.FR.40 / FR.41） |
 | ClearChargingProfile | `chargingProfileId` 优先于条件；条件为 AND；外部约束不会被 CSMS 清除 |
 | Device Model | 执行 SmartChargingCtrlr ProfileStackLevel（100）、PeriodsPerSchedule（1024）、RateUnit（`A,W`；其他单位为 `UnsupportedRateUnit`，GetCompositeSchedule 同样，K08.FR.07）；ExternalControlSignalsEnabled 为 `false` 时拒绝外部限值；NotifyChargingLimitWithSchedules 决定 NotifyChargingLimit 是否携带 schedule |
 

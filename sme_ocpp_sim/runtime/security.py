@@ -389,6 +389,9 @@ class Security:
             return CertStatus.REJECTED, "the certificate does not belong to an outstanding CSR"
         if not _valid_at(leaf, self._clock()):
             return CertStatus.REJECTED, "the certificate is not valid now"
+        broken = self._chain_problem(chain)
+        if broken is not None:
+            return CertStatus.REJECTED, broken
         key = match[1]
         if self._tmp is None:
             self._tmp = tempfile.TemporaryDirectory(prefix="sme-ocpp-sim-")
@@ -409,6 +412,29 @@ class Security:
         self.client_cert_file, self.client_key_file = str(cert_file), str(key_file)
         self._pending.remove(match)
         return CertStatus.ACCEPTED, None
+
+    def _chain_problem(self, chain: List[x509.Certificate]) -> Optional[str]:
+        """Why the CA hierarchy of a CertificateSigned chain is not valid (OCPP 2.0.1 A02 / 1.6 Security WP A02), else
+        ``None``: every certificate must be issued by the next one, and the last one must be an installed CA
+        certificate or issued by one. Interpretation: with no CA certificate installed there is nothing to anchor
+        the chain to, so only the chain itself is checked (the CSMS then checks it in the TLS handshake)."""
+        def issued(child: x509.Certificate, parent: x509.Certificate) -> bool:
+            try:
+                child.verify_directly_issued_by(parent)
+            except Exception:  # noqa: BLE001 - wrong issuer name, signature or key type: not issued by it
+                return False
+            return True
+
+        for child, parent in zip(chain, chain[1:]):
+            if not issued(child, parent):
+                return "the certificate chain is broken: a certificate is not issued by the next one"
+        cas = [c for certs in self.roots.values() for c in certs]
+        if not cas:
+            return None
+        top = chain[-1]
+        if any(top == ca or issued(top, ca) for ca in cas):
+            return None
+        return "the certificate chain does not lead to an installed CA certificate"
 
     def _own(self, path: Optional[str]) -> bool:
         """``path`` lies in this charger's temporary directory."""
