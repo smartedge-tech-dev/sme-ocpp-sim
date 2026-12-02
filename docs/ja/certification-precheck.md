@@ -88,7 +88,7 @@ TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect はステーション側�
 
 ### partial / not covered だった 38 ケース { #cert-201-gaps }
 
-v0.8 より前は partial 27、not covered 11 でした。1 行ずつ、現在の状態と理由です。ISO 15118 / V2G と TLS 1.2 未満は恒久的に非対応です。partial だったケースは、シナリオでは変えられなかった充電器や CSMS の設定（セキュリティプロファイル、パスワード、証明書、WebSocket サブプロトコル）か外部の実データを必要としていました。v0.8 ではシナリオ操作 `set_connection`（接続 / セキュリティ設定）と `set_maintenance`（ファームウェアのシミュレーション）でシナリオ自身が設定します。
+v0.8 より前は partial 27、not covered 11 でした。1 行ずつ、現在の状態と理由です。ISO 15118 / V2G と TLS 1.2 未満は恒久的に[非対応](messages.md#not-supported)です。partial だったケースは、シナリオでは変えられなかった充電器や CSMS の設定（セキュリティプロファイル、パスワード、証明書、WebSocket サブプロトコル）か外部の実データを必要としていました。v0.8 ではシナリオ操作 `set_connection`（接続 / セキュリティ設定）と `set_maintenance`（ファームウェアのシミュレーション）でシナリオ自身が設定します。
 
 | ケース | 現在 | 理由 / 方法 |
 |---|---|---|

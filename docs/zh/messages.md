@@ -109,7 +109,7 @@ SME OCPPSim 模拟 OCPP 1.6J 充电桩（Charge Point）和 OCPP 2.0.1 / 2.1 充
 | DataTransfer | 支持 | 从 UI 或 HTTP API 手动发送 |
 | FirmwareStatusNotification | 支持 | UpdateFirmware 的进度（带 `requestId`）；TriggerMessage 时发送最后的 status，Installed 之后或从未发送时为 `Idle` |
 | Get15118EVCertificate | Not supported | ISO 15118 |
-| GetCertificateStatus | Not supported | ISO 15118 |
+| GetCertificateStatus | 支持（v0.8） | 由场景 `send` 发送（预检 TC_M_24_CSMS），使用充电桩自身证书的 OCSP 请求数据（M06）；V2G / 合同证书（ISO 15118）[不支持](#not-supported) |
 | Heartbeat | 支持 | 每隔 `OCPPCommCtrlr.HeartbeatInterval`（被接受的 BootNotification 也会设置该值） |
 | LogStatusNotification | 支持 | GetLog 的进度（Uploading → Uploaded / UploadFailure；被新 GetLog 取消的上传发送 AcceptedCanceled）；TriggerMessage 时上传中为 `Uploading`，否则 `Idle` |
 | MeterValues | 支持 | 收到 TriggerMessage 时发送（context `Trigger`，测量项取自 `AlignedDataCtrlr.Measurands`）；交易中的计量值随 TransactionEvent 发送；另按 `AlignedDataCtrlr.Interval` 发送时钟对齐值（context `Sample.Clock`，evseId 0 与无交易的 EVSE；v0.4），每条之后发送一条 FiscalMetering NotifyEvent |
@@ -219,7 +219,7 @@ CSMS 到充电站的新消息：
 | SetDERControl、GetDERControl、ClearDERControl | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
 | UpdateDynamicSchedule、UsePriorityCharging | 支持 | 见 [智能充电与 V2X](#ocpp-21-smart-charging) |
 | GetPeriodicEventStream、AdjustPeriodicEventStream | 支持 | 见 [DER 控制与周期事件流](#ocpp-21-der) |
-| RequestBatterySwap | 支持 | 无已充满电池时 `Rejected` `NoBatteryAvailable`，否则 `Accepted`，并立即以 CSMS 的 `requestId` 换电：BatterySwap `BatteryIn`（空电池放入槽位）和 `BatteryOut`（取出满电电池），各自之后发送该槽位的 NotifyEvent `Connector.AvailabilityState`（`Occupied` / `Available`）。槽位为第一个无交易、可用且未被其他换电占用的 EVSE；没有空闲槽位时返回 `Rejected` `NoSlotAvailable`（模拟器自定义 reasonCode）。启动时每个 EVSE 有 1 块满电电池，`Accepted` 时立即预留电池与槽位（并发请求得到 `NoBatteryAvailable` 或另一个槽位）。换电进行中的槽位视为不可用，不会在其上开始交易（RequestStartTransaction / Authorize 返回 Unavailable）。换电未能开始的预留（应答未能发出导致会话结束，或充电桩先停止）会归还电池；充电桩停止时，在 `BatteryOut` 之前中断的换电也归还电池，充电中的电池计为已充满。充电中状态包含在保存状态（预检基线）中，恢复后从 `ready_at` 继续。驾驶员在充电桩设置 `battery_swap_in_delay_s` / `battery_swap_out_delay_s`（默认 0 = 立即；本地换电可逐次指定 `in_delay_s` / `out_delay_s`）之后操作。未在 BatterySwapCtrlr.Timeout[In]（默认 60 秒，0 = 不限）内放入则不发消息、中止换电并归还电池（S01.FR.02 / S02.FR.05）；未在 Timeout[Out] 内取走提供的电池则以该电池发送 BatterySwap `BatteryOutTimeout`，槽位恢复 `Available`（S03.FR.06）。S04：归还的电池从其 SoC 充到 BatterySwapCtrlr.TargetSoc（默认 100），用时 `battery_recharge_s` x (TargetSoc - SoC) / 100 秒，之后重新计为满电。配置充电桩的 `battery_swap_slots`（EVSE id）后，这些 EVSE 成为专用电池槽位（S04）：除最后一个外每个槽位开始时都有满电电池，车辆不能使用（plug / swipe / RequestStartTransaction 被拒绝）；归还的电池放入空槽位，司机取走 SoC 达到 TargetSoc 的槽位的电池（S04.FR.05）。每块电池在其槽位的交易中充电：`Started` `CablePluggedIn` / `EVConnected`，idToken 为 BatterySwapCtrlr.IdToken（type `Central`）或 ""（`NoAuthorization`）（S04.FR.01 - FR.03）；SoC 计量值按 SampledDataCtrlr 的配置（S04.FR.04：在 TxUpdatedMeasurands 中加入 `SoC`）；达到 BatterySwapCtrlr.MaxSoc 时 `Updated` `EnergyLimitReached` / `SuspendedEVSE`，交易保持（S04.FR.06）；`BatteryOut` 时 `Ended` `EVCommunicationLost` / `EVDisconnected` / `Idle`（S04.FR.07）。充电桩上线时为每个有电池的槽位开始交易（S04.FR.11）。电池以会话的 EV 模型从其 SoC 开始充电，`swap_batteries` 由槽位推算。TxStartPoint / TxStopPoint 不改（S04.FR.08 / FR.09 要求 EVConnected），不上报 BatteryCartridgeSoC（S04.FR.12）。快照 `battery_swap` 显示电池数、充电中的电池和最近一次换电（BatterySwap 消息、失败 / 离线未发的消息与结果）。本地换电（S01：先认证令牌）可从 Web UI（换电按钮）、REST `POST /api/chargers/{id}/battery-swap` 或 MCP `battery_swap` 发起 |
+| RequestBatterySwap | 支持 | 无已充满电池时 `Rejected` `NoBatteryAvailable`，否则 `Accepted`，并立即以 CSMS 的 `requestId` 换电：BatterySwap `BatteryIn`（空电池放入槽位）和 `BatteryOut`（取出满电电池），各自之后发送该槽位的 NotifyEvent `Connector.AvailabilityState`（`Occupied` / `Available`）。槽位为第一个无交易、可用且未被其他换电占用的 EVSE；没有空闲槽位时返回 `Rejected` `NoSlotAvailable`（模拟器自定义 reasonCode）。启动时每个 EVSE 有 1 块满电电池，`Accepted` 时立即预留电池与槽位（并发请求得到 `NoBatteryAvailable` 或另一个槽位）。换电进行中的槽位视为不可用，不会在其上开始交易（RequestStartTransaction / Authorize 返回 Unavailable）。换电未能开始的预留（应答未能发出导致会话结束，或充电桩先停止）会归还电池；充电桩停止时，在 `BatteryOut` 之前中断的换电也归还电池，充电中的电池计为已充满。充电中状态包含在保存状态（预检基线）中，恢复后从 `ready_at` 继续。驾驶员在充电桩设置 `battery_swap_in_delay_s` / `battery_swap_out_delay_s`（默认 0 = 立即；本地换电可逐次指定 `in_delay_s` / `out_delay_s`）之后操作。未在 BatterySwapCtrlr.Timeout[In]（默认 60 秒，0 = 不限）内放入则不发消息、中止换电并归还电池（S01.FR.02 / S02.FR.05）；未在 Timeout[Out] 内取走提供的电池则以该电池发送 BatterySwap `BatteryOutTimeout`，槽位恢复 `Available`（S03.FR.06）。S04：归还的电池从其 SoC 充到 BatterySwapCtrlr.TargetSoc（默认 100），用时 `battery_recharge_s` x (TargetSoc - SoC) / 100 秒，之后重新计为满电。配置充电桩的 `battery_swap_slots`（EVSE id）后，这些 EVSE 成为专用电池槽位（S04）：除最后一个外每个槽位开始时都有满电电池，车辆不能使用（plug / swipe / RequestStartTransaction 被拒绝）；归还的电池放入空槽位，司机取走 SoC 达到 TargetSoc 的槽位的电池（S04.FR.05）。每块电池在其槽位的交易中充电：`Started` `CablePluggedIn` / `EVConnected`，idToken 为 BatterySwapCtrlr.IdToken（type `Central`）或 ""（`NoAuthorization`）（S04.FR.01 - FR.03）；SoC 计量值按 SampledDataCtrlr 的配置（S04.FR.04：在 TxUpdatedMeasurands 中加入 `SoC`）；达到 BatterySwapCtrlr.MaxSoc 时 `Updated` `EnergyLimitReached` / `SuspendedEVSE`，交易保持（S04.FR.06）；`BatteryOut` 时 `Ended` `EVCommunicationLost` / `EVDisconnected` / `Idle`（S04.FR.07）。充电桩上线时为每个有电池的槽位开始交易（S04.FR.11）。电池以会话的 EV 模型从其 SoC 开始充电，`swap_batteries` 由槽位推算。有电池槽时 TxCtrlr.TxStartPoint / TxStopPoint 对整个充电桩为 `EVConnected`（S04.FR.08 / FR.09），每个槽位 EVSE 有 BatteryCartridge.Available / SoC（S04.FR.12）。快照 `battery_swap` 显示电池数、充电中的电池和最近一次换电（BatterySwap 消息、失败 / 离线未发的消息与结果）。本地换电（S01：先认证令牌）可从 Web UI（换电按钮）、REST `POST /api/chargers/{id}/battery-swap` 或 MCP `battery_swap` 发起 |
 | NotifyWebPaymentStarted | 支持 | 返回空应答（C25.FR.27）。之后 `timeout` 秒内，或直到收到发给该 EVSE（或无 evseId）的 RequestStartTransaction 为止，该 EVSE 拒绝本地出示的令牌（`Busy`，C25.FR.22）；Web UI 的连接器卡片显示截止时间 |
 
 12 条新的充电站到 CSMS 消息（BatterySwap、ClosePeriodicEventStream、GetCertificateChainStatus、NotifyDERAlarm、
@@ -429,10 +429,35 @@ Web UI 中（仅 OCPP 2.1 充电桩）**刷卡支付** 是 connector 的按钮�
 
 ## 不支持的功能 { #not-supported }
 
-以下功能不支持。CSMS 对其中任一功能的请求以 CALLERROR `NotImplemented` 应答；这里列出的充电桩 → CSMS 消息，
-充电桩从不发送。
+模拟器有意不做的事情，按 OCPP 版本各列一张表。ISO 15118 / Plug & Charge 与低于 1.2 的 TLS 永久不支持，
+没有支持计划。CSMS 请求不支持的消息时以 CALLERROR `NotImplemented` 应答；不支持的充电桩 → CSMS 消息，充电桩从不发送。
+标为“按设计”的行不是缺口，而是所引规范要求的行为。
 
-| 功能 | 消息 / 范围 | 认证预检 |
+### OCPP 1.6J { #not-supported-16 }
+
+| 功能 | 行为 | 原因 / 规范 |
 |---|---|---|
-| ISO 15118 / Plug & Charge（经 OCPP 的 V2G，付费标准） | Get15118EVCertificate、GetCertificateStatus、GetCertificateChainStatus（2.1）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、合同证书、ISO 15118-20 重新协商；TriggerMessage 的 SignV2GCertificate / SignCombinedCertificate / SignV2G20Certificate（2.1）应答 `NotImplemented` | TC_A_12、TC_C_50 / 51 / 52、TC_K_53 / 55 / 57 / 58 / 59、TC_M_15 不覆盖 |
-| 低于 1.2 的 TLS | 安全配置 2 / 3 只使用 TLS 1.2 及以上 | TC_A_06 不覆盖 |
+| ISO 15118 / Plug & Charge | 不支持：没有 Plug & Charge 的 DataTransfer 消息，也没有合同证书 | 付费的 ISO 标准；OCPP 1.6 本身没有 ISO 15118 消息。永久不支持 |
+| 低于 1.2 的 TLS | 不支持：安全配置 2 / 3 只使用 TLS 1.2 及以上 | Security Whitepaper：TLS 1.2 及以上。永久不支持 |
+| 安装过程中的 UpdateFirmware | 按设计：按上面 UpdateFirmware 一行的说明处理 | OCPP 1.6 §5.19 / §6.56：UpdateFirmware.conf 没有字段，规范对升级进行中的请求没有规定 |
+| DC 上的 `meter.phase_values` | 按设计：忽略，DC 计量值没有相 | DC 没有相 |
+
+### OCPP 2.0.1 { #not-supported-201 }
+
+| 功能 | 行为 | 原因 / 规范 |
+|---|---|---|
+| ISO 15118 / Plug & Charge（经 OCPP 的 V2G） | 不支持：Get15118EVCertificate、V2G / 合同证书的 GetCertificateStatus（充电桩自身证书支持，M06）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、合同证书；TriggerMessage 的 SignV2GCertificate / SignCombinedCertificate 应答 `NotImplemented`（F06.FR.08） | 使用 ISO 15118 EXI 消息的付费 ISO 标准。预检 TC_A_12, TC_C_50 / 51 / 52, TC_K_53 / 55 / 57 / 58 / 59, TC_M_15 / 26 / 28 为 `not_supported`。永久不支持 |
+| 低于 1.2 的 TLS | 不支持：安全配置 2 / 3 只使用 TLS 1.2 及以上 | Part 2 安全配置：TLS 1.2 及以上。预检 TC_A_06 为 `not_supported`。永久不支持 |
+| 一个配置文件中有多个 `chargingSchedule` | 按设计：SetChargingProfile 应答 `Rejected` | K01.FR.34：多个调度仅限 ISO 15118 |
+| DC 上的 `meter.phase_values` | 按设计：忽略，DC 计量值没有相 | DC 没有相 |
+
+### OCPP 2.1 { #not-supported-21 }
+
+| 功能 | 行为 | 原因 / 规范 |
+|---|---|---|
+| ISO 15118 / Plug & Charge（经 OCPP 的 V2G，含 ISO 15118-20） | 不支持：与 2.0.1 相同，另加 GetCertificateChainStatus、ISO 15118-20 重新协商、TriggerMessage 的 SignV2G20Certificate（`NotImplemented`） | 付费的 ISO 标准。永久不支持 |
+| 低于 1.2 的 TLS | 不支持：安全配置 2 / 3 只使用 TLS 1.2 及以上 | Part 2 安全配置：TLS 1.2 及以上。永久不支持 |
+| 一个配置文件中有多个 `chargingSchedule` | 按设计：SetChargingProfile 应答 `Rejected` | K01.FR.34：多个调度仅限 ISO 15118 |
+| MessageTypeId 未知的帧 | 按设计：忽略，不回 CALLERROR（2.0.1 回 CALLERROR） | Part 4 §4.1.3 / §4.4：“SHALL ignore the message payload” |
+| 没有 `battery_swap_slots` 时的换电交易 | 按设计：S04 的电池槽交易需要配置的槽位 EVSE；没有槽位时只运行换电本身（S01 - S03） | S04 用例 Remark(s)：每个电池槽是一个逻辑 EVSE |
+| DC 上的 `meter.phase_values` | 按设计：忽略，DC 计量值没有相 | DC 没有相 |

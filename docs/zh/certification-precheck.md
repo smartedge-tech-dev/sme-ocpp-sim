@@ -83,7 +83,7 @@ covered（TC_M_20_CSMS 执行 SHA256 / SHA384 / SHA512 各轮；TC_M_24_CSMS 为
 
 ### 曾为 partial / not covered 的 38 个用例 { #cert-201-gaps }
 
-v0.8 之前为 partial 27 个、not covered 11 个。每行一个，列出当前状态与原因。ISO 15118 / V2G 和 TLS 1.2 以下永久不支持。当时的 partial 用例需要场景无法设置的充电桩或 CSMS 配置（安全 profile、密码、证书、WebSocket 子协议）或外部的真实数据；v0.8 由场景操作 `set_connection`（连接 / 安全设置）与 `set_maintenance`（固件模拟）让场景自己完成设置。
+v0.8 之前为 partial 27 个、not covered 11 个。每行一个，列出当前状态与原因。ISO 15118 / V2G 和 TLS 1.2 以下永久[不支持](messages.md#not-supported)。当时的 partial 用例需要场景无法设置的充电桩或 CSMS 配置（安全 profile、密码、证书、WebSocket 子协议）或外部的真实数据；v0.8 由场景操作 `set_connection`（连接 / 安全设置）与 `set_maintenance`（固件模拟）让场景自己完成设置。
 
 | 用例 | 当前 | 原因 / 做法 |
 |---|---|---|

@@ -84,7 +84,7 @@ TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4
 
 ### The 38 cases that were partial or not covered { #cert-201-gaps }
 
-Before v0.8, 27 cases were partial and 11 not covered. One line each, with the status now and why. ISO 15118 / V2G and TLS below 1.2 stay not supported for good. The partial ones needed a charger or CSMS setting that a scenario could not make (security profile, passwords, certificates, the WebSocket subprotocols) or real data from outside; v0.8 sets these up in the scenario itself with the ops `set_connection` (connection / security settings) and `set_maintenance` (the firmware simulation).
+Before v0.8, 27 cases were partial and 11 not covered. One line each, with the status now and why. ISO 15118 / V2G and TLS below 1.2 stay [not supported](messages.md#not-supported) for good. The partial ones needed a charger or CSMS setting that a scenario could not make (security profile, passwords, certificates, the WebSocket subprotocols) or real data from outside; v0.8 sets these up in the scenario itself with the ops `set_connection` (connection / security settings) and `set_maintenance` (the firmware simulation).
 
 | Case | Now | Why / how |
 |---|---|---|

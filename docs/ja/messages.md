@@ -116,7 +116,7 @@ Web UI や HTTP API が「コネクター」と言う場合は EVSE id を指し
 | DataTransfer | 対応 | UI または HTTP API から手動で送信します |
 | FirmwareStatusNotification | 対応 | UpdateFirmware の進捗（`requestId` 付き）。TriggerMessage では最後の status、Installed のあとや未送信なら `Idle` |
 | Get15118EVCertificate | Not supported | ISO 15118 |
-| GetCertificateStatus | Not supported | ISO 15118 |
+| GetCertificateStatus | 対応（v0.8） | シナリオの `send` で送信（プレチェック TC_M_24_CSMS）。ステーション自身の証明書の OCSP 要求データを使います（M06）。V2G / 契約証明書（ISO 15118）は[非対応](#not-supported) |
 | Heartbeat | 対応 | `OCPPCommCtrlr.HeartbeatInterval` ごと（受理された BootNotification でも設定されます） |
 | LogStatusNotification | 対応 | GetLog の進捗（Uploading → Uploaded / UploadFailure。新しい GetLog で取り消した送信には AcceptedCanceled）。TriggerMessage では送信中は `Uploading`、それ以外は `Idle` |
 | MeterValues | 対応 | TriggerMessage で送信します（context `Trigger`、計測項目は `AlignedDataCtrlr.Measurands`）。トランザクション中の計測値は TransactionEvent で送ります。`AlignedDataCtrlr.Interval` ごとの時刻同期値も送信します（context `Sample.Clock`、evseId 0 とトランザクションのない EVSE。v0.4）。それぞれの後に FiscalMetering の NotifyEvent を送ります |
@@ -236,7 +236,7 @@ CSMS からステーションへの新しいメッセージ:
 | SetDERControl、GetDERControl、ClearDERControl | 対応 | [DER 制御と周期イベントストリーム](#ocpp-21-der) を参照 |
 | UpdateDynamicSchedule、UsePriorityCharging | 対応 | [スマート充電と V2X](#ocpp-21-smart-charging) を参照 |
 | GetPeriodicEventStream、AdjustPeriodicEventStream | 対応 | [DER 制御と周期イベントストリーム](#ocpp-21-der) を参照 |
-| RequestBatterySwap | 対応 | 充電済みバッテリーがなければ `Rejected` `NoBatteryAvailable`、あれば `Accepted` とし、CSMS の `requestId` で直ちに交換します: BatterySwap `BatteryIn`（空のバッテリーをスロットへ）と `BatteryOut`（充電済みを取り出し）、それぞれの後にスロットの NotifyEvent `Connector.AvailabilityState`（`Occupied` / `Available`）。スロットはトランザクションがなく、使用可能で、別の交換に使われていない最初の EVSE です。空きがなければ `Rejected` `NoSlotAvailable`（シミュレーター独自の reasonCode）。起動時は EVSE ごとに 1 個の充電済みバッテリーがあり、`Accepted` の時点でバッテリーとスロットを確保します（同時の要求は `NoBatteryAvailable` または別のスロット）。交換中のスロットは使用不可として扱い、そこではトランザクションを開始しません（RequestStartTransaction / Authorize は Unavailable）。交換が始まらなかった確保（応答を送れずセッションが終了した、または先に充電器が停止した）はバッテリーを戻します。充電器の停止時は `BatteryOut` 前に打ち切られた交換のバッテリーも戻し、充電中のバッテリーは充電済みとして数えます。充電中の状態は保存状態（プリチェックのベースライン）に含まれ、復元時は `ready_at` から再開します。ドライバーは充電器設定 `battery_swap_in_delay_s` / `battery_swap_out_delay_s`（既定 0 = 即時。ローカル交換ごとに `in_delay_s` / `out_delay_s`）の後に操作します。BatterySwapCtrlr.Timeout[In]（既定 60 秒、0 = なし）以内に挿入しなければメッセージなしで交換を中止しバッテリーを戻します（S01.FR.02 / S02.FR.05）。差し出したバッテリーを Timeout[Out] 以内に取り出さなければ、そのバッテリーで BatterySwap `BatteryOutTimeout` を送り、スロットを `Available` に戻します（S03.FR.06）。S04: 返却されたバッテリーは SoC から BatterySwapCtrlr.TargetSoc（既定 100）まで `battery_recharge_s` x (TargetSoc - SoC) / 100 秒で再充電され、充電済みに戻ります。充電器設定 `battery_swap_slots`（EVSE id）を指定すると、それらの EVSE は専用のバッテリースロットになります（S04）: 最後のスロット以外は充電済みバッテリーで始まり、車両は使えません（plug / swipe / RequestStartTransaction は拒否）。返却バッテリーは空きスロットに入り、ドライバーは TargetSoc 以上のスロットのバッテリーを受け取ります（S04.FR.05）。各バッテリーはスロットのトランザクションで充電します: `Started` `CablePluggedIn` / `EVConnected`、idToken は BatterySwapCtrlr.IdToken（type `Central`）または ""（`NoAuthorization`）（S04.FR.01〜FR.03）、SoC のメーター値は SampledDataCtrlr の設定どおり（S04.FR.04: TxUpdatedMeasurands に `SoC` を追加）、BatterySwapCtrlr.MaxSoc で `Updated` `EnergyLimitReached` / `SuspendedEVSE`（トランザクションは継続、S04.FR.06）、`BatteryOut` で `Ended` `EVCommunicationLost` / `EVDisconnected` / `Idle`（S04.FR.07）。充電器がオンラインになると、バッテリーのある各スロットでトランザクションを開始します（S04.FR.11）。バッテリーはセッションの EV モデルでバッテリーの SoC から充電し、`swap_batteries` はスロットから算出します。TxStartPoint / TxStopPoint は変更せず（S04.FR.08 / FR.09 は EVConnected を求める）、BatteryCartridgeSoC（S04.FR.12）は報告しません。スナップショットの `battery_swap` にバッテリー数・再充電中のもの・直近の交換（BatterySwap、失敗／オフラインのもの、結果）を表示します。ローカル交換（S01: 先にトークンを認証）は Web UI（バッテリー交換ボタン）、REST `POST /api/chargers/{id}/battery-swap`、MCP `battery_swap` から開始します |
+| RequestBatterySwap | 対応 | 充電済みバッテリーがなければ `Rejected` `NoBatteryAvailable`、あれば `Accepted` とし、CSMS の `requestId` で直ちに交換します: BatterySwap `BatteryIn`（空のバッテリーをスロットへ）と `BatteryOut`（充電済みを取り出し）、それぞれの後にスロットの NotifyEvent `Connector.AvailabilityState`（`Occupied` / `Available`）。スロットはトランザクションがなく、使用可能で、別の交換に使われていない最初の EVSE です。空きがなければ `Rejected` `NoSlotAvailable`（シミュレーター独自の reasonCode）。起動時は EVSE ごとに 1 個の充電済みバッテリーがあり、`Accepted` の時点でバッテリーとスロットを確保します（同時の要求は `NoBatteryAvailable` または別のスロット）。交換中のスロットは使用不可として扱い、そこではトランザクションを開始しません（RequestStartTransaction / Authorize は Unavailable）。交換が始まらなかった確保（応答を送れずセッションが終了した、または先に充電器が停止した）はバッテリーを戻します。充電器の停止時は `BatteryOut` 前に打ち切られた交換のバッテリーも戻し、充電中のバッテリーは充電済みとして数えます。充電中の状態は保存状態（プリチェックのベースライン）に含まれ、復元時は `ready_at` から再開します。ドライバーは充電器設定 `battery_swap_in_delay_s` / `battery_swap_out_delay_s`（既定 0 = 即時。ローカル交換ごとに `in_delay_s` / `out_delay_s`）の後に操作します。BatterySwapCtrlr.Timeout[In]（既定 60 秒、0 = なし）以内に挿入しなければメッセージなしで交換を中止しバッテリーを戻します（S01.FR.02 / S02.FR.05）。差し出したバッテリーを Timeout[Out] 以内に取り出さなければ、そのバッテリーで BatterySwap `BatteryOutTimeout` を送り、スロットを `Available` に戻します（S03.FR.06）。S04: 返却されたバッテリーは SoC から BatterySwapCtrlr.TargetSoc（既定 100）まで `battery_recharge_s` x (TargetSoc - SoC) / 100 秒で再充電され、充電済みに戻ります。充電器設定 `battery_swap_slots`（EVSE id）を指定すると、それらの EVSE は専用のバッテリースロットになります（S04）: 最後のスロット以外は充電済みバッテリーで始まり、車両は使えません（plug / swipe / RequestStartTransaction は拒否）。返却バッテリーは空きスロットに入り、ドライバーは TargetSoc 以上のスロットのバッテリーを受け取ります（S04.FR.05）。各バッテリーはスロットのトランザクションで充電します: `Started` `CablePluggedIn` / `EVConnected`、idToken は BatterySwapCtrlr.IdToken（type `Central`）または ""（`NoAuthorization`）（S04.FR.01〜FR.03）、SoC のメーター値は SampledDataCtrlr の設定どおり（S04.FR.04: TxUpdatedMeasurands に `SoC` を追加）、BatterySwapCtrlr.MaxSoc で `Updated` `EnergyLimitReached` / `SuspendedEVSE`（トランザクションは継続、S04.FR.06）、`BatteryOut` で `Ended` `EVCommunicationLost` / `EVDisconnected` / `Idle`（S04.FR.07）。充電器がオンラインになると、バッテリーのある各スロットでトランザクションを開始します（S04.FR.11）。バッテリーはセッションの EV モデルでバッテリーの SoC から充電し、`swap_batteries` はスロットから算出します。スロットがあると TxCtrlr.TxStartPoint / TxStopPoint はステーション全体で `EVConnected`（S04.FR.08 / FR.09）になり、各スロット EVSE は BatteryCartridge.Available / SoC を持ちます（S04.FR.12）。スナップショットの `battery_swap` にバッテリー数・再充電中のもの・直近の交換（BatterySwap、失敗／オフラインのもの、結果）を表示します。ローカル交換（S01: 先にトークンを認証）は Web UI（バッテリー交換ボタン）、REST `POST /api/chargers/{id}/battery-swap`、MCP `battery_swap` から開始します |
 | NotifyWebPaymentStarted | 対応 | 空の応答を返します（C25.FR.27）。その後 `timeout` 秒間、またはその EVSE 宛て（または evseId なし）の RequestStartTransaction が届くまで、その EVSE はローカルで提示されたトークンを拒否します（`Busy`、C25.FR.22）。Web UI のコネクタカードに期限を表示します |
 
 ステーションから CSMS への新しい 12 メッセージ（BatterySwap、ClosePeriodicEventStream、GetCertificateChainStatus、
@@ -468,10 +468,36 @@ Web UI（OCPP 2.1 の充電器のみ）では **カード決済** はコネク�
 
 ## 非対応の機能 { #not-supported }
 
-以下の機能には対応していません。CSMS からの該当要求には CALLERROR `NotImplemented` を返し、ここに挙げた
-ステーション → CSMS メッセージをステーションが送ることはありません。
+シミュレーターが意図して行わないことを、OCPP バージョンごとの表にまとめます。ISO 15118 / Plug & Charge と
+TLS 1.2 未満は恒久的に非対応で、対応予定はありません。非対応のメッセージを CSMS が要求すると CALLERROR
+`NotImplemented` を返し、非対応のステーション → CSMS メッセージをステーションが送ることはありません。
+「設計どおり」の行は欠落ではなく、引用した仕様要件が求める動作です。
 
-| 機能 | メッセージ / 範囲 | 認証事前チェック |
+### OCPP 1.6J { #not-supported-16 }
+
+| 機能 | 動作 | 理由 / 仕様 |
 |---|---|---|
-| ISO 15118 / Plug & Charge（OCPP 経由の V2G、有償規格） | Get15118EVCertificate、GetCertificateStatus、GetCertificateChainStatus（2.1）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、契約証明書、ISO 15118-20 の再ネゴシエーション。TriggerMessage の SignV2GCertificate / SignCombinedCertificate / SignV2G20Certificate（2.1）は `NotImplemented` | TC_A_12、TC_C_50 / 51 / 52、TC_K_53 / 55 / 57 / 58 / 59、TC_M_15 は対象外 |
-| TLS 1.2 未満 | セキュリティプロファイル 2 / 3 は TLS 1.2 以上のみ | TC_A_06 は対象外 |
+| ISO 15118 / Plug & Charge | 非対応：Plug & Charge の DataTransfer メッセージも契約証明書もありません | 有償の ISO 規格。OCPP 1.6 自体には ISO 15118 のメッセージがありません。恒久的に非対応 |
+| TLS 1.2 未満 | 非対応：セキュリティプロファイル 2 / 3 は TLS 1.2 以上のみ | Security Whitepaper：TLS 1.2 以上。恒久的に非対応 |
+| インストール中の UpdateFirmware | 設計どおり：上の UpdateFirmware 行のとおりに扱います | OCPP 1.6 §5.19 / §6.56：UpdateFirmware.conf にはフィールドがなく、更新中の要求について仕様の規定はありません |
+| DC での `meter.phase_values` | 設計どおり：無視。DC の計測値に相はありません | DC には相がありません |
+
+### OCPP 2.0.1 { #not-supported-201 }
+
+| 機能 | 動作 | 理由 / 仕様 |
+|---|---|---|
+| ISO 15118 / Plug & Charge（OCPP 経由の V2G） | 非対応：Get15118EVCertificate、V2G / 契約証明書の GetCertificateStatus（ステーション自身の証明書は対応、M06）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、契約証明書。TriggerMessage の SignV2GCertificate / SignCombinedCertificate は `NotImplemented`（F06.FR.08） | ISO 15118 の EXI メッセージを使う有償の ISO 規格。プレチェックの TC_A_12, TC_C_50 / 51 / 52, TC_K_53 / 55 / 57 / 58 / 59, TC_M_15 / 26 / 28 は `not_supported`。恒久的に非対応 |
+| TLS 1.2 未満 | 非対応：セキュリティプロファイル 2 / 3 は TLS 1.2 以上のみ | Part 2 のセキュリティプロファイル：TLS 1.2 以上。プレチェックの TC_A_06 は `not_supported`。恒久的に非対応 |
+| 1 つのプロファイルに複数の `chargingSchedule` | 設計どおり：SetChargingProfile は `Rejected` | K01.FR.34：複数のスケジュールは ISO 15118 の場合のみ |
+| DC での `meter.phase_values` | 設計どおり：無視。DC の計測値に相はありません | DC には相がありません |
+
+### OCPP 2.1 { #not-supported-21 }
+
+| 機能 | 動作 | 理由 / 仕様 |
+|---|---|---|
+| ISO 15118 / Plug & Charge（ISO 15118-20 を含む OCPP 経由の V2G） | 非対応：2.0.1 と同じものに加え、GetCertificateChainStatus、ISO 15118-20 の再ネゴシエーション、TriggerMessage の SignV2G20Certificate（`NotImplemented`） | 有償の ISO 規格。恒久的に非対応 |
+| TLS 1.2 未満 | 非対応：セキュリティプロファイル 2 / 3 は TLS 1.2 以上のみ | Part 2 のセキュリティプロファイル：TLS 1.2 以上。恒久的に非対応 |
+| 1 つのプロファイルに複数の `chargingSchedule` | 設計どおり：SetChargingProfile は `Rejected` | K01.FR.34：複数のスケジュールは ISO 15118 の場合のみ |
+| 未知の MessageTypeId のフレーム | 設計どおり：無視し、CALLERROR は返しません（2.0.1 では CALLERROR を返します） | Part 4 §4.1.3 / §4.4：「SHALL ignore the message payload」 |
+| `battery_swap_slots` なしのバッテリー交換トランザクション | 設計どおり：S04 のスロットのトランザクションには設定したスロット EVSE が必要。スロットがなければ交換そのもの（S01〜S03）だけが動きます | S04 ユースケースの Remark(s)：各バッテリースロットは論理 EVSE |
+| DC での `meter.phase_values` | 設計どおり：無視。DC の計測値に相はありません | DC には相がありません |
