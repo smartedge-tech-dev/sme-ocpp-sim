@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Requires sme-sim-common **==2.0.0rc1** (exact pin; `==2.0.0` once released). User-visible changes:
+- Requires sme-sim-common **==2.0.0rc4** (exact pin; `==2.0.0` once released). User-visible changes:
   - `POST /api/simulation`: `running` must be a JSON boolean and `time_scale` a JSON number (`"false"`, `0`, `"5"`
     are `400`).
   - A key given twice in a YAML / JSON config is an error naming its line (`400` for `PUT /api/config`, a load
@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     (common's config edit lock).
   - Pause and time scale set at run time never reach the saved file (common's clock rule
     replaces OCPP's own).
+  - Undoing a charger delete after other edits restores the charger exactly as written, with its comments; in a
+    `.json` config it keeps its own key order.
+  - `PUT /api/config`: an error raised while applying the configuration names its path and line when it can be
+    located.
 - Layout-preserving save (sme-sim-common 1.5.1): saving the configuration (File > Save, `POST /api/config/save`) and every
   regenerated config text (device edits, undo, imports, a masked `PUT /api/config`) now merge the configuration
   into the file node by node instead of replacing each changed top-level block: only the values that changed are

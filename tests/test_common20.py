@@ -1,5 +1,5 @@
 """sme-sim-common 2.0 integration (#28 undo restores the text, #29 a .json config stays JSON, #42 config edit lock,
-rc1 strict inputs).
+rc1 strict inputs, rc2-rc4 #52 / #53 / #57).
 
 * Undo of a charger delete with nothing changed in between puts ``config_text`` back byte for byte; after another
   edit the charger comes back with its own lines (comments included).
@@ -8,6 +8,10 @@ rc1 strict inputs).
   ChangeConfiguration persistence) while an edit holds it is copied once the edit is done.
 * rc1 rejects lenient ``/api/simulation`` values, duplicate keys, an empty ``PUT /api/config`` and unknown behavior
   parameters with 400.
+* #52: undo of a delete after another edit restores the deleted charger's lines verbatim (comments included); the
+  only line changed against the original text is the other edit's.
+* #57: in a ``.json`` config the restored charger keeps its own key order and the file stays JSON.
+* #53: an error raised by ``engine.reload`` for a whole-file ``PUT /api/config`` is located (path and line).
 """
 
 import asyncio
@@ -22,7 +26,7 @@ from sme_ocpp_sim.config import SimConfig, parse_text
 from sme_ocpp_sim.engine import OcppEngine
 from sme_ocpp_sim.web import create_app
 
-from test_common15 import CONFIG_TEXT, save, setup  # noqa: F401 - fixture
+from test_common15 import CONFIG_TEXT, changed_lines, save, setup  # noqa: F401 - fixture
 
 
 def test_undo_of_a_delete_restores_the_text_byte_for_byte(setup):  # noqa: F811
@@ -101,3 +105,55 @@ def test_strict_config_puts(setup):  # noqa: F811
         r = client.put("/api/devices/CP16/points/grid_voltage_v/behavior", json={"behavior": bad})
         assert r.status_code == 400, r.text
     assert "behaviors" not in engine.config_text
+
+
+MIDDLE_CHARGER = CONFIG_TEXT[CONFIG_TEXT.index("  # middle charger"):CONFIG_TEXT.index("  # last charger")]
+
+
+def test_undo_after_another_edit_restores_the_deleted_charger_verbatim(setup):  # noqa: F811 - #52
+    client, engine, _ = setup
+    r = client.delete("/api/devices/CP201")
+    assert r.status_code == 200 and MIDDLE_CHARGER not in engine.config_text
+    assert client.patch("/api/chargers/CP16/settings", json={"id_tags": ["TAG1", "TAG2"]}).status_code == 200
+    assert client.post(f"/api/undo/{r.json()['undo']}").status_code == 200
+    assert MIDDLE_CHARGER in engine.config_text
+    diff = changed_lines(CONFIG_TEXT, engine.config_text)
+    assert len(diff) == 2 and all("id_tags" in d for d in diff), diff
+
+
+def test_json_undo_after_another_edit_keeps_the_restored_key_order(tmp_path):  # #57
+    data = yaml.safe_load(CONFIG_TEXT)
+    middle = data["chargers"][1]
+    data["chargers"][1] = {k: middle[k] for k in ("evses", "password", "ocpp_version", "id")}  # not the model order
+    path = tmp_path / "sim.json"
+    text = json.dumps(data, indent=2) + "\n"
+    path.write_text(text, encoding="utf-8")
+    engine = OcppEngine(SimConfig.model_validate(data), config_text=text, config_path=path)
+    with TestClient(create_app(engine, path)) as client:
+        r = client.delete("/api/devices/CP201")
+        assert r.status_code == 200
+        assert client.patch("/api/chargers/CP-LAST/settings", json={"id_tags": ["A"]}).status_code == 200
+        assert client.post(f"/api/undo/{r.json()['undo']}").status_code == 200
+        out = save(client, path)
+    saved = json.loads(out)  # still JSON
+    assert [c["id"] for c in saved["chargers"]] == ["CP16", "CP201", "CP-LAST"]
+    assert list(saved["chargers"][1]) == ["evses", "password", "ocpp_version", "id"]
+    assert saved["chargers"][1] == data["chargers"][1]
+    assert saved["chargers"][2]["id_tags"] == ["A"]
+
+
+def test_reload_error_of_a_config_put_is_located(setup, monkeypatch):  # noqa: F811 - #53
+    client, engine, _ = setup
+    bad = CONFIG_TEXT.replace("connectors: 2", "connectors: 0")
+    original = engine.validate_config
+
+    def failing(config):  # a ValidationError raised under engine.reload (parse already passed)
+        original(config)
+        SimConfig.model_validate(yaml.safe_load(bad))
+
+    monkeypatch.setattr(engine, "validate_config", failing)
+    r = client.put("/api/config", content=CONFIG_TEXT.replace("vendor: \"Acme\"", "vendor: \"Acme2\""))
+    assert r.status_code == 400, r.text
+    detail = r.json()["error_details"][0]
+    assert detail["path"] == "chargers[CP16].connectors" and detail["line"] == 12, detail
+    assert engine.config_text == CONFIG_TEXT

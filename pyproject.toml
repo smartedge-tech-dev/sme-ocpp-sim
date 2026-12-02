@@ -21,7 +21,7 @@ dependencies = [
   # [xlsx] = openpyxl for the Excel import / export of the charger list (v0.2 M10); 1.2.1+ quotes formula-like
   # texts on export and caps import size / rows. [mcp] = the official mcp SDK for the POST /mcp endpoint (v0.2.2).
   # 1.5.1+: layout-preserving config save (merge_yaml_text with normalize) and located config errors.
-  "sme-sim-common[xlsx,mcp]==2.0.0rc1",
+  "sme-sim-common[xlsx,mcp]==2.0.0rc4",
   "fastapi>=0.110",
   "uvicorn[standard]",
   "pydantic>=2",
