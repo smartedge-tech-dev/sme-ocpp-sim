@@ -135,6 +135,9 @@ PRESET_PROFILES: Dict[str, Tuple[float, SocSpec]] = {
     "suv-90kwh": (1.0, SocSpec("normal", 10, 80, mean=40, sd=15)),
     "phev-12kwh": (1.0, SocSpec("uniform", 0, 40)),
     "van-75kwh": (1.0, SocSpec("normal", 5, 70, mean=30, sd=10)),
+    # weight 0: not drawn by the default pool (v0.8), so a seeded pool draws what it drew before; choose it with
+    # session.ev_model or an ev_models entry
+    "phev-dc-20kwh": (0.0, SocSpec("uniform", 0, 40)),
 }
 
 #: ``(model, weight, initial SoC or None, target SoC or None)``; ``None`` = the charger's session value.

@@ -105,7 +105,10 @@ reported later). GetChargingProfiles reports these profiles with source `EMS`, t
 While a transaction runs, a change of the external limit that changes the rate the EVSE may charge at also
 queues a TransactionEvent `Updated` with `ChargingRateChanged` (K11.FR.04 / K13.FR.03).
 
-OCPP 1.6 has no external limits and answers 400.
+OCPP 1.6 has no external-constraints profile and no NotifyChargingLimit / ClearedChargingLimit (v0.8): the same
+call sets a local limit of the connector (0 = the charge point, which caps every connector too). It caps the power
+and shows in GetCompositeSchedule (1.6 §5.7: "possible local limits present in the Charge Point"); nothing is
+sent to the CSMS and GetChargingProfiles does not list it.
 
 In the web UI the Smart Charging panel of a 2.0.1 charger has an **External limit (EMS)** row: pick the whole
 station (0) or an EVSE, enter a limit in W and press Set, or press Remove. The external constraints profile then

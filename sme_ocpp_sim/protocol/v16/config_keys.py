@@ -44,6 +44,8 @@ _BOOL, _INT, _CSL = KeyType.BOOL, KeyType.INT, KeyType.CSL
 SUPPORTED_MEASURANDS = frozenset(m.value for m in (Measurand.energy_active_import_register, Measurand.power_active_import,
                                                    Measurand.current_import, Measurand.voltage, Measurand.soc))
 _MEASURANDS = SUPPORTED_MEASURANDS
+#: Reported in addition when the charger has the ``thermal`` model (v0.8); only then a CSMS may configure it.
+THERMAL_MEASURANDS = SUPPORTED_MEASURANDS | {Measurand.temperature.value}
 _PROFILES = frozenset({"Core", "FirmwareManagement", "LocalAuthListManagement", "Reservation",
                        "SmartCharging", "RemoteTrigger"})
 

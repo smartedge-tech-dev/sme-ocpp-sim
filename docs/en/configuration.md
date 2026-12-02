@@ -176,6 +176,7 @@ charger's `session.target_soc`):
 | `suv-90kwh` | 90 kWh, 11 kW, 16 A, 3 phases | 1 | normal 40 ± 15, 10–80 % |
 | `phev-12kwh` | 12 kWh, 3.2 kW, 16 A, 1 phase | 1 | uniform 0–40 % |
 | `van-75kwh` | 75 kWh, 11 kW, 16 A, 3 phases, efficiency 0.88 | 1 | normal 30 ± 10, 5–70 % |
+| `phev-dc-20kwh` | 20 kWh, 3.7 kW, 16 A, 1 phase; DC (CHAdeMO class) 22 kW, 60 A, 300–390 V | 0 (not in the default pool: choose it with `session.ev_model` or `ev_models`) | uniform 0–40 % |
 
 ## chargers
 
@@ -216,6 +217,10 @@ charger's `session.target_soc`):
 | `grid_voltage_v` | `null` | Grid voltage in V at start, in the terms of `voltage_v` (line-to-line with `line_to_line`; 0 < value <= 1000); `null` = `voltage_v`, the nominal. OCPP 2.1 DER VoltWatt / VoltVar curves act on it (x = % of `voltage_v`) and the meter Voltage samples follow it (the power model keeps `voltage_v` for the current / power conversion). Changed at run time by the scenario action `set_voltage`, `POST /api/grid/voltage` or the MCP tool `set_voltage` (back to this value with no `v` / `null`). Not used by OCPP 1.6 / 2.0.1 |
 | `ramp_up_w_per_s` | none | Power ramp-up in W per simulated second (none = step change) |
 | `ramp_down_w_per_s` | none | Power ramp-down (none = step change, so a lowered limit applies within one tick) |
+| `shared_max_power_w` | none | Power limit shared by all EVSEs / connectors of the charger (W, v0.8; any OCPP version, AC or DC). None = each EVSE draws up to its own `max_power_w` (as before). An EVSE's demand is what it would draw without this limit (its `max_power_w`, the `available_power_w` channel, the thermal derating, its Smart Charging limit or 2.1 setpoint / LocalLoadBalancing, and what the EV accepts); the limit splits the demands as `power_sharing` says. Meter values follow the shared power. Also caps the station maximum (2.0.1 / 2.1 evseId 0, 1.6 GetCompositeSchedule connector 0) |
+| `power_sharing` | `equal` | `equal`: water-filling, every EVSE gets an equal share and what one does not need goes to the others. `first_come`: the EVSE that started drawing first gets its full demand, the next one the rest |
+| `min_power_per_evse_w` | `0` | An EVSE whose share would be below this (or below its demand, if smaller) gets 0 W (SuspendedEVSE) and its share goes to the others; with `equal` the latest arrival goes without first. Must not exceed `shared_max_power_w` |
+| `thermal` | none | Thermal derating (v0.8), off by default. One temperature for the charger: it moves toward `ambient_c` (25) + `c_per_kw` (1.0 K/kW) x the total kW with the time constant `time_constant_s` (600), starting at `initial_c` (none = ambient). From `derate_start_c` (60) to `derate_end_c` (80) every EVSE's `max_power_w` and `shared_max_power_w` scale down linearly to `derate_min_pct` (25) %. The temperature is reported as the measurand `Temperature` (unit `Celsius`, location `Body`) when the CSMS configures it: 1.6 MeterValuesSampledData / AlignedData / StopTxn*Data accept it only with this model; 2.0.1 / 2.1 list it in the valuesList of the SampledDataCtrlr / AlignedDataCtrlr measurand variables |
 | `session.ev_model` | `compact-40kwh` | The EV plugged into the connectors (preset or `ev_models` id), or `pool`: each transaction draws one from the [vehicle pool](#vehicle-pool) |
 | `session.initial_soc` | `30.0` | SoC (%) at the start of every transaction (with `pool`: the default of the `ev_models` entries without `initial_soc`) |
 | `session.target_soc` | `90.0` | When reached, the EV stops accepting power (SuspendedEV) |
@@ -395,8 +400,9 @@ Charger templates: see [Excel and templates](excel-templates.md).
 the EVSE's `max_power_w`); the battery voltage rises linearly with SoC (`battery_voltage_v`). Meter values (1.6 / 2.0.1
 / 2.1): `Voltage` = battery voltage (0 V while no EV charges), `Current.Import` = P / V, `Power.Active.Import`, `SoC`,
 never per phase (`meter.phase_values` is ignored on DC). A Smart Charging limit in A becomes W with the battery
-voltage (A x V); W limits apply as they are. Not modelled: power sharing between the guns of a charger, thermal
-derating, ISO 15118 (never).
+voltage (A x V); W limits apply as they are. `meter.phase_values` does not apply to DC by design: a DC
+output has no phases. Power sharing between the guns: `shared_max_power_w`; thermal derating: `thermal`. Not
+modelled: ISO 15118 (never).
 
 **Unbalanced load.** An EV model with `phase_split` draws unequal per-phase currents: the per-phase
 `Current.Import` (and on 2.1 `Power.Active.Import`) values follow the split; an A limit (1.6 / 2.0.1 / 2.1 totals)

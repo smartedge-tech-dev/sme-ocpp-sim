@@ -209,7 +209,7 @@ def test_wire_round_trip_keeps_every_schedule():
 # --------------------------------------------------------------------------------------------- Web API
 
 
-def test_web_external_limit_201_and_not_supported_for_16(tmp_path):
+def test_web_external_limit_201_and_local_limit_for_16(tmp_path):
     from fastapi.testclient import TestClient
 
     from sme_ocpp_sim.web import create_app
@@ -231,7 +231,8 @@ def test_web_external_limit_201_and_not_supported_for_16(tmp_path):
         assert client.post("/api/chargers/A/external-limit", json={"connector": 3, "limit_w": 1}).status_code == 400
         assert client.post("/api/chargers/A/external-limit", json={"limit_w": -1}).status_code == 400
         r = client.post("/api/chargers/B/external-limit", json={"connector": 1, "limit_w": 3000})
-        assert r.status_code == 400 and "not supported by OCPP 1.6" in r.text
+        assert r.status_code == 200, r.text  # 1.6 (v0.8): a local limit, shown in the composite schedule
+        assert client.get("/api/chargers/B/composite?connector=1&unit=W").json()["periods"][0]["limit"] == 3000.0
 
 
 # --------------------------------------------------------------------------------------------- batch B rules (#42)

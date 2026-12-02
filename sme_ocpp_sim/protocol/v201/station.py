@@ -397,7 +397,7 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ...charging import power
 from ...charging.ev import EvModel, Vehicle
@@ -447,6 +447,7 @@ from .profiles import (REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT, ChargingPro
 log = logging.getLogger(__name__)
 
 ENERGY, POWER, CURRENT, VOLTAGE, SOC = dm.ENERGY, dm.POWER, dm.CURRENT, dm.VOLTAGE, dm.SOC
+TEMPERATURE = dm.TEMPERATURE
 POWER_DECIMALS = 1
 #: O01 display order of the message priorities (AlwaysFront, InFront, NormalCycle).
 _MESSAGE_RANK = {p.value: i for i, p in enumerate(MessagePriorityEnumType)}
@@ -454,6 +455,14 @@ CURRENT_DECIMALS = 3
 SOC_DECIMALS = 1
 LOCATION = "Outlet"
 SOC_LOCATION = "EV"
+
+
+def temperature_samples(host: Any, measurands: Iterable[str]) -> List[d.Sample]:
+    """The charger temperature (option ``thermal``, v0.8) as measurand ``Temperature`` when it is configured."""
+    t = getattr(host, "temperature_c", None)
+    if t is None or TEMPERATURE not in measurands:
+        return []
+    return [d.Sample(TEMPERATURE, round(t, 1), "Celsius", location="Body")]
 #: The NotifyEvent sent with each clock-aligned MeterValues (TC_J_01 / TC_J_02_CSMS, see the module docstring).
 FISCAL_METERING = "FiscalMetering"
 FISCAL_REGISTER = "EnergyImportRegister"
@@ -871,8 +880,8 @@ class Station201(VersionStation):
     def _hw(self, e: _Evse) -> Dict[str, Any]:
         """``host.step_power`` keywords for an EVSE with its own limit / supply (none otherwise)."""
         if self.cfg.evses is None:
-            return {}
-        return {"evse_max_w": self._hw_max_w(e), "supply": self._sup(e)}
+            return {"evse": e.id}
+        return {"evse_max_w": self._hw_max_w(e), "supply": self._sup(e), "evse": e.id}
 
     async def on_online(self) -> None:
         # Bring every state up to date first (a transaction may have ended while offline), then report.
@@ -1271,7 +1280,7 @@ class Station201(VersionStation):
         ``meter.phase_values`` asks for one value per phase (SampledValue.phase). A DC EVSE reports the DC
         Voltage (battery) / Current.Import once (0 V when no EV charges)."""
         if self._sup(e).dc:
-            return self._faults(e).noisy(self._dc_samples(e, measurands))
+            return self._faults(e).noisy(self._dc_samples(e, measurands) + temperature_samples(self.host, measurands))
         r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
         watts = r.power_active_import_w if r else 0.0
         amps = r.current_import_a if r else 0.0
@@ -1297,6 +1306,7 @@ class Station201(VersionStation):
                 out.append(d.Sample(name, self._sup(e).voltage_v, "V", location=LOCATION))
             elif name == SOC and r is not None:
                 out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
+        out += temperature_samples(self.host, measurands)
         return self._faults(e).noisy(self._scale_voltage(out))  # scaled before the meter faults, which then override exactly
 
     def _dc_samples(self, e: _Evse, measurands: Sequence[str]) -> List[d.Sample]:

@@ -108,7 +108,7 @@ def test_weighted_override_keeps_only_listed_ids():
 
 
 def test_build_pool_presets_and_overrides():
-    assert set(PRESET_PROFILES) == set(PRESETS) and len(PRESETS) == 6
+    assert set(PRESET_PROFILES) == set(PRESETS) and len(PRESETS) == 7
     custom = EvModel("compact-40kwh", capacity_kwh=41, max_ac_w=6000, max_current_a=30)
     pool = build_pool([(custom, 5, None, None), (EV_A, 1, SocSpec.fixed(10), None)],
                       initial_soc_pct=25, target_soc_pct=85)

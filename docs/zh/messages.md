@@ -433,4 +433,3 @@ Web UI 中（仅 OCPP 2.1 充电桩）**刷卡支付** 是 connector 的按钮�
 | ISO 15118 / Plug & Charge（经 OCPP 的 V2G，付费标准） | Get15118EVCertificate、GetCertificateStatus、GetCertificateChainStatus（2.1）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、合同证书、ISO 15118-20 重新协商；TriggerMessage 的 SignV2GCertificate / SignCombinedCertificate / SignV2G20Certificate（2.1）应答 `NotImplemented` | TC_A_12、TC_C_50 / 51 / 52、TC_K_53 / 55 / 57 / 58 / 59、TC_M_15 不覆盖 |
 | 低于 1.2 的 TLS | 安全配置 2 / 3 只使用 TLS 1.2 及以上 | TC_A_06 不覆盖 |
 | FTP / SFTP 文件传输 | `maintenance.real_transfer` 只走 HTTP(S)；`ftp://` / `sftp://` 地址会失败（DownloadFailed / UploadFailure） | - |
-| DC 枪间功率分配、温度降额 | 每个 DC EVSE 各有自己的 `max_power_w` | - |

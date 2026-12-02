@@ -524,6 +524,31 @@ class EvseConfig(StrictModel):
         return self
 
 
+class ThermalConfig(StrictModel):
+    """Thermal derating of the charger (v0.8, simulator-only; :mod:`.charging.thermal`). One temperature for the
+    charger: it rises toward ``ambient_c + c_per_kw * total kW`` with the time constant ``time_constant_s`` and
+    falls back toward ``ambient_c`` when the power drops. Above ``derate_start_c`` every EVSE's hardware limit (and
+    ``shared_max_power_w``) is scaled down linearly, to ``derate_min_pct`` % at ``derate_end_c`` and above. The
+    temperature is reported as the MeterValues measurand ``Temperature`` (location ``Body``, unit ``Celsius``)
+    when the CSMS configures it."""
+
+    ambient_c: float = Field(25.0, ge=-50, le=60)
+    #: Starting temperature; ``None`` = ``ambient_c``.
+    initial_c: Optional[float] = Field(None, ge=-50, le=200)
+    #: Steady-state temperature rise per kW of total power (thermal resistance, K/kW).
+    c_per_kw: float = Field(1.0, ge=0)
+    time_constant_s: float = Field(600.0, gt=0)
+    derate_start_c: float = 60.0
+    derate_end_c: float = 80.0
+    derate_min_pct: float = Field(25.0, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _range(self) -> "ThermalConfig":
+        if self.derate_end_c <= self.derate_start_c:
+            raise ValueError("thermal: derate_end_c must be above derate_start_c")
+        return self
+
+
 #: Connector types that only carry DC (CCS Combo 1 / 2, CHAdeMO = cG105, ChaoJi): an EVSE whose connectors all have
 #: one of them is a DC EVSE unless its ``current_type`` says otherwise.
 DC_CONNECTOR_TYPES = frozenset({"cCCS1", "cCCS2", "cG105", "cChaoJi"})
@@ -661,6 +686,14 @@ class ChargerConfig(StrictModel):
     #: Power ramp in W per simulated second (``None`` = step change).
     ramp_up_w_per_s: Optional[float] = Field(None, gt=0)
     ramp_down_w_per_s: Optional[float] = Field(None, gt=0)
+    #: Charger-level power limit shared by all EVSEs (v0.8, :mod:`.charging.sharing`); ``None`` = none, every EVSE
+    #: draws up to its own hardware limit (as before). ``power_sharing``: ``equal`` (water-filling) or
+    #: ``first_come`` (arrival order); an EVSE that would get less than ``min_power_per_evse_w`` gets 0 W.
+    shared_max_power_w: Optional[float] = Field(None, gt=0)
+    power_sharing: Literal["equal", "first_come"] = "equal"
+    min_power_per_evse_w: float = Field(0.0, ge=0)
+    #: Thermal derating model (v0.8); ``None`` = off.
+    thermal: Optional[ThermalConfig] = None
     session: SessionConfig = Field(default_factory=SessionConfig)
     #: Default for MeterValueSampleInterval when ``config_keys`` does not set it (``None`` = key table default).
     meter_sample_interval_s: Optional[int] = Field(None, ge=0)
@@ -719,6 +752,8 @@ class ChargerConfig(StrictModel):
         if len(set(slots)) != len(slots) or any(s > self.evse_count for s in slots):
             raise ValueError(f"charger {self.id!r}: battery_swap_slots must be distinct EVSE ids 1..{self.evse_count} "
                              f"(got {slots})")
+        if self.shared_max_power_w is not None and self.min_power_per_evse_w > self.shared_max_power_w:
+            raise ValueError(f"charger {self.id!r}: min_power_per_evse_w must not exceed shared_max_power_w")
         if self.evses is None:
             return self
         if "connectors" in self.model_fields_set:
@@ -785,8 +820,9 @@ class ChargerConfig(StrictModel):
 
     @property
     def station_max_power_w(self) -> float:
-        """The sum of the EVSE hardware limits."""
-        return sum(self.evse_max_power_w(i) for i in range(1, self.evse_count + 1))
+        """The sum of the EVSE hardware limits, capped by ``shared_max_power_w``."""
+        total = sum(self.evse_max_power_w(i) for i in range(1, self.evse_count + 1))
+        return total if self.shared_max_power_w is None else min(total, self.shared_max_power_w)
 
     @model_serializer(mode="wrap")
     def _without_template_values(self, handler, info: SerializationInfo):

@@ -97,8 +97,10 @@ GetChargingProfiles（EVSE と `chargingLimitSource` ごとに 1 通の ReportCh
 ステーションに ChargingStationExternalConstraints プロファイル（stackLevel 0、W の 1 期間、負のプロファイル id）を
 設定し、NotifyChargingLimit（`chargingLimitSource` `EMS`）を送信します。解除すると ClearedChargingLimit を送信します。
 どちらも Boot が受理されている間だけ送信されます（オフラインで設定した値は適用されますが後から報告されません）。
-GetChargingProfiles はこれらを source `EMS`、CSMS のものを `CSO` として報告します。OCPP 1.6 には外部制限値がなく
-400 を返します。
+GetChargingProfiles はこれらを source `EMS`、CSMS のものを `CSO` として報告します。OCPP 1.6 には外部制約
+プロファイルも NotifyChargingLimit / ClearedChargingLimit もないため（v0.8）、同じ呼び出しでコネクタのローカル制限値
+（0 = 充電器全体。各コネクタも制限）を設定します。電力を制限し GetCompositeSchedule に反映されます（1.6 §5.7 の
+local limits）。CSMS には何も送らず、GetChargingProfiles にも出ません。
 
 トランザクション中に外部制限値の変更で EVSE の充電レートが変わると、TransactionEvent `Updated`（`ChargingRateChanged`）
 も送信キューに入ります（K11.FR.04 / K13.FR.03）。

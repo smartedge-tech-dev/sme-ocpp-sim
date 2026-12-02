@@ -37,7 +37,7 @@ from typing import Any, Awaitable, Callable, Coroutine, Dict, List, Optional, Se
 from sme_sim_common.behaviors import make_behavior
 
 from ..trace.format import url_path
-from ..charging import power
+from ..charging import power, sharing, thermal
 from ..charging.ev import PRESETS, EvModel, Vehicle
 from ..charging.power import AcSupply, PowerState
 from ..charging.vehicles import VehiclePool, build_pool, stream_rng
@@ -165,6 +165,14 @@ class ChargerRuntime:
         self._boot_kick = asyncio.Event()
         self._reset_done = asyncio.Event()
         self._abort = asyncio.Event()  # a session task failed unexpectedly: drop the connection
+        # v0.8 power sharing / thermal derating: per EVSE (demand W, |power| W, power round) of the last step, in
+        # arrival order; an EVSE not stepped in this or the previous power round no longer counts.
+        self._evse_draw: Dict[int, Tuple[float, float, int]] = {}
+        self._power_round = 0
+        th = cfg.thermal
+        #: Charger temperature (option ``thermal``), ``None`` when the model is off.
+        self.temperature_c: Optional[float] = (
+            None if th is None else (th.initial_c if th.initial_c is not None else th.ambient_c))
 
         #: The CSMS url this charger connects to (before the station: a station may read it).
         self.csms_url = csms_url
@@ -631,19 +639,72 @@ class ChargerRuntime:
 
     def step_power(self, pw: PowerState, dt_s: float, evse_limit_w: Optional[float],
                    vehicle: Optional[Vehicle] = None, *, setpoint_w: Optional[float] = None,
-                   evse_max_w: Optional[float] = None, supply: Optional[AcSupply] = None) -> PowerState:
+                   evse_max_w: Optional[float] = None, supply: Optional[AcSupply] = None,
+                   evse: Optional[int] = None) -> PowerState:
+        """One power model step of EVSE ``evse`` (1.6: the connector). Caps of its hardware limit, in order: the
+        ``available_power_w`` channel (each EVSE), the thermal derating factor, then its share of
+        ``shared_max_power_w`` (:mod:`..charging.sharing`; the smart-charging limit / setpoint are part of its
+        demand, so the shared limit splits what the EVSEs would draw under them)."""
         ev, target = (vehicle.ev, vehicle.target_soc_pct) if vehicle else (self.ev, self.cfg.session.target_soc)
         hw_w = self.cfg.max_power_w if evse_max_w is None else evse_max_w
         available = self.channels.get("available_power_w")
         if available is not None:  # behaviors: the power available to each EVSE caps its hardware maximum
             hw_w = min(hw_w, max(0.0, available))
-        return power.step(pw, dt_s=dt_s, ev=ev, target_soc_pct=target,
-                          evse_limit_w=evse_limit_w,
-                          evse_max_w=hw_w, ev_limit_w=self.channels.get("ev_max_power_w"),
-                          supply=self.supply if supply is None else supply,
-                          ramp_up_w_per_s=self.cfg.ramp_up_w_per_s,
-                          ramp_down_w_per_s=self.cfg.ramp_down_w_per_s, time_scale=self._time_scale,
-                          setpoint_w=setpoint_w)
+        factor = self.derate_factor()
+        hw_w *= factor
+        kw: Dict[str, Any] = dict(ev=ev, target_soc_pct=target, evse_limit_w=evse_limit_w,
+                                  ev_limit_w=self.channels.get("ev_max_power_w"),
+                                  supply=self.supply if supply is None else supply,
+                                  ramp_up_w_per_s=self.cfg.ramp_up_w_per_s,
+                                  ramp_down_w_per_s=self.cfg.ramp_down_w_per_s, time_scale=self._time_scale,
+                                  setpoint_w=setpoint_w)
+        key = 0 if evse is None else evse
+        shared = self.cfg.shared_max_power_w
+        demand = 0.0
+        if shared is not None:
+            demand = abs(power.step(pw, dt_s=0.0, evse_max_w=hw_w, **kw).target_w)  # dry run: no time passes
+            self._note_draw(key, demand, abs(pw.power_w))
+            alloc = sharing.allocate(shared * factor, [(k, v[0]) for k, v in self._evse_draw.items()],
+                                     self.cfg.power_sharing, self.cfg.min_power_per_evse_w)
+            hw_w = min(hw_w, alloc.get(key, 0.0))
+        out = power.step(pw, dt_s=dt_s, evse_max_w=hw_w, **kw)
+        if shared is not None or self.cfg.thermal is not None:
+            self._note_draw(key, demand, abs(out.power_w))
+        return out
+
+    def _note_draw(self, key: int, demand_w: float, power_w: float) -> None:
+        """Record an EVSE's demand / power for this round; an EVSE that draws nothing leaves the arrival order."""
+        r = self._power_round
+        self._evse_draw = {k: v for k, v in self._evse_draw.items() if v[2] >= r - 1}  # drop stale EVSEs
+        if demand_w <= 0 and power_w <= 0:
+            self._evse_draw.pop(key, None)
+        else:  # a newcomer goes last; an update keeps its place (dict order = arrival order)
+            self._evse_draw[key] = (demand_w, power_w, r)
+
+    def total_power_w(self) -> float:
+        """The absolute power of every EVSE drawing power (shared limit / thermal model on)."""
+        r = self._power_round
+        return sum(v[1] for v in self._evse_draw.values() if v[2] >= r - 1)
+
+    def derate_factor(self) -> float:
+        th = self.cfg.thermal
+        if th is None or self.temperature_c is None:
+            return 1.0
+        return thermal.derate_factor(self.temperature_c, start_c=th.derate_start_c, end_c=th.derate_end_c,
+                                     min_pct=th.derate_min_pct)
+
+    def step_thermal(self, sim_dt_s: float) -> Optional[float]:
+        """Advance the charger temperature by ``sim_dt_s`` simulated seconds at the current total power and start
+        the next power round (the tick loop calls it after each tick)."""
+        total_w = self.total_power_w()
+        self._power_round += 1
+        th = self.cfg.thermal
+        if th is None or self.temperature_c is None:
+            return None
+        self.temperature_c = thermal.step_temperature(
+            self.temperature_c, ambient_c=th.ambient_c, c_per_kw=th.c_per_kw, time_constant_s=th.time_constant_s,
+            power_w=total_w, sim_dt_s=sim_dt_s)
+        return self.temperature_c
 
     def step_behaviors(self, sim_dt_s: float) -> Dict[str, float]:
         """Advance the ``behaviors`` by ``sim_dt_s`` simulated seconds and apply the new channel values: the power
@@ -908,6 +969,8 @@ class ChargerRuntime:
                 if self._behaviors and not self._paused:
                     self.step_behaviors(self._tick_s * self._time_scale)
                 self.station.tick()
+                if not self._paused:
+                    self.step_thermal(self._tick_s * self._time_scale)
             except Exception:  # a local bug must not stop the power model for the rest of the session
                 log.exception("%s: power model tick failed", self.cfg.id)
 
@@ -990,5 +1053,6 @@ class ChargerRuntime:
             "security_profile": self.transport.security_profile,
             "impaired": self.impaired,
             "drops": self.drops,
+            "temperature_c": None if self.temperature_c is None else round(self.temperature_c, 1),
             **self.station.snapshot(),
         }
