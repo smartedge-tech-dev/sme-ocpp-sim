@@ -23,38 +23,32 @@ each case really checks.
 | `not_covered` | No scenario (the reason says why) |
 | `not_supported` | Permanently out of scope (ISO 15118 / V2G, TLS below 1.2); no scenario |
 
-Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 75 covered, 2 partial, 0 not covered, 0 not supported. Profiles: `core`, `cache`,
+Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 77 covered, 0 partial, 0 not covered, 0 not supported. Profiles: `core`, `cache`,
 `local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`, `security`.
 Since v0.8 a scenario prepares the charger for its case itself with the op `set_variable`: TC_007_CSMS sets
 LocalPreAuthorize / AuthorizationCacheEnabled, and the failure cases set a simulator-only switch (component `OCPPSim`,
 switched off again at the end): TC_044_2_CSMS `FailDownload`, TC_044_3_CSMS `FailInstall`, TC_045_2_CSMS
 `FailUpload`, TC_081_CSMS `FailSignature` ([failure-injection switches](configuration.md#failure-switches); with `maintenance.real_transfer: true` the signature is really verified
 instead, so the CSMS must send an invalid one). They are covered.
-Security (8 covered, 7 partial): certificate install / list, the invalid certificate security events and the invalid
+Security (15 covered): certificate install / list, the invalid certificate security events and the invalid
 firmware signature are covered (TC_077_CSMS needs a CSMS that signs the CSR); TC_076_CSMS runs its SHA256 / SHA384 /
 SHA512 rounds (`set_variable` OCPPSim.CertificateHashAlgorithm); TC_079_CSMS (GetLog) and TC_080_CSMS
-(SignedUpdateFirmware) are covered. Still partial, because a scenario cannot change the charger's connection
-settings (they are fixed when the charger starts) and each of these cases is about them:
+(SignedUpdateFirmware) are covered.
 
-v0.8: the scenario op `set_connection` switches the station's connection / security settings at runtime from `--param` values (`security_profile`, `csms_url`, `password`, `ca_file`, `client_cert_file` / `client_key_file`, per case also `wrong_user`, `wrong_password`, `bad_client_cert_file` / `bad_client_key_file`, `offered_subprotocols`; empty = keep the charger's own), so TC_073/085/086/087/088_CSMS (1.6) and TC_A_01/02/03/04/07/08/09/10_CSMS and TC_B_58_CSMS (2.0.1) are covered; the refusal cases also run their positive control (the right username / password / certificate / subprotocol list) in the same run. A pre-check run restores the charger's own settings before the next case. Still partial: TC_074_CSMS / TC_A_11_CSMS (the renewed client certificate on the profile 3 reconnect does not complete against the Mini CSMS yet), TC_083_CSMS / TC_A_19_CSMS (the upgrade to profile 2 / 3 needs a CSMS root certificate / client certificate installed first, not yet part of the scenario).
-
-| Case | Why it stays partial |
-|---|---|
-| TC_074_CSMS | needs `security_profile` 3 and a client certificate the CSMS trusts; the CSMS signs the CSR and must accept the renewed certificate on the reconnect |
-| TC_083_CSMS | the 2 -> 3 upgrade needs a profile 2 charger with a client certificate renewed through SignCertificate and a CSMS that refuses the old profile afterwards (Mini CSMS `tls.client_cert: optional`, `refuse_profile_downgrade: true`; tested). The 1 -> 2 upgrade needs `security_profile_urls` with a `wss://` url on the same CSMS; the Mini CSMS listens on one endpoint, either `ws://` or `wss://`, so it is not run against the Mini CSMS |
+v0.8: the scenario op `set_connection` switches the station's connection / security settings at runtime from `--param` values (`security_profile`, `csms_url`, `password`, `ca_file`, `client_cert_file` / `client_key_file`, per case also `wrong_user`, `wrong_password`, `bad_client_cert_file` / `bad_client_key_file`, `offered_subprotocols`; empty = keep the charger's own), so TC_073/085/086/087/088_CSMS (1.6) and TC_A_01/02/03/04/07/08/09/10_CSMS and TC_B_58_CSMS (2.0.1) are covered; the refusal cases also run their positive control (the right username / password / certificate / subprotocol list) in the same run. A pre-check run restores the charger's own settings before the next case. TC_074_CSMS (1.6) / TC_A_11_CSMS (2.0.1), the client certificate renewal, are covered too: `--param` `security_profile` 3, `csms_url` (`wss://`), `ca_file` and `client_cert_file` / `client_key_file` the CSMS trusts; the CSMS signs the CSR and must accept the renewed certificate on the reconnect. So are TC_083_CSMS / TC_A_19_CSMS, the security profile upgrade: `--param` `security_profile` 1, `csms_url` (`ws://`), `password` and `ca_file` (the CSMS root); TC_083_CSMS takes `profile_2_url` (`wss://`) for 1 -> 2 or `profile_3_url` for 2 -> 3 (which needs a client certificate signed through SignCertificate), TC_A_19_CSMS gets the `wss://` url from the CSMS's SetNetworkProfile; the CSMS must refuse the old profile afterwards. Against the Mini CSMS: `mini_csms.tls` with `client_cert: optional`, `refuse_profile_downgrade: true` and `plain_port` for the `ws://` endpoint beside `wss://` ([Mini CSMS](mini-csms.md)).
 
 TC_053_CSMS (reservation) is covered since v0.8: the CSMS must answer the Authorize of `child_tag` with the reserved
 tag as parentIdTag (CSMS data); the Mini CSMS does so for a tag of `authorize.groups` (e.g. `{CHILD-TAG: TAG1}`).
 ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
 offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 236 covered, 2 partial, 0 not covered, 13 not supported (see [the 38 cases](#cert-201-gaps)). Per functional
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 238 covered, 0 partial, 0 not covered, 13 not supported (see [the 38 cases](#cert-201-gaps)). Per functional
 block (covered / partial / not supported):
 
 | Block | Profile | Covered | Partial | Not supported |
 |---|---|---|---|---|
-| A | `security` | 1 | 10 | 2 |
-| B | `provisioning` | 21 | 1 | 0 |
+| A | `security` | 11 | 0 | 2 |
+| B | `provisioning` | 22 | 0 | 0 |
 | C | `authorization` | 13 | 0 | 3 |
 | D | `local_auth_list` | 6 | 0 | 0 |
 | E | `transactions` | 27 | 0 | 0 |
@@ -65,22 +59,22 @@ block (covered / partial / not supported):
 | J | `meter_values` | 9 | 0 | 0 |
 | K | `smart_charging` | 27 | 0 | 5 |
 | L | `firmware` | 19 | 0 | 0 |
-| M | `certificates` | 14 | 1 | 3 |
+| M | `certificates` | 15 | 0 | 3 |
 | N | `diagnostics` | 30 | 0 | 0 |
 | O | `display` | 21 | 0 | 0 |
 | P | `data_transfer` | 2 | 0 | 0 |
 
-v0.4 leftovers: TC_E_29/31/33_CSMS are covered with the impairment `hold_queue` (the station keeps its queued TransactionEvents back after the reconnect, so GetTransactionStatus sees them); TC_N_29_CSMS (`impairments.answer` CustomerInformation Rejected), TC_K_15_CSMS (`impairments.block` SetChargingProfile NotSupported) and TC_L_13_CSMS (UpdateFirmware during a transaction: the install waits for its end) are covered; TC_B_58_CSMS is partial (charger `offered_subprotocols: [ocpp0.12]`). TC_M_21_CSMS checks that the deleted hash is the one reported (scenario `save:`).
+v0.4 leftovers: TC_E_29/31/33_CSMS are covered with the impairment `hold_queue` (the station keeps its queued TransactionEvents back after the reconnect, so GetTransactionStatus sees them); TC_N_29_CSMS (`impairments.answer` CustomerInformation Rejected), TC_K_15_CSMS (`impairments.block` SetChargingProfile NotSupported) and TC_L_13_CSMS (UpdateFirmware during a transaction: the install waits for its end) are covered; TC_B_58_CSMS is covered (v0.8: `set_connection` with `offered_subprotocols: [ocpp0.12]`). TC_M_21_CSMS checks that the deleted hash is the one reported (scenario `save:`).
 
 v0.4 leftovers (2): TC_B_30_CSMS (the station sends CALLs itself while the boot is Pending / Rejected; the CSMS must answer `SecurityError`, the Mini CSMS does so while Rejected, B03.FR.07) and TC_B_31_CSMS (TriggerMessage BootNotification while Pending) are covered; TC_C_40/43_CSMS (two tokens of one group, C09: a token with the same `groupIdToken` stops the transaction), TC_C_47/49_CSMS (master pass: AuthCtrlr.MasterPassGroupId; the station has no UI and stops every transaction, C16.FR.02; a charger with 2 connectors) and TC_H_19_CSMS (ReserveNow with a `groupIdToken`) are covered, TC_C_48_CSMS is covered (v0.6): the scenario op `master_pass` stands in for the station UI, so the master pass stops only the selected transaction on a charger with 2 connectors (StopAuthorized / MasterPass). TC_E_38_CSMS is covered with `set_ev` (an almost full EV that stops drawing power: SuspendedEV).
 
-v0.4 leftovers (3): TC_C_20_CSMS is covered (the scenario op `cache_token` puts the token into the Authorization Cache as Accepted; with LocalPreAuthorize the station starts on it without an Authorize and the CSMS must answer the TransactionEvent with Invalid; the station updates its cache, C10.FR.05). TC_N_48_CSMS is covered with `OCPPSim.WriteOnlyProbe`, a harmless WriteOnly variable nothing reads (its events carry an empty `actualValue`, N07.FR.10). TC_E_11/J_04/J_11_CSMS are covered (v0.6): they need the charger's `meter.signed: true`, which signs the energy register readings as OCMF with ECDSA-secp256r1-SHA256 (the scenarios check `signingMethod` and `encodingMethod`; TxStartPoint DataSigned then starts with `SignedDataReceived`). TC_A_19_CSMS is partial: the station now switches to the first NetworkConfigurationPriority slot at a Reset and goes back to the previous slot when it cannot connect (B10), but the upgrade needs an endpoint for the higher profile and a CSMS that refuses the old one. No case is left not covered; ISO 15118 / V2G (12) and TLS below 1.2 (TC_A_06_CSMS) are not supported.
+v0.4 leftovers (3): TC_C_20_CSMS is covered (the scenario op `cache_token` puts the token into the Authorization Cache as Accepted; with LocalPreAuthorize the station starts on it without an Authorize and the CSMS must answer the TransactionEvent with Invalid; the station updates its cache, C10.FR.05). TC_N_48_CSMS is covered with `OCPPSim.WriteOnlyProbe`, a harmless WriteOnly variable nothing reads (its events carry an empty `actualValue`, N07.FR.10). TC_E_11/J_04/J_11_CSMS are covered (v0.6): they need the charger's `meter.signed: true`, which signs the energy register readings as OCMF with ECDSA-secp256r1-SHA256 (the scenarios check `signingMethod` and `encodingMethod`; TxStartPoint DataSigned then starts with `SignedDataReceived`). TC_A_19_CSMS is covered (v0.8: `set_connection`, see the security note above): the station switches to the first NetworkConfigurationPriority slot at a Reset and goes back to the previous slot when it cannot connect (B10). No case is left not covered; ISO 15118 / V2G (12) and TLS below 1.2 (TC_A_06_CSMS) are not supported.
 
 v0.4 functional blocks: TC_B_44_CSMS is covered (v0.8); TC_I_02_CSMS needs a CSMS that returns `totalCost` for the Ended event (the Mini CSMS with `mini_csms.cost_per_kwh`). v0.4 display messages and publish firmware: the 21 TC_O cases are covered (the station-side settings they need, e.g. DisplayMessageCtrlr.SupportedPriorities or Enabled, are set by the scenario op `set_variable`); TC_L_17/21/22_CSMS are covered and TC_L_19/20/23/24_CSMS covered (v0.8: `set_maintenance`). TC_J_01/02_CSMS are covered (v0.5): each clock-aligned MeterValues is followed by a `Periodic` FiscalMetering NotifyEvent (variable EnergyImportRegister, an interpretation: the cases name only the component and the trigger).
 
-Security (A), certificate management (M) and secure firmware (L) cases: the Basic auth / TLS cases are partial,
-since they need the charger's `security_profile`, `password`, `ca_file` and client certificate (each case's reason
-names what); certificate install / list / delete and the signed firmware answers are covered (TC_M_20_CSMS runs its SHA256 / SHA384 / SHA512 rounds), including TC_M_24_CSMS (v0.8: a SignCertificate-renewed certificate with an AIA OCSP url), except the not supported TC_M_26/28_CSMS (see below). TC_A_02_CSMS is covered (v0.8: `set_connection` sets `basic_auth_user`). TC_L_06_CSMS is covered (v0.8: `set_maintenance`); TC_L_02/03_CSMS (future installDateTime / retrieveDateTime) are covered; TC_L_08/11_CSMS are covered (v0.8: `set_maintenance`).uncancellable: true` with a `download_s` long enough for the second UpdateFirmware. Real firmware signature verification is implemented with `maintenance.real_transfer: true` (v0.6: the file is downloaded over HTTP(S) and its signature checked against the signing certificate); otherwise it is simulated: every signature is taken as valid and `maintenance.fail_signature` stands in for a failed check; TC_M_24_CSMS is partial too: it builds its OCSP request data from the station certificate (no `--param`) but needs a station that has one; TC_M_26/28_CSMS are not supported (they need a real ISO 15118 EXI request).
+Security (A), certificate management (M) and secure firmware (L) cases: the Basic auth / TLS cases are covered
+(v0.8: `set_connection` sets the charger's `security_profile`, `password`, `ca_file` and client certificate from the
+`--param` values each case's reason names); certificate install / list / delete and the signed firmware answers are covered (TC_M_20_CSMS runs its SHA256 / SHA384 / SHA512 rounds), including TC_M_24_CSMS (v0.8: a SignCertificate-renewed certificate with an AIA OCSP url), except the not supported TC_M_26/28_CSMS (see below). TC_A_02_CSMS is covered (v0.8: `set_connection` sets `basic_auth_user`). TC_L_06_CSMS is covered (v0.8: `set_maintenance`); TC_L_02/03_CSMS (future installDateTime / retrieveDateTime) are covered; TC_L_08/11_CSMS are covered (v0.8: `set_maintenance`; TC_L_11_CSMS with `uncancellable: true` and a `download_s` long enough for the second UpdateFirmware). Real firmware signature verification is implemented with `maintenance.real_transfer: true` (v0.6: the file is downloaded over HTTP(S) and its signature checked against the signing certificate); otherwise it is simulated: every signature is taken as valid and `maintenance.fail_signature` stands in for a failed check; TC_M_26/28_CSMS are not supported (they need a real ISO 15118 EXI request).
 To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mini_csms.signing`.
 
 Not supported in 2.0.1 (13, permanently out of scope): the ISO 15118 cases (TC_C_50/51/52_CSMS, TC_K_53/55/57/58/59_CSMS), TLS below 1.2
@@ -90,7 +84,7 @@ TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4
 
 ### The 38 cases that were partial or not covered { #cert-201-gaps }
 
-Before v0.8, 27 cases were partial and 11 not covered. One line each, with the status now and why. ISO 15118 / V2G and TLS below 1.2 stay not supported for good. A partial case needs a charger or CSMS setting that a scenario cannot make (security profile, passwords, certificates, the WebSocket subprotocols) or real data from outside; the new scenario op `set_maintenance` sets the firmware simulation up in the scenario itself.
+Before v0.8, 27 cases were partial and 11 not covered. One line each, with the status now and why. ISO 15118 / V2G and TLS below 1.2 stay not supported for good. The partial ones needed a charger or CSMS setting that a scenario could not make (security profile, passwords, certificates, the WebSocket subprotocols) or real data from outside; v0.8 sets these up in the scenario itself with the ops `set_connection` (connection / security settings) and `set_maintenance` (the firmware simulation).
 
 | Case | Now | Why / how |
 |---|---|---|
@@ -103,9 +97,9 @@ Before v0.8, 27 cases were partial and 11 not covered. One line each, with the s
 | TC_A_08_CSMS | covered | v0.8: `set_connection` sets it from `--param` values: profile 3 with a client certificate the CSMS must refuse |
 | TC_A_09_CSMS | covered | v0.8: `set_connection` sets it from `--param` values: profile 1 / 2 (a charger password) |
 | TC_A_10_CSMS | covered | v0.8: `set_connection` sets it from `--param` values: profile 1 / 2 (a charger password) |
-| TC_A_11_CSMS | partial | profile 3; the CSMS signs the CSR |
+| TC_A_11_CSMS | covered | v0.8: `set_connection` sets it from `--param` values: `security_profile` 3, `csms_url` (`wss://`), `ca_file` and `client_cert_file` / `client_key_file` the CSMS trusts; the CSMS signs the CSR and must accept the renewed certificate on the reconnect |
 | TC_A_12_CSMS | not supported | ISO 15118 V2G certificate (permanently out of scope) |
-| TC_A_19_CSMS | partial | an endpoint for the next profile and a CSMS that refuses the old one |
+| TC_A_19_CSMS | covered | v0.8: `set_connection` sets it from `--param` values: `security_profile` 1, `csms_url` (`ws://`), `password` and `ca_file` (the CSMS root); the CSMS sends the `wss://` url in SetNetworkProfile and must refuse the old profile afterwards |
 | TC_B_44_CSMS | covered | the scenario sets the station up to answer SetNetworkProfile `Failed` (`impair`) |
 | TC_B_58_CSMS | covered | v0.8: `set_connection` sets it from `--param` values: `offered_subprotocols: [ocpp0.12]` in the charger config (a connection setting) |
 | TC_C_08_CSMS | covered | the scenario sets AuthCacheCtrlr.Enabled and AuthCtrlr.LocalPreAuthorize (`set_variable`) |
@@ -152,7 +146,7 @@ Each covered case runs on a freshly started engine (a fresh boot of the charger)
 - `--junit`: one test case per test case ID; partial, not covered and not supported cases are `skipped` with the reason.
 - Exit code 0 pass, 1 fail, 2 error or aborted, 3 incomplete (no operator: see below).
 
-**Partial cases ship but the suite never runs them** (they appear as `skipped` in the verdict and JUnit). Enable
+**Partial cases (none at present) ship but the suite never runs them** (they appear as `skipped` in the verdict and JUnit). Enable
 the setting their `reason` in the index names (for example `maintenance.fail_download: true`) and run the file on its
 own. A case that cannot run at all (engine start failure) is recorded as `error` and the suite goes on; exit 2
 before anything runs means a setup problem (unknown suite or profile, unreadable index, or no covered case in the
@@ -160,10 +154,9 @@ selection). `--param` values are text (`tag=0123` stays `"0123"`), unless the pa
 
 For `cert/2.0.1` use one OCPP 2.0.1 charger with `auth_mode: csms_only` and run
 `scenario run --suite cert/2.0.1 -c precheck201.yaml --param cp=CP001`. Its prompts name the 2.0.1 messages
-(RequestStartTransaction, SetVariables, GetBaseReport ...). Partial 2.0.1 cases name the Device Model variable to
-set first (for example `AuthCtrlr.AuthorizeRemoteStart=true` via SetVariables from your CSMS).
+(RequestStartTransaction, SetVariables, GetBaseReport ...).
 
-One case alone, or a partial one: run its file, e.g. `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`.
+One case alone: run its file, e.g. `scenario run scenarios/cert/1.6/TC_013_CSMS.yaml --param cp=CP001`.
 
 ### No operator and the operator hook { #operator-hook }
 

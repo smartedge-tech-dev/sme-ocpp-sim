@@ -73,7 +73,7 @@ def test_listing_and_diagram(app):
     assert [s["name"] for s in suites] == ["cert/1.6", "cert/2.0.1"]
     assert suites[0]["params"]["cp"] == "CP1" and "operator_within" in suites[0]["params"]
     cases = c.get("/api/precheck/cases", params={"suite": SUITE}).json()
-    assert {"covered", "partial"} <= {x["status"] for x in cases["cases"]} and "core" in cases["profiles"]
+    assert {x["status"] for x in cases["cases"]} == {"covered"} and "core" in cases["profiles"]   # 1.6: 77 covered (v0.8)
     assert c.get("/api/precheck/cases", params={"suite": "cert/9"}).status_code == 404
     d = c.get("/api/precheck/diagram", params={"suite": SUITE, "case": REMOTE_STOP}).json()
     root = ET.fromstring(d["svg"])
@@ -161,9 +161,11 @@ def test_mode_switch_and_bad_input(app):
     c, _ = app
     assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": ["TC_NOPE_CSMS"]}).status_code == 404
     assert c.post("/api/precheck/run", json={"suite": SUITE, "mode": "fast"}).status_code == 400
-    partial = [x["id"] for x in c.get("/api/precheck/cases", params={"suite": SUITE}).json()["cases"]
-               if x["status"] == "partial"][:1]
-    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": partial}).status_code == 400
+    # only covered cases run: cert/1.6 has no other since v0.8, so take a not supported 2.0.1 one (TC_A_06_CSMS ...)
+    other = [x["id"] for x in c.get("/api/precheck/cases", params={"suite": "cert/2.0.1"}).json()["cases"]
+             if x["status"] != "covered"][:1]
+    assert other
+    assert c.post("/api/precheck/run", json={"suite": "cert/2.0.1", "cases": other}).status_code == 400
     assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT], "mode": "step"}).status_code == 200
     _until(c, lambda s: s["waiting"])
     assert c.post("/api/precheck/mode", json={"mode": "auto"}).json()["mode"] == "auto"

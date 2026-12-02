@@ -239,6 +239,10 @@ class PeerCS(OcppCP201):
         self.session.csrs.append((csr, certificate_type))
         return call_result.SignCertificate(status=self.peer.sign_status)
 
+    @on("GetCertificateStatus")
+    async def on_get_certificate_status(self, ocsp_request_data, **_):
+        return call_result.GetCertificateStatus(status="Accepted", ocsp_result="MAA=")   # a dummy DER OCSP response
+
 
 class CsmsPeer201:
     def __init__(self, *, hb_interval: int = 1, registered: Optional[set] = None,
