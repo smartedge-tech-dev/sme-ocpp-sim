@@ -249,6 +249,8 @@ class EvModelConfig(StrictModel):
     max_dc_kw: Optional[float] = Field(None, gt=0)
     #: DC current cap (A); ``None`` = only ``max_dc_kw``.
     max_dc_current_a: Optional[float] = Field(None, gt=0)
+    #: OCPP 2.1 V2X: rated maximum discharge power (kW, EVMaximumDischargePower); ``None`` = the charging maximum.
+    max_discharge_kw: Optional[float] = Field(None, gt=0)
     #: DC taper SoC% -> fraction of ``max_dc_kw``; None = ev.DEFAULT_DC_CURVE.
     dc_curve: Optional[List[Tuple[float, float]]] = None
     #: Battery voltage [at 0 % SoC, at 100 % SoC] (V); None = ev.DEFAULT_BATTERY_V.
@@ -297,6 +299,8 @@ class EvModelConfig(StrictModel):
             extra["battery_voltage_v"] = tuple(self.battery_voltage_v)
         if self.phase_split is not None:
             extra["phase_split"] = tuple(self.phase_split)
+        if self.max_discharge_kw is not None:
+            extra["max_discharge_w"] = self.max_discharge_kw * 1000.0
         return EvModel(self.id, capacity_kwh=self.capacity_kwh, max_ac_w=self.max_ac_kw * 1000.0,
                        max_current_a=self.max_current_a, phases=self.phases, min_current_a=self.min_current_a,
                        efficiency=self.efficiency,

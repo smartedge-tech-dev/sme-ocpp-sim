@@ -117,6 +117,7 @@ The built-in presets are listed under [Vehicle pool](#vehicle-pool).
 | `max_current_a` | `32.0` | Maximum current per phase |
 | `max_dc_kw` | none | Maximum DC charging power (v0.6); none = no DC inlet (the EV takes 0 W on a DC EVSE, `SuspendedEV`) |
 | `max_dc_current_a` | none | DC current cap (A) at the battery voltage |
+| `max_discharge_kw` | none | OCPP 2.1 V2X: rated maximum discharge power (kW, EVMaximumDischargePower); caps the discharge and is the base of DER LimitMaxDischarge. None = the charging maximum |
 | `dc_curve` | built-in | DC taper `[[SoC%, fraction of max_dc_kw], ...]`; default `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]` (CC/CV-like) |
 | `battery_voltage_v` | `[330, 400]` | Battery voltage at 0 % and 100 % SoC (linear in between): the DC Voltage, and DC current = P / V |
 | `phase_split` | none | Unbalanced AC load: relative current per EV phase (L1, L2, L3), one weight in (0, 1] per `phases`, e.g. `[1, 0.7, 0.7]`. `max_current_a` / `min_current_a` and an A limit apply to the most loaded phase |

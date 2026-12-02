@@ -189,7 +189,10 @@ OCPP 2.1 通过 `ocpp_version: "2.1"`（子协议 `ocpp2.1`）使用。2.1 充�
 并增加以下内容。
 
 - **帧格式。** OCPP-J 2.1 新增 SEND（`[6, ...]`，单向，不应答）和 CALLRESULTERROR（`[5, ...]`，对端认为
-  CALLRESULT 无效），两者均可收发。2.1 下 MessageTypeId 未知的帧会被忽略（不回复 CALLERROR）。
+  CALLRESULT 无效），两者均可收发。不符合 2.1 schema 的 CALLRESULT 以
+  校验错误码回复 CALLRESULTERROR（Part 4 §4.2.3），该请求按失败处理。收到的 CALLRESULTERROR 只记录日志（没有待决请求，
+  Part 4 也未要求其他动作）。SEND 一律不应答，即使其 action 不是 SEND 消息或站点不处理（§4.2.4“SHALL NOT respond to a
+  SEND”），记录后丢弃。2.1 下 MessageTypeId 未知的帧会被忽略，不回复 CALLERROR（Part 4 §4.1.3 / §4.4）。
 - **放宽的字段。** 生成的 2.1 模型增加了可选字段并放宽了部分 2.0.1 字段，2.0.1 的负载仍然有效。模型会强制校验结构、必填字段、枚举以及字符串/数组的长度限制，但不校验数值范围和正则（与 2.0.1 同样宽松）；出站帧在测试中会按官方 2.1 schema 校验。
 - **Reset `ImmediateAndResume`（B13）。** TxCtrlr.TxResumptionTimeout 为 0（默认）时 `Rejected`（B13.FR.01）。
   无交易时等同 `Immediate`。有交易时 `Accepted`：每个交易发送 `Updated`（`ResetCommand`），停止送电，不结束交易地重启，
@@ -303,7 +306,7 @@ DER 控制（R04 / R05）：
 | `limitAtSoC` | EV 的 SoC 不低于 `soc` 时，限值和 setpoint（含 `limit_L2` / `_L3`、`setpoint_L2` / `_L3`）以该上限封顶（未来时段也用当前 SoC） |
 | `maxOfflineDuration` | 离线超过该秒数后 profile 失效；重连时，已过期且 `invalidAfterOfflineDuration` 为 true 的被删除，其余恢复有效。从未连接过的充电站视为在线（首次连接前不计离线时间） |
 | 运行模式变化 | 发送 TransactionEvent `Updated`，triggerReason `OperationModeChanged`，带 `transactionInfo.operationMode` |
-| 放电物理模型 | 放电时功率为负，最多放到 SoC 10 %，上限与 EV 的充电上限相同。Energy.Active.Import.Register 与 Energy.Active.Export.Register 都只增不减；Export 寄存器大于 0 后，Export 测量值与 Import 测量值一起上报（之后的交易中也是如此）。Web UI 显示带符号的功率、放电电量和运行模式 |
+| 放电物理模型 | 放电时功率为负，最多放到 SoC 10 %，上限为 EV 的充电上限，并且不超过 EV 模型的额定最大放电功率 `max_discharge_kw`（`ev_models`，EVMaximumDischargePower；未设置时等于充电上限）。Energy.Active.Import.Register 与 Energy.Active.Export.Register 都只增不减；Export 寄存器大于 0 后，Export 测量值与 Import 测量值一起上报（之后的交易中也是如此）。Web UI 显示带符号的功率、放电电量和运行模式 |
 | V2XChargingCtrlr | `Enabled`（true，可读写；false = 不放电、不允许双向模式）、`SupportedEnergyTransferModes`、`SupportedOperationModes`、`LocalFrequencyUpdateThreshold`（mHz，默认 10，可读写） |
 | SmartChargingCtrlr.SetpointPriority | OptionList `ExternalSystem`（默认）或 `CSMS`（可读写）：外部 setpoint 与 CSMS setpoint 同时存在时哪个优先（Q06.FR.21 / FR.22） |
 | evseSleep（Q10） | `SmartChargingCtrlr.SupportsEvseSleep` 为 true（只读）。带 `evseSleep` true 的 Idle 时段生效期间，每条 TransactionEvent 都带 `evseSleep` true（Q10.FR.03 / FR.04）；EVSE 进入休眠或唤醒时不会额外发送 TransactionEvent（Q10 没有要求；进入 Idle 时已发送 OperationModeChanged）；Idle 为 0 W；带 `setpointReactive` 的 Idle 时段 `Rejected` `InvalidSchedule`（Q10.FR.01 / FR.02）。Web UI 与快照按连接器显示 `evse_sleep` |
@@ -363,8 +366,8 @@ DER 控制（R04 / R05）：
 | `hysteresis`（FreqWatt / VoltWatt） | 曲线降低功率后保持最低值，直到电网值（曲线 x 轴）在 `hysteresisLow`..`hysteresisHigh` 内持续 `hysteresisDelay` 秒，然后按 `hysteresisGradient` %/秒回到曲线（没有则立即）。解释：规范说它们采用 yUnit 单位，但 delay 字段说的是电网参数，因此按 x 轴读取 |
 | `vRef` / 自主 vRef（VoltVar） | `vRef`（额定的 %）平移曲线（x - (vRef - 100)）；`autonomousVRefEnable` 时参考电压以 `autonomousVRefTimeConstant` 秒的一阶惯性跟随电网电压 |
 | 脱扣曲线（HF/LF/HV/LV MustTrip、MayTrip、MomCess） | x = 超出曲线最内侧点后的秒数，y = Hz（频率）或额定电压的 %。MayTrip 与 MustTrip 一样脱扣。脱扣后所有 EVSE 在所有运行模式下停止，直到电网在 EnterService 范围内（`lowVoltage`..`highVoltage` %、`lowFreq`..`highFreq` Hz）持续 `delay` + `randomDelay` 的带种子随机部分秒数，再在 `rampRate` 秒内爬坡；没有 EnterService 时，一旦不再超出任何脱扣曲线即恢复。脱扣与恢复以 NotifyEvent `ACDERCtrlr.Tripped`（全部为 DC 时为 `DCDERCtrlr`）`true` / `false` 上报。瞬时停止（HVMomCess / LVMomCess）只在超出曲线期间停止 |
-| 无功模式 | FixedVar、FixedPFAbsorb、FixedPFInject、WattVar、WattPF、VoltVar 中第一个生效的替代 profile 的 `setpointReactive`。FixedPF：Q = P tan(acos(`displacement`))，吸收 / 发出（`excitation` 只存储）。FixedVar：`setpoint` % × EVSE 最大功率（PctMaxVar / PctMaxW）或余量 sqrt(max² - P²)（PctVarAvail）。WattVar / WattPF：x = 有功功率（EVSE 最大功率的 %），y = var / 功率因数（正 = 吸收） |
-| LimitMaxDischarge | 放电 setpoint 与 `dischargeLimit` 限制在 EVSE 最大功率的 `pctMaxDischargePower` %（EV 的额定放电功率未知） |
+| 无功模式 | FixedVar、FixedPFAbsorb、FixedPFInject、WattVar、WattPF、VoltVar 中第一个生效的替代 profile 的 `setpointReactive`。FixedPF：按 DERControlEnumType 的定义（“吸收 / 发出有功功率时”），FixedPFAbsorb 在 EVSE 吸收有功（充电）时生效，FixedPFInject 在发出有功（放电）时生效；\|Q\| = \|P\| tan(acos(`displacement`))，`excitation` 为 true（欠励磁）时吸收、false 时发出（FixedPFType）。0 W 时两者都不生效。FixedVar：`setpoint` % × EVSE 最大功率（PctMaxVar / PctMaxW）或余量 sqrt(max² - P²)（PctVarAvail）。WattVar / WattPF：x = 有功功率（EVSE 最大功率的 %），y = var / 功率因数（正 = 吸收） |
+| LimitMaxDischarge | 放电 setpoint 与 `dischargeLimit` 限制在 EV 额定最大放电功率（EV 模型的 `max_discharge_kw`；未设置时用 EVSE 最大功率）的 `pctMaxDischargePower` %。PowerMonitoringMustTrip 的百分比用同一基准 |
 | 自动发送 NotifyDERAlarm（R05） | DER 控制（或脱扣、瞬时停止、EnterService 爬坡、LimitMaxDischarge）使交易偏离其 profile 时发送一次，`gridEventFault` 按控制取 Over/UnderFrequency 或 Over/UnderVoltage；另一控制接管时发送新控制（之前的告警不结束，R05.FR.03 / FR.04）；不再有控制接管时发送 `alarmEnded` true。只在在线时评估。在 CentralFrequency / LocalFrequency / Idle 中只适用脱扣 / 瞬时停止（profile 优先） |
 | PowerMonitoringMustTrip | EV 外部电表：该 EVSE 的行为通道 `ev_discharge_w.<evseId>`，没有则用全站的 `ev_discharge_w`（只有正在放电或处于放电运行模式的 EVSE 读取，一个值不会让所有 EVSE 跳闸）。在 `startTime` / `duration` 范围内应用当前 LimitMaxDischarge 的 `powerMonitoringMustTrip` 曲线（x = 秒，y = 额定放电功率的 %）：按 EVSE，放电功率超过 `pctMaxDischargePower` % 后曲线开始计时；放电高于曲线即令该 EVSE 跳闸（交易结束前功率为 0），以带 EVSE 的 NotifyEvent `ACDERCtrlr.Tripped` 和 NotifyDERAlarm 报告。放电功率取 behavior 通道 `ev_discharge_w`（EV 的外部电表），未设置时取 EVSE 自身 |
 | LocalLoadBalancing（Q09） | 近似：每个 tick 的 Load 使用上一个功率步的 EVSE 功率（一个 tick 的积分器），分配不按最小充电电流取整，EVSE 可能得到真实 EV 不会跟随的几 W 设定值（下一个 tick 由闭环修正）。V2XChargingCtrlr.LocalLoadBalancing [UpperThreshold, LowerThreshold, UpperOffset, LowerOffset]（W；阈值来自 `llb_upper_threshold_w` / `llb_lower_threshold_w`，偏移默认为 0）；阈值缺失或 Upper 不大于 Lower 时，含 LocalLoadBalancing 时段的配置文件 `Rejected` `MissingDevModelInfo`（Q09.FR.02）。"Load"（上游电表，Q09.FR.03）= behavior 通道 `grid_load_w`（建筑 / 外部负荷，默认 0）+ 本站所有 EVSE 的实测功率。Q09.FR.04 按规范作为闭环每个 tick 计算一次：高于 UpperThreshold 时 DeltaSetpoint = UpperThreshold + UpperOffset - Load，低于 LowerThreshold 时为 LowerThreshold + LowerOffset - Load，否则为 0；LocalLoadBalancing EVSE 的总设定值 = 上次值 + DeltaSetpoint（EVSE 从 0 W 开始），并限制在 EVSE 能力范围内（无积分饱和）。EV 跟随设定值时，负荷变化后一个 tick 即收敛。`available_power_w` 通道限制本站取电。正的总值按需求（EVSE / EV 最大值，不超过时段的 `limit`）分配，不足时均分；负的总值作为放电设定值均分给双向交易，设置了 `dischargeLimit` 时每个以 `-abs(dischargeLimit)` 为下限，余量再分配给其他 EVSE（Q09.FR.05） |
@@ -411,8 +414,9 @@ NotifySettlement `Canceled`（无 `transactionId`）通知 CSMS（C19.FR.01 / FR
 发送带该 `transactionId` 的 NotifySettlement `Canceled`，SettlementByCSMS 为 true 时亦然（C20.FR.04 / FR.05）。
 PaymentCtrlr.IncrementalAuthorizationAmount > 0 时，费用超过授权金额减 IncrementalAuthorizationThreshold 即按该值追加授权，
 并以 `LimitSet` 事件发送新的 `maxCost`（C23）。充电桩显示屏（司机文本 `D<evse>`）显示 `Receipt: <url>`：SettlementByCSMS
-为 true 时从开始起显示 PaymentCtrlr.ReceiptServerUrl（C21.FR.07），否则显示结算的收据 URL。CSMS 以 CALLERROR `NotImplemented` / `NotSupported` 应答的 NotifySettlement 立即丢弃
-（其他错误按 TransactionEvent 重发），不会阻塞交易队列。**支付结算**
+为 true 时从开始起显示 PaymentCtrlr.ReceiptServerUrl（C21.FR.07），否则显示结算的收据 URL。CSMS 未能处理的 NotifySettlement
+（任何 CALLERROR，包括 `NotImplemented` / `NotSupported`，以及超时）按 TransactionEvent 重发，达到
+MessageAttemptsTransactionEvent 次后丢弃，交易队列继续（E13.FR.02 - FR.04）。**支付结算**
 （`POST /api/chargers/{id}/settlement`，MCP `notify_settlement`）以任意字段（status Settled / Canceled / Rejected /
 Failed、收据、VAT 号与公司信息）发送 NotifySettlement。**VAT 号**（`POST /api/chargers/{id}/vat-number-validation`，
 MCP `vat_number_validation`）发送 VatNumberValidation（C18.FR.08）。最近一次请求与 CSMS 应答（status / company、

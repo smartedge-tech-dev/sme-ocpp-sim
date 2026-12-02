@@ -107,6 +107,7 @@ HTTP API 不会返回密码，而是显示为 `********`。带着掩码原样发
 | `max_current_a` | `32.0` | 每相最大电流 |
 | `max_dc_kw` | 无 | DC 最大充电功率（v0.6）；无 = 没有 DC 插座（在 DC EVSE 上接受 0 W，`SuspendedEV`） |
 | `max_dc_current_a` | 无 | 电池电压下的 DC 电流上限（A） |
+| `max_discharge_kw` | 无 | OCPP 2.1 V2X：额定最大放电功率（kW，EVMaximumDischargePower），限制放电并作为 DER LimitMaxDischarge 的基准。无 = 充电上限 |
 | `dc_curve` | 内置 | DC 衰减曲线 `[[SoC%, 占 max_dc_kw 的比例], ...]`；默认 `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]`（类 CC/CV） |
 | `battery_voltage_v` | `[330, 400]` | SoC 0 % 与 100 % 时的电池电压（其间线性）：即 DC 的 Voltage，DC 电流 = P / V |
 | `phase_split` | 无 | AC 不平衡负载：EV 各相的相对电流（L1, L2, L3），按 `phases` 个数给 (0, 1] 的权重，例 `[1, 0.7, 0.7]`。`max_current_a` / `min_current_a` 与 A 单位限值作用于负载最大的相 |
