@@ -33,6 +33,8 @@ from websockets.exceptions import ConnectionClosed
 logging.getLogger("ocpp").setLevel(logging.WARNING)
 
 SUBPROTOCOL = "ocpp2.1" if os.environ.get("OCPPSIM_V201_SUITE") == "2.1" else "ocpp2.0.1"
+#: Both are served (``SUBPROTOCOL`` preferred): suites that pin a 2.0.1 station still connect in the 2.1 mode.
+SUBPROTOCOLS = [SUBPROTOCOL] + [p for p in ("ocpp2.0.1", "ocpp2.1") if p != SUBPROTOCOL]
 
 
 def _now() -> str:
@@ -105,9 +107,6 @@ class TapConnection:
 
 
 class PeerCS(OcppCP201):
-    #: Validate with the schemas of the negotiated version: a 2.1 session sends 2.1 payloads (ocpp.v201 alone
-    #: would check them against 2.0.1 schemas and reject 2.1-only fields such as eventNotificationType).
-    _ocpp_version = SUBPROTOCOL.removeprefix("ocpp")
     session: Session
     peer: "CsmsPeer201"
 
@@ -268,7 +267,7 @@ class CsmsPeer201:
         return f"{scheme}://127.0.0.1:{self.port}/ocpp"
 
     async def start(self, host: str = "127.0.0.1", port: int = 0) -> int:
-        self._server = await serve(self._handler, host, port, subprotocols=[SUBPROTOCOL],
+        self._server = await serve(self._handler, host, port, subprotocols=SUBPROTOCOLS,
                                    process_request=self._check, ssl=self.ssl_context, max_queue=64)
         self.port = self._server.sockets[0].getsockname()[1]
         return self.port
@@ -317,6 +316,9 @@ class CsmsPeer201:
         self.sessions[cs_id] = s
         self.history.append(s)
         cs = PeerCS(cs_id, TapConnection(ws, s.frames), response_timeout=5)
+        # Validate with the negotiated version's schemas: ocpp.v201 alone checks a 2.1 session's payloads against
+        # the 2.0.1 schemas and rejects 2.1-only fields (NotifyMonitoringReport eventNotificationType).
+        cs._ocpp_version = (ws.subprotocol or SUBPROTOCOL).removeprefix("ocpp")
         cs.session, cs.peer = s, self
         s.cs = cs
         try:
