@@ -132,6 +132,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import weakref
 from pathlib import Path
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Union
@@ -515,27 +516,41 @@ def behavior_validate(engine: OcppEngine, key: str, point: str, spec: Optional[D
         check_behavior_file(key, point, spec, base)
 
 
+_BEHAVIOR_LOCKS: "weakref.WeakKeyDictionary[OcppEngine, asyncio.Lock]" = weakref.WeakKeyDictionary()
+
+
+def _behavior_lock(engine: OcppEngine) -> asyncio.Lock:
+    """One lock per engine around the read-modify-write of :func:`behavior_apply`."""
+    lock = _BEHAVIOR_LOCKS.get(engine)
+    if lock is None:
+        lock = _BEHAVIOR_LOCKS[engine] = asyncio.Lock()
+    return lock
+
+
 async def behavior_apply(engine: OcppEngine, key: str, point: str, spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """``behavior_apply_hook``: set (``spec``) or remove (``None``) ``behaviors.<point>`` of charger ``key`` and
     reload, like ``PATCH /api/chargers/{id}/settings``: the dump holds the real passwords (never the mask), the
-    config becomes unsaved (File > Save writes it), and the charger restarts with the new behavior."""
-    try:
-        i, c = ops.charger_cfg(engine, key)
-    except ops.OpError as e:
-        raise KeyError(str(e)) from None
-    behaviors = dict(c.behaviors)
-    if spec is None:
-        if point not in behaviors:
+    config becomes unsaved (File > Save writes it), and the charger restarts with the new behavior. An unchanged
+    behavior is a no-op (no reload). Edits are serialised (:func:`_behavior_lock`) so a second edit starts from the
+    config the first one applied instead of dropping it."""
+    async with _behavior_lock(engine):
+        try:
+            i, c = ops.charger_cfg(engine, key)
+        except ops.OpError as e:
+            raise KeyError(str(e)) from None
+        behaviors = dict(c.behaviors)
+        if behaviors.get(point) == spec:
             return {"changed": False}
-        del behaviors[point]
-    else:
-        behaviors[point] = spec
-    data = engine.config.model_dump()
-    data["chargers"][i] = {**c.model_dump(), "behaviors": behaviors}
-    try:
-        await ops.apply_config(engine, data)
-    except ops.OpError as e:
-        raise ValueError(str(e)) from None
+        if spec is None:
+            del behaviors[point]
+        else:
+            behaviors[point] = spec
+        data = engine.config.model_dump()
+        data["chargers"][i] = {**c.model_dump(), "behaviors": behaviors}
+        try:
+            await ops.apply_config(engine, data)
+        except ops.OpError as e:
+            raise ValueError(str(e)) from None
     engine.log_event("config", f"charger {key}: behaviors.{point} "
                                + (f"set to {spec.get('type')}" if spec is not None else "removed"))
     return {"changed": True}

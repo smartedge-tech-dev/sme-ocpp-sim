@@ -1269,6 +1269,7 @@ function handle(m) {
     case "snapshot":   // first message of a (re)connect, and after a reload
       if (m.data) applyState(m.data); else loadState();
       fetchFrames(S.frameSeq);
+      if (S.sel && $("behBox").open) loadBehaviors();   // a reload may change the channels (version, EVSEs)
       break;
     case "charger_state":
       if (m.full) replaceChargers(m.chargers || []); else updateChargers(m.chargers || []);

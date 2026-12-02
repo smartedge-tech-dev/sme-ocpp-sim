@@ -128,3 +128,31 @@ def test_replay_file_relative_to_config(setup):
     r = _put(client, "CP001", "grid_voltage_v", {"behavior": {"type": "replay", "file": "v.csv", "column": "v"}})
     assert r.status_code == 200, r.text
     assert _charger(engine, "CP001").behaviors["grid_voltage_v"]["file"] == "v.csv"
+
+
+def test_unchanged_behavior_does_not_reload(setup):
+    client, engine, _ = setup
+    assert _put(client, "CP001", "grid_voltage_v", {"behavior": SINE}).status_code == 200
+    engine.mark_saved()
+    before = engine.config
+    r = _put(client, "CP001", "grid_voltage_v", {"behavior": SINE})
+    assert r.status_code == 200
+    assert engine.config is before and not engine.is_dirty()
+
+
+def test_concurrent_edits_are_both_kept(setup):
+    import asyncio
+
+    from sme_ocpp_sim.web import behavior_apply
+
+    client, engine, _ = setup
+    other = {"type": "sine", "min": 49, "max": 51, "period": 30}
+
+    async def both():
+        await asyncio.gather(behavior_apply(engine, "CP001", "grid_voltage_v", SINE),
+                             behavior_apply(engine, "CP001", "grid_frequency_hz", None),
+                             behavior_apply(engine, "CP021", "grid_frequency_hz", other))
+
+    client.portal.call(both)
+    assert _charger(engine, "CP001").behaviors["grid_voltage_v"] == SINE
+    assert _charger(engine, "CP021").behaviors["grid_frequency_hz"] == other
