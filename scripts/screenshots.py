@@ -64,6 +64,7 @@ STORAGE = "sme-ocpp-sim"           # data-storage prefix of the shell script tag
 VIEWPORT = {"width": 1440, "height": 1000}
 WIDE = {"width": 1600, "height": 1100}  # Japanese wide image (plan §9)
 CARDS_VIEWPORT = {"width": 1440, "height": 1400}  # charger.png / v2x.png / evses-dc.png: the whole detail pane
+CHARGER_VIEWPORT = {"width": 1440, "height": 2000}  # charger.png with the Behaviors box open: clear of the footer
 FOCUS = "CP-0001"                  # the OCPP 2.0.1 station with the Smart Charging profile
 CARDS = "CP-0002"                  # the OCPP 2.0.1 station with an evses tree shown in charger.png
 V21 = "CP-0009"                    # the OCPP 2.1 AC station shown in v2x.png
@@ -200,11 +201,13 @@ CROP_VARS_JS = """() => {
   wrap.style.maxHeight = h + 'px';
 }"""
 
-# The detail pane from its top edge down to the bottom of the EVSE cards.
-CARDS_CLIP_JS = """() => {
+# The detail pane from its top edge down to the bottom of the EVSE cards (or of another element of the pane: the
+# argument, its id).
+CARDS_CLIP_JS = """(last) => {
+  last = last || 'connectors';  // page.evaluate without an argument passes null, not undefined
   document.getElementById('detail').scrollTop = 0;  // the pane scrolls on its own: its header not cut off at the top
   const pane = document.getElementById('detail').getBoundingClientRect();
-  const cards = document.getElementById('connectors').getBoundingClientRect();
+  const cards = document.getElementById(last).getBoundingClientRect();
   const x = Math.ceil(pane.left), y = Math.ceil(pane.top);
   return { x, y, width: Math.floor(pane.right) - x, height: Math.ceil(cards.bottom) + 12 - y };
 }"""
@@ -252,7 +255,18 @@ async def capture_lang(browser, lang: str, base: str) -> None:
     await page.set_viewport_size(CARDS_VIEWPORT)
     await page.evaluate(f"openChargerDialog({CARDS!r})")
     await page.wait_for_timeout(1500)
-    await page.screenshot(path=out / "charger.png", clip=await page.evaluate(CARDS_CLIP_JS))
+    # charger.png only: the Behaviors box opened (the toggle loads the rows), the clip down to its bottom edge, so the
+    # behavior editor shows; closed again for the other detail captures.
+    await page.set_viewport_size(CHARGER_VIEWPORT)
+    await page.evaluate("document.getElementById('behBox').open = true")
+    await page.wait_for_function("document.querySelectorAll('#behRows tr').length > 0")
+    await page.wait_for_timeout(300)
+    print(lang, "charger.png Behaviors box inside the pane:",
+          await page.evaluate("document.getElementById('behBox').getBoundingClientRect().bottom"
+                              " <= document.getElementById('detail').getBoundingClientRect().bottom"))
+    await page.screenshot(path=out / "charger.png", clip=await page.evaluate(CARDS_CLIP_JS, "behBox"))
+    await page.evaluate("document.getElementById('behBox').open = false")
+    await page.set_viewport_size(CARDS_VIEWPORT)
 
     # Add charger dialog filled in for a bulk add from a built-in template (not submitted).
     await page.evaluate("openAddChargerDialog()")
