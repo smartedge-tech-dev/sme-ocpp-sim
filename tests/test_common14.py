@@ -29,6 +29,7 @@ chargers:
     password: "s3cret#pw16"
     connectors: 2
     id_tags: [TAG1]
+    config_keys: {{HeartbeatInterval: 60}}
   - id: CP201
     ocpp_version: "2.0.1"
     password: "s3cret#pw201"
@@ -128,6 +129,63 @@ def test_cli_overrides_do_not_mark_dirty(tmp_path, monkeypatch):
     engine = seen["engine"]
     assert engine.config.mini_csms.enabled and engine.config.mini_csms.port == 9123
     assert engine.dirty is False
+    with TestClient(create_app(engine, path)) as client:  # the real app (the module import is not patched)
+        _delete_undo(client, "CP16")
+        assert _dirty(client) is False  # the re-dumped config holds the overrides; the file does not
+        assert client.delete("/api/devices/CP16").status_code == 200
+        assert _dirty(client) is True
+
+
+@pytest.mark.parametrize("site", ["demo-site.yaml", "mini-csms-demo.yaml", "evses-demo.yaml"])
+def test_bundled_config_delete_undo_with_cli_overrides_is_not_dirty(site, monkeypatch):
+    """A real config file (comments, defaults left out, unquoted config_keys) started with --mini-csms: a delete +
+    undo re-dumps every default and the overrides, which is not an unsaved change. Nothing is saved."""
+    import sme_ocpp_sim.__main__ as cli
+    import sme_ocpp_sim.web as web
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "configs" / site
+    seen = {}
+    monkeypatch.setattr(cli, "setup_logging", lambda **kw: None)
+    monkeypatch.setattr(web, "create_app", lambda engine, path, **kw: seen.update(engine=engine) or "app")
+    monkeypatch.setattr(cli, "run_web", lambda app, args, name: None)
+    assert cli.main(["-c", str(path), "--mini-csms", "--csms-host", "127.0.0.1", "--csms-port", "0",
+                     "--no-browser"]) == 0
+    engine = seen["engine"]
+    with TestClient(create_app(engine, path)) as client:
+        assert _dirty(client) is False
+        _delete_undo(client, engine.config.chargers[0].id)
+        assert _dirty(client) is False and engine.config_text != engine.saved_text
+
+
+def _delete_undo(client, cid):
+    r = client.delete(f"/api/devices/{cid}")
+    assert r.status_code == 200, r.text
+    assert client.post(f"/api/undo/{r.json()['undo']}").status_code == 200
+
+
+def test_delete_is_dirty_and_undo_clears_it(setup):
+    client, engine, _ = setup
+    r = client.delete("/api/devices/CP-LAST")
+    assert r.status_code == 200 and _dirty(client) is True
+    assert client.post(f"/api/undo/{r.json()['undo']}").status_code == 200
+    assert _dirty(client) is False and engine.config_text != engine.saved_text  # re-dumped, same config
+
+
+def test_pause_time_scale_then_delete_undo_is_not_dirty(setup):
+    client, engine, _ = setup
+    assert client.post("/api/simulation", json={"running": False, "time_scale": 5}).status_code == 200
+    _delete_undo(client, "CP201")
+    assert _dirty(client) is False
+    assert engine.config.chargers[0].id == "CP16"
+
+
+def test_real_edit_after_redump_is_dirty(setup):
+    client, engine, _ = setup
+    _delete_undo(client, "CP16")
+    masked = client.get("/api/config").text
+    assert client.put("/api/config", content=masked.replace("max_s: 0.2", "max_s: 0.3")).status_code == 200
+    assert _dirty(client) is True
 
 
 # ------------------------------------------------------------------ undo (decision C)

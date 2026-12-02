@@ -515,6 +515,8 @@ def main(argv=None) -> int:
             cfg = SimConfig.model_validate({**cfg.model_dump(), "mini_csms": {**cfg.mini_csms.model_dump(), **override}})
         text = Path(path).read_text(encoding="utf-8") if path else None
         engine = OcppEngine(cfg, config_text=text, config_path=path)
+        if override:  # not unsaved edits: the dirty test applies them to the saved file too
+            engine.cli_overrides = {"mini_csms": override}
         if args.trace:   # not cfg.trace.path: the config is written back to its file
             engine.trace_start_path = args.trace
         if path:
