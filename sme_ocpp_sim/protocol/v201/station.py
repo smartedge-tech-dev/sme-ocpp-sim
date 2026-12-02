@@ -422,7 +422,7 @@ from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary, union
 from ...rpc import CallError, wait_event
 from ...runtime.local_auth import AuthCache, ListUpdate, LocalAuthList, Reservation
 from ...runtime import meter_signing, transfer
-from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
+from ...runtime.maintenance import SIM_SWITCHES, FirmwareJob, LogJob, Maintenance, update_settings
 from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security, signed_by_current
 from .. import base as d
 from ..base import AuthResult as A
@@ -1046,7 +1046,7 @@ class Station201(VersionStation):
                 "cable": {i: (e.cable_locked, e.lock_token) for i, e in self.evses.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()},
                 "hash_algorithm": self.security.hash_algorithm, "kept_config": self._save_kept_config(),
-                **self._save_more()}
+                "maintenance": self.cfg.maintenance.model_dump(), **self._save_more()}
 
     def _save_more(self) -> Dict[str, Any]:
         """Version state for :meth:`save_state` beside the 2.0.1 one (2.1: DER controls, streams ...)."""
@@ -1064,6 +1064,8 @@ class Station201(VersionStation):
         self.display_messages = dict(state["display_messages"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
         self.security.hash_algorithm = state.get("hash_algorithm", self.security.hash_algorithm)   # set_variable of the simulator-only setting
+        if "maintenance" in state:   # set_maintenance / OCPPSim.Fail* (runtime.maintenance.SWITCHES)
+            update_settings(self.cfg.maintenance, state["maintenance"])
         frames = False
         for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);
             if rid not in state["reservations"]:          # one cancelled since is not re-created
@@ -3716,6 +3718,8 @@ class Station201(VersionStation):
             raise ValueError("set_variable: a 2.0.1 / 2.1 charger needs component")
         if (component, variable) == (SIM_COMPONENT, HASH_SETTING):  # simulator-only setting
             return self.security.set_hash_algorithm(value)
+        if component == SIM_COMPONENT and variable in SIM_SWITCHES:  # simulator-only (runtime.maintenance.SWITCHES)
+            return self.maint.set_switch(variable, value, "2.0.1")
         try:
             self.dm.configure((component, variable), value, instance)
         except KeyError:

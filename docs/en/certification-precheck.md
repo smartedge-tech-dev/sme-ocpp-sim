@@ -28,7 +28,7 @@ Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 70 covered, 7 partial, 0 not covered, 
 Since v0.8 a scenario prepares the charger for its case itself with the op `set_variable`: TC_007_CSMS sets
 LocalPreAuthorize / AuthorizationCacheEnabled, and the failure cases set a simulator-only switch (component `OCPPSim`,
 switched off again at the end): TC_044_2_CSMS `FailDownload`, TC_044_3_CSMS `FailInstall`, TC_045_2_CSMS
-`FailUpload`, TC_081_CSMS `FailSignature` (with `maintenance.real_transfer: true` the signature is really verified
+`FailUpload`, TC_081_CSMS `FailSignature` ([failure-injection switches](configuration.md#failure-switches); with `maintenance.real_transfer: true` the signature is really verified
 instead, so the CSMS must send an invalid one). They are covered.
 Security (8 covered, 7 partial): certificate install / list, the invalid certificate security events and the invalid
 firmware signature are covered (TC_077_CSMS needs a CSMS that signs the CSR); TC_076_CSMS runs its SHA256 / SHA384 /

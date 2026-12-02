@@ -77,7 +77,7 @@ jobs:
       # The 2.0.1 station suites again as OCPP 2.1 (Station21 inherits Station201; 2.1 is a superset of 2.0.1).
       - if: env.RUN_TESTS == 'true'
         timeout-minutes: 5
-        run: python -m pytest -q -n auto tests/test_station201.py tests/test_station201_remote.py tests/test_station201_device_model.py tests/test_station201_smart_charging.py tests/test_station201_spec_rules.py
+        run: python -m pytest -q -n auto tests/test_station201.py tests/test_station201_remote.py tests/test_station201_device_model.py tests/test_station201_smart_charging.py tests/test_station201_spec_rules.py tests/test_station201_monitoring.py tests/test_station201_functional_blocks.py tests/test_station201_tx_points.py tests/test_station201_v04b.py
         env:
           OCPPSIM_V201_SUITE: "2.1"
 

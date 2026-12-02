@@ -27,7 +27,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 v0.8 から、シナリオ自身が操作 `set_variable` で充電器をそのケース向けに準備します：TC_007_CSMS は
 LocalPreAuthorize / AuthorizationCacheEnabled を設定し、失敗ケースはシミュレータ専用スイッチ（component `OCPPSim`、
 最後に元に戻す）を設定します：TC_044_2_CSMS `FailDownload`、TC_044_3_CSMS `FailInstall`、TC_045_2_CSMS
-`FailUpload`、TC_081_CSMS `FailSignature`（`maintenance.real_transfer: true` では署名を実際に検証するので、CSMS は
+`FailUpload`、TC_081_CSMS `FailSignature`（[障害注入スイッチ](configuration.md#failure-switches)。`maintenance.real_transfer: true` では署名を実際に検証するので、CSMS は
 無効な署名を送る必要があります）。これらは covered です。
 セキュリティ（covered 8、partial 7）：証明書のインストール / 一覧、無効な証明書のセキュリティイベント、無効な
 ファームウェア署名は covered（TC_077_CSMS は CSR に署名する CSMS が必要）。TC_076_CSMS は SHA256 / SHA384 / SHA512 の

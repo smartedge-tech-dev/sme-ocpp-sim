@@ -287,6 +287,29 @@ Firmware update and diagnostics / log upload simulation of one charger (`charger
 | `maintenance.max_download_bytes` | `67108864` | A larger download fails (DownloadFailed) |
 | `maintenance.upload_method` | `PUT` | `PUT` (to `remoteLocation`, + the file name when it ends with `/`) or `POST` (multipart/form-data field `file`) |
 
+#### Failure-injection switches { #failure-switches }
+
+The single list of the failure-injection switches. The `maintenance` field is the only state; it is set in the
+config, or changed at run time by a scenario through either of two equivalent front-ends: the op `set_maintenance`
+(`maintenance: {fail_download: true}`) or the op `set_variable` with component `OCPPSim` (`component: OCPPSim`,
+`variable: FailDownload`, `value: "true"`; the name is the field in CamelCase). Both refuse a switch on a version
+it does not apply to. The `OCPPSim` names are simulator-only, like `OCPPSim.CertificateHashAlgorithm`: a CSMS
+cannot read or set them (GetConfiguration / ChangeConfiguration / GetVariables / SetVariables do not know them), a
+run-time change is not written to the config file and does not mark it unsaved, and a web pre-check restores them
+with the rest of the station state before every case.
+
+| Config field | `OCPPSim` variable | Value | OCPP versions |
+|---|---|---|---|
+| `maintenance.fail_download` | `OCPPSim.FailDownload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install` | `OCPPSim.FailInstall` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_upload` | `OCPPSim.FailUpload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_signature` | `OCPPSim.FailSignature` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install_verification` | `OCPPSim.FailInstallVerification` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.uncancellable` | `OCPPSim.Uncancellable` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_checksum` | `OCPPSim.FailChecksum` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_publish` | `OCPPSim.FailPublish` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_reset` | `OCPPSim.FailReset` | whole number >= 0 | 2.0.1 / 2.1 |
+
 ### variables (OCPP 2.0.1) { #variables }
 
 A 2.0.1 charger has a Device Model instead of `config_keys`. It ships a set of standard variables the

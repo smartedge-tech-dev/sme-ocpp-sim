@@ -59,6 +59,7 @@ from ..config import ChargerConfig, ImpairmentConfig, SimConfig
 from ..csms.handlers import SPECS
 from ..engine import OcppEngine, OperationNotPossible
 from ..rpc.errors import CallError
+from ..runtime.maintenance import update_settings
 
 #: Largest serialized ``send`` payload (characters).
 MAX_INJECT_BYTES = 1_000_000
@@ -414,20 +415,16 @@ def set_maintenance(engine: OcppEngine, cid: str, settings: Dict[str, Any]) -> D
     """Change the charger's ``maintenance`` settings (firmware / log simulation, e.g. ``fail_download``,
     ``fail_signature``, ``uncancellable``, ``download_s``), as a tester configures a test station before a case.
     The values are checked like the config's; they apply to the next firmware / log step. No message is sent; the
-    change lives until the next reload."""
+    change lives until the next reload (a web pre-check restores it before the next case). The switches are the
+    fields ``set_variable`` ``OCPPSim.Fail*`` writes (one table: ``runtime.maintenance.SWITCHES``)."""
     rt = runtime(engine, cid)
     live = getattr(getattr(rt.station, "cfg", None), "maintenance", None)
     if live is None:
         raise OpError("invalid", "set_maintenance: the charger has no maintenance settings")
-    unknown = sorted(set(settings) - set(type(live).model_fields))
-    if unknown:
-        raise OpError("invalid", f"set_maintenance: unknown setting(s) {', '.join(unknown)}")
     try:
-        checked = type(live).model_validate({**live.model_dump(), **settings})
-    except ValueError as e:  # pydantic ValidationError
+        update_settings(live, settings, rt.adapter.version)   # the fields set_variable OCPPSim.Fail* writes too
+    except ValueError as e:  # also a pydantic ValidationError
         raise OpError("invalid", f"set_maintenance: {e}") from None
-    for k in settings:
-        object.__setattr__(live, k, getattr(checked, k))   # the object the station and Maintenance share
     return {"ok": True, "maintenance": {k: getattr(live, k) for k in settings}}
 
 

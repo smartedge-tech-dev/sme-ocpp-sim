@@ -238,7 +238,7 @@ from ...rpc import CallError, wait_event
 from ...rpc.transport import derived_security_profile
 from ...runtime.local_auth import AuthCache, LocalAuthList, Reservation
 from ...runtime import meter_signing, transfer
-from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
+from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance, update_settings
 from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
 from ..base import AuthResult as A
@@ -610,7 +610,8 @@ class Station16(VersionStation):
                 "station_operative": self._station_operative,
                 "operative": {i: c.operative for i, c in self.conns.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()},
-                "hash_algorithm": self.security.hash_algorithm, "kept_config": self._save_kept_config()}
+                "hash_algorithm": self.security.hash_algorithm, "kept_config": self._save_kept_config(),
+                "maintenance": self.cfg.maintenance.model_dump()}
 
     def restore_state(self, state: Any) -> bool:
         self.store.restore(state["config"], keep=self._KEEP_KEYS)
@@ -620,6 +621,8 @@ class Station16(VersionStation):
         put_attrs(self.cache, state["cache"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
         self.security.hash_algorithm = state.get("hash_algorithm", self.security.hash_algorithm)   # set_variable of the simulator-only setting
+        if "maintenance" in state:   # set_maintenance / OCPPSim.Fail* (runtime.maintenance.SWITCHES)
+            update_settings(self.cfg.maintenance, state["maintenance"])
         self._pending_profile = None
         frames = False
         for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);
@@ -2216,8 +2219,8 @@ class Station16(VersionStation):
         Returns the stored value; ``ValueError`` when the key does not exist or the value does not fit."""
         if variable == HASH_SETTING and component in (None, SIM_COMPONENT):  # simulator-only setting
             return self.security.set_hash_algorithm(value)
-        if component == SIM_COMPONENT:  # simulator-only maintenance switches (v0.8, e.g. OCPPSim.FailDownload)
-            return self.maint.set_switch(variable, value)
+        if component == SIM_COMPONENT:  # simulator-only maintenance switches (runtime.maintenance.SWITCHES)
+            return self.maint.set_switch(variable, value, "1.6")
         if instance:
             raise ValueError("set_variable: a 1.6 configuration key has no instance")
         if variable not in self.store:
