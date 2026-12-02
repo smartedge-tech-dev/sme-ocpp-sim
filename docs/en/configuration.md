@@ -380,7 +380,7 @@ chargers:
 
 Charger templates: see [Excel and templates](excel-templates.md).
 
-## DC charging, unbalanced load and behaviors (v0.6)
+## DC charging, unbalanced load and behaviors (v0.6) { #behaviors }
 
 | Charger key | Default | Meaning |
 |---|---|---|
@@ -414,6 +414,14 @@ channels exist (anything else is a configuration error):
 | `ev_discharge_w` | OCPP 2.1 only: the EV's external meter, discharge power in W (positive), for PowerMonitoringMustTrip; read only by an EVSE that discharges (power flowing out, or a discharging operation mode). `ev_discharge_w.<evseId>` (e.g. `ev_discharge_w.2`) is the meter of that EVSE's EV and applies to it alone. Default the EVSE's own discharge power |
 
 A manual `set_voltage` / `set_frequency` (Web UI, HTTP API, scenario) on a channel a behavior drives lasts only until the next tick: the behavior overrides it (the Web UI disables its grid voltage field then). A relative replay `file` is resolved against the config file's directory (the current directory for a charger without a config file); a missing file is a configuration error.
+
+**Editing in the Web UI.** The charger detail's **Behaviors** box sets, changes or removes a behavior per channel
+with the behavior editor (see [Web UI basics](quick-start.md#web-ui)); the channels offered are the ones above that
+fit the charger (`grid_frequency_hz` only for OCPP 2.1, `ev_discharge_w.<evseId>` for its EVSEs). It goes through
+the same validation and reload as a configuration edit (a replay file must exist), so the charger restarts with the
+new behavior, and the change is unsaved until File > Save. HTTP API: `GET /api/devices/{id}/behavior-targets`,
+`GET /api/chargers/{id}/behaviors`, `PUT /api/devices/{id}/points/{channel}/behavior` with
+`{"behavior": {...} | null}`.
 
 ```yaml
 behaviors:

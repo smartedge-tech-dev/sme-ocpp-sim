@@ -44,7 +44,8 @@ PRODUCT_ROUTES = {
 } | {("get", "/api/chargers/{cid}/profiles"), ("get", "/api/chargers/{cid}/composite"), ("get", "/api/frames"),
      ("get", "/api/frames.jsonl"), ("post", "/api/chargers/bulk/connect"), ("post", "/api/chargers/bulk/disconnect"),
      ("get", "/api/csms-defaults"), ("put", "/api/csms-defaults"), ("get", "/api/chargers/{cid}/settings"),
-     ("patch", "/api/chargers/{cid}/settings"), ("get", "/api/chargers/{cid}/configuration")}
+     ("patch", "/api/chargers/{cid}/settings"), ("get", "/api/chargers/{cid}/configuration"),
+     ("get", "/api/chargers/{cid}/behaviors")}
 
 def _noseq(body: dict) -> dict:
     """An action answer without its ``last_seq`` (the frame-log seq before the action, checked to be an int)."""

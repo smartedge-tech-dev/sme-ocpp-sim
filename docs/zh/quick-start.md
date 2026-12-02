@@ -98,6 +98,11 @@ token 只保护 Web 端口（Web UI、HTTP API、MCP）。[Mini CSMS](mini-csms.
   导入失败时不做任何更改。
 - **事件日志**：帧日志下方折叠的栏显示最新的引擎事件（配置重新加载、Mini CSMS 启动 / 停止、错误）。展开后为
   列表，可按级别筛选，并把显示中的事件导出为 CSV。上方的帧日志保持不变。
+- **行为编辑器**：充电桩详情底部的 **行为** 列出该充电桩的
+  [behaviors 通道](configuration.md#behaviors)（OCPP 2.1 还有
+  `grid_frequency_hz`，以及每个 EVSE 的 `ev_discharge_w.<evseId>`）及其当前行为。**编辑** 打开行为对话框：选择类型并
+  填写参数（也可用高级文本模式），**应用** 即设置，类型 *none* 即删除。编辑会重新加载该充电桩（会重新连接；密码保持
+  不变），配置变为未保存；文件 > 保存 写入文件。
 
 ![帧日志下方展开的事件日志，以及删除充电桩后的撤销栏](../assets/screenshots/zh/web-ui-basics.png)
 

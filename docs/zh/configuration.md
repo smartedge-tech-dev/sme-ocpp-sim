@@ -356,7 +356,7 @@ chargers:
 
 充电桩模板见 [Excel 与模板](excel-templates.md)。
 
-## DC 充电、不平衡负载与 behaviors（v0.6）
+## DC 充电、不平衡负载与 behaviors（v0.6） { #behaviors }
 
 | 充电桩键 | 默认 | 含义 |
 |---|---|---|
@@ -386,6 +386,12 @@ Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生�
 | `ev_discharge_w` | 仅 OCPP 2.1：PowerMonitoringMustTrip 用的 EV 外部电表放电功率（W，正值）；只有正在放电或处于放电运行模式的 EVSE 读取。`ev_discharge_w.<evseId>`（如 `ev_discharge_w.2`）是该 EVSE 的 EV 电表，只作用于该 EVSE。默认取 EVSE 自身的放电功率 |
 
 behavior 驱动的通道上手动 `set_voltage` / `set_frequency`（Web UI、HTTP API、场景）只维持到下一个 tick，随后被 behavior 覆盖（此时 Web UI 禁用电网电压输入框）。相对路径的 replay `file` 以配置文件所在目录为基准（无配置文件的充电桩为当前目录），文件不存在即为配置错误。
+
+**在 Web UI 中编辑。** 充电桩详情的 **行为** 区域可通过行为编辑器按通道设置、修改或删除行为（参见
+[Web UI 基础](quick-start.md#web-ui)）；列出的是上表中适用于该充电桩的通道（`grid_frequency_hz` 仅 OCPP 2.1，
+`ev_discharge_w.<evseId>` 按其 EVSE）。它与配置编辑走相同的校验和重新加载（replay 文件必须存在），因此充电桩会以新行为
+重启，修改在 文件 > 保存 之前为未保存。HTTP API：`GET /api/devices/{id}/behavior-targets`、
+`GET /api/chargers/{id}/behaviors`、`PUT /api/devices/{id}/points/{channel}/behavior`（`{"behavior": {...} | null}`）。
 
 ```yaml
 behaviors:

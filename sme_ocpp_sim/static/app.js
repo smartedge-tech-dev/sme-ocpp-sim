@@ -94,6 +94,7 @@ const S = {
   running: true,
   timeScale: 1,
   stats: null,
+  behEditable: false,   // backend + shell feature allow behavior edits (Shell.behaviorsEditable)
 };
 
 // ------------------------------------------------------------------ API helpers
@@ -272,7 +273,7 @@ function selectCharger(id, scroll) {
   if (r) { r.tr.classList.add("sel"); if (scroll) r.tr.scrollIntoView({ block: "nearest" }); }
   S.composite = null;
   renderDetail(true);
-  if (S.sel) { loadSmartCharging(); loadKeys(); }
+  if (S.sel) { loadSmartCharging(); loadKeys(); if ($("behBox").open) loadBehaviors(); }
   if (scroll) $("detail").scrollIntoView({ block: "nearest" });
 }
 
@@ -383,6 +384,7 @@ function renderVersionParts(c) {
     box.dataset.sel = c.id;
     $("keyRows").replaceChildren();
     $("varRows").replaceChildren();
+    $("behRows").replaceChildren();
   }
   if (box.dataset.dm === String(dm)) return;
   box.dataset.dm = String(dm);
@@ -602,6 +604,44 @@ async function loadKeys() {
     if (hasDeviceModel(S.chargers.get(id))) $("varRows").replaceChildren(...err(5));
     else rows.replaceChildren(...err(3));
   }
+}
+
+// behaviors of the selected charger: GET /api/chargers/{id}/behaviors lists every channel it takes a behavior on
+// (the backend's behavior targets, incl. the per-EVSE ones) with the behavior set on it. Edit opens the shell
+// behavior editor, which PUTs /api/devices/{id}/points/{channel}/behavior (reload; the config becomes unsaved).
+function behaviorText(spec) {
+  if (!spec) return "";
+  const params = Object.entries(spec).filter(([k]) => k !== "type")
+    .map(([k, v]) => `${k}=${v !== null && typeof v === "object" ? JSON.stringify(v) : v}`);
+  return [spec.type, ...params].join(" ");
+}
+
+async function loadBehaviors() {
+  const id = S.sel;
+  const rows = $("behRows");
+  if (!id || !S.behEditable) return;
+  try {
+    const { channels } = await api("GET", chargerUrl(id, "behaviors"));
+    if (id !== S.sel) return;
+    rows.replaceChildren(...channels.map(({ channel, behavior }) => {
+      const edit = h("button", { class: "btn small", type: "button" }, t("beh.edit"));
+      edit.addEventListener("click", () => editBehavior(id, channel, behavior));
+      return h("tr", null, h("td", null, h("code", null, channel)),
+        behavior ? h("td", null, behaviorText(behavior)) : h("td", { class: "muted" }, t("beh.none")), h("td", null, edit));
+    }));
+  } catch (e) {
+    if (id === S.sel) rows.replaceChildren(h("tr", null, h("td", { colspan: 3, class: "err" }, String(e.message))));
+  }
+}
+
+function editBehavior(id, channel, spec) {
+  Shell.behaviorEditor({
+    device: id, point: channel, spec: spec || {}, title: t("beh.dialog", { id, channel }),
+    onApplied: () => {   // the shell toasts the result itself
+      Shell.refreshDirty();
+      if (S.sel === id) loadBehaviors();
+    },
+  }).catch(fail);
 }
 
 // One row per Device Model variable: the Actual value (WriteOnly values are null), the other attributes below it.
@@ -1364,9 +1404,9 @@ Shell.init({
   ...PRODUCT,
   vendor: Shell.vendors.smartEdge,
   about: [["about.stack", t("about.stack.value")]],
-  // Unsaved marker, undo bar, import result dialog and event log filter come from the shell. The behavior editor
-  // stays off: OCPP channels need a product target list first (follow-up after v0.7.0).
-  features: { behaviorEditor: false },
+  // Unsaved marker, undo bar, import result dialog, event log filter and behavior editor come from the shell (the
+  // behavior editor edits chargers[].behaviors: behavior_targets / behavior_apply in web.py).
+  features: { behaviorEditor: true },
   menus: () => [
     { id: "file", label: "common.menu.file", items: [
       { id: "file.add", label: "menu.add_charger", onClick: openAddChargerDialog },
@@ -1481,6 +1521,8 @@ refreshTrace();
 $("tagValue").addEventListener("input", checkTag);
 $("keysBox").addEventListener("toggle", () => { if ($("keysBox").open) loadKeys(); });
 $("varsBox").addEventListener("toggle", () => { if ($("varsBox").open) loadKeys(); });
+$("behBox").addEventListener("toggle", () => { if ($("behBox").open) loadBehaviors(); });
+Shell.behaviorsEditable().then((on) => { S.behEditable = on; $("behBox").hidden = !on; if (on && $("behBox").open) loadBehaviors(); });
 $("extForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = $("extLimit").valueAsNumber;

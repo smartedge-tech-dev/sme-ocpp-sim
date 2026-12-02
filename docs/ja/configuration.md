@@ -369,7 +369,7 @@ chargers:
 
 充電器テンプレートは [Excel とテンプレート](excel-templates.md) を参照。
 
-## DC 充電・不平衡負荷・behaviors（v0.6）
+## DC 充電・不平衡負荷・behaviors（v0.6） { #behaviors }
 
 | 充電器キー | 既定 | 意味 |
 |---|---|---|
@@ -402,6 +402,13 @@ OCPP 2.1 は相ごとの制限（`limit_L2` / `limit_L3`）を相ごとに適用
 | `ev_discharge_w` | OCPP 2.1 のみ: PowerMonitoringMustTrip 用の EV の外部メーター、放電電力（W、正）。放電中、または放電する運転モードの EVSE だけが読みます。`ev_discharge_w.<evseId>`（例 `ev_discharge_w.2`）はその EVSE の EV のメーターで、その EVSE だけに適用します。既定は EVSE 自身の放電電力 |
 
 behavior が駆動しているチャネルを手動で `set_voltage` / `set_frequency`（Web UI・HTTP API・シナリオ）しても、次の tick で behavior の値に上書きされます（Web UI はその系統電圧の入力欄を無効化）。相対パスの replay `file` は設定ファイルのディレクトリ基準（設定ファイルのない充電器はカレントディレクトリ）で、ファイルがなければ設定エラーです。
+
+**Web UI での編集。** 充電器詳細の **ビヘイビア** で、チャネルごとにビヘイビアエディタからビヘイビアを設定・変更・
+削除できます（[Web UI の基本](quick-start.md#web-ui) 参照）。表示されるのは上表のうちその充電器に合うチャネルです
+（`grid_frequency_hz` は OCPP 2.1 のみ、`ev_discharge_w.<evseId>` はその充電器の EVSE 分）。設定編集と同じ検証と
+再読み込みを通るため（replay ファイルは存在が必要）、充電器は新しいビヘイビアで再起動し、変更は ファイル > 保存 まで
+未保存です。HTTP API: `GET /api/devices/{id}/behavior-targets`、`GET /api/chargers/{id}/behaviors`、
+`PUT /api/devices/{id}/points/{channel}/behavior`（`{"behavior": {...} | null}`）。
 
 ```yaml
 behaviors:

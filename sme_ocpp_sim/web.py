@@ -147,7 +147,8 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, S
 from starlette.routing import Route
 
 from . import __version__, templates_builtin, xlsx_io
-from .config import PASSWORD_MASK, CsmsDefaults, ImpairmentConfig, SimConfig, TrafficConfig
+from .config import (BEHAVIOR_CHANNELS, PASSWORD_MASK, PER_EVSE_CHANNELS, CsmsDefaults, ImpairmentConfig, SimConfig,
+                     TrafficConfig, check_behavior_file)
 from .engine import OcppEngine
 from .protocol.base import DataTransferStatus
 from .protocol.registry import get_station_class, list_versions
@@ -487,6 +488,57 @@ def simulation_hook(engine: OcppEngine, rest: dict) -> None:
     if rest:
         raise ValueError(f"unknown field(s) {sorted(rest)}; supported: running, time_scale")
     return None
+
+
+# ------------------------------------------------------------------ behavior editor (sme-sim-common 1.4)
+# The shell's behavior editor edits ``chargers[].behaviors``: a "point" is a behavior channel of the charger.
+
+def behavior_targets(engine: OcppEngine, key: str) -> List[str]:
+    """``behavior_targets_hook``: the channels charger ``key`` takes a behavior on, in :data:`BEHAVIOR_CHANNELS`
+    order, then ``<channel>.<evseId>`` for each of its EVSEs (:data:`PER_EVSE_CHANNELS`). ``grid_frequency_hz``
+    only for an OCPP 2.1 charger (the config rejects it otherwise). A channel the charger already drives is always
+    listed, so it can be removed. ``KeyError`` for an unknown charger."""
+    c = next((c for c in engine.config.chargers if c.id == key), None)
+    if c is None:
+        raise KeyError(f"unknown charger {key!r}")
+    version = engine.config.resolve_csms(c)[1]
+    out = [ch for ch in BEHAVIOR_CHANNELS if ch != "grid_frequency_hz" or version == "2.1"]
+    out += [f"{ch}.{n}" for ch in PER_EVSE_CHANNELS for n in range(1, c.evse_count + 1)]
+    return out + sorted(ch for ch in c.behaviors if ch not in out)
+
+
+def behavior_validate(engine: OcppEngine, key: str, point: str, spec: Optional[Dict[str, Any]]) -> None:
+    """``behavior_validate_hook``: a ``replay`` file must exist (relative to the config file's directory, as at
+    load time; the working directory without a config file)."""
+    if spec is not None:
+        base = Path(engine.config_path).resolve().parent if engine.config_path else Path.cwd()
+        check_behavior_file(key, point, spec, base)
+
+
+async def behavior_apply(engine: OcppEngine, key: str, point: str, spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """``behavior_apply_hook``: set (``spec``) or remove (``None``) ``behaviors.<point>`` of charger ``key`` and
+    reload, like ``PATCH /api/chargers/{id}/settings``: the dump holds the real passwords (never the mask), the
+    config becomes unsaved (File > Save writes it), and the charger restarts with the new behavior."""
+    try:
+        i, c = ops.charger_cfg(engine, key)
+    except ops.OpError as e:
+        raise KeyError(str(e)) from None
+    behaviors = dict(c.behaviors)
+    if spec is None:
+        if point not in behaviors:
+            return {"changed": False}
+        del behaviors[point]
+    else:
+        behaviors[point] = spec
+    data = engine.config.model_dump()
+    data["chargers"][i] = {**c.model_dump(), "behaviors": behaviors}
+    try:
+        await ops.apply_config(engine, data)
+    except ops.OpError as e:
+        raise ValueError(str(e)) from None
+    engine.log_event("config", f"charger {key}: behaviors.{point} "
+                               + (f"set to {spec.get('type')}" if spec is not None else "removed"))
+    return {"changed": True}
 
 
 # ------------------------------------------------------------------ action layer
@@ -830,6 +882,12 @@ def _router(engine: OcppEngine) -> APIRouter:
             data["chargers"][i] = {**c.model_dump(), **changes}
             await apply(data)
         return {"ok": True, **settings_view(charger_cfg(cid)[1])}
+
+    @r.get("/chargers/{cid}/behaviors", summary="Behavior channels of a charger and the behavior on each")
+    async def behaviors_get(cid: str):
+        c = charger_cfg(cid)[1]
+        return {"channels": [{"channel": ch, "behavior": c.behaviors.get(ch)}
+                             for ch in behavior_targets(engine, cid)]}
 
     @r.get("/chargers/{cid}/configuration", summary="Run-time configuration keys (as GetConfiguration sees them)")
     async def configuration(cid: str):
@@ -1466,7 +1524,8 @@ def create_app(engine: OcppEngine, config_path: Optional[str | Path] = None, *, 
                         devices_attr="chargers", device_key="id", key_type=str,
                         duplicate_hook=duplicate_charger, simulation_hook=simulation_hook,
                         xlsx=xlsx_io.SCHEMA, templates=templates_builtin.registry(),
-                        max_import_bytes=MAX_IMPORT_BYTES)
+                        max_import_bytes=MAX_IMPORT_BYTES, behavior_targets_hook=behavior_targets,
+                        behavior_validate_hook=behavior_validate, behavior_apply_hook=behavior_apply)
 
     async def config_save(request: Request):
         try:

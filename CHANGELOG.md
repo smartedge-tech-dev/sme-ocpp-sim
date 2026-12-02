@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Web UI behavior editor (sme-sim-common 1.4 shell, off since 0.7.0): **Behaviors** in the charger detail lists
+  the charger's behavior channels (`grid_frequency_hz` only for OCPP 2.1, `ev_discharge_w.<evseId>` per EVSE)
+  and sets, changes or removes the behavior of each through the shell dialog. Edits go through the normal reload
+  (masked passwords are kept, a replay file must exist), mark the configuration unsaved and are written by
+  File > Save. New `GET /api/chargers/{id}/behaviors`; common's `GET /api/devices/{id}/behavior-targets` and
+  `PUT /api/devices/{id}/points/{channel}/behavior` are now registered.
+
 ## [0.7.1] - 2026-12-02
 
 ### Fixed

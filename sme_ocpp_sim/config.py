@@ -1231,12 +1231,17 @@ def check_behavior_files(config: SimConfig, base_dir: Path) -> None:
     file's directory); raises ValueError otherwise."""
     for c in config.chargers:
         for ch, spec in c.behaviors.items():
-            if spec.get("type") != "replay":
-                continue
-            p = Path(str(spec["file"]))
-            p = p if p.is_absolute() else base_dir / p
-            if not p.is_file():
-                raise ValueError(f"charger {c.id!r}: behaviors.{ch}: replay file {str(p)!r} not found")
+            check_behavior_file(c.id, ch, spec, base_dir)
+
+
+def check_behavior_file(cid: str, channel: str, spec: Dict[str, Any], base_dir: Path) -> None:
+    """One behavior of :func:`check_behavior_files` (also used by the Web UI behavior editor)."""
+    if spec.get("type") != "replay":
+        return
+    p = Path(str(spec["file"]))
+    p = p if p.is_absolute() else base_dir / p
+    if not p.is_file():
+        raise ValueError(f"charger {cid!r}: behaviors.{channel}: replay file {str(p)!r} not found")
 
 
 #: Top-level blocks :func:`write_back` may rewrite, and their value when everything in them is default.

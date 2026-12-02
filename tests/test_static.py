@@ -126,3 +126,13 @@ def test_import_offers_undo_and_template_errors_use_importresult_rows():
     assert rows, tmpl
     keys = set(re.findall(r"(?:^|,)\s*(\w+):", rows.group(1)))
     assert keys == {"sheet", "row", "column", "message"}, keys
+
+
+def test_behavior_editor_is_on():
+    # The shell behavior editor is enabled and the charger detail opens it per channel of GET .../behaviors.
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "features: { behaviorEditor: true }" in js and "behaviorEditor: false" not in js
+    assert "Shell.behaviorsEditable()" in js and "Shell.behaviorEditor({" in js
+    assert 'chargerUrl(id, "behaviors")' in js
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="behBox"' in html and 'id="behRows"' in html
