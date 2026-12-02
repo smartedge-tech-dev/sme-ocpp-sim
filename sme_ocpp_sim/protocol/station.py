@@ -188,6 +188,11 @@ class VersionStation(ABC):
         """A security profile upgrade failed to connect and the shell went back to ``profile`` (1.6 A05.FR.08).
         Default: nothing."""
 
+    def network_connection_attempts(self) -> int:
+        """How many failed connection attempts with a switched-to profile / network slot the shell makes before it
+        goes back to the previous one (2.0.1 B10.FR.03 NetworkProfileConnectionAttempts). Default: 1 (1.6 A05)."""
+        return 1
+
     def close(self) -> None:
         """The shell's run loop has ended (the charger is stopped): cancel the station's own timers. The station
         object may run again afterwards (``on_online`` re-arms what it needs). Default: nothing."""

@@ -194,6 +194,8 @@ class ChargerRuntime:
         self._remember_profile()
         #: The transport before a SecurityProfile upgrade, until a connection with the new one succeeded (A05.FR.08).
         self._profile_fallback: Optional[TransportConfig] = None
+        #: Failed attempts with the switched-to transport (``_profile_fallback`` set); see :meth:`_fallback_attempts`.
+        self._fallback_failures = 0
         #: The live transport while a run uses an older profile (:meth:`connect_with_profile`); restored at its end.
         self._run_restore: Optional[TransportConfig] = None
         rc = reconnect or ReconnectConfig()
@@ -410,11 +412,16 @@ class ChargerRuntime:
                 self.last_connect_failure = e.kind
                 log.warning("%s: connect failed (%s)", self.cfg.id, e.kind)
                 self._lifecycle("connect_failed", {"kind": e.kind})
+                pending = self._profile_fallback
+                if pending is not None:
+                    self._fallback_failures += 1
                 try:
                     self.station.on_connect_failed(e.kind, str(e))
                 except Exception:  # noqa: BLE001 - a station bug must not stop the reconnect loop
                     log.exception("%s: on_connect_failed failed", self.cfg.id)
-                if self._profile_fallback is not None:
+                # B10.FR.03: a switched-to profile / slot gets NetworkProfileConnectionAttempts tries (1.6: one);
+                # a switch the station made just now (``pending`` replaced) starts its own count.
+                if pending is not None and self._profile_fallback is pending                         and self._fallback_failures >= self._fallback_attempts():
                     self._fall_back_profile()
                 if self._count_failure(e.kind):
                     break
@@ -808,12 +815,14 @@ class ChargerRuntime:
             old, csms_url=url, client_cert_file=cert, client_key_file=key, password=password)
         self.csms_url = url
         self._profile_fallback = old
+        self._fallback_failures = 0
         self._remember_profile()
         self._lifecycle("security_profile", {"profile": profile, "previous": old.security_profile})
 
     def _fall_back_profile(self) -> None:
         """The upgraded profile failed to connect: back to the previous transport (A05.FR.08, a SHOULD)."""
         failed, self.transport, self._profile_fallback = self.transport, self._profile_fallback, None
+        self._fallback_failures = 0
         self.csms_url = self.transport.csms_url
         if failed.security_profile is not None:
             self._profile_transports.pop(failed.security_profile, None)
@@ -823,6 +832,13 @@ class ChargerRuntime:
                     failed.security_profile, self.transport.security_profile)
         self._lifecycle("security_profile_fallback", {"profile": self.transport.security_profile})
         self.station.on_security_profile_fallback(self.transport.security_profile)
+
+    def _fallback_attempts(self) -> int:
+        try:
+            return max(1, int(self.station.network_connection_attempts()))
+        except Exception:  # noqa: BLE001 - a station bug falls back after one attempt, as before
+            log.exception("%s: network_connection_attempts failed", self.cfg.id)
+            return 1
 
     def _remember_profile(self) -> None:
         profile = self.transport.security_profile

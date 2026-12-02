@@ -56,8 +56,10 @@ Interpretations (not defined by the spec)
   is checked by ``monitoring``).
 - Required variables whose behaviour was fixed (v0.8): LimitChangeSignificance is ReadWrite and acted on;
   NetworkProfileConnectionAttempts, OfflineThreshold, UnlockOnEVSideDisconnect and ResetRetries are ReadWrite (as
-  the spec defines them), stored and reported, with no behaviour a simulator can change (the reasons are in the
-  table); FileTransferProtocols and AdditionalRootCertificateCheck are ReadOnly as in the spec.
+  the spec defines them); OfflineThreshold and ResetRetries have no behaviour a simulator can change (the reasons
+  are in the table); FileTransferProtocols and AdditionalRootCertificateCheck are ReadOnly as in the spec (the
+  latter is set by YAML ``variables:``). v0.8 gave NetworkProfileConnectionAttempts, UnlockOnEVSideDisconnect and
+  AdditionalRootCertificateCheck their behaviour (see the table and the station).
 - Standard variables:
 
   ============================================  =========  ==========  ==================================
@@ -75,20 +77,20 @@ Interpretations (not defined by the spec)
   OCPPCommCtrlr.NetworkConfigurationPriority    SequenceL. ReadWrite   ``1`` (slot 1 = the connection of the
   (2.1.6)                                                              YAML); valuesList ``1,2,3`` = the
                                                                        SetNetworkProfile slots (v0.4, B09;
-                                                                       stored, no switching, see the station)
-  OCPPCommCtrlr                                 integer    ReadWrite   3; no effect: the shell retries
-  .NetworkProfileConnectionAttempts (2.1.7)                            with back-off and only slot 1 is a
-                                                                       real connection, so there is no
-                                                                       next slot to fall back to (B10)
+                                                                       the order of the B10 switching)
+  OCPPCommCtrlr                                 integer    ReadWrite   3; failed attempts per slot before
+  .NetworkProfileConnectionAttempts (2.1.7)                            the next priority slot is tried
+                                                                       (B10.FR.03, v0.8; see the station)
   OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadWrite   60; no effect: B04.FR.01 / FR.02
                                                                        choose the StatusNotifications of a
                                                                        reconnect without a boot, but the
                                                                        simulator sends a BootNotification
                                                                        on every connection, which reports
                                                                        every connector (B01)
-  OCPPCommCtrlr.UnlockOnEVSideDisconnect        boolean    ReadWrite   true; no effect: no cable lock state
-  (2.1.12)                                                             is modelled (the cable is always
-                                                                       released with the plug-out)
+  OCPPCommCtrlr.UnlockOnEVSideDisconnect        boolean    ReadWrite   true: the cable lock is released
+  (2.1.12)                                                             with the EV-side unplug; false: it
+                                                                       stays locked until the driver's
+                                                                       token / UnlockConnector (E09, v0.8)
   OCPPCommCtrlr.ResetRetries (2.1.14)           integer    ReadWrite   0; no effect: a Reset never fails
                                                                        in the simulator, so it is never
                                                                        retried
@@ -158,9 +160,10 @@ Interpretations (not defined by the spec)
                                                                        certificates, M05.FR.06)
   SecurityCtrlr.OrganizationName (2.2.3)        string     ReadWrite   ``vendor``; the O RDN of a CSR
                                                                        (A00.FR.509, M8)
-  SecurityCtrlr                                 boolean    ReadOnly    false (ReadOnly in the spec):
-  .AdditionalRootCertificateCheck (2.2.6)                              the optional fallback-root check of
-                                                                       A05 / M05 is not implemented
+  SecurityCtrlr                                 boolean    ReadOnly    false (ReadOnly in the spec; set
+  .AdditionalRootCertificateCheck (2.2.6)                              by YAML ``variables:``); true: one
+                                                                       CSMS root plus a fallback (M05.FR.09
+                                                                       - .16, v0.8; see the station)
   SecurityCtrlr.BasicAuthPassword (2.2.1)       string     WriteOnly   ``password``; 16..64 characters
                                                                        (maxLimit: spec "at least 40, at
                                                                        most 64"). A new value is
@@ -441,6 +444,10 @@ DEFAULT_LOCAL_LIST_ITEMS_PER_MESSAGE = 100
 RATE_UNITS = ("A", "W")
 #: v0.4 M3a: SetNetworkProfile slots (B09) and the TariffCostCtrlr (I02).
 NETWORK_CONFIGURATION_PRIORITY = (OCPP_COMM, "NetworkConfigurationPriority")
+#: v0.8: B10 slot fallback, the cable lock (E09) and the fallback CSMS root (A05 / M05).
+NETWORK_PROFILE_CONNECTION_ATTEMPTS = (OCPP_COMM, "NetworkProfileConnectionAttempts")
+UNLOCK_ON_EV_SIDE_DISCONNECT = (OCPP_COMM, "UnlockOnEVSideDisconnect")
+ADDITIONAL_ROOT_CERTIFICATE_CHECK = (SECURITY, "AdditionalRootCertificateCheck")
 #: v0.4 leftovers: the WriteOnly probe on the OCPPSim component (N07.FR.10) and the SignReadings switches, which
 #: exist only with the charger's ``meter.signed`` (J01 / J02 signed meter values, a stub: no real signature).
 OCPPSIM_COMPONENT = "OCPPSim"
