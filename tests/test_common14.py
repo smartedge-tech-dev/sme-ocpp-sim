@@ -180,6 +180,37 @@ def test_pause_time_scale_then_delete_undo_is_not_dirty(setup):
     assert engine.config.chargers[0].id == "CP16"
 
 
+def _paused_x5(client, engine, step):
+    sim = client.get("/api/state").json()
+    assert (engine.running, engine.time_scale) == (False, 5), step
+    assert (engine.config.simulation.running, engine.config.simulation.time_scale) == (False, 5), step
+    assert (sim["running"], sim["time_scale"]) == (False, 5), step
+
+
+def test_pause_time_scale_kept_by_device_changes_without_simulation_block(setup):
+    """sme-sim-common#17 (1.4.1): with no ``simulation:`` block in the file, delete / undo / add / duplicate / import
+    used to reset pause and time scale to the defaults (running, x1)."""
+    client, engine, _ = setup
+    assert "simulation:" not in engine.config_text
+    assert client.post("/api/simulation", json={"running": False, "time_scale": 5}).status_code == 200
+    _paused_x5(client, engine, "pause")
+    r = client.delete("/api/devices/CP201")
+    assert r.status_code == 200
+    _paused_x5(client, engine, "delete")
+    assert client.post(f"/api/undo/{r.json()['undo']}").status_code == 200
+    _paused_x5(client, engine, "undo")
+    assert client.post("/api/devices", json={"id": "CP-NEW", "password": "new-secret"}).status_code == 200
+    _paused_x5(client, engine, "add")
+    assert client.post("/api/devices/CP16/duplicate", json={"name": "CP16-B"}).status_code == 200
+    _paused_x5(client, engine, "duplicate")
+    xlsx = client.get("/api/config/xlsx").content
+    r = client.post("/api/config/import", files={"file": ("chargers.xlsx", xlsx)})
+    assert r.status_code == 200 and r.json()["ok"] is True, r.text
+    _paused_x5(client, engine, "import")
+    assert client.post(f"/api/undo/{r.json()['undo']}").status_code == 200
+    _paused_x5(client, engine, "import undo")
+
+
 def test_real_edit_after_redump_is_dirty(setup):
     client, engine, _ = setup
     _delete_undo(client, "CP16")

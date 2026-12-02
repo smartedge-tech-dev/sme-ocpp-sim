@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-02
+
+### Fixed
+
+- Pause / time scale are no longer reset by deleting, adding or duplicating a charger, importing, or undoing
+  when the configuration file has no `simulation:` block (sme-sim-common 1.4.1, sme-sim-common#17).
+
 ## [0.7.0] - 2026-12-02
 
 Migration to sme-sim-common 1.4: unsaved-changes tracking, delete with undo, a structured import result dialog,
