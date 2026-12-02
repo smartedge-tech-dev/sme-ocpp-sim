@@ -79,6 +79,9 @@ def _conn(tc: str, port: int):
         "TC_A_01_CSMS": (basic, p1), "TC_A_02_CSMS": (basic, p1), "TC_A_03_CSMS": (basic, p1),
         "TC_A_09_CSMS": (basic, p1), "TC_A_10_CSMS": (basic, p1), "TC_A_04_CSMS": ({**basic, **tls()}, p2),
         "TC_A_07_CSMS": (tls(**ca), p3),
+        # 1 -> 2 (SetNetworkProfile: the TLS listener); the old profile comes back through the plain one
+        "TC_A_19_CSMS": ({**basic, **tls(), "plain_port": plain, "refuse_profile_downgrade": True},
+                         {**p1, "csms_url": f"ws://127.0.0.1:{plain}/ocpp", "ca_file": PKI["ca"]}), "TC_A_11_CSMS": ({**tls(**ca), **SIGNING}, p3),
         "TC_A_08_CSMS": (tls(**ca), {**p3, "bad_client_cert_file": PKI["bad_client"],
                                      "bad_client_key_file": PKI["bad_client_key"]}),
     }
@@ -218,6 +221,10 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         if WRONG.get("hash"):  # a CSMS that sends a hash of no installed certificate
             hd["serialNumber"] = "7e57"
         return {"certificateHashData": hd}
+    # before the generic SetVariables below, which would shadow it
+    if action == "SetVariables" and f.get("setVariableData.0.variable.name") == "NetworkConfigurationPriority":
+        return {"setVariableData": [{"attributeValue": "2,1", "component": {"name": "OCPPCommCtrlr"},
+                                     "variable": {"name": "NetworkConfigurationPriority"}}]}
     if action == "SetVariables":
         d = [{"attributeValue": "120", "component": {"name": "OCPPCommCtrlr"}, "variable": {"name": "OfflineThreshold"}}]
         if "setVariableData.1" in f:
@@ -318,9 +325,6 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
         return {"configurationSlot": 2, "connectionData": {
             "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": f"wss://127.0.0.1:{engine.csms.port}/ocpp",
             "messageTimeout": 30, "securityProfile": rt.transport.security_profile + 1, "ocppInterface": "Wired0"}}
-    if action == "SetVariables" and f.get("setVariableData.0.variable.name") == "NetworkConfigurationPriority":
-        return {"setVariableData": [{"attributeValue": "2,1", "component": {"name": "OCPPCommCtrlr"},
-                                     "variable": {"name": "NetworkConfigurationPriority"}}]}
     if action == "SetNetworkProfile":
         return {"configurationSlot": int(_lit(f, "configurationSlot", 2)), "connectionData": {
             "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "ws://127.0.0.1:9/ocpp",
@@ -505,7 +509,7 @@ def test_a_wrong_csms_makes_a_201_case_fail(tc, drive, mini, monkeypatch):
     assert v["result"] == ("fail" if drive else "incomplete"), v["result"]
 
 
-# ------------------------------------------------------------------ security profile cases (partial: they need settings)
+# ------------------------------------------------------------------ security profile settings in the charger's config
 
 def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client: Optional[str] = None,
              csms_password: str = OLD_PASSWORD, client_ca: bool = False, charger: Optional[dict] = None,
@@ -527,22 +531,6 @@ def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client:
     if client is not None:
         ch["client_cert_file"], ch["client_key_file"] = PKI[client], PKI[f"{client}_key"]
     return cfg
-
-
-SECURITY = [
-    ("TC_A_11_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
-]
-
-
-@pytest.mark.parametrize("tc, settings", SECURITY, ids=[s[0] for s in SECURITY])
-def test_partial_security_case_runs_green_with_its_settings(tc, settings):
-    case = next(c for c in CASES if c.id == tc)
-    assert case.status == "partial"
-    sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, {**FAST, "refuse_within": "5s"}, strict=False)
-    port = _free_port()
-    v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
-    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
 def test_c48_fails_when_the_master_pass_stops_every_transaction():
@@ -777,6 +765,6 @@ def test_mini_csms_signed_certificate_carries_the_configured_ocsp_url(tmp_path):
 def test_suite_201_status_counts():
     from collections import Counter
     assert len(CASES) == 251
-    assert Counter(c.status for c in CASES) == {"covered": 236, "partial": 2, "not_supported": 13}
+    assert Counter(c.status for c in CASES) == {"covered": 238, "not_supported": 13}
     assert {c.id: c.status for c in CASES if c.id in ("TC_M_26_CSMS", "TC_M_28_CSMS")} == {
         "TC_M_26_CSMS": "not_supported", "TC_M_28_CSMS": "not_supported"}

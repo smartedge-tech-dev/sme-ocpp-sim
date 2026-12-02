@@ -1669,7 +1669,8 @@ class Station16(VersionStation):
             return d.ConfigStatus.REJECTED
         if new <= 2 and not AUTH_KEY_MIN <= len(self.store.value(AUTH_KEY_KEY) or "") <= AUTH_KEY_MAX:  # FR.02
             return d.ConfigStatus.REJECTED
-        if new >= 2 and not (self.security.installed([d.CertUse.CSMS_ROOT]) or self.cfg.ca_file):  # FR.03
+        ca_file = getattr(getattr(self.host, "transport", None), "ca_file", None)  # config or set_connection
+        if new >= 2 and not (self.security.installed([d.CertUse.CSMS_ROOT]) or self.cfg.ca_file or ca_file):  # FR.03
             return d.ConfigStatus.REJECTED
         if new == 3 and not (self.security.client_cert_file and self.security.client_key_file):  # FR.04
             return d.ConfigStatus.REJECTED
@@ -1678,6 +1679,13 @@ class Station16(VersionStation):
         # GetConfiguration keeps reporting the profile in use until the Reset applies the new one.
         self._pending_profile = new
         return d.ConfigStatus.ACCEPTED  # A05.FR.05
+
+    def on_connection_changed(self, transport: Any) -> None:
+        """set_connection: AuthorizationKey and SecurityProfile follow the new settings (A05.FR.01 / FR.02)."""
+        self._pending_profile = None
+        self.store.put(AUTH_KEY_KEY, transport.password or "")
+        if transport.security_profile is not None:
+            self.store.put(SECURITY_PROFILE_KEY, str(transport.security_profile))
 
     def on_security_profile_fallback(self, profile: Optional[int]) -> None:
         self._upgraded_to_3 = False
@@ -1882,9 +1890,10 @@ class Station16(VersionStation):
         self._csr_signed = True  # no more re-sending
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, "new client certificate",
                              connected=self.host.connected)
-        if self.cfg.client_cert_file is not None:  # profile 3: switch by reconnecting (A02.FR.08)
-            self.host.use_client_certificate(self.security.client_cert_file, self.security.client_key_file,
-                                             reconnect=True)
+        # profile 3 (the live connection's, which set_connection may have changed): switch by reconnecting
+        # (A02.FR.08); the host ignores it on profile 0 - 2
+        self.host.use_client_certificate(self.security.client_cert_file, self.security.client_key_file,
+                                         reconnect=True)
         return st
 
     def _install_certificate(self, cmd: d.InstallCertificate) -> d.CertStatus:

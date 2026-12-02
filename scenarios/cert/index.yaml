@@ -324,9 +324,9 @@ suites:
     - id: TC_074_CSMS
       title: Update charge point certificate
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_074_CSMS.yaml
-      reason: 'needs a charger started with security_profile 3 and a client certificate the CSMS trusts (the scenario cannot change the connection settings); the CSMS signs the CSR and must accept the renewed client certificate on the reconnect'
+      reason: 'set_connection: give --param security_profile 3, csms_url (wss://), ca_file and client_cert_file / client_key_file the CSMS trusts; the CSMS signs the CSR with the CA it trusts client certificates from and must accept the renewed certificate on the reconnect'
     - id: TC_075_1_CSMS
       title: Install manufacturer root certificate
       profile: security
@@ -370,9 +370,9 @@ suites:
     - id: TC_083_CSMS
       title: Upgrade security profile
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_083_CSMS.yaml
-      reason: 'needs security_profile 2, a client certificate signed through SignCertificate (the CSMS sends ChangeConfiguration SecurityProfile 3, then Reset Hard) and a CSMS that refuses the old profile afterwards (mini_csms: tls.client_cert: optional, refuse_profile_downgrade: true); the 1 -> 2 upgrade needs security_profile_urls (a wss:// url) and is not run against the Mini CSMS'
+      reason: 'set_connection: give --param security_profile 1, csms_url (ws://), password, ca_file (the CSMS root, A05.FR.03) and profile_2_url (wss://) for the 1 -> 2 upgrade (profile_3_url for 2 -> 3, which needs a client certificate signed through SignCertificate); the CSMS must refuse the old profile afterwards'
     - id: TC_085_CSMS
       title: Basic authentication
       profile: security
@@ -456,9 +456,9 @@ suites:
     - id: TC_A_11_CSMS
       title: Renew station certificate (1)
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_11_CSMS.yaml
-      reason: needs security_profile 3; the CSMS signs the CSR and must accept the renewed certificate
+      reason: 'set_connection: give --param security_profile 3, csms_url (wss://), ca_file and client_cert_file / client_key_file the CSMS trusts; the CSMS signs the CSR with the CA it trusts client certificates from and must accept the renewed certificate on the reconnect'
     - id: TC_A_12_CSMS
       title: Renew station certificate (2)
       profile: security
@@ -472,9 +472,9 @@ suites:
     - id: TC_A_19_CSMS
       title: Upgrade security profile
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_19_CSMS.yaml
-      reason: 'needs a station at security profile 1 / 2 and a CSMS endpoint the profile one higher reaches (a wss:// url for 2; for 3 a client certificate installed through SignCertificate and mini_csms tls.client_cert: optional), and a CSMS that refuses the old profile afterwards (refuse_profile_downgrade); not run against the Mini CSMS'
+      reason: 'set_connection: give --param security_profile 1, csms_url (ws://), password and ca_file (the CSMS root); the CSMS sends the wss:// url in SetNetworkProfile and must refuse the old profile afterwards'
     - id: TC_B_01_CSMS
       title: Cold boot, accepted
       profile: provisioning

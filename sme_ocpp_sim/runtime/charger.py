@@ -828,6 +828,9 @@ class ChargerRuntime:
         self._after_reply(self._reset_done.set)
 
     def use_client_certificate(self, cert_file: str, key_file: str, *, reconnect: bool) -> None:
+        # The live transport decides, not the config: set_connection may have switched to profile 3 (or away).
+        if self.transport.client_cert_file is None:
+            return
         self.transport = dataclasses.replace(self.transport, client_cert_file=cert_file, client_key_file=key_file)
         if reconnect:
             self._after_reply(self._reset_done.set)
@@ -891,6 +894,7 @@ class ChargerRuntime:
         self._run_restore = None
         self._remember_profile()
         self._lifecycle("connection_changed", {"profile": new.security_profile, "url": new.csms_url})
+        self.station.on_connection_changed(self.transport)
         if reconnect and self.connected:
             self.drop("close", 0.0)
             return True
@@ -906,6 +910,7 @@ class ChargerRuntime:
         self._run_restore = None
         self._remember_profile()
         self._lifecycle("connection_changed", {"profile": self.transport.security_profile, "restored": True})
+        self.station.on_connection_changed(self.transport)
         if self.connected:
             self.drop("close", 0.0)
         return True

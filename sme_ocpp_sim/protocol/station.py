@@ -118,7 +118,9 @@ class StationHost(Protocol):
     def use_client_certificate(self, cert_file: str, key_file: str, *, reconnect: bool) -> None:
         """Use this TLS client certificate / key (PEM files, security profile 3) from the next connection on;
         ``reconnect``: close the session after the answer to the current CSMS CALL went out and reconnect without
-        back-off (2.0.1 A02.FR.08). Kept in memory only."""
+        back-off (2.0.1 A02.FR.08). Only a connection that uses a client certificate now (security profile 3,
+        from the config or a runtime ``set_connection``) switches; else the station keeps the files for a later
+        upgrade to profile 3. Kept in memory only."""
 
     def security_profile_url(self, profile: int) -> Optional[str]:
         """The CSMS url a switch to security ``profile`` would use; ``None`` = no usable url (1.6 A05)."""
@@ -189,6 +191,11 @@ class VersionStation(ABC):
     def on_connect_failed(self, kind: str, message: str) -> None:
         """A connection attempt failed (``kind``: ``rpc.transport.HandshakeError.kind``), e.g. to raise a security
         event. Default: nothing."""
+
+    def on_connection_changed(self, transport: Any) -> None:
+        """The shell's connection settings were changed at runtime (scenario op ``set_connection`` or its
+        restore): ``transport`` is the new ``rpc.transport`` config, so the station's own view of the security
+        profile / password follows (e.g. the 1.6 A05 prerequisites). Default: nothing."""
 
     def on_security_profile_fallback(self, profile: Optional[int]) -> None:
         """A security profile upgrade failed to connect and the shell went back to ``profile`` (1.6 A05.FR.08).
