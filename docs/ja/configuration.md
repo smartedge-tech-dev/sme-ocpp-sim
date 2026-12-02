@@ -109,6 +109,7 @@ UI での変更はすぐに反映され（再接続するのは変更した充�
 | `max_current_a` | `32.0` | 1 相あたりの最大電流 |
 | `max_dc_kw` | なし | DC 最大充電電力（v0.6）。なし = DC インレットなし（DC の EVSE では 0 W、`SuspendedEV`） |
 | `max_dc_current_a` | なし | バッテリー電圧での DC 電流の上限（A） |
+| `max_discharge_kw` | なし | OCPP 2.1 V2X: 定格最大放電電力（kW、EVMaximumDischargePower）。放電の上限で、DER LimitMaxDischarge の基準。なしなら充電上限 |
 | `dc_curve` | 組み込み | DC のテーパー `[[SoC%, max_dc_kw に対する比率], ...]`。既定 `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]`（CC/CV 風） |
 | `battery_voltage_v` | `[330, 400]` | SoC 0 % と 100 % のバッテリー電圧（間は線形）。DC の Voltage、DC 電流 = P / V |
 | `phase_split` | なし | AC の不平衡負荷: EV の相ごとの相対電流（L1, L2, L3）。`phases` の数だけ (0, 1] の重み、例 `[1, 0.7, 0.7]`。`max_current_a` / `min_current_a` と A 単位の制限は最も負荷の大きい相に適用 |

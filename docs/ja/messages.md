@@ -198,8 +198,11 @@ OCPP 2.1 は `ocpp_version: "2.1"`（サブプロトコル `ocpp2.1`）で利用
 （上のメッセージ表）に、次の点が加わります。
 
 - **フレーミング。** OCPP-J 2.1 の SEND（`[6, ...]`、片方向で応答なし）と CALLRESULTERROR（`[5, ...]`、相手が
-  CALLRESULT を不正と判断した場合）を送受信します。未知の MessageTypeId のフレームは 2.1 では無視され、
-  CALLERROR は返しません。
+  CALLRESULT を不正と判断した場合）を送受信します。2.1 のスキーマに合わない CALLRESULT には
+  検証エラーのコードで CALLRESULTERROR を返し（Part 4 §4.2.3）、その要求は失敗扱いです。受信した CALLRESULTERROR は
+  ログに残すだけです（保留中の要求はなく、Part 4 も追加の動作を求めていません）。SEND には、SEND メッセージでない
+  action やステーションが処理しない action でも応答しません（§4.2.4「SHALL NOT respond to a SEND」）。ログに残して
+  破棄します。未知の MessageTypeId のフレームは 2.1 では無視され、CALLERROR は返しません（Part 4 §4.1.3 / §4.4）。
 - **緩和されたフィールド。** 生成された 2.1 モデルは任意フィールドを追加し、2.0.1 の一部のフィールドを緩和して
   いますが、2.0.1 のペイロードも引き続き有効です。構造・必須フィールド・enum・文字列／配列の長さ制限は検証しますが、
   数値の範囲やパターンは検証しません（2.0.1 と同じ緩さ）。送信フレームは、テストで公式の 2.1 スキーマに対して検証
@@ -330,7 +333,7 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 | `limitAtSoC` | EV の SoC が `soc` 以上の間、制限値と setpoint（`limit_L2` / `_L3`、`setpoint_L2` / `_L3` も）を上限で抑えます（将来の期間にも現在の SoC を使用） |
 | `maxOfflineDuration` | オフラインがその秒数を超えるとプロファイルは無効になります。再接続時、期限切れで `invalidAfterOfflineDuration` のものは削除し、それ以外は再び有効になります。一度も接続していないステーションはオンラインとみなします（初回接続前はオフライン時間が進みません） |
 | 動作モードの変化 | triggerReason `OperationModeChanged` と `transactionInfo.operationMode` を持つ TransactionEvent `Updated` |
-| 放電の物理モデル | 放電中の電力は負の値で、SoC 10 % まで、EV の充電上限と同じ値を上限に放電します。Energy.Active.Import.Register と Energy.Active.Export.Register はどちらも増加のみ。Export のレジスタが 0 を超えると、Export の測定値を Import の測定値と並べて報告します（以降のトランザクションでも同様）。Web UI は符号付きの電力、放電量、動作モードを表示します |
+| 放電の物理モデル | 放電中の電力は負の値で、SoC 10 % まで、EV の充電上限と同じ値、かつ EV モデルの定格最大放電電力 `max_discharge_kw`（`ev_models`、EVMaximumDischargePower。未設定なら充電上限）を上限に放電します。Energy.Active.Import.Register と Energy.Active.Export.Register はどちらも増加のみ。Export のレジスタが 0 を超えると、Export の測定値を Import の測定値と並べて報告します（以降のトランザクションでも同様）。Web UI は符号付きの電力、放電量、動作モードを表示します |
 | V2XChargingCtrlr | `Enabled`（true、読み書き可。false = 放電と双方向モードを無効化）、`SupportedEnergyTransferModes`、`SupportedOperationModes`、`LocalFrequencyUpdateThreshold`（mHz、既定 10、読み書き可） |
 | SmartChargingCtrlr.SetpointPriority | OptionList `ExternalSystem`（既定）または `CSMS`（読み書き可）: 外部の setpoint と CSMS の setpoint の両方がある場合にどちらを優先するか（Q06.FR.21 / FR.22） |
 | evseSleep（Q10） | `SmartChargingCtrlr.SupportsEvseSleep` は true（読み取り専用）です。`evseSleep` が true の Idle の期間が有効な間、すべての TransactionEvent が `evseSleep` true を持ちます（Q10.FR.03 / FR.04）。EVSE がスリープに入る・復帰するときに TransactionEvent は追加で送りません（Q10 は要求しておらず、Idle に入る時点で OperationModeChanged を送信済み）。Idle は 0 W で、`setpointReactive` を持つ Idle の期間は `Rejected` `InvalidSchedule` です（Q10.FR.01 / FR.02）。Web UI とスナップショットはコネクターごとに `evse_sleep` を表示します |
@@ -397,8 +400,8 @@ OCPP 2.1 のスマート充電（K）と双方向電力伝送（Q）の基本部
 | `hysteresis`（FreqWatt / VoltWatt） | カーブが電力を下げると、その最低値を保持し、系統値（カーブの x 軸）が `hysteresisLow`〜`hysteresisHigh` に `hysteresisDelay` 秒入ったら `hysteresisGradient` %/秒でカーブに戻します（なければ即時）。解釈: 仕様は yUnit 単位としていますが、delay の説明が系統パラメータを指すため x 軸の値として扱います |
 | `vRef` / 自律 vRef（VoltVar） | `vRef`（定格の %）でカーブをずらします（x - (vRef - 100)）。`autonomousVRefEnable` なら基準電圧は `autonomousVRefTimeConstant` 秒の一次遅れで系統電圧に追従します |
 | トリップカーブ（HF/LF/HV/LV MustTrip・MayTrip・MomCess） | x = カーブの最内側の点を超えてからの秒数、y = Hz（周波数）または定格電圧の %。MayTrip も MustTrip と同様にトリップします。トリップすると全 EVSE が全運転モードで停止し、系統が EnterService の範囲（`lowVoltage`〜`highVoltage` %、`lowFreq`〜`highFreq` Hz）に `delay` + `randomDelay` のシード付き乱数分の秒数だけ入ってから `rampRate` 秒で立ち上がります。EnterService がなければ、超えているトリップカーブがなくなった時点で復帰します。トリップと復帰は NotifyEvent `ACDERCtrlr.Tripped`（全 EVSE が DC なら `DCDERCtrlr`）`true` / `false` で報告します。瞬時停止（HVMomCess / LVMomCess）はカーブを超えている間だけ停止します |
-| 無効電力モード | FixedVar、FixedPFAbsorb、FixedPFInject、WattVar、WattPF、VoltVar のうち最初に有効なものがプロファイルの `setpointReactive` を置き換えます。FixedPF: Q = P tan(acos(`displacement`))、吸収 / 供給（`excitation` は保存のみ）。FixedVar: `setpoint` % × EVSE 最大電力（PctMaxVar / PctMaxW）または余裕 sqrt(max² - P²)（PctVarAvail）。WattVar / WattPF: x = 有効電力（EVSE 最大電力の %）、y = var / 力率（正 = 吸収） |
-| LimitMaxDischarge | 放電の setpoint と `dischargeLimit` を EVSE 最大電力の `pctMaxDischargePower` % に制限します（EV の定格放電電力は不明なため） |
+| 無効電力モード | FixedVar、FixedPFAbsorb、FixedPFInject、WattVar、WattPF、VoltVar のうち最初に有効なものがプロファイルの `setpointReactive` を置き換えます。FixedPF: DERControlEnumType の定義（「有効電力の吸収時 / 供給時」）どおり、FixedPFAbsorb は EVSE が有効電力を吸収（充電）している間、FixedPFInject は供給（放電）している間に適用します。\|Q\| = \|P\| tan(acos(`displacement`))、`excitation` が true（不足励磁）なら吸収、false なら供給（FixedPFType）。0 W ではどちらも適用しません。FixedVar: `setpoint` % × EVSE 最大電力（PctMaxVar / PctMaxW）または余裕 sqrt(max² - P²)（PctVarAvail）。WattVar / WattPF: x = 有効電力（EVSE 最大電力の %）、y = var / 力率（正 = 吸収） |
+| LimitMaxDischarge | 放電の setpoint と `dischargeLimit` を EV の定格最大放電電力（EV モデルの `max_discharge_kw`。未設定なら EVSE 最大電力）の `pctMaxDischargePower` % に制限します。PowerMonitoringMustTrip の % も同じ基準です |
 | NotifyDERAlarm の自動送信（R05） | DER 制御（またはトリップ、瞬時停止、EnterService のランプ、LimitMaxDischarge）でトランザクションがプロファイルから外れたとき 1 回送ります。`gridEventFault` は制御に応じて Over/UnderFrequency または Over/UnderVoltage。別の制御が引き継いだら新しい制御を送り（前のアラームは終了しない、R05.FR.03 / FR.04）、どれも引き継いでいなければ `alarmEnded` true を送ります。オンライン中のみ評価します。CentralFrequency / LocalFrequency / Idle ではトリップ / 瞬時停止のみ適用します（プロファイル優先） |
 | PowerMonitoringMustTrip | EV の外部メーター: その EVSE のビヘイビアチャネル `ev_discharge_w.<evseId>`、なければステーション共通の `ev_discharge_w`（放電中、または放電する運転モードの EVSE だけが読むので、1 つの値で全 EVSE がトリップすることはありません）。有効な LimitMaxDischarge の `powerMonitoringMustTrip` カーブ（x = 秒、y = 定格放電電力の %）を `startTime` / `duration` の範囲で適用: EVSE ごとに放電電力が `pctMaxDischargePower` % を超えるとカーブが進み、それを上回る放電でその EVSE をトリップ（トランザクション終了まで電力 0）。EVSE 付きの NotifyEvent `ACDERCtrlr.Tripped` と NotifyDERAlarm で通知。放電電力は behavior チャネル `ev_discharge_w`（EV の外部メーター）があればその値、なければ EVSE 自身の値 |
 | LocalLoadBalancing（Q09） | 近似: tick の Load は直前の電力ステップの EVSE 電力を使い（1 tick の積分器）、配分は最小充電電流に丸めないため、EVSE が実車の従わない数 W の設定値を受けることがあります（次の tick でループが補正）。V2XChargingCtrlr.LocalLoadBalancing [UpperThreshold, LowerThreshold, UpperOffset, LowerOffset]（W。しきい値は `llb_upper_threshold_w` / `llb_lower_threshold_w`、オフセットの既定値は 0）。しきい値が未設定、または Upper が Lower より大きくない間、LocalLoadBalancing の期間を含むプロファイルは `Rejected` `MissingDevModelInfo`（Q09.FR.02）。"Load"（上流メーター、Q09.FR.03）＝ behavior チャネル `grid_load_w`（建物・外部負荷、既定 0）＋ ステーションの全 EVSE の計測電力。Q09.FR.04 を tick ごとの閉ループとして適用: UpperThreshold 超過で DeltaSetpoint = UpperThreshold + UpperOffset - Load、LowerThreshold 未満で LowerThreshold + LowerOffset - Load、それ以外は 0。LocalLoadBalancing の EVSE の合計セットポイント＝前回値 + DeltaSetpoint（EVSE は 0 W から開始）、EVSE が出せる範囲にクランプ（ワインドアップなし）。セットポイントに追従する EV なら負荷変化の 1 tick 後に収束。`available_power_w` チャネルはステーションの受電を制限。正の合計は需要（EVSE / EV の最大、期間の `limit` 以下）で配分し、不足時は均等割り。負の合計は双方向トランザクションに放電セットポイントとして均等割りし、`dischargeLimit` があれば各 `-abs(dischargeLimit)` で頭打ち、残りを他へ再配分（Q09.FR.05） |
@@ -450,9 +453,9 @@ false なら `Unavailable` を、ケーブル待ちまたは充電中の決済�
 C20.FR.04 / FR.05）。PaymentCtrlr.IncrementalAuthorizationAmount > 0 なら、料金が与信額 − IncrementalAuthorizationThreshold
 を超えた時点で与信額をその分増やし、新しい `maxCost` を `LimitSet` イベントで送ります（C23）。充電器のディスプレイ
 （ドライバーテキスト `D<evse>`）には `Receipt: <url>` を表示します。SettlementByCSMS が true なら開始時から
-PaymentCtrlr.ReceiptServerUrl（C21.FR.07）、それ以外は精算のレシート URL です。CSMS が CALLERROR `NotImplemented` / `NotSupported` で
-応答した NotifySettlement はすぐに破棄し（その他のエラーは TransactionEvent と同様に再送）、トランザクションキューを
-止めません。**決済精算**（`POST /api/chargers/{id}/settlement`、
+PaymentCtrlr.ReceiptServerUrl（C21.FR.07）、それ以外は精算のレシート URL です。CSMS が処理できなかった NotifySettlement
+（`NotImplemented` / `NotSupported` を含むすべての CALLERROR、タイムアウト）は TransactionEvent と同様に再送し、
+MessageAttemptsTransactionEvent 回で破棄してトランザクションキューを進めます（E13.FR.02 - FR.04）。**決済精算**（`POST /api/chargers/{id}/settlement`、
 MCP `notify_settlement`）は任意の項目（status Settled / Canceled / Rejected / Failed、レシート、VAT 番号と会社情報）で
 NotifySettlement を送信します。**VAT 番号**（`POST /api/chargers/{id}/vat-number-validation`、MCP `vat_number_validation`）
 は VatNumberValidation を送信します（C18.FR.08）。最後の要求と CSMS の応答（status / company、`receiptUrl` / `receiptId`）は

@@ -2269,6 +2269,11 @@ class Station21(Station201):
         s = self._setting(e)
         return 0.0 if s.operation_mode is MODE.idle else s.limit
 
+    def _rated_discharge_w(self, e: Optional[_Evse]) -> Optional[float]:
+        """The EV's rated maximum discharge power (EvModel ``max_discharge_w``, the base of LimitMaxDischarge);
+        ``None`` when the EV model has none (the EVSE maximum stands for it)."""
+        return None if e is None else self._ev(e).max_discharge_w
+
     def _der_max_w(self, e: Optional[_Evse]) -> float:
         """The maximum power the EVSE can transfer now: ``max_power_w``, capped by the EV's maximum (``max_ac_w`` /
         ``max_current_a`` on the phases it uses), as the power model does; the base of the DER responses."""
@@ -2368,7 +2373,7 @@ class Station21(Station201):
         if lmd is not None:
             before = eff(limit, setpoint)
             setpoint, dlim = der.limit_max_discharge(lmd.limit_max_discharge, max_w=max_w, setpoint=setpoint,
-                                                     discharge_limit=dlim)
+                                                     discharge_limit=dlim, rated_w=self._rated_discharge_w(e))
             took = "LimitMaxDischarge" if abs(eff(limit, setpoint) - before) > der.EPS_W else took
         reactive, phase_reactive = s.reactive, s.phase_reactive
         p_w = e.pw.power_w if e is not None and e.pw is not None else 0.0
@@ -2480,7 +2485,7 @@ class Station21(Station201):
         for e in self.evses.values():
             if e.tx is None or e.pw is None or e.id in self._pm_tripped:
                 continue
-            rated = self._der_max_w(e)
+            rated = self._rated_discharge_w(e) or self._der_max_w(e)
             # the EV's external meter: its own channel ev_discharge_w.<evseId>, else the station-wide
             # ev_discharge_w, which only an EV that discharges reads (power flowing out now, or an operation mode
             # that discharges) - one value must not trip every EVSE

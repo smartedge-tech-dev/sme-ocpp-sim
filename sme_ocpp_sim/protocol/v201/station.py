@@ -1108,13 +1108,9 @@ class Station201(VersionStation):
             if not item.transactional:
                 log.warning("%s: %s failed: %r", self.cfg.id, item.what, e)
                 return _Delivery.DONE, None
-            codes = self._adapter.error_codes
-            if (not item.tx_event and isinstance(e, CallError)
-                    and e.code in (codes.not_implemented, codes.not_supported)):
-                # A queued non-TransactionEvent message (2.1 NotifySettlement / NotifyPriorityCharging) the CSMS
-                # does not implement or support: retrying cannot help, so it does not hold up the queue.
-                log.warning("%s: %s discarded: the CSMS does not support it (%r)", self.cfg.id, item.what, e)
-                return _Delivery.DONE, None
+            # E13.FR.02 - FR.04: every failure to process (also CALLERROR NotImplemented / NotSupported of a queued
+            # 2.1 NotifySettlement / NotifyPriorityCharging) is retried until MessageAttemptsTransactionEvent, then
+            # the message is discarded and the queue goes on.
             item.failures += 1
             attempts = self.dm.int_value(dm.MESSAGE_ATTEMPTS, dm.INSTANCE_TX_EVENT)
             if item.failures >= attempts:

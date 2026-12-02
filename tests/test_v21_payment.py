@@ -198,23 +198,27 @@ def test_card_payment_http_body():
     assert calls == [("CP1", 1, None, 12.5, "Failed")]
 
 
-def test_notify_settlement_not_implemented_does_not_block_the_queue():
-    """A CSMS answering NotifySettlement with CALLERROR NotImplemented: the queued message is discarded after the
-    first attempt and the transaction queue goes on (no retry loop)."""
+def test_notify_settlement_not_implemented_follows_e13():
+    """A CSMS answering NotifySettlement with CALLERROR NotImplemented: like any failure to process, the queued
+    message is retried until MessageAttemptsTransactionEvent (E13.FR.02 / FR.03), then discarded and the
+    transaction queue goes on (E13.FR.04)."""
+    from sme_ocpp_sim.protocol.v201 import device_model as dm
     async def main():
         async def with_csms(csms, url):
             async def body(rt):
                 st = rt.station
                 await _until(lambda: rt.connected and "CP1" in csms._conns)
                 csms._conns["CP1"].rpc.handlers.pop("NotifySettlement")  # -> CALLERROR NotImplemented
+                st.dm.put(dm.MESSAGE_ATTEMPTS, "3", dm.INSTANCE_TX_EVENT)
+                st.dm.put(dm.MESSAGE_ATTEMPT_INTERVAL, "0", dm.INSTANCE_TX_EVENT)
                 await st.plug(1)
                 assert await st.card_payment(1, "PSP-1") == "Accepted"
                 await _until(lambda: rt.has_transaction(1))
                 await rt.stop_tx(1)
-                await _until(lambda: len(_events(csms, "NotifySettlement")) == 1 and not st._outq)
+                await _until(lambda: len(_events(csms, "NotifySettlement")) == 3 and not st._outq)
                 assert await st.card_payment(1, "PSP-2") == "Accepted"  # the queue still delivers
                 await _until(lambda: len([e for e in _events(csms) if e["eventType"] == "Started"]) == 2)
-                assert len(_events(csms, "NotifySettlement")) == 1
+                assert len(_events(csms, "NotifySettlement")) == 3
             await _with_charger(url, "2.1", body)
         await _with_csms(_cfg(), with_csms)
     asyncio.run(main())

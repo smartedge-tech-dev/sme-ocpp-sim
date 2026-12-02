@@ -51,6 +51,8 @@ class EvModel:
     dc_curve: Curve = DEFAULT_DC_CURVE
     battery_voltage_v: Tuple[float, float] = DEFAULT_BATTERY_V
     phase_split: Optional[Tuple[float, ...]] = None
+    #: Rated maximum discharge power in W (EVMaximumDischargePower, OCPP 2.1 V2X); ``None`` = the charging maximum.
+    max_discharge_w: Optional[float] = None
 
     def __post_init__(self) -> None:
         if self.capacity_kwh <= 0 or self.max_ac_w <= 0 or self.max_current_a <= 0:
@@ -67,6 +69,8 @@ class EvModel:
             raise ValueError("max_dc_w must be > 0")
         if self.max_dc_current_a is not None and self.max_dc_current_a <= 0:
             raise ValueError("max_dc_current_a must be > 0")
+        if self.max_discharge_w is not None and self.max_discharge_w <= 0:
+            raise ValueError("max_discharge_w must be > 0")
         lo, hi = self.battery_voltage_v
         if not 0 < lo <= hi:
             raise ValueError("battery_voltage_v must be [V at 0 %, V at 100 %] with 0 < first <= second")

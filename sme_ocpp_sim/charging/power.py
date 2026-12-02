@@ -165,7 +165,8 @@ def step(state: PowerState, *, dt_s: float, ev: EvModel, target_soc_pct: float,
         if state.soc_pct <= discharge_min_soc_pct:
             suspension, target_w = "SuspendedEV", 0.0
         else:
-            target_w = -min(-setpoint_w, evse_max_w, ev_max_w)
+            rated_w = ev.max_discharge_w if ev.max_discharge_w is not None else ev_max_w
+            target_w = -min(-setpoint_w, evse_max_w, ev_max_w, rated_w)
     elif accept_w <= 0 or accept_w < min_w:
         suspension, target_w = "SuspendedEV", 0.0
     elif offer_w <= 0 or offer_w < min_w:

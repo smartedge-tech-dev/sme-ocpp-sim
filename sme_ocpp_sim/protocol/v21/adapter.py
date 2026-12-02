@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections import OrderedDict
 from typing import Any, Awaitable, Callable, Optional, Sequence, Tuple
 
@@ -33,6 +34,21 @@ class Adapter21(Adapter201):
         self.driver_tariffs: "OrderedDict[Tuple[str, str], m.TariffType]" = OrderedDict()
         #: idToken -> idTokenInfo.personalMessage of its last Accepted AuthorizeResponse (shown with the tariff).
         self.personal_messages: "OrderedDict[Tuple[str, str], Any]" = OrderedDict()
+
+    def bind(self, call: Optional[d.CallFn]) -> None:
+        super().bind(call)
+        try:
+            self._call_checks = call is not None and "check" in inspect.signature(call).parameters
+        except (TypeError, ValueError):  # a callable without a signature
+            self._call_checks = False
+
+    async def _send(self, action: str, request: m.OcppModel) -> Any:
+        """As 2.0.1, but a CALLRESULT that fails the 2.1 schema is answered with a CALLRESULTERROR carrying the
+        validation error (OCPP-J 2.1 Part 4 §4.2.3) before the error is raised to the caller."""
+        if self._call is None or not getattr(self, "_call_checks", False):
+            return await super()._send(action, request)
+        return await self._call(action, dump(request),  # type: ignore[call-arg]
+                                check=lambda payload: self._parse(action, payload, "response"))
 
     async def send_authorize(self, ev: d.AuthorizeRequest) -> d.IdTokenInfo:
         """As 2.0.1; the ``tariff`` of an Accepted answer is kept for the idToken (I08.FR.04), see the station."""

@@ -60,10 +60,12 @@ def test_trip_curve_latches_until_enter_service_and_momentary_cessation_resumes(
 
 def test_reactive_modes_and_limit_max_discharge():
     kw = {"p_w": 6000.0, "max_w": 10000.0, "x_v": 100.0}
-    absorb = _ctl("FixedPFAbsorb", displacement=0.8, excitation=False)
+    # FixedPFAbsorb applies while charging (P > 0), FixedPFInject while discharging; excitation true = absorb var
+    absorb = _ctl("FixedPFAbsorb", displacement=0.8, excitation=True)
     assert der.reactive_mode("FixedPFAbsorb", absorb, **kw) == pytest.approx(4500.0)  # tan(acos 0.8) = 0.75
-    inject = _ctl("FixedPFInject", displacement=0.8, excitation=True)
-    assert der.reactive_mode("FixedPFInject", inject, **kw) == pytest.approx(-4500.0)
+    inject = _ctl("FixedPFInject", displacement=0.8, excitation=False)
+    assert der.reactive_mode("FixedPFInject", inject, **{**kw, "p_w": -6000.0}) == pytest.approx(-4500.0)
+    assert der.reactive_mode("FixedPFInject", inject, **kw) is None
     fv = _ctl("FixedVar", setpoint=50, unit="PctVarAvail")
     assert der.reactive_mode("FixedVar", fv, **kw) == pytest.approx(4000.0)  # 50 % of the 8 kvar reserve
     wv = _ctl("WattVar", curve=[{"x": 0, "y": 0}, {"x": 100, "y": -40}], unit="PctMaxVar")

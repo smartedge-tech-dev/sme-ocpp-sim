@@ -207,8 +207,13 @@ class RpcConnection:
         except ConnectionClosed as e:
             raise ConnectionError("connection closed") from e
 
-    async def call(self, action: str, payload: dict, timeout: Optional[float] = None, *, note: str = "") -> dict:
+    async def call(self, action: str, payload: dict, timeout: Optional[float] = None, *, note: str = "",
+                   check: Optional[Callable[[dict], Any]] = None) -> Any:
         """Send a CALL and return the CALLRESULT payload (``note`` goes into the tx frame log entry).
+
+        ``check`` (OCPP-J 2.1) validates the CALLRESULT payload and returns what :meth:`call` returns; when it raises
+        :class:`CallError` the peer gets a CALLRESULTERROR with that code (Part 4 §4.2.3: "A CALLRESULTERROR is sent
+        back on receipt of a CALLRESULT that contains errors") and the error is raised.
 
         Raises :class:`CallError` on CALLERROR, :class:`TimeoutError` on timeout
         and :class:`ConnectionError` if the connection is (or gets) closed.
@@ -227,9 +232,17 @@ class RpcConnection:
                     raise ConnectionError("connection closed") from e
                 # asyncio.timeout, not wait_for: 3.11 wait_for may swallow a concurrent cancellation.
                 async with asyncio.timeout(self._timeout if timeout is None else timeout):
-                    return await fut
+                    result = await fut
             finally:
                 self._pending.pop(uid, None)
+        if check is None:
+            return result
+        try:
+            return check(result)
+        except CallError as e:
+            if self.codes.supports_send:
+                await self.send_result_error(uid, e.code, e.description, e.details)
+            raise
 
     # ------------------------------------------------------------------ rx
     async def run(self) -> None:
