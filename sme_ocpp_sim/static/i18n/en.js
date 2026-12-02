@@ -482,6 +482,8 @@ Shell.addStrings("en", {
   "op.delete.undo": "Charger {id} deleted. Undo restores its configuration only: the charger reconnects and its transaction and runtime state are reset.",
   "op.delete.restored": "Charger {id} restored (configuration only; it reconnects with a fresh runtime state)",
   "op.delete.done": "Charger {id} deleted",
+  "op.import.undo": "Imported {file}. Undo restores the previous configuration (runtime state is reset).",
+  "op.import.restored": "Previous configuration restored",
   "evlog.title": "Event log",
   "evlog.empty": "No events yet.",
 });

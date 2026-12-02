@@ -531,9 +531,12 @@ class OcppEngine(BaseEngine):
             rec.event(charger, event, detail)
 
     def trace_dir(self) -> Path:
-        """Where ``POST /api/trace/start`` and web-started scenarios write: the directory of ``trace.path``, else
-        ``traces/`` beside the config file (Windows exe: ``~/.sme-ocpp-sim/traces``; no config: the working
-        directory's ``traces/``)."""
+        """Where ``POST /api/trace/start`` and web-started scenarios write: the directory of ``--trace`` /
+        ``trace.path`` when set; else, in a frozen (Windows) executable, always ``~/.sme-ocpp-sim/traces``
+        whatever the config file; else ``traces/`` beside the config file. Started without ``-c`` the config file
+        is ``~/.sme-ocpp-sim/config.yaml`` (``__main__.default_config_path``), so that is
+        ``~/.sme-ocpp-sim/traces`` too; only an engine without any config file (no user file and no bundled demo,
+        or a test) falls back to the working directory's ``traces/``."""
         import sys
 
         if self.trace_start_path or self.config.trace.path:

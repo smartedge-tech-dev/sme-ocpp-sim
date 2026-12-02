@@ -48,7 +48,9 @@ trace:
   rotate_mb: 100           # 达到该大小时开始新分段；null = 不轮转
 ```
 
-**trace 目录**：设置了 `trace.path` 时为其所在目录，否则为配置文件旁的 `traces/`（不指定 `-c` 时：`~/.sme-ocpp-sim/traces`）。
+**trace 目录**：设置了 `trace.path` 时为其所在目录，否则为配置文件旁的 `traces/`。
+不指定 `-c` 时配置文件是 `~/.sme-ocpp-sim/config.yaml`，因此为 `~/.sme-ocpp-sim/traces`；Windows 可执行文件在未设置
+`trace.path` 时无论配置文件在哪里，始终使用 `~/.sme-ocpp-sim/traces`。
 HTTP API 只在该目录内读写文件。
 
 **轮转**：分段达到 `rotate_mb` 时以 footer 关闭，footer 的 `next` 给出下一分段名（`run.jsonl` → `run.1.jsonl` →

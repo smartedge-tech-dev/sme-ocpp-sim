@@ -101,6 +101,8 @@ token, anyone who can reach the port can drive the simulator.
 - **Delete with undo**: **Delete** in the charger detail removes the charger; the undo bar that follows restores
   its **configuration only** — the charger reconnects as a new station, its transaction and runtime state
   (sessions, meter, impairments in effect) are reset.
+- **Import with undo**: after File > Import Excel an undo bar appears; **Undo** restores the configuration from
+  before the import (chargers reconnect with a fresh runtime state). It is offered for a short time only.
 - **Excel import result**: errors and warnings of File > Import Excel are listed in one dialog (Sheet / Row /
   Column / Message, Copy all). A failed import changes nothing.
 - **Event log**: the collapsed bar under the frame log shows the latest engine event (configuration reloads,

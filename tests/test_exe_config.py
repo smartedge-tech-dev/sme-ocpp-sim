@@ -111,3 +111,15 @@ def test_not_frozen_uses_user_config_too(home, monkeypatch):
     _, path = _start(monkeypatch, [])
     assert path == str(user)
     assert user.read_bytes() == DEMO.read_bytes() == cli.DEFAULT_CONFIG.read_bytes()
+
+
+def test_unwritable_home_exits_with_a_clear_message(home, monkeypatch, capsys):
+    (home / ".sme-ocpp-sim").write_text("not a directory", encoding="utf-8")  # mkdir / copy fails: OSError
+    monkeypatch.setattr(cli, "setup_logging", lambda **kw: None)
+    monkeypatch.setattr(cli, "run_web", lambda app, args, name: pytest.fail("must not start"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--no-browser"])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert f"cannot create {home / '.sme-ocpp-sim' / 'config.yaml'}: " in err and "pass -c CONFIG" in err
+    assert "Traceback" not in err

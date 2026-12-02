@@ -97,6 +97,23 @@ def test_masked_reload_without_change_is_not_dirty(setup):
     assert engine.config.chargers[0].password == "s3cret#pw16"  # the stored password was kept
 
 
+def test_comment_only_edit_marks_dirty_unless_the_text_is_masked(setup):
+    """Common's PUT /api/config marks a comment / formatting-only edit as unsaved (the parsed comparison cannot see
+    it), and OCPP's masked wrapper still runs that route. A text holding the password mask cannot be stored as
+    written (the engine re-dumps the unmasked config, dropping the comments), so that edit is not marked."""
+    client, engine, _ = setup
+    assert client.put("/api/config", content="# added comment\n" + CONFIG_TEXT).status_code == 200
+    assert _dirty(client) is True and "# added comment" in engine.config_text
+    assert client.post("/api/config/save").status_code == 200 and _dirty(client) is False
+    spaced = "# added comment\n" + CONFIG_TEXT.replace("connectors: 2", "connectors:   2")
+    assert client.put("/api/config", content=spaced).status_code == 200
+    assert _dirty(client) is True  # formatting only
+    assert client.post("/api/config/save").status_code == 200 and _dirty(client) is False
+    masked = client.get("/api/config").text
+    assert client.put("/api/config", content="# another comment\n" + masked).status_code == 200
+    assert _dirty(client) is False and "# another comment" not in engine.config_text
+
+
 def test_cli_overrides_do_not_mark_dirty(tmp_path, monkeypatch):
     import sme_ocpp_sim.__main__ as cli
     import sme_ocpp_sim.web as web

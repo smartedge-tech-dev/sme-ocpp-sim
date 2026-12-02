@@ -1016,8 +1016,16 @@ async function importXlsx(file) {
       if (!(await Shell.importResult(data, { file: file.name }))) fail(data.error || data.detail || `HTTP ${r.status}`);
       return;
     }
-    Shell.toast(t("common.config.import_xlsx.ok"), "ok");
     await loadState();
+    Shell.refreshDirty();
+    // The undo restores the configuration text from before the import (runtime state is not restored).
+    const bar = data.undo ? Shell.undoBar(t("op.import.undo", { file: file.name }), async () => {
+      await Shell.undo(data.undo);
+      Shell.toast(t("op.import.restored"), "ok");
+      await loadState();
+      Shell.refreshDirty();
+    }, 15) : null;
+    if (!bar) Shell.toast(t("common.config.import_xlsx.ok"), "ok");
     Shell.importResult(data, { file: file.name });   // shown only when there are warnings
   } catch (e) { fail(e); }
 }
@@ -1027,8 +1035,10 @@ async function reloadTemplates() {
     const r = await api("POST", "/api/templates/reload");
     Shell.toast(t("common.device_templates.reloaded", { n: (r.loaded || []).length, dir: r.dir }), "ok");
     const errs = r.errors || [];
-    if (errs.length) Shell.importResult({ errors: errs.map((e) => `${e.path}: ${e.error}`),
-      error_details: errs.map((e) => ({ sheet: "", path: e.path, message: e.error })) },
+    // Shell.importResult rows are { sheet, row, column, message } (error_details); a template file has no
+    // sheet / row / column, so the file path goes into the message.
+    if (errs.length) Shell.importResult({ ok: false, errors: errs.map((e) => `${e.path}: ${e.error}`),
+      error_details: errs.map((e) => ({ sheet: "", row: null, column: "", message: `${e.path}: ${e.error}` })) },
       { summary: t("common.device_templates.errors.title") });
   } catch (e) { fail(e); }
 }

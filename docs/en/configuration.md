@@ -53,7 +53,10 @@ the YAML file. Saving replaces every top-level block that changed (`simulation`,
 
 Unsaved changes (from the UI, the HTTP API or MCP) show as "Unsaved" in the header until they are
 saved; clicking the marker saves, as File > Save does. The check compares the normalized configuration with the
-file, so differences in formatting or comments alone are not flagged. Pause / resume, the time scale and command line overrides
+file, so a re-dump that only changes formatting (a device edit, a settings change) is not flagged. A `PUT /api/config`
+whose text differs from the running configuration only in comments or formatting *is* flagged, so such an edit can
+be saved; a text that holds the password mask is the exception: it is stored re-dumped with the kept passwords (its
+comments are dropped), so it is not flagged when nothing else changed. Pause / resume, the time scale and command line overrides
 (`--mini-csms`, `--csms-port`, ...) are runtime values and do not mark the configuration as changed.
 
 Passwords are never returned by the HTTP API: they appear as `********`. Sending a configuration back with the

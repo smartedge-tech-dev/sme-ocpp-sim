@@ -65,11 +65,17 @@ def default_config_path() -> Optional[Path]:
     into the package, the source tree or the temporary extraction directory of the exe (``sys._MEIPASS``, #27).
     An existing user file is never overwritten. ``None`` when there is neither a user file nor a bundled demo.
     The directory is shared with the user templates (``templates/``, :func:`.templates_builtin.user_data_dir`).
+    When that file cannot be created (home directory not writable), prints why and exits with status 2.
     """
     from sme_sim_common.config import default_config_path as common_default
 
-    created = not (Path.home() / f".{APP_NAME}" / USER_CONFIG_NAME).exists()
-    user = common_default(APP_NAME, DEFAULT_CONFIG)
+    target = Path.home() / f".{APP_NAME}" / USER_CONFIG_NAME
+    created = not target.exists()
+    try:
+        user = common_default(APP_NAME, DEFAULT_CONFIG)
+    except OSError as e:
+        print(f"cannot create {target}: {e.strerror or e}; pass -c CONFIG", file=sys.stderr)
+        raise SystemExit(2) from None
     if created and user.exists():
         log.info("created %s from the bundled %s", user, DEFAULT_CONFIG.name)
     return user if user.exists() else None

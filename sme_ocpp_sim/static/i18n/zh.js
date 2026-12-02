@@ -482,6 +482,8 @@ Shell.addStrings("zh", {
   "op.delete.undo": "已删除充电桩 {id}。撤销只恢复其配置：充电桩会重新连接，交易和运行时状态将被重置。",
   "op.delete.restored": "已恢复充电桩 {id}（仅配置；以新的运行时状态重新连接）",
   "op.delete.done": "已删除充电桩 {id}",
+  "op.import.undo": "已导入 {file}。撤销会恢复导入前的配置（运行时状态将被重置）。",
+  "op.import.restored": "已恢复导入前的配置",
   "evlog.title": "事件日志",
   "evlog.empty": "暂无事件。",
 });

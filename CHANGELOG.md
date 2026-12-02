@@ -27,13 +27,20 @@ an engine event log bar and optional token authentication.
 
 - **Unsaved marker**: the header shows unsaved configuration changes (UI, HTTP API, MCP) until they are saved;
   clicking it saves, and closing the tab while it shows asks first. The check compares the normalized
-  configuration with the file. Pause / resume, the time scale and command line overrides (`--mini-csms`,
+  configuration with the file, so a re-dump that only changes formatting is not flagged; a `PUT /api/config`
+  that changes only comments or formatting is flagged (unless its text holds the password mask: that text is
+  stored re-dumped, without its comments). Pause / resume, the time scale and command line overrides (`--mini-csms`,
   `--csms-port`, ...) do not count; Save (`POST /api/config/save`) clears it. `/api/state` and the WebSocket
   snapshot carry `dirty` / `has_file`; changes are pushed as `{"type": "dirty"}`.
 - **Delete with undo**: a **Delete** button in the charger detail; `DELETE /api/devices/{id}` answers an `undo`
   token and `POST /api/undo/{token}` puts the charger back at its position with its full configuration
   (password and EVSE tree included). The undo restores the configuration only (`runtime_restored: false`): the
   charger reconnects and its transaction and runtime state are reset, as the undo bar says.
+- **Import with undo**: after File > Import Excel an undo bar restores the configuration from before the import
+  (the `undo` token of `POST /api/config/import`; runtime state is reset). A config template reload with errors
+  lists them in the import result dialog.
+- Started without `-c` and `~/.sme-ocpp-sim/config.yaml` cannot be created (home directory not writable), the
+  simulator exits with status 2 and `cannot create ...: <reason>; pass -c CONFIG` instead of a traceback.
 - **Event log bar** under the frame log (collapsed by default): engine events (configuration reloads, Mini CSMS
   start / stop, errors) with a level filter and CSV export. `/api/state` and the WebSocket snapshot carry
   `events`; new ones arrive as `{"type": "log"}` pushes. The frame log is unchanged.
