@@ -420,6 +420,7 @@ Shell.addStrings("ja", {
   "pc.cov.covered": "covered",
   "pc.cov.partial": "partial",
   "pc.cov.not_covered": "not covered",
+  "pc.cov.not_supported": "not supported",
   "pc.result.pass": "合格",
   "pc.result.fail": "不合格",
   "pc.result.error": "エラー",

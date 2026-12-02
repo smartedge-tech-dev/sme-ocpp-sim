@@ -91,7 +91,8 @@ def test_index_lists_every_201_case_once():
     # every security / certificate / signed firmware case has a scenario or a specific reason (v0.4)
     assert not [c.id for c in CASES if "not part of this pre-check set" in (c.reason or "")]
     assert all(c.file and c.reason for c in CASES if c.status == "partial")
-    assert all(c.status == "not_covered" for c in CASES if "15118" in (c.reason or "") and c.profile != "security")
+    assert not [c.id for c in CASES if c.status == "not_covered"]
+    assert all(c.status == "not_supported" for c in CASES if "15118" in (c.reason or "") and c.profile != "security")
     assert len(COVERED) >= 90
 
 
@@ -691,3 +692,31 @@ def test_reset_switches_back_to_the_yaml_slot_1():
         finally:
             await engine.stop()
     asyncio.run(run())
+
+
+
+def test_ocsp_request_data_from_the_station_certificate_and_the_mini_csms_answer(tmp_path):
+    """TC_M_24_CSMS: the station builds OCSPRequestData from its own certificate (no --param); the Mini CSMS
+    answers a request naming its signing CA with a real OCSP response (status good) and no other."""
+    import base64
+    from types import SimpleNamespace
+
+    from cryptography.x509 import ocsp
+
+    from sme_ocpp_sim.csms.signing import ocsp_response
+    from sme_ocpp_sim.runtime.security import Security
+    chain = tmp_path / "chain.pem"
+    chain.write_text(Path(PKI["client"]).read_text("ascii") + Path(PKI["ca"]).read_text("ascii"), "ascii")
+    sec = Security(clock=lambda: datetime.now(timezone.utc), client_cert_file=str(chain),
+                   client_key_file=PKI["client_key"])
+    data = sec.ocsp_request_data()
+    assert data["hashAlgorithm"] == "SHA256" and data["responderURL"] == "http://127.0.0.1/ocsp"
+    assert len(data["issuerNameHash"]) == len(data["issuerKeyHash"]) == 64
+    signing = SimpleNamespace(ca_cert_file=PKI["ca"], ca_key_file=PKI["ca_key"])
+    r = ocsp.load_der_ocsp_response(base64.b64decode(ocsp_response(signing, data)))
+    assert r.response_status == ocsp.OCSPResponseStatus.SUCCESSFUL
+    assert r.certificate_status == ocsp.OCSPCertStatus.GOOD and r.serial_number == int(data["serialNumber"], 16)
+    assert ocsp_response(signing, {**data, "issuerKeyHash": "00" * 32}) is None
+    with pytest.raises(ValueError, match="no station certificate"):
+        Security(clock=lambda: datetime.now(timezone.utc)).ocsp_request_data()
+    expand(cert.scenario_of(next(c for c in CASES if c.id == "TC_M_24_CSMS"), CERT), ["CP1"])

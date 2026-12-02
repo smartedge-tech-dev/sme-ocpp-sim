@@ -554,7 +554,7 @@ main{max-width:1200px;margin:0 auto;padding:24px 16px 64px}h1{font-size:22px;mar
 th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:600}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .st{display:inline-block;padding:0 8px;border-radius:10px;font-size:12px;border:1px solid currentColor}
-.st-covered{color:var(--ok)}.st-partial{color:var(--part)}.st-not_covered{color:var(--nc)}
+.st-covered{color:var(--ok)}.st-partial{color:var(--part)}.st-not_covered{color:var(--nc)}.st-not_supported{color:var(--nc)}
 section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin:0 0 20px}
 section h2{font-size:17px;margin:0 0 4px}.reason{color:var(--muted);margin:4px 0 8px}.scroll{overflow-x:auto}
 .legend{color:var(--muted);font-size:13px;margin-bottom:16px}

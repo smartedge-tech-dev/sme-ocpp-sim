@@ -19,8 +19,9 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 | `covered` | 有场景，`--suite` 会运行 |
 | `partial` | 有场景，但需要特殊的充电桩配置或只覆盖一部分；按文件单独运行 |
 | `not_covered` | 无场景（附原因） |
+| `not_supported` | 永久不在范围内（ISO 15118 / V2G、低于 1.2 的 TLS）；无场景 |
 
-套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 69、partial 8、not covered 0。Profile：`core`、`cache`、
+套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 70、partial 7、not covered 0、not supported 0。Profile：`core`、`cache`、
 `local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
 自 v0.8 起，场景自己用操作 `set_variable` 为该用例准备充电桩：TC_007_CSMS 设置 LocalPreAuthorize /
 AuthorizationCacheEnabled，失败类用例设置模拟器专用开关（component `OCPPSim`，结束时复原）：TC_044_2_CSMS
@@ -41,15 +42,15 @@ TC_079_CSMS（GetLog）与 TC_080_CSMS（SignedUpdateFirmware）为 covered。�
 | TC_087_CSMS | 需要 `security_profile` 3：CSMS 信任的 `client_cert_file` / `client_key_file` |
 | TC_088_CSMS | 需要 `offered_subprotocols: [ocpp0.1]`（CSMS 必须拒绝连接；通过 `connect_failure` 与网络故障区分） |
 
-TC_053_CSMS（预约）也是 partial：CSMS 必须对 `child_tag` 的 Authorize 返回预约标签作为 parentIdTag（CSMS 侧数据），
-而 Mini CSMS 的 1.6 Authorize 应答不带 parentIdTag。
+TC_053_CSMS（预约）自 v0.8 起为 covered：CSMS 必须对 `child_tag` 的 Authorize 返回预约标签作为 parentIdTag（CSMS 侧数据），
+Mini CSMS 对 `authorize.groups` 中的标签如此应答（例如 `{CHILD-TAG: TAG1}`）。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、断电（TC_032_1，场景操作 `power_loss`）和离线交易（TC_037_1 / TC_037_3 /
 TC_039，`AllowOfflineTxForUnknownId` 由场景设置）为 covered。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 226、partial 14、not covered 11（见 [38 个用例](#cert-201-gaps)）。
-按功能块（covered / partial / not covered）：
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 226、partial 14、not covered 0、not supported 11（见 [38 个用例](#cert-201-gaps)）。
+按功能块（covered / partial / not supported）：
 
-| 功能块 | Profile | Covered | Partial | Not covered |
+| 功能块 | Profile | Covered | Partial | Not supported |
 |---|---|---|---|---|
 | A | `security` | 1 | 10 | 2 |
 | B | `provisioning` | 21 | 1 | 0 |
@@ -72,16 +73,15 @@ v0.4 遗留：TC_E_29/31/33_CSMS 借 impairment `hold_queue`（重连后仍扣�
 
 v0.4 遗留（2）：TC_B_30_CSMS（启动为 Pending / Rejected 期间站点自己发送 CALL，CSMS 须以 `SecurityError` 应答；Mini CSMS 在 Rejected 期间如此应答，B03.FR.07）与 TC_B_31_CSMS（Pending 期间的 TriggerMessage BootNotification）为 covered；TC_C_40/43_CSMS（同组的两个令牌，C09：相同 `groupIdToken` 的令牌可停止交易）、TC_C_47/49_CSMS（主卡：AuthCtrlr.MasterPassGroupId；站点没有 UI，停止全部交易，C16.FR.02；需 2 个连接器的充电桩）与 TC_H_19_CSMS（带 `groupIdToken` 的 ReserveNow）为 covered，TC_C_48_CSMS 为 covered（v0.6）：场景操作 `master_pass` 代替站点 UI，在 2 个连接器的充电桩上用主卡只停止所选的交易（StopAuthorized / MasterPass）。TC_E_38_CSMS 借 `set_ev`（接近充满、随后不再取电的 EV：SuspendedEV）而 covered。
 
-v0.4 遗留 (3)：TC_C_20_CSMS 为 covered（场景操作 `cache_token` 把令牌以 Accepted 放入授权缓存；在 LocalPreAuthorize 下充电桩不发 Authorize 直接开始，CSMS 须对 TransactionEvent 回 Invalid；充电桩随之更新缓存，C10.FR.05）。TC_N_48_CSMS 借 `OCPPSim.WriteOnlyProbe`（无任何读取方的无害 WriteOnly 变量；事件的 `actualValue` 为空，N07.FR.10）为 covered。TC_E_11/J_04/J_11_CSMS 为 covered（v0.6）：需要充电桩配置 `meter.signed: true`，以 OCMF + ECDSA-secp256r1-SHA256 对电能寄存器读数真实签名（场景检查 `signingMethod` 与 `encodingMethod`；TxStartPoint DataSigned 时以 `SignedDataReceived` 开始）。TC_A_19_CSMS 为 partial：Reset 时充电桩切换到 NetworkConfigurationPriority 的第一个槽位，连不上则回到之前的槽位（B10），但升级需要更高 profile 的端点以及拒绝旧 profile 的 CSMS。仍为 not covered 的只剩 ISO 15118 / V2G（10 个）和 TLS 1.2 以下（TC_A_06_CSMS）。
+v0.4 遗留 (3)：TC_C_20_CSMS 为 covered（场景操作 `cache_token` 把令牌以 Accepted 放入授权缓存；在 LocalPreAuthorize 下充电桩不发 Authorize 直接开始，CSMS 须对 TransactionEvent 回 Invalid；充电桩随之更新缓存，C10.FR.05）。TC_N_48_CSMS 借 `OCPPSim.WriteOnlyProbe`（无任何读取方的无害 WriteOnly 变量；事件的 `actualValue` 为空，N07.FR.10）为 covered。TC_E_11/J_04/J_11_CSMS 为 covered（v0.6）：需要充电桩配置 `meter.signed: true`，以 OCMF + ECDSA-secp256r1-SHA256 对电能寄存器读数真实签名（场景检查 `signingMethod` 与 `encodingMethod`；TxStartPoint DataSigned 时以 `SignedDataReceived` 开始）。TC_A_19_CSMS 为 partial：Reset 时充电桩切换到 NetworkConfigurationPriority 的第一个槽位，连不上则回到之前的槽位（B10），但升级需要更高 profile 的端点以及拒绝旧 profile 的 CSMS。已没有 not covered 的用例；ISO 15118 / V2G（10 个）和 TLS 1.2 以下（TC_A_06_CSMS）为 not supported。
 
 v0.4 功能块：TC_B_44_CSMS 为 covered（v0.8）；TC_I_02_CSMS 需要 CSMS 在 Ended 事件应答中返回 `totalCost`（Mini CSMS 用 `mini_csms.cost_per_kwh`）。 v0.4 显示消息与 PublishFirmware：TC_O 的 21 个用例为 covered（所需的充电桩侧设置，如 DisplayMessageCtrlr.SupportedPriorities 或 Enabled，由场景操作 `set_variable` 设置）；TC_L_17/21/22_CSMS 为 covered，TC_L_19/20/23/24_CSMS 为 covered（v0.8：`set_maintenance`）。TC_J_01/02_CSMS 为 covered（v0.5）：每条时钟对齐的 MeterValues 之后发送一条 `Periodic` 的 FiscalMetering NotifyEvent（变量为 EnergyImportRegister；用例只规定了组件与触发方式，此为解释）。
 
 安全（A）、证书管理（M）与签名固件（L）：Basic 认证 / TLS 用例为 partial（需要充电桩的 `security_profile`、
 `password`、`ca_file` 与客户端证书，各用例的 reason 写明所需设置）；证书安装 / 列表 / 删除与签名固件的应答为
-covered（TC_M_20_CSMS 执行 SHA256 / SHA384 / SHA512 各轮；TC_M_24/26/28_CSMS 为 partial，见下文；TC_A_02_CSMS 为 partial，需要充电桩设置 `basic_auth_user`）。TC_L_02/03_CSMS（未来的 installDateTime / retrieveDateTime）为 covered；TC_L_08/11_CSMS 为 covered（v0.8：`set_maintenance`）。`maintenance.real_transfer: true` 时实现了真正的固件签名校验（v0.6：通过 HTTP(S) 下载文件并用签名证书校验签名）；否则为模拟：所有签名都视为有效，校验失败用 `maintenance.fail_signature` 代替。TC_L_06_CSMS 为 covered（v0.8：`set_maintenance`），TC_M_24/26/28_CSMS 因需要真实的
-OCSP / EXI 请求数据而为 partial。要用 Mini CSMS 自测，请使用可选的 `mini_csms.tls` 与 `mini_csms.signing`。
+covered（TC_M_20_CSMS 执行 SHA256 / SHA384 / SHA512 各轮；TC_M_24/26/28_CSMS 为 partial，见下文；TC_A_02_CSMS 为 partial，需要充电桩设置 `basic_auth_user`）。TC_L_02/03_CSMS（未来的 installDateTime / retrieveDateTime）为 covered；TC_L_08/11_CSMS 为 covered（v0.8：`set_maintenance`）。`maintenance.real_transfer: true` 时实现了真正的固件签名校验（v0.6：通过 HTTP(S) 下载文件并用签名证书校验签名）；否则为模拟：所有签名都视为有效，校验失败用 `maintenance.fail_signature` 代替。TC_L_06_CSMS 为 covered（v0.8：`set_maintenance`），TC_M_24/26/28_CSMS 也为 partial：TC_M_24_CSMS 由充电桩证书生成 OCSP 请求数据（无需 `--param`），但需要充电桩有证书；TC_M_26/28_CSMS 需要真实的 ISO 15118 EXI 请求。要用 Mini CSMS 自测，请使用可选的 `mini_csms.tls` 与 `mini_csms.signing`。
 
-2.0.1 未覆盖（11）：ISO 15118 用例（TC_C_50/51/52_CSMS、TC_K_53/55/57/58/59_CSMS）、低于 1.2 的 TLS
+2.0.1 not supported（11，永久不在范围内）：ISO 15118 用例（TC_C_50/51/52_CSMS、TC_K_53/55/57/58/59_CSMS）、低于 1.2 的 TLS
 （TC_A_06_CSMS）以及 V2G 证书链（TC_A_12_CSMS、TC_M_15_CSMS）。签名的计量值自 v0.6 起为 OCMF 真实签名（`meter.signed`）。v0.4 变量监控：16 个 TC_N 用例为 covered（充电桩在 ChargingStation.Problem 上的硬接线监控与 ChargingStation.Power 上的预配置监控支撑报告与告警用例；TC_N_17_CSMS 关闭 MonitoringCtrlr 使 SetMonitoringLevel 返回 `Rejected`；TC_N_18_CSMS 把 ItemsPerMessage[ClearVariableMonitoring] 设为 2；TC_N_49_CSMS 以 CSMS 的 Reset 作为重启；TC_N_24/49/50_CSMS 没有 CSMS 发送 SetVariableMonitoring 的步骤，因此用场景操作 `set_monitor` 在充电桩侧预先配置监视器）。TC_N_48_CSMS 仍不覆盖（唯一的 WriteOnly 变量 BasicAuthPassword 变更时会重连）。TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect 是充电桩侧的设置（v0.4）：开始 / 结束点的用例通过场景操作 `set_variable` 设置。TC_E_11_CSMS（DataSigned）在 `meter.signed: true` 下为 covered。v0.4 起时钟对齐计量值（AlignedDataCtrlr.Interval，TC_J_01..03_CSMS）与 DeviceDataCtrlr.ItemsPerMessage（TC_B_08_CSMS）也是充电桩侧的设置；EVSE 级 Reset 有应答（TC_B_25..27_CSMS）；场景操作 `external_limit` 模拟外部（EMS）控制信号（TC_K_48/50/51/52_CSMS）。TC_J_04_CSMS（签名）在 `meter.signed: true` 下为 covered（v0.6）。
 
 `cert/2.0.1` 需要一台 `auth_mode: csms_only` 的 OCPP 2.0.1 充电桩，用
@@ -125,7 +125,7 @@ v0.8 之前为 partial 27 个、not covered 11 个。每行一个，列出当前
 | TC_L_23_CSMS | covered | `set_maintenance` 的 `download_s`（`--param publish_download_s`，默认 600） |
 | TC_L_24_CSMS | covered | `set_maintenance` 的 `fail_download` |
 | TC_M_15_CSMS | 不支持 | ISO 15118 V2G 证书链（永久不在范围内） |
-| TC_M_24_CSMS | partial | 子 CA 的真实 OCSP 请求数据（`--param issuer_name_hash` 等） |
+| TC_M_24_CSMS | partial | 充电桩用自己的证书生成 OCSP 请求数据（无需 `--param`）；需要由 CSMS PKI 签发、AIA 中带 OCSP URL 的证书（安全 profile 3 或 SignCertificate）。证书由 `mini_csms.signing` 签发时 Mini CSMS 返回 OCSP 响应 |
 | TC_M_26_CSMS | partial | EV 的真实 EXI CertificateInstallationReq（`--param exi_request`） |
 | TC_M_28_CSMS | partial | EV 的真实 EXI CertificateUpdateReq（`--param exi_request`） |
 
@@ -150,7 +150,7 @@ covered 用例逐个运行，每个都在新启动的引擎上（充电桩重新
 - `--out`：套件判定（`format: ocppsim-suite-verdict/1`）：`result`（所有运行的用例都通过才是 `pass`）、`counts`，
   以及每个用例的 `id`、`profile`、`status`、`result`（`pass` / `fail` / `incomplete` / `error` / `skipped`）、第一个问题
   （`message`）和完整的场景判定。
-- `--junit`：每个测试用例 ID 一个 test case；partial 与 not covered 为附原因的 `skipped`。
+- `--junit`：每个测试用例 ID 一个 test case；partial、not covered 与 not supported 为附原因的 `skipped`。
 - 退出码 0 通过、1 失败、2 错误或中止、3 incomplete（无操作员：见下文）。
 
 **partial 用例随包发布，但套件不会运行它们**（判定与 JUnit 中为 `skipped`）。请先启用索引 `reason` 里写的设置

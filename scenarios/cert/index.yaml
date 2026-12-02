@@ -1,4 +1,4 @@
-# OCPPSim pre-certification suites: OCA test case IDs mapped to OCPPSim's own scenarios. Only the IDs come from
+# OCPPSim pre-check suites: OCA test case IDs mapped to OCPPSim's own scenarios. Only the IDs come from
 # the OCA documents; titles, steps and coverage notes are OCPPSim's. Not a certification.
 format: ocppsim-cert-index/1
 suites:
@@ -273,9 +273,8 @@ suites:
     - id: TC_053_CSMS
       title: Reserved connector used via parent id tag
       profile: reservation
-      status: partial
+      status: covered
       file: 1.6/TC_053_CSMS.yaml
-      reason: 'the CSMS must answer Authorize of child_tag with the reserved tag as parentIdTag (CSMS data precondition); the Mini CSMS answers 1.6 Authorize without parentIdTag, so the case is not run against it'
     - id: TC_054_CSMS
       title: Trigger messages
       profile: remote_trigger
@@ -428,7 +427,7 @@ suites:
     - id: TC_A_06_CSMS
       title: TLS version too low
       profile: security
-      status: not_covered
+      status: not_supported
       reason: the simulator's TLS client cannot offer a TLS version below 1.2
     - id: TC_A_07_CSMS
       title: TLS client certificate, valid
@@ -463,7 +462,7 @@ suites:
     - id: TC_A_12_CSMS
       title: Renew station certificate (2)
       profile: security
-      status: not_covered
+      status: not_supported
       reason: 'V2G certificate: the simulator has no ISO 15118 stack (V2GCertificate is rejected)'
     - id: TC_A_14_CSMS
       title: Renew station certificate (3)
@@ -656,17 +655,17 @@ suites:
     - id: TC_C_50_CSMS
       title: Contract certificate, local (1)
       profile: authorization
-      status: not_covered
+      status: not_supported
       reason: 'ISO 15118 case: not modelled by the simulator'
     - id: TC_C_51_CSMS
       title: Contract certificate, local (2)
       profile: authorization
-      status: not_covered
+      status: not_supported
       reason: 'ISO 15118 case: not modelled by the simulator'
     - id: TC_C_52_CSMS
       title: Contract certificate, central
       profile: authorization
-      status: not_covered
+      status: not_supported
       reason: 'ISO 15118 case: not modelled by the simulator'
     - id: TC_D_01_CSMS
       title: Send local list, full
@@ -1196,27 +1195,27 @@ suites:
     - id: TC_K_53_CSMS
       title: 15118 load leveling
       profile: smart_charging
-      status: not_covered
+      status: not_supported
       reason: 'ISO 15118 case: not modelled by the simulator'
     - id: TC_K_55_CSMS
       title: 15118 load leveling, EV limit
       profile: smart_charging
-      status: not_covered
+      status: not_supported
       reason: 'ISO 15118 case: not modelled by the simulator'
     - id: TC_K_57_CSMS
       title: 15118 renegotiation by EV
       profile: smart_charging
-      status: not_covered
+      status: not_supported
       reason: 'ISO 15118 case: not modelled by the simulator'
     - id: TC_K_58_CSMS
       title: 15118 renegotiation by CSMS
       profile: smart_charging
-      status: not_covered
+      status: not_supported
       reason: 'ISO 15118 case: not modelled by the simulator'
     - id: TC_K_59_CSMS
       title: 15118 renegotiation, charging needs
       profile: smart_charging
-      status: not_covered
+      status: not_supported
       reason: 'ISO 15118 case: not modelled by the simulator'
     - id: TC_K_70_CSMS
       title: Several profiles
@@ -1361,7 +1360,7 @@ suites:
     - id: TC_M_15_CSMS
       title: List V2G chain
       profile: certificates
-      status: not_covered
+      status: not_supported
       reason: the simulator holds no V2G certificate chain (always NotFound)
     - id: TC_M_16_CSMS
       title: List MO roots
@@ -1398,7 +1397,7 @@ suites:
       profile: certificates
       status: partial
       file: 2.0.1/TC_M_24_CSMS.yaml
-      reason: 'needs the OCSP request data of a (V2G) sub-CA the CSMS can check: --param issuer_name_hash, issuer_key_hash, serial_number, responder_url'
+      reason: 'the station builds the OCSP request data from its own station certificate (no --param), so it needs one the CSMS PKI issued, with an AuthorityInformationAccess OCSP url: security_profile 3 or a certificate signed through SignCertificate; the Mini CSMS answers it when mini_csms.signing issued the certificate (tested), the suite charger has none'
     - id: TC_M_26_CSMS
       title: EV certificate install
       profile: certificates

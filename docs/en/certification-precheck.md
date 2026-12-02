@@ -21,8 +21,9 @@ each case really checks.
 | `covered` | A scenario exists and `--suite` runs it |
 | `partial` | A scenario exists but needs a special charger config or covers only part of the case; run it by file |
 | `not_covered` | No scenario (the reason says why) |
+| `not_supported` | Permanently out of scope (ISO 15118 / V2G, TLS below 1.2); no scenario |
 
-Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 69 covered, 8 partial, 0 not covered. Profiles: `core`, `cache`,
+Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 70 covered, 7 partial, 0 not covered, 0 not supported. Profiles: `core`, `cache`,
 `local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`, `security`.
 Since v0.8 a scenario prepares the charger for its case itself with the op `set_variable`: TC_007_CSMS sets
 LocalPreAuthorize / AuthorizationCacheEnabled, and the failure cases set a simulator-only switch (component `OCPPSim`,
@@ -45,15 +46,15 @@ settings (they are fixed when the charger starts) and each of these cases is abo
 | TC_087_CSMS | needs `security_profile` 3: `client_cert_file` / `client_key_file` the CSMS trusts |
 | TC_088_CSMS | needs `offered_subprotocols: [ocpp0.1]` (the CSMS must refuse the connection; told from a network failure by `connect_failure`) |
 
-TC_053_CSMS (reservation) is partial too: the CSMS must answer the Authorize of `child_tag` with the reserved tag as
-parentIdTag (CSMS data); the Mini CSMS answers 1.6 Authorize without parentIdTag.
+TC_053_CSMS (reservation) is covered since v0.8: the CSMS must answer the Authorize of `child_tag` with the reserved
+tag as parentIdTag (CSMS data); the Mini CSMS does so for a tag of `authorize.groups` (e.g. `{CHILD-TAG: TAG1}`).
 ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
 offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 
-Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 226 covered, 14 partial, 11 not covered (see [the 38 cases](#cert-201-gaps)). Per functional
-block (covered / partial / not covered):
+Suite `cert/2.0.1` (OCPP 2.0.1, 251 case IDs): 226 covered, 14 partial, 0 not covered, 11 not supported (see [the 38 cases](#cert-201-gaps)). Per functional
+block (covered / partial / not supported):
 
-| Block | Profile | Covered | Partial | Not covered |
+| Block | Profile | Covered | Partial | Not supported |
 |---|---|---|---|---|
 | A | `security` | 1 | 10 | 2 |
 | B | `provisioning` | 21 | 1 | 0 |
@@ -76,16 +77,16 @@ v0.4 leftovers: TC_E_29/31/33_CSMS are covered with the impairment `hold_queue` 
 
 v0.4 leftovers (2): TC_B_30_CSMS (the station sends CALLs itself while the boot is Pending / Rejected; the CSMS must answer `SecurityError`, the Mini CSMS does so while Rejected, B03.FR.07) and TC_B_31_CSMS (TriggerMessage BootNotification while Pending) are covered; TC_C_40/43_CSMS (two tokens of one group, C09: a token with the same `groupIdToken` stops the transaction), TC_C_47/49_CSMS (master pass: AuthCtrlr.MasterPassGroupId; the station has no UI and stops every transaction, C16.FR.02; a charger with 2 connectors) and TC_H_19_CSMS (ReserveNow with a `groupIdToken`) are covered, TC_C_48_CSMS is covered (v0.6): the scenario op `master_pass` stands in for the station UI, so the master pass stops only the selected transaction on a charger with 2 connectors (StopAuthorized / MasterPass). TC_E_38_CSMS is covered with `set_ev` (an almost full EV that stops drawing power: SuspendedEV).
 
-v0.4 leftovers (3): TC_C_20_CSMS is covered (the scenario op `cache_token` puts the token into the Authorization Cache as Accepted; with LocalPreAuthorize the station starts on it without an Authorize and the CSMS must answer the TransactionEvent with Invalid; the station updates its cache, C10.FR.05). TC_N_48_CSMS is covered with `OCPPSim.WriteOnlyProbe`, a harmless WriteOnly variable nothing reads (its events carry an empty `actualValue`, N07.FR.10). TC_E_11/J_04/J_11_CSMS are covered (v0.6): they need the charger's `meter.signed: true`, which signs the energy register readings as OCMF with ECDSA-secp256r1-SHA256 (the scenarios check `signingMethod` and `encodingMethod`; TxStartPoint DataSigned then starts with `SignedDataReceived`). TC_A_19_CSMS is partial: the station now switches to the first NetworkConfigurationPriority slot at a Reset and goes back to the previous slot when it cannot connect (B10), but the upgrade needs an endpoint for the higher profile and a CSMS that refuses the old one. The only cases left not covered are ISO 15118 / V2G (10) and TLS below 1.2 (TC_A_06_CSMS).
+v0.4 leftovers (3): TC_C_20_CSMS is covered (the scenario op `cache_token` puts the token into the Authorization Cache as Accepted; with LocalPreAuthorize the station starts on it without an Authorize and the CSMS must answer the TransactionEvent with Invalid; the station updates its cache, C10.FR.05). TC_N_48_CSMS is covered with `OCPPSim.WriteOnlyProbe`, a harmless WriteOnly variable nothing reads (its events carry an empty `actualValue`, N07.FR.10). TC_E_11/J_04/J_11_CSMS are covered (v0.6): they need the charger's `meter.signed: true`, which signs the energy register readings as OCMF with ECDSA-secp256r1-SHA256 (the scenarios check `signingMethod` and `encodingMethod`; TxStartPoint DataSigned then starts with `SignedDataReceived`). TC_A_19_CSMS is partial: the station now switches to the first NetworkConfigurationPriority slot at a Reset and goes back to the previous slot when it cannot connect (B10), but the upgrade needs an endpoint for the higher profile and a CSMS that refuses the old one. No case is left not covered; ISO 15118 / V2G (10) and TLS below 1.2 (TC_A_06_CSMS) are not supported.
 
 v0.4 functional blocks: TC_B_44_CSMS is covered (v0.8); TC_I_02_CSMS needs a CSMS that returns `totalCost` for the Ended event (the Mini CSMS with `mini_csms.cost_per_kwh`). v0.4 display messages and publish firmware: the 21 TC_O cases are covered (the station-side settings they need, e.g. DisplayMessageCtrlr.SupportedPriorities or Enabled, are set by the scenario op `set_variable`); TC_L_17/21/22_CSMS are covered and TC_L_19/20/23/24_CSMS covered (v0.8: `set_maintenance`). TC_J_01/02_CSMS are covered (v0.5): each clock-aligned MeterValues is followed by a `Periodic` FiscalMetering NotifyEvent (variable EnergyImportRegister, an interpretation: the cases name only the component and the trigger).
 
 Security (A), certificate management (M) and secure firmware (L) cases: the Basic auth / TLS cases are partial,
 since they need the charger's `security_profile`, `password`, `ca_file` and client certificate (each case's reason
-names what); certificate install / list / delete and the signed firmware answers are covered (TC_M_20_CSMS runs its SHA256 / SHA384 / SHA512 rounds), except the partial TC_M_24/26/28_CSMS (see below). TC_A_02_CSMS is partial: it needs the charger setting `basic_auth_user` (a username other than the charger id). TC_L_06_CSMS is covered (v0.8: `set_maintenance`); TC_L_02/03_CSMS (future installDateTime / retrieveDateTime) are covered; TC_L_08/11_CSMS are covered (v0.8: `set_maintenance`).uncancellable: true` with a `download_s` long enough for the second UpdateFirmware. Real firmware signature verification is implemented with `maintenance.real_transfer: true` (v0.6: the file is downloaded over HTTP(S) and its signature checked against the signing certificate); otherwise it is simulated: every signature is taken as valid and `maintenance.fail_signature` stands in for a failed check; TC_M_24/26/28_CSMS are partial too: they need real OCSP / EXI request data.
+names what); certificate install / list / delete and the signed firmware answers are covered (TC_M_20_CSMS runs its SHA256 / SHA384 / SHA512 rounds), except the partial TC_M_24/26/28_CSMS (see below). TC_A_02_CSMS is partial: it needs the charger setting `basic_auth_user` (a username other than the charger id). TC_L_06_CSMS is covered (v0.8: `set_maintenance`); TC_L_02/03_CSMS (future installDateTime / retrieveDateTime) are covered; TC_L_08/11_CSMS are covered (v0.8: `set_maintenance`).uncancellable: true` with a `download_s` long enough for the second UpdateFirmware. Real firmware signature verification is implemented with `maintenance.real_transfer: true` (v0.6: the file is downloaded over HTTP(S) and its signature checked against the signing certificate); otherwise it is simulated: every signature is taken as valid and `maintenance.fail_signature` stands in for a failed check; TC_M_24/26/28_CSMS are partial too: TC_M_24_CSMS builds its OCSP request data from the station certificate (no `--param`) but needs a station that has one; TC_M_26/28_CSMS need a real ISO 15118 EXI request.
 To self-test them against the Mini CSMS use its optional `mini_csms.tls` and `mini_csms.signing`.
 
-Not covered in 2.0.1 (11): the ISO 15118 cases (TC_C_50/51/52_CSMS, TC_K_53/55/57/58/59_CSMS), TLS below 1.2
+Not supported in 2.0.1 (11, permanently out of scope): the ISO 15118 cases (TC_C_50/51/52_CSMS, TC_K_53/55/57/58/59_CSMS), TLS below 1.2
 (TC_A_06_CSMS) and the V2G certificate chain (TC_A_12_CSMS, TC_M_15_CSMS). Signed meter values are real OCMF
 signatures since v0.6 (`meter.signed`). v0.4 variable monitoring: 16 TC_N cases are covered (the station's hard-wired monitor on ChargingStation.Problem and pre-configured one on ChargingStation.Power serve the report and alert cases; TC_N_17_CSMS disables MonitoringCtrlr so SetMonitoringLevel is `Rejected`; TC_N_18_CSMS sets ItemsPerMessage[ClearVariableMonitoring] to 2; TC_N_49_CSMS uses a CSMS Reset as the reboot; TC_N_24/49/50_CSMS have no CSMS SetVariableMonitoring step, so their monitor is pre-configured at the station with the scenario op `set_monitor`). TC_N_48_CSMS stays not covered (the only WriteOnly variable, BasicAuthPassword, reconnects the station when it changes).
 TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect are station settings (v0.4): the start / stop point cases set them with the scenario op `set_variable`. TC_E_11_CSMS (DataSigned) is covered with `meter.signed: true`. Also station settings (v0.4): clock-aligned meter values (AlignedDataCtrlr.Interval, TC_J_01..03_CSMS), DeviceDataCtrlr.ItemsPerMessage (TC_B_08_CSMS); EVSE-level Reset is answered (TC_B_25..27_CSMS) and the scenario op `external_limit` plays the external (EMS) control signal (TC_K_48/50/51/52_CSMS). TC_J_04_CSMS (signed) is covered with `meter.signed: true` (v0.6).
@@ -125,7 +126,7 @@ Before v0.8, 27 cases were partial and 11 not covered. One line each, with the s
 | TC_L_23_CSMS | covered | `set_maintenance` `download_s` (`--param publish_download_s`, default 600) |
 | TC_L_24_CSMS | covered | `set_maintenance` `fail_download` |
 | TC_M_15_CSMS | not supported | ISO 15118 V2G certificate chain (permanently out of scope) |
-| TC_M_24_CSMS | partial | real OCSP request data of a sub-CA (`--param issuer_name_hash` ...) |
+| TC_M_24_CSMS | partial | the station builds the OCSP request data from its own station certificate (no `--param`); needs one the CSMS PKI issued, with an AIA OCSP url (security profile 3 or SignCertificate). The Mini CSMS answers it with an OCSP response when `mini_csms.signing` issued the certificate |
 | TC_M_26_CSMS | partial | a real EXI CertificateInstallationReq of an EV (`--param exi_request`) |
 | TC_M_28_CSMS | partial | a real EXI CertificateUpdateReq of an EV (`--param exi_request`) |
 
@@ -151,7 +152,7 @@ Each covered case runs on a freshly started engine (a fresh boot of the charger)
 - `--out`: the suite verdict (`format: ocppsim-suite-verdict/1`): `result` (`pass` only when every run case passed),
   `counts`, and per case `id`, `profile`, `status`, `result` (`pass` / `fail` / `incomplete` / `error` / `skipped`), the first
   problem as `message` and the full scenario verdict.
-- `--junit`: one test case per test case ID; partial and not covered cases are `skipped` with the reason.
+- `--junit`: one test case per test case ID; partial, not covered and not supported cases are `skipped` with the reason.
 - Exit code 0 pass, 1 fail, 2 error or aborted, 3 incomplete (no operator: see below).
 
 **Partial cases ship but the suite never runs them** (they appear as `skipped` in the verdict and JUnit). Enable
