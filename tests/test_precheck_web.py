@@ -1065,3 +1065,47 @@ def test_engine_stop_aborts_a_running_precheck(tmp_path):
         run = engine.precheck
     # leaving the client stops the engine (lifespan): the paused pre-check ends as aborted
     assert run.done and run.cases[BOOT]["result"] == "aborted"
+
+
+def test_16_restore_rolls_back_the_persisted_config_keys(app):
+    """v0.8 persistence: a ChangeConfiguration value kept in ``config_keys`` goes back with the live value, so
+    the run leaves the config as it was (not unsaved); AuthorizationKey (``password``) is not rolled back."""
+    from sme_ocpp_sim.protocol.base import SetConfig
+
+    c, engine = app
+    st = _online_station(engine)
+
+    def go():
+        state = st.save_state()
+        before = dict(st.host.cfg.config_keys)
+        st.store.set("HeartbeatInterval", "77")
+        st._keep_config(SetConfig(key="HeartbeatInterval", value="77"))
+        kept, dirty = dict(st.host.cfg.config_keys), engine.is_dirty()
+        st.restore_state(state)
+        return before, kept, dirty, dict(st.host.cfg.config_keys), engine.is_dirty()
+
+    before, kept, dirty, after, dirty_after = c.portal.call(go)
+    assert kept.get("HeartbeatInterval") == "77" and dirty
+    assert after == before and not dirty_after
+
+
+def test_201_restore_rolls_back_the_persisted_variables(tmp_path):
+    from sme_ocpp_sim.protocol.v201 import device_model as dm
+
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        st = _online_station(engine)
+
+        def go():
+            state = st.save_state()
+            before = list(st.host.cfg.variables)
+            var = st.dm.lookup(*dm.HEARTBEAT_INTERVAL)
+            var.values[dm.AT.actual] = "77"
+            st._keep_variable(var, dm.AT.actual, "77")
+            kept, dirty = list(st.host.cfg.variables), engine.is_dirty()
+            st.restore_state(state)
+            return before, kept, dirty, list(st.host.cfg.variables), engine.is_dirty()
+
+        before, kept, dirty, after, dirty_after = c.portal.call(go)
+        assert len(kept) == len(before) + 1 and dirty
+        assert after == before and not dirty_after

@@ -563,7 +563,7 @@ DC_CONNECTOR_TYPES = frozenset({"cCCS1", "cCCS2", "cG105", "cChaoJi"})
 
 #: ``behaviors`` channels (v0.6): what a behavior may drive (see :class:`ChargerConfig`).
 BEHAVIOR_CHANNELS = ("grid_voltage_v", "grid_frequency_hz", "available_power_w", "ev_max_power_w", "grid_load_w",
-                     "ev_discharge_w")
+                     "ev_discharge_w", "shared_power_w")
 
 
 #: Channels that also exist per EVSE as ``<channel>.<evseId>`` (e.g. ``ev_discharge_w.2``: the EV on EVSE 2).

@@ -970,7 +970,8 @@ class Station201(VersionStation):
                 "station_operative": self.station_operative,
                 "operative": {i: e.operative for i, e in self.evses.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()},
-                "hash_algorithm": self.security.hash_algorithm, **self._save_more()}
+                "hash_algorithm": self.security.hash_algorithm, "kept_config": self._save_kept_config(),
+                **self._save_more()}
 
     def _save_more(self) -> Dict[str, Any]:
         """Version state for :meth:`save_state` beside the 2.0.1 one (2.1: DER controls, streams ...)."""
@@ -1006,6 +1007,9 @@ class Station201(VersionStation):
         self.monitors._next_id = next_id
         self._restore_more(state)
         self.dm.restore_values(state["variables"], keep=self._KEEP_VARIABLES, watch=False)
+        self._restore_kept_config(state.get("kept_config"),
+                                  lambda field, e: (getattr(e, "component", None), getattr(e, "variable", None))
+                                  in self._KEEP_VARIABLES)
         if frames:
             self._refresh_all()
         return frames

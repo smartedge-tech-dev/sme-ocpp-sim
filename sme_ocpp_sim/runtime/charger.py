@@ -652,7 +652,9 @@ class ChargerRuntime:
         """One power model step of EVSE ``evse`` (1.6: the connector). Caps of its hardware limit, in order: the
         ``available_power_w`` channel (each EVSE), the thermal derating factor, then its share of
         ``shared_max_power_w`` (:mod:`..charging.sharing`; the smart-charging limit / setpoint are part of its
-        demand, so the shared limit splits what the EVSEs would draw under them)."""
+        demand, so the shared limit splits what the EVSEs would draw under them). The ``shared_power_w`` channel
+        drives the shared limit as ``available_power_w`` drives the hardware one: it caps ``shared_max_power_w``,
+        or is the shared limit when the charger has none."""
         ev, target = (vehicle.ev, vehicle.target_soc_pct) if vehicle else (self.ev, self.cfg.session.target_soc)
         hw_w = self.cfg.max_power_w if evse_max_w is None else evse_max_w
         available = self.channels.get("available_power_w")
@@ -668,6 +670,9 @@ class ChargerRuntime:
                                   setpoint_w=setpoint_w)
         key = 0 if evse is None else evse
         shared = self.cfg.shared_max_power_w
+        shared_ch = self.channels.get("shared_power_w")
+        if shared_ch is not None:  # behaviors: the power the charger may share caps its shared limit
+            shared = max(0.0, shared_ch) if shared is None else min(shared, max(0.0, shared_ch))
         demand = 0.0
         if shared is not None:
             demand = abs(power.step(pw, dt_s=0.0, evse_max_w=hw_w, **kw).target_w)  # dry run: no time passes

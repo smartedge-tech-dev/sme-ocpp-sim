@@ -7,7 +7,7 @@ Workbook sheets (row 1 = column headers, row 2 = ``#`` help texts, ``#`` rows ar
 * ``config_keys`` - ``charger`` / ``key`` / ``value``: the OCPP 1.6 ``config_keys`` of each charger;
 * ``variables`` - one row per 2.0.1 Device Model ``variables`` entry (``charger`` + the entry's fields; the
   definition of a user-defined variable in ``extra``);
-* ``ev_models`` - the ``ev_models`` list (``max_dc_kw`` a column; ``curve`` / ``dc_curve`` / ``battery_voltage_v`` /
+* ``ev_models`` - the ``ev_models`` list (``max_dc_kw`` / ``max_discharge_kw`` columns; ``curve`` / ``dc_curve`` / ``battery_voltage_v`` /
   ``phase_split`` ... in ``extra``). The vehicle pool profile has
   columns: ``weight``, and ``initial_soc`` / ``target_soc`` each flattened into ``<field>_dist`` / ``_min`` /
   ``_max`` / ``_mean`` / ``_sd`` (a plain number = ``fixed`` with only ``_mean``).
@@ -130,6 +130,7 @@ EV_MODELS = Sheet("ev_models", [
     ("max_ac_kw", "Max AC charging power (kW)"),
     ("max_current_a", "Max current per phase (A)"),
     ("max_dc_kw", "Max DC charging power (kW; blank = no DC inlet)"),
+    ("max_discharge_kw", "OCPP 2.1 V2X: rated max discharge power (kW; blank = the charging maximum)"),
     ("phases", "1, 2 or 3"),
     ("min_current_a", "Min current (A)"),
     ("efficiency", "Charging efficiency (0-1]"),
@@ -145,7 +146,8 @@ EV_MODELS = Sheet("ev_models", [
     ("target_soc_mean", "Target SoC value (fixed) or mean (normal), %"),
     ("target_soc_sd", "Target SoC standard deviation (normal)"),
     ("extra", "Other fields, e.g. {curve: [[0, 1.0], [80, 0.5], [100, 0.1]], phase_split: [1, 0.8, 0.8]}"),
-], kinds={"capacity_kwh": "number", "max_ac_kw": "number", "max_dc_kw": "number", "max_current_a": "number",
+], kinds={"capacity_kwh": "number", "max_ac_kw": "number", "max_dc_kw": "number", "max_discharge_kw": "number",
+          "max_current_a": "number",
           "phases": "int",
           "min_current_a": "number", "efficiency": "number", "weight": "number",
           **{f"{f}_{k}": "number" for f in ("initial_soc", "target_soc") for k in ("min", "max", "mean", "sd")}},

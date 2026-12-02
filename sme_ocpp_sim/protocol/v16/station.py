@@ -604,10 +604,11 @@ class Station16(VersionStation):
                 "station_operative": self._station_operative,
                 "operative": {i: c.operative for i, c in self.conns.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()},
-                "hash_algorithm": self.security.hash_algorithm}
+                "hash_algorithm": self.security.hash_algorithm, "kept_config": self._save_kept_config()}
 
     def restore_state(self, state: Any) -> bool:
         self.store.restore(state["config"], keep=self._KEEP_KEYS)
+        self._restore_kept_config(state.get("kept_config"), lambda field, key: key in self._KEEP_KEYS)
         put_attrs(self.profiles, state["profiles"])
         put_attrs(self.local_list, state["local_list"])
         put_attrs(self.cache, state["cache"])
