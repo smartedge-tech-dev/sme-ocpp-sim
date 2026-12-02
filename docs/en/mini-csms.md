@@ -36,7 +36,7 @@ to see the stations.
 | Tolerance | A payload that does not match the schema is answered anyway and recorded as a warning; `strict: true` answers it with CALLERROR instead |
 | Reconnect | A station that connects again replaces its old connection |
 
-Fixed answers that carry a decision: DataTransfer → `UnknownVendorId`, SignCertificate → `Rejected` (no CA; `Accepted` and a CertificateSigned with `mini_csms.signing`),
+Fixed answers that carry a decision: DataTransfer → `UnknownVendorId`, SignCertificate → `Rejected` (no CA; `Accepted` and a CertificateSigned with `mini_csms.signing`; with `mini_csms.signing.ocsp_url` the issued certificate carries that OCSP responder URL in its Authority Information Access extension),
 2.0.1 Get15118EVCertificate / GetCertificateStatus → `Failed`, NotifyEVChargingNeeds → `Rejected`,
 NotifyEVChargingSchedule → `Accepted`. A negative 2.0.1 / 2.1 answer says why in `statusInfo` (`reasonCode` and
 `additionalInfo`, e.g. DataTransfer `UnknownVendorId`, SignCertificate `NoCA`, GetCertificateStatus `NoOCSPResponder`,

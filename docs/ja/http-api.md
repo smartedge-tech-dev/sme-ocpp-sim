@@ -233,7 +233,7 @@ OCPP 2.0.1 の充電器では `connector` は EVSE id です（0 = ステーシ�
 | メソッド | パス | 意味 |
 |---|---|---|
 | GET | `/api/precheck/suites` | `{"suites": [...]}`：名前、タイトル、カバレッジ状態別のケース数、プロファイル、パラメーター（名前 -> 既定値） |
-| GET | `/api/precheck/cases?suite=` | スイートのケース一覧（id、タイトル、プロファイル、状態 `covered` / `partial` / `not_covered`、ファイル、理由）。実行されるのは covered のみ |
+| GET | `/api/precheck/cases?suite=` | スイートのケース一覧（id、タイトル、プロファイル、状態 `covered` / `partial` / `not_covered` / `not_supported`、ファイル、理由）。実行されるのは covered のみ |
 | GET | `/api/precheck/diagram?suite=&case=` | ケースのシーケンス図：SVG（ステップのグループに `data-step` / `data-track`）とそのモデル |
 | POST | `/api/precheck/run` | ボディ `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}`（`cases` 省略：covered の全ケース）。応答に `ignored_params`（スイートが知らないパラメーター）と実行状態を含みます。プレチェック・シナリオ・トラフィックジェネレーターの実行中は `409` |
 | GET | `/api/precheck/current?case=` | 現在 / 直前のプレチェックの状態（なければ `{"state": "idle"}`）：ケース別の結果、トラックごとの次 / 実行中のステップ（誰が・何を・残り秒）、現在のケース（または `case`）のステップ記録 |

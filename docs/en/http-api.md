@@ -243,7 +243,7 @@ The [pre-certification suites](certification-precheck.md) run in the running app
 | Method | Path | Meaning |
 |---|---|---|
 | GET | `/api/precheck/suites` | `{"suites": [...]}`: name, title, case counts per coverage status, profiles and parameters (name -> default) |
-| GET | `/api/precheck/cases?suite=` | The cases of a suite (id, title, profile, status `covered` / `partial` / `not_covered`, file, reason); only covered cases run |
+| GET | `/api/precheck/cases?suite=` | The cases of a suite (id, title, profile, status `covered` / `partial` / `not_covered` / `not_supported`, file, reason); only covered cases run |
 | GET | `/api/precheck/diagram?suite=&case=` | The case's sequence diagram: SVG (step groups carry `data-step` / `data-track`) and its model |
 | POST | `/api/precheck/run` | Body `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}` (`cases` omitted: every covered case). The answer carries `ignored_params` (parameters the suite does not know) and the run status. `409` while a pre-check, a scenario or the traffic generator runs |
 | GET | `/api/precheck/current?case=` | State of the current / last pre-check (`{"state": "idle"}` when none): per-case results, the next / running step per track (who acts, what, seconds left) and the step records of the current case (or of `case`) |

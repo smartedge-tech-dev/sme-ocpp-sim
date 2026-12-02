@@ -34,7 +34,8 @@ P = "csChargingProfiles.chargingProfilePurpose"
 PKI = _pki.make_pki(Path(tempfile.mkdtemp(prefix="ocppsim-pki-")))
 SIGNING = {"signing": {"ca_cert_file": PKI["ca"], "ca_key_file": PKI["ca_key"]}}
 #: Mini CSMS settings a case needs beyond the defaults (the CSMS behaviour the case checks).
-MINI = {"TC_077_CSMS": SIGNING}
+MINI = {"TC_077_CSMS": SIGNING,
+        "TC_053_CSMS": {"authorize": {"tags": TAGS, "groups": {"CHILD-TAG": "TAG1"}}}}  # 1.6 parentIdTag
 OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
 
 
@@ -163,7 +164,8 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
                                              "signingCertificate": _pki.root_pem(), "signature": "c2lnbmF0dXJl"}}
     if action == "ReserveNow":
         return {"connectorId": f.get("connectorId", 1), "idTag": "TAG1", "reservationId": 1,
-                "expiryDate": _now(2 if name == "TC_047_CSMS" else 3600)}
+                "expiryDate": _now(2 if name == "TC_047_CSMS" else 3600),
+                **({"parentIdTag": "TAG1"} if name == "TC_053_CSMS" else {})}
     if action == "CancelReservation":
         return {"reservationId": 1}
     if action == "TriggerMessage":
@@ -315,10 +317,11 @@ def test_partial_cases_load_and_expand_but_are_not_run():
     async def run_case(sc):
         ran.append(sc.name)
         return {"result": "pass", "wall_s": 0.1, "steps": []}
-    v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["reservation"], root=CERT))
-    assert ran == [c.id for c in CASES_16 if c.profile == "reservation" and c.status == "covered"]
-    assert next(c for c in v["cases"] if c["id"] == "TC_053_CSMS")["result"] == "skipped"
-    assert ET.fromstring(cert.suite_junit(v)).find("testsuite").get("skipped") == "1"
+    v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["security"], root=CERT))
+    assert ran == [c.id for c in CASES_16 if c.profile == "security" and c.status == "covered"]
+    assert next(c for c in v["cases"] if c["id"] == "TC_073_CSMS")["result"] == "skipped"
+    skipped = sum(c.profile == "security" and c.status != "covered" for c in CASES_16)
+    assert ET.fromstring(cert.suite_junit(v)).find("testsuite").get("skipped") == str(skipped)
 
 
 def test_param_values_stay_text_unless_typed():

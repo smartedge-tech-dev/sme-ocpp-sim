@@ -469,7 +469,7 @@ The built-in simple CSMS, see [Mini CSMS](mini-csms.md). Off by default.
 | `auth.credentials` | `[]` | `{id, password}` per station; with `basic: true` any other id or password is refused (HTTP 401). Shown masked in the web UI |
 | `authorize.default` | `Accepted` | Authorization status answered for an id tag / id token |
 | `authorize.tags` | `{}` | Per tag overrides, e.g. `{"BAD": "Blocked"}` (a 2.0.1-only status is answered as `Invalid` to 1.6) |
-| `authorize.groups` | `{}` | 2.0.1 / 2.1: the `groupIdToken` answered per token, e.g. `{"TAG1": "GROUP1", "TAG2": "GROUP1"}` (C09 group stop, C16 master pass) |
+| `authorize.groups` | `{}` | The group answered per token, e.g. `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`: 2.0.1 / 2.1 `groupIdToken` (C09 group stop, C16 master pass), 1.6 `parentIdTag` in idTagInfo (Authorize / StartTransaction; e.g. TC_053 reserved connector used via a parent id tag) |
 | `strict` | `false` | Answer a payload that does not match the schema with CALLERROR (default: answer it and record a warning) |
 | `call_timeout_s` | `30` | Timeout of CALLs sent to a station |
 | `frame_log_size` | `5000` | Frames kept by the Mini CSMS's own frame log |
@@ -477,7 +477,7 @@ The built-in simple CSMS, see [Mini CSMS](mini-csms.md). Off by default.
 | `transaction_limit` | `null` | OCPP 2.1 only: `max_energy_wh`, `max_time_s`, `max_cost`, `max_soc`, sent as `transactionLimit` in the answer to every TransactionEvent `Started` (E16 / F07) |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1: a price per kWh; the answer to a TransactionEvent `Ended` then carries `totalCost` (the energy register increase seen in the transaction's events times the price, I02) |
 | `tls` | `null` | `wss://` (security profile 2 / 3, TLS 1.2+): `cert_file`, `key_file` (PEM server certificate and key); with `client_ca_file` a client certificate signed by that CA is required (profile 3), or with `client_cert: optional` optional (profile 2 and 3 on one endpoint; a verified certificate skips Basic Auth; with `required` and `auth.basic` both are needed). Read when the Mini CSMS starts; a change restarts it. A test setup: no cipher-suite restriction beyond Python's `ssl` defaults |
-| `signing` | `null` | Test CA for SignCertificate: `ca_cert_file`, `ca_key_file`, `valid_days` (365). With it SignCertificate is `Accepted` and a CertificateSigned with the issued chain follows; without it `Rejected`. A test CA only: no CRL / OCSP, no check of the CSR subject against the station id |
+| `signing` | `null` | Test CA for SignCertificate: `ca_cert_file`, `ca_key_file`, `valid_days` (365), optional `ocsp_url` (unset: none; set: every issued certificate carries an Authority Information Access OCSP entry with this URL, so the station can build OCSPRequestData from it). With it SignCertificate is `Accepted` and a CertificateSigned with the issued chain follows; without it `Rejected`. A test CA only: no CRL / OCSP, no check of the CSR subject against the station id |
 | `refuse_profile_downgrade` | `false` | Refuse (HTTP 401) a station that connects with a lower security profile than the highest one it was accepted with before (1.6 A05.FR.09; in memory per station id) |
 
 Changing `enabled`, `host` or `port` restarts the Mini CSMS (stations reconnect); other changes apply at once (a

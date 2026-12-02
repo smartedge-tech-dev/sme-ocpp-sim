@@ -85,6 +85,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 from cryptography import x509
+from cryptography.x509.oid import AuthorityInformationAccessOID
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
@@ -357,6 +358,29 @@ class Security:
                 cert = None
             self._client_cache = (path, cert)
         return self._client_cache[1]
+
+    def ocsp_request_data(self) -> Dict[str, str]:
+        """2.0.1 / 2.1 ``OCSPRequestData`` of the station (client) certificate for GetCertificateStatus (M06): its
+        CertificateHashData (the issuer from the certificate file's chain, else the installed roots) and the OCSP
+        responder of its AuthorityInformationAccess extension. ``ValueError`` when one of them is missing."""
+        if not self.client_cert_file:
+            raise ValueError("no station certificate (client_cert_file, or one issued through SignCertificate)")
+        try:
+            chain = load_chain(Path(self.client_cert_file).read_text(encoding="ascii"))
+        except OSError as e:
+            raise ValueError(f"cannot read the station certificate: {e}") from None
+        cert = chain[0]
+        issuer = next((c for c in chain[1:] if c.subject == cert.issuer), None) or self._issuer_of(cert)
+        if issuer is None:
+            raise ValueError("the issuer of the station certificate is unknown (not in its file, not installed)")
+        try:
+            aia = cert.extensions.get_extension_for_class(x509.AuthorityInformationAccess).value
+            url = next(d.access_location.value for d in aia if d.access_method == AuthorityInformationAccessOID.OCSP)
+        except (x509.ExtensionNotFound, StopIteration):
+            raise ValueError("the station certificate names no OCSP responder (AuthorityInformationAccess)") from None
+        h = hash_data(cert, issuer, self.hash_algorithm)
+        return {"hashAlgorithm": h.hash_algorithm, "issuerNameHash": h.issuer_name_hash,
+                "issuerKeyHash": h.issuer_key_hash, "serialNumber": h.serial_number, "responderURL": str(url)[:512]}
 
     def new_csr(self, common_name: str, organization: Optional[str]) -> str:
         key, pem = make_csr(common_name, organization)

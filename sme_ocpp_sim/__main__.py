@@ -317,7 +317,8 @@ def _suite_main(args, params) -> int:
         return 2
     if args.cmd == "validate":
         n = {s: sum(c.status == s for c in chosen) for s in cert.STATUSES}
-        print(f"{args.suite}: ok ({n['covered']} covered, {n['partial']} partial, {n['not_covered']} not covered)")
+        print(f"{args.suite}: ok ({n['covered']} covered, {n['partial']} partial, {n['not_covered']} not covered, "
+              f"{n['not_supported']} not supported)")
         return 0
 
     from .engine import OcppEngine

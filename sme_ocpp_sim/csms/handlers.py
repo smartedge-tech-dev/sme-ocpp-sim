@@ -10,7 +10,8 @@ by the RPC layer with CALLERROR NotImplemented. The answers that carry a decisio
 * StartTransaction (1.6) - a transactionId from one counter per Mini CSMS;
 * DataTransfer - ``UnknownVendorId`` (the Mini CSMS knows no vendor extension);
 * SignCertificate - ``Rejected``, or ``Accepted`` + a CertificateSigned with ``mini_csms.signing`` (a test CA);
-* 2.0.1 Get15118EVCertificate / GetCertificateStatus - ``Failed``; NotifyEVChargingNeeds - ``Rejected`` (no
+* 2.0.1 GetCertificateStatus - ``Accepted`` with an OCSP response when ``mini_csms.signing`` is the issuer, else
+  ``Failed``; Get15118EVCertificate - ``Failed``; NotifyEVChargingNeeds - ``Rejected`` (no
   charging schedule will follow); NotifyEVChargingSchedule - ``Accepted``.
 
 A negative 2.0.1 / 2.1 answer carries a ``statusInfo`` that says why (``_why``), as a real CSMS would; 1.6
@@ -279,6 +280,24 @@ def _sign(session: "CpSession", ctx: Ctx, p: dict) -> dict:
     return {"status": "Accepted"}
 
 
+
+def _ocsp(session: "CpSession", ctx: Ctx, p: dict) -> dict:
+    """GetCertificateStatus (2.0.1 / 2.1, M06): ``Accepted`` with an OCSP response signed by the
+    ``mini_csms.signing`` CA when the request names that CA as issuer; otherwise ``Failed``."""
+    signing = getattr(ctx.cfg, "signing", None)
+    data = p.get("ocspRequestData")
+    if signing is not None and isinstance(data, dict):
+        from .signing import ocsp_response  # lazy: cryptography is needed only with signing configured
+        try:
+            result = ocsp_response(signing, data)
+        except (OSError, ValueError) as e:
+            session.warn(f"GetCertificateStatus: cannot answer from the signing CA: {e}")
+            result = None
+        if result:
+            return {"status": "Accepted", "ocspResult": result}
+    return {"status": "Failed", **_why("NoOCSPResponder", "no OCSP responder is reachable")}
+
+
 def _energy_wh(meter_values: List[Any]) -> Optional[float]:
     """The highest Energy.Active.Import.Register reading (Wh, kWh scaled) of a TransactionEvent, if any."""
     best = None
@@ -367,8 +386,7 @@ def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], di
         "SignCertificate": lambda p: _sign(session, ctx, p),
         "Get15118EVCertificate": lambda p: {"status": "Failed", "exiResponse": "",
                                             **_why("NoContractService", "no ISO 15118 contract certificate service")},
-        "GetCertificateStatus": lambda p: {"status": "Failed",
-                                           **_why("NoOCSPResponder", "no OCSP responder is reachable")},
+        "GetCertificateStatus": lambda p: _ocsp(session, ctx, p),
         "NotifyEVChargingNeeds": lambda p: {"status": "Rejected",
                                            **_why("NoChargingSchedule", "no charging schedule will be sent")},
         "NotifyEVChargingSchedule": lambda p: {"status": "Accepted"},

@@ -221,7 +221,7 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 | 方法 | 路径 | 含义 |
 |---|---|---|
 | GET | `/api/precheck/suites` | `{"suites": [...]}`：名称、标题、按覆盖状态统计的用例数、profile、参数（名称 -> 默认值） |
-| GET | `/api/precheck/cases?suite=` | 套件的用例（id、标题、profile、状态 `covered` / `partial` / `not_covered`、文件、原因）；只运行 covered 的 |
+| GET | `/api/precheck/cases?suite=` | 套件的用例（id、标题、profile、状态 `covered` / `partial` / `not_covered` / `not_supported`、文件、原因）；只运行 covered 的 |
 | GET | `/api/precheck/diagram?suite=&case=` | 用例的时序图：SVG（步骤分组带 `data-step` / `data-track`）及其模型 |
 | POST | `/api/precheck/run` | 请求体 `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}`（省略 `cases`：所有 covered 用例）。返回含 `ignored_params`（套件不认识的参数）和运行状态。预检、场景或流量生成器在运行时 `409` |
 | GET | `/api/precheck/current?case=` | 当前 / 上一次预检的状态（没有时 `{"state": "idle"}`）：各用例结果、每条 track 的下一步 / 正在运行的步骤（谁来做、做什么、剩余秒数）、当前用例（或 `case`）的步骤记录 |

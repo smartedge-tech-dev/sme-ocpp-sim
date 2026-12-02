@@ -1263,7 +1263,7 @@ def _router(engine: OcppEngine) -> APIRouter:
         return {"suites": pc_call(precheck.suites)}
 
     @r.get("/precheck/cases", summary="The cases of a suite (id, title, profile, status covered / partial / "
-           "not_covered, file, reason); only covered cases run")
+           "not_covered / not_supported, file, reason); only covered cases run")
     def precheck_cases(suite: str = Query(..., description="e.g. cert/1.6")):
         from . import precheck
         info = pc_call(precheck.suite_info, suite)

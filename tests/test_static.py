@@ -83,7 +83,7 @@ def test_literal_and_enumerated_keys_defined():
     used |= {f"pc.actor.{s}" for s in ("station", "csms", "operator", "ev")}
     used |= {f"pc.kind.{s}" for s in ("do", "ev", "expect", "state", "expect_not", "await")}
     used |= {"pc.step.planned", "pc.state.aborting"}
-    used |= {f"pc.cov.{s}" for s in ("covered", "partial", "not_covered")}
+    used |= {f"pc.cov.{s}" for s in ("covered", "partial", "not_covered", "not_supported")}
     used |= {f"pc.state.{s}" for s in ("running", "done")} | {f"pc.mode.{s}" for s in ("auto", "step")}
     used |= {f"trf.stat.{s}" for s in ("arrivals", "started", "completed", "rejected", "skipped", "aborted", "failed",
                                        "preempted", "cancelled")}

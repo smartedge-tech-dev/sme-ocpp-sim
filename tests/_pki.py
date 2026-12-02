@@ -32,6 +32,10 @@ def _cert(cn: str, key, issuer: Optional[x509.Certificate], issuer_key, *, ca: b
                                           key_agreement=False, encipher_only=False, decipher_only=False),
                             critical=True)
         b = b.add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+    if not ca and not server:  # station certificates name an OCSP responder (GetCertificateStatus, M06)
+        b = b.add_extension(x509.AuthorityInformationAccess([x509.AccessDescription(
+            x509.oid.AuthorityInformationAccessOID.OCSP, x509.UniformResourceIdentifier("http://127.0.0.1/ocsp"))]),
+            critical=False)
     if server:
         b = b.add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost"),
                                                          x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),

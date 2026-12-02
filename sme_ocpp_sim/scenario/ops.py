@@ -326,13 +326,24 @@ async def clear_fault(engine: OcppEngine, cid: str, connector: int = 1) -> Dict[
 
 # ------------------------------------------------------------------ frame injection
 
+def _ocsp_request_data(rt) -> Dict[str, str]:
+    sec = getattr(rt.station, "security", None)
+    if sec is None or not hasattr(sec, "ocsp_request_data"):
+        raise OpError("invalid", "GetCertificateStatus without payload: the station has no certificates")
+    try:
+        return sec.ocsp_request_data()
+    except ValueError as e:
+        raise OpError("invalid", f"GetCertificateStatus without payload: {e}") from None
+
+
 @_seq
 async def send(engine: OcppEngine, cid: str, *, action: Optional[str] = None, payload: Any = UNSET,
                raw: Optional[str] = None, validate: bool = True, timeout: Optional[float] = None) -> Dict[str, Any]:
     """Inject a CALL (``action`` + ``payload``) or a raw frame (``raw``); no station state change.
 
     A CALLERROR answer is a result (``ok: false`` with ``error``), not an :class:`OpError`. Giving both ``raw``
-    and ``action`` / ``payload`` is ``invalid``; a CALL without ``payload`` sends ``{}``."""
+    and ``action`` / ``payload`` is ``invalid``; a CALL without ``payload`` sends ``{}``, except GetCertificateStatus:
+    the station fills in the OCSPRequestData of its own station certificate (``Security.ocsp_request_data``)."""
     rt = runtime(engine, cid)
     if raw is not None:
         if action is not None or payload is not UNSET:
@@ -344,6 +355,8 @@ async def send(engine: OcppEngine, cid: str, *, action: Optional[str] = None, pa
         return {"ok": True, "raw": True}
     if action is None:
         raise OpError("invalid", "action (or raw): required")
+    if payload is UNSET and action == "GetCertificateStatus":
+        payload = {"ocspRequestData": _ocsp_request_data(rt)}
     payload = {} if payload is UNSET else payload
     if len(json.dumps(payload, separators=(",", ":"))) > MAX_INJECT_BYTES:
         raise OpError("too_large", f"payload: larger than {MAX_INJECT_BYTES} characters serialized")

@@ -20,7 +20,7 @@ tracks:
     within: 60s
   - await_csms:
       action: ReserveNow
-      prompt: 'From the CSMS: send ReserveNow to ${cp} now (connector 1, idTag ${tag}, expiry in the future)'
+      prompt: 'From the CSMS: send ReserveNow to ${cp} now (connector 1, idTag ${tag}, parentIdTag ${tag}, expiry in the future)'
     within: ${operator_within}
   - expect:
       frame:

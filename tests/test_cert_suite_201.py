@@ -91,7 +91,8 @@ def test_index_lists_every_201_case_once():
     # every security / certificate / signed firmware case has a scenario or a specific reason (v0.4)
     assert not [c.id for c in CASES if "not part of this pre-check set" in (c.reason or "")]
     assert all(c.file and c.reason for c in CASES if c.status == "partial")
-    assert all(c.status == "not_covered" for c in CASES if "15118" in (c.reason or "") and c.profile != "security")
+    assert not [c.id for c in CASES if c.status == "not_covered"]
+    assert all(c.status == "not_supported" for c in CASES if "15118" in (c.reason or "") and c.profile != "security")
     assert len(COVERED) >= 90
 
 
@@ -691,3 +692,63 @@ def test_reset_switches_back_to_the_yaml_slot_1():
         finally:
             await engine.stop()
     asyncio.run(run())
+
+
+
+def test_ocsp_request_data_from_the_station_certificate_and_the_mini_csms_answer(tmp_path):
+    """TC_M_24_CSMS: the station builds OCSPRequestData from its own certificate (no --param); the Mini CSMS
+    answers a request naming its signing CA with a real OCSP response (status good) and no other."""
+    import base64
+    from types import SimpleNamespace
+
+    from cryptography.x509 import ocsp
+
+    from sme_ocpp_sim.csms.signing import ocsp_response
+    from sme_ocpp_sim.runtime.security import Security
+    chain = tmp_path / "chain.pem"
+    chain.write_text(Path(PKI["client"]).read_text("ascii") + Path(PKI["ca"]).read_text("ascii"), "ascii")
+    sec = Security(clock=lambda: datetime.now(timezone.utc), client_cert_file=str(chain),
+                   client_key_file=PKI["client_key"])
+    data = sec.ocsp_request_data()
+    assert data["hashAlgorithm"] == "SHA256" and data["responderURL"] == "http://127.0.0.1/ocsp"
+    assert len(data["issuerNameHash"]) == len(data["issuerKeyHash"]) == 64
+    signing = SimpleNamespace(ca_cert_file=PKI["ca"], ca_key_file=PKI["ca_key"])
+    r = ocsp.load_der_ocsp_response(base64.b64decode(ocsp_response(signing, data)))
+    assert r.response_status == ocsp.OCSPResponseStatus.SUCCESSFUL
+    assert r.certificate_status == ocsp.OCSPCertStatus.GOOD and r.serial_number == int(data["serialNumber"], 16)
+    assert ocsp_response(signing, {**data, "issuerKeyHash": "00" * 32}) is None
+    with pytest.raises(ValueError, match="no station certificate"):
+        Security(clock=lambda: datetime.now(timezone.utc)).ocsp_request_data()
+    expand(cert.scenario_of(next(c for c in CASES if c.id == "TC_M_24_CSMS"), CERT), ["CP1"])
+
+
+def test_mini_csms_signed_certificate_carries_the_configured_ocsp_url(tmp_path):
+    """mini_csms.signing.ocsp_url puts an AIA OCSP entry into every certificate sign_csr issues, so the station
+    can build OCSPRequestData (TC_M_24_CSMS) from a Mini CSMS-signed certificate; unset, there is no AIA."""
+    from cryptography import x509
+    from cryptography.x509.oid import AuthorityInformationAccessOID
+
+    from sme_ocpp_sim.config import MiniCsmsSigning
+    from sme_ocpp_sim.csms.signing import sign_csr
+    from sme_ocpp_sim.runtime.security import Security, load_chain
+    url = "http://127.0.0.1:9999/ocsp"
+    signing = MiniCsmsSigning(ca_cert_file=PKI["ca"], ca_key_file=PKI["ca_key"], ocsp_url=url)
+    sec = Security(clock=lambda: datetime.now(timezone.utc))
+    issued = sign_csr(signing, sec.new_csr("CP1", None))
+    aia = load_chain(issued)[0].extensions.get_extension_for_class(x509.AuthorityInformationAccess).value
+    assert [d.access_location.value for d in aia if d.access_method == AuthorityInformationAccessOID.OCSP] == [url]
+    chain = tmp_path / "issued.pem"
+    chain.write_text(issued, "ascii")
+    data = Security(clock=lambda: datetime.now(timezone.utc), client_cert_file=str(chain)).ocsp_request_data()
+    assert data["responderURL"] == url
+    plain = sign_csr(MiniCsmsSigning(ca_cert_file=PKI["ca"], ca_key_file=PKI["ca_key"]), sec.new_csr("CP1", None))
+    with pytest.raises(x509.ExtensionNotFound):
+        load_chain(plain)[0].extensions.get_extension_for_class(x509.AuthorityInformationAccess)
+
+
+def test_suite_201_status_counts():
+    from collections import Counter
+    assert len(CASES) == 251
+    assert Counter(c.status for c in CASES) == {"covered": 226, "partial": 12, "not_supported": 13}
+    assert {c.id: c.status for c in CASES if c.id in ("TC_M_26_CSMS", "TC_M_28_CSMS")} == {
+        "TC_M_26_CSMS": "not_supported", "TC_M_28_CSMS": "not_supported"}

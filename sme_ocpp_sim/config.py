@@ -974,6 +974,9 @@ class MiniCsmsSigning(StrictModel):
     ca_cert_file: QuotedStr = Field(min_length=1)
     ca_key_file: QuotedStr = Field(min_length=1)
     valid_days: int = Field(365, ge=1, le=3650)
+    #: OCSP responder URL put into the Authority Information Access extension of every issued certificate (none
+    #: when unset).
+    ocsp_url: Optional[QuotedStr] = Field(None, min_length=1)
 
 
 class MiniCsmsConfig(StrictModel):

@@ -422,6 +422,7 @@ Shell.addStrings("zh", {
   "pc.cov.covered": "covered",
   "pc.cov.partial": "partial",
   "pc.cov.not_covered": "not covered",
+  "pc.cov.not_supported": "not supported",
   "pc.result.pass": "通过",
   "pc.result.fail": "失败",
   "pc.result.error": "错误",

@@ -55,6 +55,7 @@ Component            License        Home page
 paramiko             LGPL-2.1       https://github.com/paramiko/paramiko
 bcrypt               Apache-2.0     https://github.com/pyca/bcrypt
 PyNaCl               Apache-2.0     https://github.com/pyca/pynacl
+invoke               BSD-2-Clause   https://github.com/pyinvoke/invoke
 
 paramiko is used unmodified as a separate library. To satisfy LGPL-2.1 section 6, the complete
 source of OCPPSim (MIT) and its PyInstaller build file (packaging/sme-ocpp-sim.spec) are public,

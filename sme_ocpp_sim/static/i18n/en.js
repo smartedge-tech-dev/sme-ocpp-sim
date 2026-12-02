@@ -422,6 +422,7 @@ Shell.addStrings("en", {
   "pc.cov.covered": "covered",
   "pc.cov.partial": "partial",
   "pc.cov.not_covered": "not covered",
+  "pc.cov.not_supported": "not supported",
   "pc.result.pass": "pass",
   "pc.result.fail": "fail",
   "pc.result.error": "error",
