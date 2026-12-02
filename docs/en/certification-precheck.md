@@ -22,15 +22,31 @@ each case really checks.
 | `partial` | A scenario exists but needs a special charger config or covers only part of the case; run it by file |
 | `not_covered` | No scenario (the reason says why) |
 
-Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 64 covered, 13 partial, 0 not covered. Profiles: `core`, `cache`,
+Suite `cert/1.6` (OCPP 1.6, 77 case IDs): 70 covered, 7 partial, 0 not covered. Profiles: `core`, `cache`,
 `local_auth_list`, `firmware`, `reservation`, `remote_trigger`, `smart_charging`, `data_transfer`, `security`.
-Security (7 covered, 8 partial): certificate install / list and the invalid certificate security
-events are covered (TC_077_CSMS needs a CSMS that signs the CSR); the AuthorizationKey update, certificate
-renewal, Basic auth and TLS cases are partial, since they need the charger's `security_profile`, `password`,
-`ca_file` or client certificate; TC_076_CSMS runs its SHA256 / SHA384 / SHA512 rounds (scenario op
-`set_variable` OCPPSim.CertificateHashAlgorithm); TC_088_CSMS is partial (charger
-`offered_subprotocols: [ocpp0.1]`, the CSMS must refuse the connection). TC_079_CSMS (GetLog) and TC_080_CSMS (SignedUpdateFirmware) are covered; TC_081_CSMS is partial (charger
-`maintenance.fail_signature: true`: the simulator checks no signature). TC_083_CSMS (SecurityProfile upgrade) is partial: a profile 2 charger with a client certificate renewed through SignCertificate, a CSMS that sends ChangeConfiguration SecurityProfile 3 and a Hard Reset, then refuses the old profile (Mini CSMS `tls.client_cert: optional`, `refuse_profile_downgrade: true`); the 1 -> 2 upgrade needs the charger's `security_profile_urls` and is not run against the Mini CSMS.
+Since v0.8 a scenario prepares the charger for its case itself with the op `set_variable`: TC_007_CSMS sets
+LocalPreAuthorize / AuthorizationCacheEnabled, and the failure cases set a simulator-only switch (component `OCPPSim`,
+switched off again at the end): TC_044_2_CSMS `FailDownload`, TC_044_3_CSMS `FailInstall`, TC_045_2_CSMS
+`FailUpload`, TC_081_CSMS `FailSignature` (with `maintenance.real_transfer: true` the signature is really verified
+instead, so the CSMS must send an invalid one). They are covered.
+Security (8 covered, 7 partial): certificate install / list, the invalid certificate security events and the invalid
+firmware signature are covered (TC_077_CSMS needs a CSMS that signs the CSR); TC_076_CSMS runs its SHA256 / SHA384 /
+SHA512 rounds (`set_variable` OCPPSim.CertificateHashAlgorithm); TC_079_CSMS (GetLog) and TC_080_CSMS
+(SignedUpdateFirmware) are covered. Still partial, because a scenario cannot change the charger's connection
+settings (they are fixed when the charger starts) and each of these cases is about them:
+
+| Case | Why it stays partial |
+|---|---|
+| TC_073_CSMS | needs a charger started with `security_profile` 1 or 2 and a `password` the CSMS knows; the CSMS must accept the new AuthorizationKey on the reconnect |
+| TC_074_CSMS | needs `security_profile` 3 and a client certificate the CSMS trusts; the CSMS signs the CSR and must accept the renewed certificate on the reconnect |
+| TC_083_CSMS | the 2 -> 3 upgrade needs a profile 2 charger with a client certificate renewed through SignCertificate and a CSMS that refuses the old profile afterwards (Mini CSMS `tls.client_cert: optional`, `refuse_profile_downgrade: true`; tested). The 1 -> 2 upgrade needs `security_profile_urls` with a `wss://` url on the same CSMS; the Mini CSMS listens on one endpoint, either `ws://` or `wss://`, so it is not run against the Mini CSMS |
+| TC_085_CSMS | needs `security_profile` 1 or 2 and the charger's password configured at the CSMS; the simulator does not first try a connection without an Authorization header |
+| TC_086_CSMS | needs `security_profile` 2 or 3: a `wss://` url and `ca_file` trusting the CSMS server certificate |
+| TC_087_CSMS | needs `security_profile` 3: `client_cert_file` / `client_key_file` the CSMS trusts |
+| TC_088_CSMS | needs `offered_subprotocols: [ocpp0.1]` (the CSMS must refuse the connection; told from a network failure by `connect_failure`) |
+
+TC_053_CSMS (reservation) is partial too: the CSMS must answer the Authorize of `child_tag` with the reserved tag as
+parentIdTag (CSMS data); the Mini CSMS answers 1.6 Authorize without parentIdTag.
 ConnectionTimeOut (TC_004_2 / TC_011_2), the power loss (TC_032_1, scenario op `power_loss`) and
 offline transactions (TC_037_1 / TC_037_3 / TC_039, `AllowOfflineTxForUnknownId` set by the scenario) are covered.
 

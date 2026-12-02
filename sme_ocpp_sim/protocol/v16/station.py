@@ -143,7 +143,9 @@ the current step while an update / upload runs, else Idle (§4.4 / §4.5).
 
 Interpretations (M7, not defined by the spec): an UpdateFirmware while another update has not started installing
 replaces it (no status is sent for the old one); one received while Installing is ignored (the conf has no status
-to refuse it). A GetDiagnostics while an upload runs replaces it. GetDiagnostics always has diagnostics available
+to refuse it). Checked again in v0.8: 1.6 §5.19 and §6.56 ("No fields are defined") set no rule for a request
+during a running update, and the Security Whitepaper's AcceptedCanceled / Rejected apply to SignedUpdateFirmware
+only, so both choices are spec-compliant. A GetDiagnostics while an upload runs replaces it. GetDiagnostics always has diagnostics available
 and answers the file name ``<charger id>-diagnostics-<UTC time>.log``; ``startTime`` / ``stopTime`` are not used.
 The update survives reconnects but not a stop of the charger. A Reset during an update does not cancel it.
 While an update waits for its retrieveDate nothing has been reported yet (1.6 has no DownloadScheduled), so a
@@ -2137,6 +2139,8 @@ class Station16(VersionStation):
         Returns the stored value; ``ValueError`` when the key does not exist or the value does not fit."""
         if variable == HASH_SETTING and component in (None, SIM_COMPONENT):  # simulator-only setting
             return self.security.set_hash_algorithm(value)
+        if component == SIM_COMPONENT:  # simulator-only maintenance switches (v0.8, e.g. OCPPSim.FailDownload)
+            return self.maint.set_switch(variable, value)
         if instance:
             raise ValueError("set_variable: a 1.6 configuration key has no instance")
         if variable not in self.store:

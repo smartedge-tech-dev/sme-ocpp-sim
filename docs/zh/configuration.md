@@ -252,7 +252,7 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 | `maintenance.fail_install_verification` | `false` | 安全更新（2.0.1、1.6 SignedUpdateFirmware）的安装在 `Installing` 之后以 `InstallVerificationFailed` 结束；其它情况为 `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | 进行中的固件更新不可取消：在其结束前，新的 (Signed)UpdateFirmware 被 `Rejected`（1.6 UpdateFirmware：忽略），而不是替换它（`AcceptedCanceled`） |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充电桩作为 Local Controller）：MD5 校验 / 发布失败 |
-| `maintenance.real_transfer` | `false` | 通过 HTTP(S) 真实传输：(Signed)UpdateFirmware / PublishFirmware 下载 `location`（签名固件用签名证书校验，PublishFirmware 校验 MD5），GetLog / GetDiagnostics 把生成的日志上传到 `remoteLocation`。不支持 FTP / FTPS / SFTP：该次尝试失败（DownloadFailed / UploadFailure）。`false` = 模拟 |
+| `maintenance.real_transfer` | `false` | 通过 HTTP(S)、FTP、FTPS（显式 TLS）或 SFTP 真实传输：(Signed)UpdateFirmware / PublishFirmware 下载 `location`（签名固件用签名证书校验，PublishFirmware 校验 MD5），GetLog / GetDiagnostics 把生成的日志上传到 `remoteLocation`。凭据取自 URL（`ftp://user:pass@host/path`；FTP 省略时以 `anonymous` 登录）；FTPS 与 HTTPS 一样校验服务器（`verify_tls` / `ca_file`）；SFTP 需要可选依赖 `paramiko`（`pip install "sme-ocpp-sim[sftp]"`，Windows exe 已内置），且除非 `verify_tls: false`，主机密钥须在 `~/.ssh/known_hosts` 中。以 `/` 结尾的地址会追加文件名。其它协议立即失败（DownloadFailed / UploadFailure）。`false` = 模拟 |
 | `maintenance.transfer_timeout_s` | `30` | 单次 HTTP 请求超时 |
 | `maintenance.max_download_bytes` | `67108864` | 超过此大小的下载失败（DownloadFailed） |
 | `maintenance.upload_method` | `PUT` | `PUT`（到 `remoteLocation`，以 `/` 结尾时附加文件名）或 `POST`（multipart/form-data 字段 `file`） |

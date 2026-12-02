@@ -244,8 +244,8 @@ def test_real_download_and_signature_check(http_files):
         # 404 with one retry: Downloading twice, then DownloadFailed
         assert (await run(FirmwareJob(f"{base}/missing.bin", now, retries=1, retry_interval_s=0)))[0] == \
             [F.DOWNLOADING, F.DOWNLOADING, F.DOWNLOAD_FAILED]
-        # ftp:// is not supported: fails at once, no retry
-        assert (await run(FirmwareJob("ftp://fw.example.com/fw.bin", now, retries=3)))[0] == \
+        # an unsupported scheme fails at once, no retry
+        assert (await run(FirmwareJob("file:///fw.bin", now, retries=3)))[0] == \
             [F.DOWNLOADING, F.DOWNLOAD_FAILED]
         # size limit
         assert (await run(FirmwareJob(f"{base}/big.bin", now), _settings(max_download_bytes=1000)))[0] == \
@@ -266,7 +266,7 @@ def test_real_log_upload_put_and_post(http_files):
         assert (put, put_path) == ("PUT", "/logs/CP1_DiagnosticsLog.log") and b"OCPPSim log" in put_body
         assert post == "POST" and post_type.startswith("multipart/form-data") and b'filename="CP1_' in post_body
         m, sent = _maint(_settings())
-        m.start_log(LogJob("ftp://logs.example.com/", "x.log", retries=2))
+        m.start_log(LogJob("file:///logs/", "x.log", retries=2))
         await _until(lambda: not m.log_busy)
         assert sent == [LogState.UPLOADING, LogState.UPLOAD_FAILED]
     asyncio.run(main())

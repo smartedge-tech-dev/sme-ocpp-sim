@@ -13,6 +13,7 @@
 # it is listed as a hidden import so the executable never misses it.
 # The mcp SDK (POST /mcp, v0.2.2, via sme-sim-common[mcp]) is bundled by the sme-sim-common hook (1.3.0+) when it
 # is installed in the build environment, which `pip install .` guarantees. Do NOT list it here.
+import importlib.util
 import os
 from PyInstaller.utils.hooks import collect_submodules
 
@@ -37,7 +38,9 @@ a = Analysis(
     pathex=[root],
     datas=datas,
     # Version adapters (sme_ocpp_sim.protocol.v16, ...) are imported by name at runtime
-    hiddenimports=collect_submodules("sme_ocpp_sim") + ["openpyxl"],
+    hiddenimports=collect_submodules("sme_ocpp_sim") + ["openpyxl"]
+    # sftp:// transfers (optional extra "sftp"): bundled when paramiko is installed in the build environment
+    + (collect_submodules("paramiko") if importlib.util.find_spec("paramiko") else []),
     excludes=["tkinter"],
 )
 pyz = PYZ(a.pure)

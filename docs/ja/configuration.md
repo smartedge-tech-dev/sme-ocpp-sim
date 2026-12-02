@@ -262,7 +262,7 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 | `maintenance.fail_install_verification` | `false` | セキュア更新（2.0.1、1.6 の SignedUpdateFirmware）のインストールが `Installing` の後 `InstallVerificationFailed` で終了。それ以外は `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | 実行中のファームウェア更新はキャンセルできない：終わるまで新しい (Signed)UpdateFirmware は置き換え（`AcceptedCanceled`）ではなく `Rejected`（1.6 の UpdateFirmware は無視） |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充電器が Local Controller として動作）：MD5 チェック / 公開が失敗 |
-| `maintenance.real_transfer` | `false` | HTTP(S) で実際に転送：(Signed)UpdateFirmware / PublishFirmware は `location` をダウンロード（署名付きファームウェアは署名証明書で検証、PublishFirmware は MD5 を照合）、GetLog / GetDiagnostics は生成したログを `remoteLocation` へアップロード。FTP / FTPS / SFTP は非対応：その試行は失敗（DownloadFailed / UploadFailure）。`false` = 模擬 |
+| `maintenance.real_transfer` | `false` | HTTP(S)、FTP、FTPS（明示的 TLS）、SFTP で実際に転送：(Signed)UpdateFirmware / PublishFirmware は `location` をダウンロード（署名付きファームウェアは署名証明書で検証、PublishFirmware は MD5 を照合）、GetLog / GetDiagnostics は生成したログを `remoteLocation` へアップロード。認証情報は URL から（`ftp://user:pass@host/path`。FTP で省略時は `anonymous`）。FTPS は HTTPS と同様にサーバを検証（`verify_tls` / `ca_file`）。SFTP はオプションの `paramiko` が必要（`pip install "sme-ocpp-sim[sftp]"`、Windows exe には同梱）で、`verify_tls: false` でない限りホスト鍵が `~/.ssh/known_hosts` にあること。`/` で終わる場所にはファイル名を付加。その他のスキームは即失敗（DownloadFailed / UploadFailure）。`false` = 模擬 |
 | `maintenance.transfer_timeout_s` | `30` | HTTP リクエスト 1 回のタイムアウト |
 | `maintenance.max_download_bytes` | `67108864` | これより大きいダウンロードは失敗（DownloadFailed） |
 | `maintenance.upload_method` | `PUT` | `PUT`（`remoteLocation` へ。`/` で終わるときはファイル名を付加）または `POST`（multipart/form-data のフィールド `file`） |
