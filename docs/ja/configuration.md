@@ -3,6 +3,8 @@
 シミュレーターは 1 つの YAML ファイル（`-c FILE`）を読み込みます。どのブロックも省略可能で、未知のフィールドは
 エラーになります。完全な例は [`configs/demo-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/demo-site.yaml) です。
 
+**ファイルパス**（v0.8）: 設定ファイル内の相対パスはカレントディレクトリではなく設定ファイルのディレクトリ基準です: `ca_file`, `client_cert_file`, `client_key_file`, `meter.signing_key_file` (and the derived `<id>-meter-key.pem`), a behavior's replay `file`, `trace.path`, `mini_csms.tls.*_file`, `mini_csms.signing.*_file`。絶対パスはそのまま使います。ファイルのない設定（テストやコードで作成）はカレントディレクトリ基準です。コマンドラインの `--trace` / `--ca-file` はカレントディレクトリ基準のままです。
+
 ```yaml
 simulation:
   tick_seconds: 1
@@ -214,7 +216,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `grid_voltage_v` | `null` | 開始時の系統電圧（V）。`voltage_v` と同じ表し方（`line_to_line` なら線間。0 < 値 <= 1000）で、`null` = 公称の `voltage_v`。OCPP 2.1 の DER VoltWatt / VoltVar カーブはこれに対応し（x = `voltage_v` に対する %）、メーターの Voltage もこれに従います（電流・電力の換算は `voltage_v` のまま）。実行中はシナリオ操作 `set_voltage`、`POST /api/grid/voltage`、MCP ツール `set_voltage` で変更でき、`v` なし／`null` でこの値に戻ります。OCPP 1.6 / 2.0.1 では使いません |
 | `ramp_up_w_per_s` | なし | 模擬時間 1 秒あたりの電力の上昇幅（W）。なし = ステップ変化 |
 | `ramp_down_w_per_s` | なし | 電力の下降幅。なし = ステップ変化（制限値を下げると 1 tick 以内に反映） |
-| `shared_max_power_w` | なし | 充電器の全 EVSE / コネクタで共有する電力上限（W、v0.8、全 OCPP バージョン、AC / DC とも）。なし = 各 EVSE が自分の `max_power_w` まで引けます（従来どおり）。EVSE の要求電力は、この上限がない場合に引く電力（`max_power_w`、`available_power_w` チャネル、温度ディレーティング、Smart Charging 制限値や 2.1 の setpoint / LocalLoadBalancing、EV の受入電力）で、上限を `power_sharing` に従って分けます。メーター値は分配後の電力に従います。充電器全体の最大値（2.0.1 / 2.1 の evseId 0、1.6 の GetCompositeSchedule コネクタ 0）も制限します |
+| `shared_max_power_w` | なし | 充電器の全 EVSE / コネクタで共有する電力上限（W、v0.8、全 OCPP バージョン、AC / DC とも）。なし = 各 EVSE が自分の `max_power_w` まで引けます（従来どおり）。behavior チャネル `shared_power_w` で上限を下げられます（なしのときはその値が上限）。EVSE の要求電力は、この上限がない場合に引く電力（`max_power_w`、`available_power_w` チャネル、温度ディレーティング、Smart Charging 制限値や 2.1 の setpoint / LocalLoadBalancing、EV の受入電力）で、上限を `power_sharing` に従って分けます。メーター値は分配後の電力に従います。充電器全体の最大値（2.0.1 / 2.1 の evseId 0、1.6 の GetCompositeSchedule コネクタ 0）も制限します |
 | `power_sharing` | `equal` | `equal`：water-filling。各 EVSE が均等に分け、使わない分は他へ回します。`first_come`：先に電力を引き始めた EVSE が要求どおり受け取り、次の EVSE が残りを受け取ります |
 | `min_power_per_evse_w` | `0` | 配分がこの値（要求電力のほうが小さければ要求電力）未満になる EVSE は 0 W（SuspendedEVSE）になり、その分は他へ回ります。`equal` では後から来た EVSE から外れます。`shared_max_power_w` 以下 |
 | `thermal` | なし | 温度ディレーティング（v0.8）、既定はオフ。充電器全体で 1 つの温度が `ambient_c`（25）+ `c_per_kw`（1.0 K/kW）x 合計 kW に向かって時定数 `time_constant_s`（600）で変化します（初期値 `initial_c`、なし = 周囲温度）。`derate_start_c`（60）から `derate_end_c`（80）にかけて各 EVSE の `max_power_w` と `shared_max_power_w` が `derate_min_pct`（25）% まで直線的に下がります。CSMS が設定すれば温度を measurand `Temperature`（unit `Celsius`、location `Body`）で報告します。1.6 の MeterValuesSampledData / AlignedData / StopTxn*Data はこのモデルがあるときだけ受け付け、2.0.1 / 2.1 は SampledDataCtrlr / AlignedDataCtrlr の measurand 変数の valuesList に載せます |
@@ -242,7 +244,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `custom_triggers` | `[]` | OCPP 2.1 のみ: TriggerMessage `CustomTrigger` で受け付けるカスタムトリガー名（1〜50 文字、カンマなし、重複なし）。CustomizationCtrlr.CustomTriggers として報告し、それぞれ messageId = その名前の DataTransfer を送ります（[メッセージ](messages.md#ocpp-21) を参照）。Excel では `extra` 列 |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 のバッテリー交換: ドライバーが返却バッテリーを挿入する／差し出されたバッテリーを取り出すまでの秒数（ステーション時計。BatterySwapCtrlr.Timeout[In] / [Out] が適用されます。[メッセージ](messages.md#ocpp-21) 参照） |
 | `battery_recharge_s` | `3600` | OCPP 2.1 のバッテリー交換（S04）: 返却バッテリーを SoC 0 から 100 % まで再充電する秒数 |
-| `battery_swap_slots` | `[]` | OCPP 2.1 のみ（S04）: 専用バッテリースロットにする EVSE id。各スロットのバッテリーは自身のトランザクションで充電し、車両はそのスロットを使えません（メッセージの RequestBatterySwap を参照）。スロットがあると TxCtrlr.TxStartPoint / TxStopPoint はステーション全体で `EVConnected` になり（S04.FR.08 / FR.09）、各スロットの EVSE に BatteryCartridge.Available / SoC があります（S04.FR.12）。スロットが 1 つだけだと交換できないため警告をログに出します。空なら交換は空いている任意の EVSE を使い、`battery_recharge_s` が適用されます |
+| `battery_swap_slots` | `[]` | OCPP 2.1 のみ（S04）: 専用バッテリースロットにする EVSE id。各スロットのバッテリーは自身のトランザクションで充電し、車両はそのスロットを使えません（メッセージの RequestBatterySwap を参照）。スロットがあると TxCtrlr.TxStartPoint / TxStopPoint はステーション全体で `EVConnected` になり（S04.FR.08 / FR.09）、各スロットの EVSE に BatteryCartridge.Available / SoC があります（S04.FR.12）。スロットが 1 つだけだと交換できないため警告をログに出します。空なら交換は空いている任意の EVSE を使い、`battery_recharge_s` が適用されます。設計メモ: OCPP 2.1 はバッテリー交換ステーションを、各バッテリースロットが論理 EVSE である Charging Station として扱うため（S04 ユースケースの Remark(s)。FR 番号なし）、S04 の充電トランザクション（S04.FR.01〜FR.03、FR.11）には `battery_swap_slots` が必要です。スロットがなければスロットの EVSE もなく、返却バッテリーはトランザクションなしで `battery_recharge_s` に従って再充電します |
 | `template` | なし | 充電器テンプレート（組み込みまたはユーザー。[Excel とテンプレート](excel-templates.md) 参照）。この充電器が設定していないテンプレート項目はテンプレートの値 |
 | `params` | `{}` | `{param}` プレースホルダを持つユーザーテンプレートのパラメータ |
 | `meter_sample_interval_s` | キーの既定値 | `config_keys` で指定していない場合の `MeterValueSampleInterval` の既定値。2.0.1 では `SampledDataCtrlr.TxUpdatedInterval` の初期値 |
@@ -408,6 +410,7 @@ OCPP 2.1 は相ごとの制限（`limit_L2` / `limit_L3`）を相ごとに適用
 | `grid_voltage_v` | `voltage_v` と同じ表し方の系統電圧。報告する AC の `Voltage` をこれに合わせて換算。2.1 では DER の系統電圧（VoltWatt / VoltVar、`set_voltage` と同じ） |
 | `grid_frequency_hz` | OCPP 2.1 のみ: 系統周波数（LocalFrequency, FreqDroop / FreqWatt、`set_frequency` と同じ） |
 | `available_power_w` | 各 EVSE が使える電力: `max_power_w` の上限 |
+| `shared_power_w` | 充電器が EVSE 間で共有できる電力（W、v0.8）: `shared_max_power_w` の上限。`shared_max_power_w` のない充電器ではこれが共有上限（`power_sharing` に従って分配） |
 | `ev_max_power_w` | EV が受け入れる電力の上限（充電・放電とも） |
 | `grid_load_w` | OCPP 2.1 のみ: LocalLoadBalancing 用の上流メーターでの建物・外部負荷（W、正 = 消費）。Load = この値 + ステーションの EVSE（既定 0） |
 | `ev_discharge_w` | OCPP 2.1 のみ: PowerMonitoringMustTrip 用の EV の外部メーター、放電電力（W、正）。放電中、または放電する運転モードの EVSE だけが読みます。`ev_discharge_w.<evseId>`（例 `ev_discharge_w.2`）はその EVSE の EV のメーターで、その EVSE だけに適用します。既定は EVSE 自身の放電電力 |

@@ -491,3 +491,29 @@ def test_behavior_grid_values_reach_the_2_1_grid():
                             "grid_frequency_hz": {"type": "expr", "expr": "49.5"}})
     rt.step_behaviors(1.0)
     assert st.grid_voltage_v == 180.0 and st.grid_frequency_hz == 49.5
+
+
+def test_xlsx_max_discharge_kw_round_trip():
+    """2.1 V2X: ``ev_models[].max_discharge_kw`` is a column of the ev_models sheet (export and import)."""
+    import io
+
+    import openpyxl
+
+    cfg = SimConfig.model_validate(yaml.safe_load(DEMO.read_text(encoding="utf-8")))
+    ev = next(e for e in cfg.ev_models if e.id == "dc-suv")
+    ev.max_discharge_kw = 22.5
+    data, _ = export_xlsx(cfg)
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    ws = wb["ev_models"]
+    head = next(r for r in ws.iter_rows() if any(c.value == "id" for c in r))
+    col = {c.value: c.column for c in head}
+    row = next(r[0].row for r in ws.iter_rows(min_row=head[0].row + 1) if r[col["id"] - 1].value == "dc-suv")
+    assert ws.cell(row, col["max_discharge_kw"]).value == 22.5
+    assert "max_discharge_kw" not in str(ws.cell(row, col["extra"]).value or "")
+    ws.cell(row, col["max_discharge_kw"]).value = 11
+    out = io.BytesIO()
+    wb.save(out)
+    back, errors = import_xlsx(out.getvalue(), cfg)
+    assert not errors
+    assert next(e for e in back.ev_models if e.id == "dc-suv").max_discharge_kw == 11
+    assert all(e.max_discharge_kw is None for e in back.ev_models if e.id != "dc-suv")

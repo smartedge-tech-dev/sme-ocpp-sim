@@ -41,7 +41,7 @@ from ..charging import power, sharing, thermal
 from ..charging.ev import PRESETS, EvModel, Vehicle
 from ..charging.power import AcSupply, PowerState
 from ..charging.vehicles import VehiclePool, build_pool, stream_rng
-from ..config import POOL, ChargerConfig, ImpairmentConfig, ReconnectConfig
+from ..config import POOL, ChargerConfig, ImpairmentConfig, ReconnectConfig, config_relative
 from ..protocol import base as d
 from ..protocol.registry import get_station_class
 from ..protocol.station import VersionStation
@@ -119,6 +119,10 @@ class ChargerRuntime:
         if ev is None and cfg.session.ev_model not in PRESETS:
             raise ValueError(f"EV model {cfg.session.ev_model!r} is not a preset; pass ev=")
         self.cfg = cfg
+        #: The config file's directory (``None``: none, the working directory applies): relative file paths of
+        #: ``cfg`` (``ca_file``, ``client_*_file``, ``meter.signing_key_file``, replay files) are resolved against it
+        #: by :meth:`config_file` (:func:`..config.config_relative`).
+        self.config_dir = behavior_dir
         #: Set by the engine (v0.8): called after the station kept a SetVariables / ChangeConfiguration value in
         #: ``cfg`` (:meth:`config_changed`).
         self.on_config_changed: Optional[Callable[[], None]] = None
@@ -183,10 +187,11 @@ class ChargerRuntime:
         self.station: VersionStation = station_cls(self, strict=strict)
         self.adapter: d.VersionAdapter = self.station.adapter
         self.transport = TransportConfig(
-            csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password, ca_file=cfg.ca_file,
-            verify_tls=cfg.verify_tls, require_subprotocol=cfg.require_subprotocol,
-            client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file,
-            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols,
+            csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password,
+            ca_file=self.config_file(cfg.ca_file), verify_tls=cfg.verify_tls,
+            require_subprotocol=cfg.require_subprotocol, client_cert_file=self.config_file(cfg.client_cert_file),
+            client_key_file=self.config_file(cfg.client_key_file), username=cfg.basic_auth_user,
+            offered_subprotocols=cfg.offered_subprotocols,
             auth_on_challenge=cfg.basic_auth_on_challenge)
         #: Transport of every security profile this charger used (1.6 SecurityProfile upgrade, A05): ``do: connect``
         #: with ``security_profile`` reconnects with an older one.
@@ -632,6 +637,10 @@ class ChargerRuntime:
     async def safe(self, aw: Awaitable[Any], what: str) -> Any:
         return await self._safe(aw, what)
 
+    def config_file(self, path: Optional[str]) -> Optional[str]:
+        """``path`` (a file option of :attr:`cfg`) resolved against :attr:`config_dir`."""
+        return config_relative(path, self.config_dir)
+
     def vehicle(self, connector_id: int) -> Vehicle:
         """The EV of a new session on ``connector_id``: drawn from :attr:`pool` (stream
         ``vehicle:{charger}:{connector}`` of :attr:`vehicle_seed`), else :attr:`ev` with the session's SoC. A
@@ -659,7 +668,9 @@ class ChargerRuntime:
         """One power model step of EVSE ``evse`` (1.6: the connector). Caps of its hardware limit, in order: the
         ``available_power_w`` channel (each EVSE), the thermal derating factor, then its share of
         ``shared_max_power_w`` (:mod:`..charging.sharing`; the smart-charging limit / setpoint are part of its
-        demand, so the shared limit splits what the EVSEs would draw under them)."""
+        demand, so the shared limit splits what the EVSEs would draw under them). The ``shared_power_w`` channel
+        drives the shared limit as ``available_power_w`` drives the hardware one: it caps ``shared_max_power_w``,
+        or is the shared limit when the charger has none."""
         ev, target = (vehicle.ev, vehicle.target_soc_pct) if vehicle else (self.ev, self.cfg.session.target_soc)
         hw_w = self.cfg.max_power_w if evse_max_w is None else evse_max_w
         available = self.channels.get("available_power_w")
@@ -675,6 +686,9 @@ class ChargerRuntime:
                                   setpoint_w=setpoint_w)
         key = 0 if evse is None else evse
         shared = self.cfg.shared_max_power_w
+        shared_ch = self.channels.get("shared_power_w")
+        if shared_ch is not None:  # behaviors: the power the charger may share caps its shared limit
+            shared = max(0.0, shared_ch) if shared is None else min(shared, max(0.0, shared_ch))
         demand = 0.0
         if shared is not None:
             demand = abs(power.step(pw, dt_s=0.0, evse_max_w=hw_w, **kw).target_w)  # dry run: no time passes

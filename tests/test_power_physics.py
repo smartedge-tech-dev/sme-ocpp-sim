@@ -84,6 +84,25 @@ def test_shared_limit_with_available_power_channel():
     assert _rounds(rt, 3) == {1: 20000, 2: 20000}
 
 
+def test_shared_power_channel_drives_the_shared_limit():
+    """v0.8: the ``shared_power_w`` channel caps ``shared_max_power_w`` (never raises it) ..."""
+    rt = _rt(shared_max_power_w=60000)
+    rt.channels["shared_power_w"] = 40000
+    assert _rounds(rt, 3) == {1: 20000, 2: 20000}
+    rt.channels["shared_power_w"] = 90000
+    assert _rounds(rt, 3) == {1: 30000, 2: 30000}
+    rt.channels["shared_power_w"] = -5
+    assert _rounds(rt, 3) == {1: 0.0, 2: 0.0}
+
+
+def test_shared_power_channel_is_the_shared_limit_without_one():
+    """... and is the shared limit of a charger without ``shared_max_power_w``; a behavior may drive it."""
+    rt = _rt()
+    rt.channels["shared_power_w"] = 70000
+    assert _rounds(rt, 3) == {1: 35000, 2: 35000}
+    ChargerConfig(id="CP1", behaviors={"shared_power_w": {"type": "expr", "expr": "50000"}})
+
+
 def test_v16_meter_values_follow_the_share_and_composite_shows_the_shared_limit():
     rt = _rt(shared_max_power_w=60000)
     st = rt.station

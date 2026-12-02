@@ -12,6 +12,7 @@ OCPP 1.6 のセキュリティプロファイルは、`csms_defaults.security_pr
 
 - **Basic 認証**: ユーザー ID = 充電器 ID、パスワード = 充電器の `password`。このため充電器 ID に `:` は使えません（RFC 7617）。
 - **サーバー証明書**: システムの信頼ストア、または `ca_file`（PEM）を指定した場合はそれで検証します。
+  相対パスの `ca_file` / `client_cert_file` / `client_key_file` は設定ファイルのディレクトリ基準です（v0.8）。
   `verify_tls: false` で試験用に検証を省略できます（警告をログに出力します）。
 - **秘密情報**: パスワードは HTTP API では `********` にマスクし、フレームログには書きません。ハンドシェイクの
   `Authorization` ヘッダーもログ出力から除去します。

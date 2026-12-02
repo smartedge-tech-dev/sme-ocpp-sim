@@ -243,6 +243,37 @@ class VersionStation(ABC):
         (e.g. StatusNotifications of a connector made Operative again), so the caller lets them settle."""
         return False
 
+    #: Charger config fields a station keeps CSMS changes in (v0.8 persistence of SetVariables /
+    #: ChangeConfiguration). ``password`` is not among them here: like the live credentials it is not rolled back.
+    KEPT_CONFIG_FIELDS: Tuple[str, ...] = ("config_keys", "variables")
+
+    def _save_kept_config(self) -> Dict[str, Any]:
+        """For :meth:`save_state`: a copy of the :data:`KEPT_CONFIG_FIELDS` of the charger config."""
+        cfg = self.host.cfg
+        return {n: copy.deepcopy(getattr(cfg, n)) for n in self.KEPT_CONFIG_FIELDS if hasattr(cfg, n)}
+
+    def _restore_kept_config(self, saved: Optional[Dict[str, Any]], keep: Callable[[str, Any], bool]) -> None:
+        """For :meth:`restore_state`: put the config fields of :meth:`_save_kept_config` back, so the values the
+        station persisted since (and that marked the config unsaved) are rolled back with the live ones. An entry
+        for which ``keep(field, key_or_entry)`` holds (a credential the live restore keeps too) stays as it is
+        now. The shell is told (``config_changed``) only when a field changes."""
+        if not saved:
+            return
+        cfg, changed = self.host.cfg, False
+        for name, old in saved.items():
+            cur = getattr(cfg, name)
+            if isinstance(cur, dict):
+                new: Any = {k: v for k, v in old.items() if not keep(name, k)}
+                new.update({k: v for k, v in cur.items() if keep(name, k)})
+            else:
+                new = [e for e in old if not keep(name, e)] + [e for e in cur if keep(name, e)]
+            if new != cur:
+                setattr(cfg, name, copy.deepcopy(new))
+                changed = True
+        hook = getattr(self.host, "config_changed", None)
+        if changed and hook is not None:
+            hook()
+
     @abstractmethod
     def snapshot(self) -> Dict[str, Any]:
         """Version part of ``ChargerRuntime.snapshot``, merged into it flat. The keys are a per-version contract

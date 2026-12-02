@@ -3,6 +3,8 @@
 模拟器读取一个 YAML 文件（`-c FILE`）。所有块都可省略；未知字段会报错。完整示例见
 [`configs/demo-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/demo-site.yaml)。
 
+**文件路径**（v0.8）：配置文件中的相对路径以配置文件所在目录为基准，而不是当前目录：`ca_file`、`client_cert_file`、`client_key_file`、`meter.signing_key_file`（以及派生的 `<id>-meter-key.pem`）、behavior 的 replay `file`、`trace.path`、`mini_csms.tls.*_file`、`mini_csms.signing.*_file`。绝对路径原样使用；没有文件的配置（测试或代码中构建）以当前目录为基准。命令行的 `--trace` / `--ca-file` 仍以当前目录为基准。
+
 ```yaml
 simulation:
   tick_seconds: 1
@@ -206,7 +208,7 @@ chargers:
 | `grid_voltage_v` | `null` | 启动时的电网电压（V），表示方式同 `voltage_v`（`line_to_line` 时为线电压；0 < 值 <= 1000）；`null` = 标称的 `voltage_v`。OCPP 2.1 DER VoltWatt / VoltVar 曲线据此动作（x = 相对 `voltage_v` 的 %），电表 Voltage 也跟随它（电流 / 功率换算仍用 `voltage_v`）。运行中可用场景动作 `set_voltage`、`POST /api/grid/voltage` 或 MCP 工具 `set_voltage` 修改（不带 `v` 或为 `null` 即恢复为此值）。OCPP 1.6 / 2.0.1 不使用 |
 | `ramp_up_w_per_s` | 无 | 每模拟秒的功率上升量（W）；无 = 阶跃变化 |
 | `ramp_down_w_per_s` | 无 | 功率下降量；无 = 阶跃变化（限值降低在一个 tick 内生效） |
-| `shared_max_power_w` | 无 | 充电桩所有 EVSE / 连接器共享的功率上限（W，v0.8，所有 OCPP 版本，AC / DC 均可）。无 = 每个 EVSE 可用到自己的 `max_power_w`（与之前相同）。EVSE 的需求功率是没有此上限时它会取的功率（`max_power_w`、`available_power_w` 通道、温度降额、Smart Charging 限值或 2.1 setpoint / LocalLoadBalancing、EV 接受的功率），上限按 `power_sharing` 分配。计量值跟随分配后的功率。也限制充电桩总最大值（2.0.1 / 2.1 的 evseId 0、1.6 GetCompositeSchedule 连接器 0） |
+| `shared_max_power_w` | 无 | 充电桩所有 EVSE / 连接器共享的功率上限（W，v0.8，所有 OCPP 版本，AC / DC 均可）。无 = 每个 EVSE 可用到自己的 `max_power_w`（与之前相同）。behavior 通道 `shared_power_w` 可压低此上限（无此字段时即以其为上限）。EVSE 的需求功率是没有此上限时它会取的功率（`max_power_w`、`available_power_w` 通道、温度降额、Smart Charging 限值或 2.1 setpoint / LocalLoadBalancing、EV 接受的功率），上限按 `power_sharing` 分配。计量值跟随分配后的功率。也限制充电桩总最大值（2.0.1 / 2.1 的 evseId 0、1.6 GetCompositeSchedule 连接器 0） |
 | `power_sharing` | `equal` | `equal`：water-filling，各 EVSE 平分，不用的份额分给其他 EVSE。`first_come`：先开始取电的 EVSE 得到其全部需求，下一个得到剩余部分 |
 | `min_power_per_evse_w` | `0` | 分配低于此值（若需求更小则为需求）的 EVSE 得到 0 W（SuspendedEVSE），其份额分给其他 EVSE；`equal` 时后到的 EVSE 先被排除。不得超过 `shared_max_power_w` |
 | `thermal` | 无 | 温度降额（v0.8），默认关闭。整个充电桩一个温度：以时间常数 `time_constant_s`（600）趋向 `ambient_c`（25）+ `c_per_kw`（1.0 K/kW）x 总 kW，初值 `initial_c`（无 = 环境温度）。从 `derate_start_c`（60）到 `derate_end_c`（80），每个 EVSE 的 `max_power_w` 和 `shared_max_power_w` 线性降到 `derate_min_pct`（25）%。CSMS 配置时以 measurand `Temperature`（unit `Celsius`，location `Body`）上报温度：1.6 的 MeterValuesSampledData / AlignedData / StopTxn*Data 仅在有此模型时接受它；2.0.1 / 2.1 在 SampledDataCtrlr / AlignedDataCtrlr 的 measurand 变量 valuesList 中列出 |
@@ -234,7 +236,7 @@ chargers:
 | `custom_triggers` | `[]` | 仅 OCPP 2.1：TriggerMessage `CustomTrigger` 接受的自定义触发器名（1 - 50 字符，不含逗号，不重复），作为 CustomizationCtrlr.CustomTriggers 上报；每个发送 messageId = 该名称的 DataTransfer（见 [消息](messages.md#ocpp-21)）。Excel 中用 `extra` 列 |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 换电：驾驶员放入归还电池 / 取走提供电池所需秒数（充电站时钟；适用 BatterySwapCtrlr.Timeout[In] / [Out]，见[消息](messages.md#ocpp-21)） |
 | `battery_recharge_s` | `3600` | OCPP 2.1 换电（S04）：归还电池从 SoC 0 充到 100 % 所需秒数 |
-| `battery_swap_slots` | `[]` | 仅 OCPP 2.1（S04）：作为专用电池槽位的 EVSE id；每个槽位的电池在自己的交易中充电，车辆不能使用该槽位（见消息中的 RequestBatterySwap）。有槽位时 TxCtrlr.TxStartPoint / TxStopPoint 对整个充电站为 `EVConnected`（S04.FR.08 / FR.09），每个槽位 EVSE 有 BatteryCartridge.Available / SoC（S04.FR.12）。只有一个槽位时记录警告：永远无法换电。为空时换电使用任意空闲 EVSE，并适用 `battery_recharge_s` |
+| `battery_swap_slots` | `[]` | 仅 OCPP 2.1（S04）：作为专用电池槽位的 EVSE id；每个槽位的电池在自己的交易中充电，车辆不能使用该槽位（见消息中的 RequestBatterySwap）。有槽位时 TxCtrlr.TxStartPoint / TxStopPoint 对整个充电站为 `EVConnected`（S04.FR.08 / FR.09），每个槽位 EVSE 有 BatteryCartridge.Available / SoC（S04.FR.12）。只有一个槽位时记录警告：永远无法换电。为空时换电使用任意空闲 EVSE，并适用 `battery_recharge_s`。设计说明：OCPP 2.1 把换电站视为每个电池槽位都是一个逻辑 EVSE 的 Charging Station（S04 用例的 Remark(s)，无 FR 编号），因此 S04 的充电交易（S04.FR.01 - FR.03、FR.11）需要 `battery_swap_slots`；没有槽位就没有槽位 EVSE，归还的电池按 `battery_recharge_s` 充电，不产生交易 |
 | `template` | 无 | 充电桩模板（内置或用户模板，见 [Excel 与模板](excel-templates.md)）；本充电桩未设置的模板字段取模板的值 |
 | `params` | `{}` | 含 `{param}` 占位符的用户模板的参数 |
 | `meter_sample_interval_s` | 键的默认值 | `config_keys` 未设置时 `MeterValueSampleInterval` 的默认值；2.0.1 为 `SampledDataCtrlr.TxUpdatedInterval` 的初始值 |
@@ -393,6 +395,7 @@ Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生�
 | `grid_voltage_v` | 与 `voltage_v` 同口径的电网电压：报告的 AC `Voltage` 按其换算；2.1 中即 DER 的电网电压（VoltWatt / VoltVar，同 `set_voltage`） |
 | `grid_frequency_hz` | 仅 OCPP 2.1：电网频率（LocalFrequency、FreqDroop / FreqWatt，同 `set_frequency`） |
 | `available_power_w` | 每个 EVSE 可用的功率：限制其 `max_power_w` |
+| `shared_power_w` | 充电桩可在各 EVSE 间共享的功率（W，v0.8）：限制 `shared_max_power_w`；没有 `shared_max_power_w` 的充电桩以此为共享上限（按 `power_sharing` 分配） |
 | `ev_max_power_w` | 限制 EV 接受的功率（充电与放电） |
 | `grid_load_w` | 仅 OCPP 2.1：LocalLoadBalancing 用的上游电表处建筑 / 外部负荷（W，正 = 消耗）；Load = 此值 + 本站 EVSE（默认 0） |
 | `ev_discharge_w` | 仅 OCPP 2.1：PowerMonitoringMustTrip 用的 EV 外部电表放电功率（W，正值）；只有正在放电或处于放电运行模式的 EVSE 读取。`ev_discharge_w.<evseId>`（如 `ev_discharge_w.2`）是该 EVSE 的 EV 电表，只作用于该 EVSE。默认取 EVSE 自身的放电功率 |

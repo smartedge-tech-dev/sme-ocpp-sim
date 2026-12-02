@@ -564,7 +564,7 @@ DC_CONNECTOR_TYPES = frozenset({"cCCS1", "cCCS2", "cG105", "cChaoJi"})
 
 #: ``behaviors`` channels (v0.6): what a behavior may drive (see :class:`ChargerConfig`).
 BEHAVIOR_CHANNELS = ("grid_voltage_v", "grid_frequency_hz", "available_power_w", "ev_max_power_w", "grid_load_w",
-                     "ev_discharge_w")
+                     "ev_discharge_w", "shared_power_w")
 
 
 #: Channels that also exist per EVSE as ``<channel>.<evseId>`` (e.g. ``ev_discharge_w.2``: the EV on EVSE 2).
@@ -1266,6 +1266,38 @@ def parse_text(text: str) -> SimConfig:
     for w in (*cfg.soc_warnings(), *cfg.slot_warnings()):
         log.warning("%s", w)
     return cfg
+
+
+def config_relative(path: Optional[str], base_dir: Optional[Path]) -> Optional[str]:
+    """The one rule for file paths in a config (v0.8): a relative path is relative to ``base_dir``, the directory of
+    the config file (as a ``replay`` behavior's ``file``), not the working directory; an absolute path, ``None`` or
+    no ``base_dir`` (a config built in code or without a file) is returned as is (the working directory then
+    applies). Covers ``ca_file``, ``client_cert_file``, ``client_key_file``, ``meter.signing_key_file`` (and the
+    derived ``<id>-meter-key.pem``), ``trace.path``, ``mini_csms.tls.*_file`` and ``mini_csms.signing.*_file``.
+    The config keeps the text as written; consumers resolve when they open the file."""
+    if not path or base_dir is None:
+        return path
+    p = Path(path).expanduser()
+    return str(p if p.is_absolute() else Path(base_dir) / p)
+
+
+def config_dir_of(config_path: Optional[Union[str, Path]]) -> Optional[Path]:
+    """The base directory of :func:`config_relative` for a config file (``None`` without one)."""
+    return Path(config_path).resolve().parent if config_path else None
+
+
+def csms_with_config_paths(cfg: "MiniCsmsConfig", base_dir: Optional[Path]) -> "MiniCsmsConfig":
+    """``cfg`` with its ``tls`` / ``signing`` files resolved by :func:`config_relative` (a copy; ``cfg`` unchanged)."""
+    if base_dir is None or (cfg.tls is None and cfg.signing is None):
+        return cfg
+    upd: Dict[str, Any] = {}
+    if cfg.tls is not None:
+        upd["tls"] = cfg.tls.model_copy(update={k: config_relative(getattr(cfg.tls, k), base_dir)
+                                                for k in ("cert_file", "key_file", "client_ca_file")})
+    if cfg.signing is not None:
+        upd["signing"] = cfg.signing.model_copy(update={k: config_relative(getattr(cfg.signing, k), base_dir)
+                                                        for k in ("ca_cert_file", "ca_key_file")})
+    return cfg.model_copy(update=upd)
 
 
 def load_file(path: Union[str, Path]) -> SimConfig:
