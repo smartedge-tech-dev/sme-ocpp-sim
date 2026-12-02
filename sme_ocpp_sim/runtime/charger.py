@@ -1201,7 +1201,7 @@ class ChargerRuntime:
 
     async def set_external_limit(self, connector: int, limit_w: Optional[float]) -> None:
         """Set (W) or remove (``None``) an external charging limit (0 = the whole charger); see the station's
-        ``set_external_limit``. ``NotImplementedError`` when the OCPP version has none (1.6)."""
+        ``set_external_limit``. On OCPP 1.6 it is a local limit (§5.7) and nothing is sent to the CSMS."""
         await self.station.set_external_limit(connector, limit_w)
 
     def configuration(self) -> List[d.ConfigEntry]:
