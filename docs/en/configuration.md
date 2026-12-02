@@ -49,7 +49,10 @@ rewritten, so changing one field changes one line.
 - A removed charger goes together with the comment lines right above it; a new one is added after its predecessor
   in the file's indentation.
 - Chargers are matched by `id`, `variables` entries by component / EVSE / connector / variable (and instances).
-- Values equal to their default are not written out, unless the file already spells them out.
+- Values equal to their default are not written out, unless the file already spells them out (those keep their
+  text, also when a key next to them changes). Whole numbers are written without `.0`.
+- Run / pause and the time scale are run-time state: Save keeps the file's own `simulation.running` /
+  `time_scale` (or leaves them out).
 - A value written differently but read the same (`HeartbeatInterval: 60` vs `"60"`) is not rewritten.
 - If the merged text cannot be verified (or the file is empty, JSON or not a mapping), the whole document is
   dumped plainly and comments are lost.

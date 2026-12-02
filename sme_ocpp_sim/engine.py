@@ -72,8 +72,8 @@ import yaml
 
 from sme_sim_common.engine import BaseEngine
 
-from .config import (PASSWORD_MASK, YAML_IDENTITY_KEYS, ChargerConfig, MiniCsmsConfig, SimConfig, normalize_data,
-                     save_file, yaml_data)
+from .config import (CLOCK_KEYS, PASSWORD_MASK, YAML_IDENTITY_KEYS, ChargerConfig, MiniCsmsConfig, SimConfig,
+                     clock_as_written, normalize_data, save_file, yaml_data)
 from .csms import MiniCsms, TlsConfigError
 from .framelog import FrameLog
 from .runtime.charger import ChargerRuntime
@@ -195,6 +195,19 @@ class OcppEngine(BaseEngine):
         """The data merged into ``config_text`` when it is regenerated: :func:`~.config.yaml_data`, the same data
         :meth:`save_config` writes."""
         return yaml_data(config)
+
+    def _clock_as_written(self, config: Any, base: Optional[str]) -> Any:
+        """``config`` with the run-time clock put back to what ``base`` says (:func:`~.config.clock_as_written`):
+        ``set_running`` mirrors pause / time scale into ``config.simulation``, but they are not config edits."""
+        if not isinstance(config, SimConfig):
+            return config
+        return clock_as_written(config, base, {k: getattr(self, k) for k in CLOCK_KEYS})
+
+    def render_config_text(self, config: Any, base: Optional[str] = None) -> str:
+        """common's re-render, without the run-time clock (:meth:`_clock_as_written`)."""
+        if base is None:
+            base = self.__dict__.get("config_text") or ""
+        return super().render_config_text(self._clock_as_written(config, base), base)
 
     def yaml_normalize(self, data: Any) -> Any:
         """What ``merge_yaml_text`` compares (sme-sim-common 1.5.1): :func:`~.config.normalize_data`, so coerced
@@ -887,7 +900,13 @@ class OcppEngine(BaseEngine):
         lock = self._lock if self._lock is not None else asyncio.Lock()
         async with lock:
             cfg = self.config.model_copy(deep=True)  # set_running may mutate it while the thread runs
-            self.config_text = await asyncio.to_thread(save_file, self.config_path, cfg, self.config_text)
+            base = self.config_text
+            if base is None:
+                path = Path(self.config_path)
+                base = await asyncio.to_thread(path.read_text, encoding="utf-8") if path.exists() else ""
+            # pause / time scale are run-time state, not config edits: the file keeps its own clock
+            cfg = self._clock_as_written(cfg, base)
+            self.config_text = await asyncio.to_thread(save_file, self.config_path, cfg, base)
             # The written text may differ from the one before the save (run-time fields merged in), so common's
             # SaveTracker middleware skips mark_saved; the unsaved-changes flag is cleared here instead.
             self.mark_saved()
