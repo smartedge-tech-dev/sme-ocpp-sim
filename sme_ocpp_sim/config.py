@@ -345,8 +345,9 @@ class MaintenanceConfig(StrictModel):
     fail_publish: bool = False
     #: v0.6: really transfer the files over HTTP(S) (``runtime.transfer``): UpdateFirmware / SignedUpdateFirmware /
     #: PublishFirmware download from ``location`` (a signed firmware is verified against its signing certificate),
-    #: GetLog / GetDiagnostics upload a generated log to ``remoteLocation``. Other schemes (ftp://, sftp://) are not
-    #: supported: the attempt fails (DownloadFailed / UploadFailure). ``false`` = the simulated steps above.
+    #: GetLog / GetDiagnostics upload a generated log to ``remoteLocation``. HTTP(S), FTP, FTPS (explicit TLS) and
+    #: SFTP (optional paramiko, extra ``sftp``) are supported (``runtime.transfer``); other schemes fail the attempt
+    #: (DownloadFailed / UploadFailure). ``false`` = the simulated steps above.
     real_transfer: bool = False
     #: Timeout of one HTTP request (connect + transfer), seconds.
     transfer_timeout_s: float = Field(30.0, gt=0, le=3600)

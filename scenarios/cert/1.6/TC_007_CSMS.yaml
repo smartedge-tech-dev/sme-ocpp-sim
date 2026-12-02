@@ -16,6 +16,12 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_variable
+    variable: AuthorizationCacheEnabled
+    value: 'true'
+  - do: set_variable
+    variable: LocalPreAuthorize
+    value: 'true'
   - do: start
     id_tag: ${tag}
   - expect:

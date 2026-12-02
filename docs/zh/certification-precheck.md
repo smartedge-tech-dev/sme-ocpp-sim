@@ -20,14 +20,31 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 | `partial` | 有场景，但需要特殊的充电桩配置或只覆盖一部分；按文件单独运行 |
 | `not_covered` | 无场景（附原因） |
 
-套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 64、partial 13、not covered 0。Profile：`core`、`cache`、
+套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 70、partial 7、not covered 0。Profile：`core`、`cache`、
 `local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
-security（covered 7、partial 8）：证书安装 / 列表与无效证书的安全事件为 covered（TC_077_CSMS
-需要能为 CSR 签发证书的 CSMS）；AuthorizationKey 更新、证书更新、Basic 认证与 TLS 用例需要充电桩的
-`security_profile`、`password`、`ca_file` 或客户端证书，为 partial；TC_076_CSMS 执行 SHA256 / SHA384 / SHA512 各轮（场景操作 `set_variable` 的 OCPPSim.CertificateHashAlgorithm）；TC_088_CSMS 为 partial（充电桩设置 `offered_subprotocols: [ocpp0.1]`，CSMS 必须拒绝连接）。
-TC_079_CSMS（GetLog）与 TC_080_CSMS（SignedUpdateFirmware）为 covered，TC_081_CSMS 为 partial
-（充电桩设置 `maintenance.fail_signature: true`，模拟器不校验签名）。TC_083_CSMS（SecurityProfile 升级）为 partial：需要通过 SignCertificate 更新过客户端证书的 Profile 2 充电桩，以及发送 ChangeConfiguration SecurityProfile 3 与 Hard Reset、之后拒绝旧 Profile 的 CSMS（Mini CSMS 的 `tls.client_cert: optional`、`refuse_profile_downgrade: true`）；1 -> 2 升级需要充电桩的 `security_profile_urls`，不在 Mini CSMS 上运行。ConnectionTimeOut（TC_004_2 / TC_011_2）、
-断电（TC_032_1，场景操作 `power_loss`）与离线交易（TC_037_1 / TC_037_3 / TC_039，场景设置 `AllowOfflineTxForUnknownId`）为 covered。
+自 v0.8 起，场景自己用操作 `set_variable` 为该用例准备充电桩：TC_007_CSMS 设置 LocalPreAuthorize /
+AuthorizationCacheEnabled，失败类用例设置模拟器专用开关（component `OCPPSim`，结束时复原）：TC_044_2_CSMS
+`FailDownload`、TC_044_3_CSMS `FailInstall`、TC_045_2_CSMS `FailUpload`、TC_081_CSMS `FailSignature`（启用
+`maintenance.real_transfer: true` 时改为真实校验签名，CSMS 必须发送无效签名）。它们为 covered。
+安全（covered 8、partial 7）：证书安装 / 列表、无效证书安全事件和无效固件签名为 covered（TC_077_CSMS 需要能为 CSR
+签名的 CSMS）；TC_076_CSMS 执行 SHA256 / SHA384 / SHA512 各轮（`set_variable` OCPPSim.CertificateHashAlgorithm）；
+TC_079_CSMS（GetLog）与 TC_080_CSMS（SignedUpdateFirmware）为 covered。以下仍为 partial：场景无法修改充电桩的连接
+设置（启动时即确定），而这些用例考察的正是这些设置：
+
+| 用例 | 仍为 partial 的原因 |
+|---|---|
+| TC_073_CSMS | 需要以 `security_profile` 1 或 2、且 CSMS 已知的 `password` 启动的充电桩；CSMS 必须在重连时接受新的 AuthorizationKey |
+| TC_074_CSMS | 需要 `security_profile` 3 和 CSMS 信任的客户端证书；CSMS 为 CSR 签名，并必须在重连时接受更新后的证书 |
+| TC_083_CSMS | 2 -> 3 升级需要通过 SignCertificate 更新过客户端证书的 Profile 2 充电桩，以及之后拒绝旧 Profile 的 CSMS（Mini CSMS 的 `tls.client_cert: optional`、`refuse_profile_downgrade: true`；已测试）。1 -> 2 升级需要指向同一 CSMS 的 `wss://` 地址的 `security_profile_urls`；Mini CSMS 只有一个入口，`ws://` 或 `wss://` 二选一，因此不在 Mini CSMS 上运行 |
+| TC_085_CSMS | 需要 `security_profile` 1 或 2，且充电桩密码已在 CSMS 登记；模拟器不会先尝试不带 Authorization 头的连接 |
+| TC_086_CSMS | 需要 `security_profile` 2 或 3：`wss://` 地址和信任 CSMS 服务器证书的 `ca_file` |
+| TC_087_CSMS | 需要 `security_profile` 3：CSMS 信任的 `client_cert_file` / `client_key_file` |
+| TC_088_CSMS | 需要 `offered_subprotocols: [ocpp0.1]`（CSMS 必须拒绝连接；通过 `connect_failure` 与网络故障区分） |
+
+TC_053_CSMS（预约）也是 partial：CSMS 必须对 `child_tag` 的 Authorize 返回预约标签作为 parentIdTag（CSMS 侧数据），
+而 Mini CSMS 的 1.6 Authorize 应答不带 parentIdTag。
+ConnectionTimeOut（TC_004_2 / TC_011_2）、断电（TC_032_1，场景操作 `power_loss`）和离线交易（TC_037_1 / TC_037_3 /
+TC_039，`AllowOfflineTxForUnknownId` 由场景设置）为 covered。
 
 套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 213、partial 27、not covered 11。
 按功能块（covered / partial / not covered）：

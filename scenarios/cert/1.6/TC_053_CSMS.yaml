@@ -3,7 +3,7 @@
 format: ocppsim-scenario/1
 name: TC_053_CSMS
 description: 'OCPP 1.6 CSMS pre-check (reservation): Reserved connector used via parent id tag. OCPPSim''s own steps, not
-  an OCA test.'
+  an OCA test. CSMS precondition (like the valid tag of other cases): ${child_tag} has the parent id tag ${tag}.'
 params:
   cp: CP1
   tag: TAG1

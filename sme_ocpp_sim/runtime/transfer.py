@@ -1,12 +1,24 @@
-"""Real firmware / log file transfer over HTTP(S) (v0.6 M4, ``maintenance.real_transfer``).
+"""Real firmware / log file transfer (v0.6 M4, ``maintenance.real_transfer``; FTP / FTPS / SFTP since v0.8).
 
-Only ``http://`` and ``https://`` locations are supported (:data:`SCHEMES`); FTP / FTPS / SFTP are not, an attempt
-with such a location fails at once (:class:`TransferError` ``unsupported``) and the station reports DownloadFailed /
-UploadFailure. The blocking ``urllib`` calls run in a worker thread; each request has ``timeout_s`` and a download
-stops reading past ``max_bytes`` or past its total deadline (``timeout_s``). Redirects are followed at most
-:data:`MAX_REDIRECTS` hops, each target re-checked against :data:`SCHEMES`; https -> http is refused, and an
-http -> https hop is verified with the charger's TLS settings (``verify_tls`` / ``ca_file``). This module imports
-nothing of the shell or of a version package.
+Supported locations (:data:`SCHEMES`): ``http://`` / ``https://`` (``urllib``), ``ftp://`` and ``ftps://`` (stdlib
+``ftplib``; ``ftps`` is explicit TLS: AUTH TLS on the control connection, then PROT P, so the data connections are
+encrypted too) and ``sftp://`` (the optional dependency ``paramiko``, extra ``sftp``; without it an ``sftp://``
+location is unsupported). Any other scheme fails at once (:class:`TransferError` ``unsupported``) and the station
+reports DownloadFailed / UploadFailure. The blocking calls run in a worker thread; each network operation has
+``timeout_s`` and a download stops reading past ``max_bytes`` or past its total deadline (``timeout_s``).
+
+HTTP: redirects are followed at most :data:`MAX_REDIRECTS` hops, each target re-checked against
+:data:`HTTP_SCHEMES` (an HTTP redirect never leads to FTP / SFTP); https -> http is refused, and an http -> https hop
+is verified with the charger's TLS settings (``verify_tls`` / ``ca_file``).
+
+FTP / FTPS / SFTP: the user name and password come from the URL (``ftp://user:pass@host/path``, percent-decoded);
+FTP without them logs in as ``anonymous``. Binary mode, passive data connections (the control connection's peer
+address is used, not the address in the PASV reply). FTPS verifies the server certificate like HTTPS (``verify_tls``
+/ ``ca_file``, TLS 1.2 or newer); a server that requires TLS session reuse on the data connection is not supported
+(``ftplib`` has none). SFTP authenticates with the URL's password, else the SSH agent / default key files; the host
+key must be known (the user's ``~/.ssh/known_hosts``) unless ``verify_tls`` is false, which accepts any host key.
+An upload to a location ending in ``/`` stores ``location + file name``, else the location itself.
+This module imports nothing of the shell or of a version package.
 
 Firmware signature (2.0.1 L01, 1.6 Security Whitepaper ed.4 §4 / A03 SignedUpdateFirmware): ``signature`` is the
 base64 of the signature of the whole firmware file made with the signing certificate's private key: RSA
@@ -19,6 +31,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ftplib
+import io
 import ssl
 import time
 import urllib.error
@@ -26,32 +40,47 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
-SCHEMES = ("http", "https")
+HTTP_SCHEMES = ("http", "https")
+FTP_SCHEMES = ("ftp", "ftps")
+SCHEMES = HTTP_SCHEMES + FTP_SCHEMES + ("sftp",)
 _CHUNK = 64 * 1024
 #: Redirect hops followed at most (each target re-checked, see :class:`_RedirectHandler`).
 MAX_REDIRECTS = 5
 
 
 class TransferError(Exception):
-    """A failed transfer; ``kind``: ``unsupported`` (scheme), ``too_large``, ``timeout`` (total deadline),
-    ``insecure_redirect`` (https -> http), ``http`` (status, also too many redirects), ``network``."""
+    """A failed transfer; ``kind``: ``unsupported`` (scheme, or sftp:// without paramiko), ``too_large``,
+    ``timeout`` (total deadline), ``insecure_redirect`` (https -> http), ``http`` (status, also too many redirects),
+    ``ftp`` (an FTP error reply), ``ssh`` (an SSH / SFTP protocol, host key or login failure), ``network``."""
 
     def __init__(self, kind: str, detail: str = "") -> None:
         super().__init__(f"{kind}: {detail}" if detail else kind)
         self.kind = kind
 
 
-def check_scheme(url: str) -> None:
+def _paramiko():
+    """The optional SFTP library (``None`` when it is not installed)."""
+    try:
+        import paramiko
+    except ImportError:
+        return None
+    return paramiko
+
+
+def check_scheme(url: str, allowed: Sequence[str] = SCHEMES) -> None:
     scheme = urlsplit(url).scheme.lower()
-    if scheme not in SCHEMES:
-        raise TransferError("unsupported", f"{scheme or 'no'} scheme (only HTTP / HTTPS)")
+    if scheme not in allowed:
+        raise TransferError("unsupported", f"{scheme or 'no'} scheme (supported: {' / '.join(allowed)})")
+    if scheme == "sftp" and _paramiko() is None:
+        raise TransferError("unsupported", "sftp:// needs the optional dependency paramiko "
+                                           "(pip install \"sme-ocpp-sim[sftp]\")")
 
 
 def _context(verify_tls: bool, ca_file: Optional[str]) -> ssl.SSLContext:
@@ -71,7 +100,7 @@ class _RedirectHandler(urllib.request.HTTPRedirectHandler):
     max_redirections = MAX_REDIRECTS
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102 - urllib hook
-        check_scheme(newurl)
+        check_scheme(newurl, HTTP_SCHEMES)
         if urlsplit(req.full_url).scheme.lower() == "https" and urlsplit(newurl).scheme.lower() != "https":
             raise TransferError("insecure_redirect", f"{req.full_url} -> {newurl}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -85,8 +114,14 @@ def _opener(verify_tls: bool, ca_file: Optional[str]) -> urllib.request.OpenerDi
 def _download(url: str, timeout_s: float, max_bytes: int, verify_tls: bool, ca_file: Optional[str]) -> bytearray:
     """GET ``url``; ``timeout_s`` bounds each socket operation and also the whole transfer (a monotonic deadline
     checked after each read, so a server dripping bytes cannot hold the worker thread for long: the transfer ends
-    at most one socket timeout past the deadline). The body is returned as the buffer it was read into (no copy)."""
+    at most one socket timeout past the deadline). The body is returned as the buffer it was read into (no copy).
+    FTP / FTPS / SFTP locations go to :func:`_ftp_download` / :func:`_sftp_download` (same limits)."""
     check_scheme(url)
+    scheme = urlsplit(url).scheme.lower()
+    if scheme in FTP_SCHEMES:
+        return _ftp_download(url, timeout_s, max_bytes, verify_tls, ca_file)
+    if scheme == "sftp":
+        return _sftp_download(url, timeout_s, max_bytes, verify_tls)
     deadline = time.monotonic() + timeout_s
     try:
         with _opener(verify_tls, ca_file).open(url, timeout=timeout_s) as r:
@@ -113,8 +148,16 @@ def _download(url: str, timeout_s: float, max_bytes: int, verify_tls: bool, ca_f
 def _upload(url: str, file_name: str, data: bytes, method: str, timeout_s: float, verify_tls: bool,
             ca_file: Optional[str]) -> int:
     """PUT the file to ``url`` (``url`` ending in ``/``: ``url + file_name``) or POST it as multipart/form-data
-    field ``file``; returns the HTTP status (2xx)."""
+    field ``file``; returns the HTTP status (2xx). FTP / FTPS / SFTP store the file (``method`` is not used) and
+    return 0."""
     check_scheme(url)
+    scheme = urlsplit(url).scheme.lower()
+    if scheme in FTP_SCHEMES:
+        _ftp_upload(url, file_name, data, timeout_s, verify_tls, ca_file)
+        return 0
+    if scheme == "sftp":
+        _sftp_upload(url, file_name, data, timeout_s, verify_tls)
+        return 0
     if method == "PUT":
         target = url + file_name if url.endswith("/") else url
         body, ctype = data, "text/plain; charset=utf-8"
@@ -131,6 +174,133 @@ def _upload(url: str, file_name: str, data: bytes, method: str, timeout_s: float
         raise TransferError("http", f"HTTP {e.code} {e.reason}") from None
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise TransferError("network", str(getattr(e, "reason", e))) from None
+
+
+class _Sink:
+    """Collects a download, enforcing ``max_bytes`` and the total deadline after each block."""
+
+    def __init__(self, timeout_s: float, max_bytes: int) -> None:
+        self.data, self.max_bytes, self.timeout_s = bytearray(), max_bytes, timeout_s
+        self.deadline = time.monotonic() + timeout_s
+
+    def __call__(self, chunk: bytes) -> None:
+        self.data += chunk
+        if len(self.data) > self.max_bytes:
+            raise TransferError("too_large", f"more than {self.max_bytes} bytes")
+        if time.monotonic() > self.deadline:
+            raise TransferError("timeout", f"not done within {self.timeout_s} s")
+
+
+def _remote_path(url: str, file_name: Optional[str] = None) -> str:
+    """The percent-decoded path of ``url`` (an upload to a folder ``.../`` gets ``file_name`` appended)."""
+    path = unquote(urlsplit(url).path) or "/"
+    if file_name is not None and path.endswith("/"):
+        path += file_name
+    return path
+
+
+def _ftp_session(url: str, timeout_s: float, verify_tls: bool, ca_file: Optional[str]) -> ftplib.FTP:
+    """A logged-in binary-mode FTP (``ftps``: explicit TLS with protected data connections) session."""
+    u = urlsplit(url)
+    user = unquote(u.username) if u.username else "anonymous"
+    password = unquote(u.password) if u.password is not None else ("anonymous@" if user == "anonymous" else "")
+    if u.scheme.lower() == "ftps":
+        ftp: ftplib.FTP = ftplib.FTP_TLS(context=_context(verify_tls, ca_file), timeout=timeout_s)
+    else:
+        ftp = ftplib.FTP(timeout=timeout_s)
+    try:
+        ftp.connect(u.hostname or "", u.port or 21, timeout=timeout_s)
+        ftp.login(user, password)  # FTP_TLS: AUTH TLS first
+        if isinstance(ftp, ftplib.FTP_TLS):
+            ftp.prot_p()
+        ftp.voidcmd("TYPE I")
+    except BaseException:
+        ftp.close()
+        raise
+    return ftp
+
+
+def _ftp_errors(fn):
+    """Map ``ftplib`` / socket / TLS errors to :class:`TransferError`."""
+    def wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except TransferError:
+            raise
+        except ftplib.all_errors as e:
+            kind = "network" if isinstance(e, (OSError, EOFError)) else "ftp"
+            raise TransferError(kind, str(e) or type(e).__name__) from None
+    return wrapped
+
+
+@_ftp_errors
+def _ftp_download(url: str, timeout_s: float, max_bytes: int, verify_tls: bool, ca_file: Optional[str]) -> bytearray:
+    sink = _Sink(timeout_s, max_bytes)
+    ftp = _ftp_session(url, timeout_s, verify_tls, ca_file)
+    try:
+        ftp.retrbinary(f"RETR {_remote_path(url)}", sink, blocksize=_CHUNK)
+        ftp.quit()
+    finally:
+        ftp.close()
+    return sink.data
+
+
+@_ftp_errors
+def _ftp_upload(url: str, file_name: str, data: bytes, timeout_s: float, verify_tls: bool,
+                ca_file: Optional[str]) -> None:
+    ftp = _ftp_session(url, timeout_s, verify_tls, ca_file)
+    try:
+        ftp.storbinary(f"STOR {_remote_path(url, file_name)}", io.BytesIO(data), blocksize=_CHUNK)
+        ftp.quit()
+    finally:
+        ftp.close()
+
+
+def _sftp_call(url: str, timeout_s: float, verify_tls: bool, work):
+    """Open an SFTP session to ``url``'s host, run ``work(sftp)`` and close it; errors -> :class:`TransferError`."""
+    paramiko = _paramiko()
+    if paramiko is None:  # pragma: no cover - check_scheme ran first
+        raise TransferError("unsupported", "sftp:// needs paramiko")
+    u = urlsplit(url)
+    client = paramiko.SSHClient()
+    try:
+        client.load_system_host_keys()
+        client.set_missing_host_key_policy(paramiko.RejectPolicy() if verify_tls else paramiko.AutoAddPolicy())
+        password = unquote(u.password) if u.password is not None else None
+        client.connect(u.hostname or "", port=u.port or 22, username=unquote(u.username) if u.username else None,
+                       password=password, timeout=timeout_s, banner_timeout=timeout_s, auth_timeout=timeout_s,
+                       look_for_keys=password is None, allow_agent=password is None)
+        sftp = client.open_sftp()
+        try:
+            sftp.get_channel().settimeout(timeout_s)
+            return work(sftp)
+        finally:
+            sftp.close()
+    except TransferError:
+        raise
+    except paramiko.SSHException as e:  # also BadHostKey / Authentication
+        raise TransferError("ssh", str(e) or type(e).__name__) from None
+    except (OSError, EOFError) as e:
+        raise TransferError("network", str(e) or type(e).__name__) from None
+    finally:
+        client.close()
+
+
+def _sftp_download(url: str, timeout_s: float, max_bytes: int, verify_tls: bool) -> bytearray:
+    sink = _Sink(timeout_s, max_bytes)
+
+    def work(sftp):
+        with sftp.open(_remote_path(url), "rb") as f:
+            while True:
+                chunk = f.read(_CHUNK)
+                if not chunk:
+                    return sink.data
+                sink(chunk)
+    return _sftp_call(url, timeout_s, verify_tls, work)
+
+
+def _sftp_upload(url: str, file_name: str, data: bytes, timeout_s: float, verify_tls: bool) -> None:
+    _sftp_call(url, timeout_s, verify_tls, lambda sftp: sftp.putfo(io.BytesIO(data), _remote_path(url, file_name)))
 
 
 async def download(url: str, *, timeout_s: float, max_bytes: int, verify_tls: bool = True,

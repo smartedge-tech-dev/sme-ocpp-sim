@@ -31,11 +31,16 @@ Interpretations (not defined by the spec)
   a status asked for afterwards is Idle.
 
 Real transfer (v0.6, ``MaintenanceConfig.real_transfer``, :mod:`.transfer`): each download attempt fetches the
-``location`` over HTTP(S) instead of waiting ``download_s`` (a failure or a file over ``max_download_bytes`` fails
-the attempt; an unsupported scheme such as ftp:// fails the whole download at once, retrying cannot help). A signed
-job is then verified against its signing certificate (InvalidSignature when it does not match). Each upload attempt
-PUTs / POSTs a generated log text to the ``remoteLocation``. Installing stays simulated. The ``fail_*`` switches of
-the transferred steps do not apply then.
+``location`` over HTTP(S), FTP, FTPS or SFTP (v0.8) instead of waiting ``download_s`` (a failure or a file over
+``max_download_bytes`` fails the attempt; an unsupported scheme, or sftp:// without the optional paramiko, fails the
+whole download at once, retrying cannot help). A signed job is then verified against its signing certificate
+(InvalidSignature when it does not match). Each upload attempt sends a generated log text to the ``remoteLocation``
+(HTTP PUT / POST, FTP / FTPS / SFTP store). Installing stays simulated. The ``fail_*`` switches of the transferred
+steps do not apply then.
+
+Scenario switches (v0.8): :data:`SIM_SWITCHES` are simulator-only settings a scenario changes at run time (op
+``set_variable`` component ``OCPPSim``, e.g. ``FailDownload`` = ``true``), as a tester prepares a test station for
+a failure case; :meth:`Maintenance.set_switch` applies one to the settings of the following steps.
 """
 
 from __future__ import annotations
@@ -57,6 +62,11 @@ log = logging.getLogger(__name__)
 
 #: How often the install re-checks for running transactions (besides :meth:`Maintenance.wake`).
 TX_POLL_S = 0.5
+
+#: Simulator-only variables (component ``OCPPSim``) -> the ``MaintenanceConfig`` switch they set.
+SIM_SWITCHES = {"FailDownload": "fail_download", "FailInstall": "fail_install", "FailUpload": "fail_upload",
+                "FailSignature": "fail_signature", "FailInstallVerification": "fail_install_verification",
+                "Uncancellable": "uncancellable"}
 
 
 @dataclass(frozen=True)
@@ -184,6 +194,19 @@ class Maintenance:
             return False
         task.cancel()
         return True
+
+    def set_switch(self, name: str, value: str) -> str:
+        """Set the switch of :data:`SIM_SWITCHES` ``name`` to ``value`` (``true`` / ``false``, any case); returns
+        the stored text. ``ValueError`` for an unknown name or value. Applies to the steps that follow (the switch
+        is read when a step runs) and lives until the charger's settings are reloaded."""
+        field = SIM_SWITCHES.get(name)
+        if field is None:
+            raise ValueError(f"set_variable: no simulator setting OCPPSim.{name}")
+        text = value.strip().lower()
+        if text not in ("true", "false"):
+            raise ValueError(f"set_variable: OCPPSim.{name}: {value!r} is not true / false")
+        self.settings = self.settings.model_copy(update={field: text == "true"})
+        return text
 
     def wake(self) -> None:
         """A transaction ended: re-check a waiting install now."""

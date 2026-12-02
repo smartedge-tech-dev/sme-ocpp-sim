@@ -39,6 +39,8 @@ dependencies = [
 # schema: optional runtime check of 2.0.1 payloads against user-supplied JSON schemas (protocol/v201/schema.py).
 # A dateTime "format" is only checked when rfc3339-validator is installed as well.
 schema = ["jsonschema"]
+# sftp: maintenance.real_transfer to sftp:// locations (runtime/transfer.py); LGPL-2.1, bundled in the exe.
+sftp = ["paramiko"]
 dev = ["pytest", "pytest-xdist", "httpx", "ocpp==2.1.0", "jsonschema", "playwright", "pillow"]
 
 [project.urls]

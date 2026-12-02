@@ -260,7 +260,7 @@ def test_suite_cli_counts_skipped_cases_in_verdict_and_junit(tmp_path, monkeypat
     """Through the CLI: a profile mixing a covered case (no CSMS CALL needed) with partial / not_covered ones."""
     root = tmp_path / "cert"
     (root / "1.6").mkdir(parents=True)
-    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS")]
+    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_088_CSMS")]
     assert sorted(c.status for c in picked) == ["covered", "partial"]
     for c in picked:
         if c.file:
@@ -315,9 +315,9 @@ def test_partial_cases_load_and_expand_but_are_not_run():
     async def run_case(sc):
         ran.append(sc.name)
         return {"result": "pass", "wall_s": 0.1, "steps": []}
-    v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["cache"], root=CERT))
-    assert ran == ["TC_061_CSMS"]
-    assert next(c for c in v["cases"] if c["id"] == "TC_007_CSMS")["result"] == "skipped"
+    v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["reservation"], root=CERT))
+    assert ran == [c.id for c in CASES_16 if c.profile == "reservation" and c.status == "covered"]
+    assert next(c for c in v["cases"] if c["id"] == "TC_053_CSMS")["result"] == "skipped"
     assert ET.fromstring(cert.suite_junit(v)).find("testsuite").get("skipped") == "1"
 
 
@@ -427,7 +427,6 @@ SECURITY = [
     ("TC_086_CSMS", dict(profile=2, password=OLD_PASSWORD)),
     ("TC_087_CSMS", dict(profile=3, client="client", client_ca=True)),
     ("TC_088_CSMS", dict(profile=0, charger={"offered_subprotocols": ["ocpp0.1"]})),
-    ("TC_081_CSMS", dict(profile=0, charger={"maintenance": {"fail_signature": True}})),
 ]
 
 
@@ -452,12 +451,14 @@ def test_mini_csms_without_signing_makes_077_fail():
 
 # ------------------------------------------------------------------ 1.6 secure firmware update / log upload (v0.4)
 
-def test_signed_firmware_without_fail_signature_makes_081_fail():
-    """The charger reports SignatureVerified by default, so TC_081_CSMS (InvalidSignature) does not pass."""
-    sc = cert.scenario_of(next(c for c in CASES_16 if c.id == "TC_081_CSMS"), CERT)
-    cert.apply_params(sc, {"operator_within": "5s", "firmware_within": "8s"}, strict=False)
+def test_081_is_covered_by_its_own_switch():
+    """TC_081_CSMS sets OCPPSim.FailSignature itself (v0.8), so it is green with a default charger."""
+    case = next(c for c in CASES_16 if c.id == "TC_081_CSMS")
+    assert case.status == "covered"
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, {"operator_within": "20s", "firmware_within": "20s"}, strict=False)
     v = asyncio.run(_run_case(_free_port())(sc))
-    assert v["result"] == "fail"
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
 def test_secure_maintenance_answers_and_triggers():

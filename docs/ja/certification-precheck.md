@@ -21,14 +21,33 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 | `partial` | シナリオはあるが、特別な充電器設定が必要か一部のみ。ファイル指定で実行する |
 | `not_covered` | シナリオなし（理由を記載） |
 
-スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 64、partial 13、not covered 0。プロファイル：`core`、
-`cache`、`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、
-`security`。security（covered 7、partial 8）：証明書のインストール / 一覧と無効証明書の
-セキュリティイベントは covered です（TC_077_CSMS は CSR に署名する CSMS が必要）。AuthorizationKey の更新、
-証明書の更新、Basic 認証、TLS のケースは充電器の `security_profile`、`password`、`ca_file` またはクライアント
-証明書が必要なため partial、TC_076_CSMS は SHA256 / SHA384 / SHA512 の各回を実行します（シナリオ操作 `set_variable` の OCPPSim.CertificateHashAlgorithm）。TC_088_CSMS は partial です（充電器設定 `offered_subprotocols: [ocpp0.1]`、CSMS は接続を拒否する必要があります）。TC_079_CSMS（GetLog）と TC_080_CSMS（SignedUpdateFirmware）は covered、TC_081_CSMS は partial
-（充電器設定 `maintenance.fail_signature: true`。シミュレータは署名を検証しません）。TC_083_CSMS（SecurityProfile の引き上げ）は partial です：SignCertificate で更新したクライアント証明書を持つプロファイル 2 の充電器、ChangeConfiguration SecurityProfile 3 と Hard Reset を送り、その後は古いプロファイルを拒否する CSMS（Mini CSMS の `tls.client_cert: optional`、`refuse_profile_downgrade: true`）が必要です。1 -> 2 の引き上げには充電器の `security_profile_urls` が必要で、Mini CSMS では実行しません。
-ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション（TC_037_1 / TC_037_3 / TC_039、シナリオが `AllowOfflineTxForUnknownId` を設定）は covered です。
+スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 70、partial 7、not covered 0。プロファイル：`core`、`cache`、
+`local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
+v0.8 から、シナリオ自身が操作 `set_variable` で充電器をそのケース向けに準備します：TC_007_CSMS は
+LocalPreAuthorize / AuthorizationCacheEnabled を設定し、失敗ケースはシミュレータ専用スイッチ（component `OCPPSim`、
+最後に元に戻す）を設定します：TC_044_2_CSMS `FailDownload`、TC_044_3_CSMS `FailInstall`、TC_045_2_CSMS
+`FailUpload`、TC_081_CSMS `FailSignature`（`maintenance.real_transfer: true` では署名を実際に検証するので、CSMS は
+無効な署名を送る必要があります）。これらは covered です。
+セキュリティ（covered 8、partial 7）：証明書のインストール / 一覧、無効な証明書のセキュリティイベント、無効な
+ファームウェア署名は covered（TC_077_CSMS は CSR に署名する CSMS が必要）。TC_076_CSMS は SHA256 / SHA384 / SHA512 の
+各回を実行します（`set_variable` OCPPSim.CertificateHashAlgorithm）。TC_079_CSMS（GetLog）と TC_080_CSMS
+（SignedUpdateFirmware）は covered。以下は partial のままです。シナリオは充電器の接続設定（起動時に決まる）を
+変更できず、これらのケースはまさにその設定を扱うためです：
+
+| ケース | partial の理由 |
+|---|---|
+| TC_073_CSMS | `security_profile` 1 または 2 と、CSMS が知っている `password` で起動した充電器が必要。CSMS は再接続時に新しい AuthorizationKey を受け入れる必要があります |
+| TC_074_CSMS | `security_profile` 3 と CSMS が信頼するクライアント証明書が必要。CSMS は CSR に署名し、再接続時に更新後の証明書を受け入れる必要があります |
+| TC_083_CSMS | 2 -> 3 の引き上げには、SignCertificate で更新したクライアント証明書を持つプロファイル 2 の充電器と、その後古いプロファイルを拒否する CSMS が必要です（Mini CSMS の `tls.client_cert: optional`、`refuse_profile_downgrade: true`。テスト済み）。1 -> 2 の引き上げには同じ CSMS の `wss://` URL を持つ `security_profile_urls` が必要ですが、Mini CSMS は `ws://` か `wss://` のどちらか一つの口しか持たないため、Mini CSMS では実行しません |
+| TC_085_CSMS | `security_profile` 1 または 2 と、CSMS に登録した充電器のパスワードが必要。シミュレータは Authorization ヘッダなしの接続を先に試しません |
+| TC_086_CSMS | `security_profile` 2 または 3：`wss://` URL と、CSMS のサーバ証明書を信頼する `ca_file` が必要 |
+| TC_087_CSMS | `security_profile` 3：CSMS が信頼する `client_cert_file` / `client_key_file` が必要 |
+| TC_088_CSMS | `offered_subprotocols: [ocpp0.1]` が必要（CSMS は接続を拒否する必要があり、ネットワーク障害とは `connect_failure` で区別） |
+
+TC_053_CSMS（予約）も partial です：CSMS は `child_tag` の Authorize に予約タグを parentIdTag として返す必要があり
+（CSMS 側のデータ）、Mini CSMS の 1.6 Authorize 応答には parentIdTag がありません。
+ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション
+（TC_037_1 / TC_037_3 / TC_039、`AllowOfflineTxForUnknownId` はシナリオが設定）は covered です。
 
 スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 213、partial 27、not covered 11。
 機能ブロック別（covered / partial / not covered）：
