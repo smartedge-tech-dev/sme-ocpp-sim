@@ -105,6 +105,9 @@ class TapConnection:
 
 
 class PeerCS(OcppCP201):
+    #: Validate with the schemas of the negotiated version: a 2.1 session sends 2.1 payloads (ocpp.v201 alone
+    #: would check them against 2.0.1 schemas and reject 2.1-only fields such as eventNotificationType).
+    _ocpp_version = SUBPROTOCOL.removeprefix("ocpp")
     session: Session
     peer: "CsmsPeer201"
 
