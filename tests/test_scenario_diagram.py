@@ -64,11 +64,17 @@ def test_model_await_csms_case():
 def test_model_multi_track():
     m = diagram.to_model(load_text(MULTI))
     assert [p["id"] for p in m["participants"]] == ["csms", "station:CP1", "station:CP2", "ev"]
-    sections = [i for i in m["items"] if i["kind"] == "section"]
-    assert len(sections) == 2 and "repeat ×2" in sections[1]["label"]
-    assert {i["track"] for i in m["items"]} == {"first", "second"}
-    kinds = [i["kind"] for i in m["items"] if i["track"] == "second"]
-    assert kinds == ["section", "call", "reply", "negative"]
+    # both tracks inside one par frame, the repeat track's steps inside a loop frame
+    assert m["items"][0]["kind"] == "frame" and m["items"][0]["frame"] == "par"
+    assert m["items"][-1]["kind"] == "frame_end"
+    parts = [i for i in m["items"] if i["kind"] == "frame_part"]
+    assert [p["track"] for p in parts] == ["first", "second"]
+    assert {i["track"] for i in m["items"]} == {"", "first", "second"}
+    kinds = [(i["kind"], i.get("frame")) for i in m["items"] if i["track"] == "second"]
+    assert kinds == [("frame_part", None), ("frame", "loop"), ("call", None), ("reply", None),
+                     ("negative", None), ("frame_end", None)]
+    loop = next(i for i in m["items"] if i.get("frame") == "loop")
+    assert loop["label"] == "repeat ×2 (round 1..2)"
     assert any(i["kind"] == "wait" and i["label"] == "after 5s" for i in m["items"])
     assert any(i["kind"] == "physical" and i["label"] == "present TAG1" for i in m["items"])
 
@@ -86,6 +92,8 @@ def test_mermaid_syntax():
             decl = re.fullmatch(r"(participant|actor) (P\d+) as .+", ln)
             if decl:
                 ids.add(decl.group(2))
+                continue
+            if re.fullmatch(r"(loop|par|and) .+|end", ln):
                 continue
             msg = re.fullmatch(r"(P\d+)(->>|-->>|--\))(P\d+): .+", ln)
             note = re.fullmatch(r"Note over (P\d+)(?:,(P\d+))?: .+", ln)
@@ -222,3 +230,42 @@ def test_svg_contract_of_the_precheck_page():
                                                                           ("track2", "1")}
     assert any("sq-head" in classes(el) for el in root.iter())
     assert any("sq-head-t" in classes(el) for el in root.iter())
+
+
+TIMING = """
+format: ocppsim-scenario/1
+name: timing
+clock: {start_at: '2026-01-01T08:00:00+00:00', time_scale: 60}
+until: '+2h'
+tracks:
+- charger: CP1
+  steps:
+  - {do: send, action: Heartbeat, timeout: 20, on_fail: continue}
+  - {expect: {frame: {dir: tx, action: StatusNotification}}, from: scenario_start,
+     save: {st: payload.connectorStatus}}
+"""
+
+
+def test_timing_and_step_settings_are_drawn():
+    m = diagram.to_model(load_text(TIMING))
+    head = m["items"][0]
+    assert head["kind"] == "section" and head["label"] == (
+        "sim clock starts 2026-01-01T08:00:00+00:00 · time scale ×60 · until +2h")
+    send = m["items"][1]
+    assert send["within"] == "20s" and send["note"] == "answer timeout; on fail: continue"
+    st = next(i for i in m["items"] if i["step_id"] == "2")
+    assert st["note"] == "from scenario start; save st = payload.connectorStatus"
+    assert not any(i["kind"].startswith("frame") for i in m["items"])   # one plain track: no frame
+
+
+def test_mermaid_and_svg_frames():
+    sc = load_text(MULTI)
+    lines = [ln.strip() for ln in diagram.to_mermaid(sc).splitlines()]
+    blocks = [ln for ln in lines if re.match(r"(par|and|loop) |end$", ln)]
+    assert blocks == ["par track first · station CP1", "and track second · station CP2",
+                      "loop repeat ×2 (round 1..2)", "end", "end"]
+    root = ET.fromstring(diagram.to_svg(sc))
+    cls = [el.get("class") for el in root.iter()]
+    assert cls.count("sq-frame") == 2 and cls.count("sq-frame-sep") == 1
+    kinds = [el.text for el in root.iter() if el.get("class") == "sq-frame-k"]
+    assert sorted(kinds) == ["loop", "par"]

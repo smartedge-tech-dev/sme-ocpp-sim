@@ -280,7 +280,7 @@ sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/
 
 The published pages are regenerated with `--out docs/assets/precheck/` for each suite; a test fails when they are out of date.
 
-Not drawn: `until` / `clock`, `save`, `send` timeouts and `from`. Parallel tracks are drawn one after another under section headers, and a `repeat` track's steps are drawn once. A step with `on_fail: continue` is marked so. When no later step checks the answer to a CALL, a dashed "answer (not checked)" is drawn.
+The scenario's `clock` (start time, time scale) and `until` head the diagram as a band. Parallel tracks (more than one track, or a `for_each` track) are drawn inside one `par` frame, one part per track split by a dashed line; a `repeat` track's steps are drawn inside a `loop` frame that names the number of rounds. Next to each step its `save` captures, `from` (where the frame search starts), the `send` answer timeout (as `≤`) and `on_fail: continue` are noted. When no later step checks the answer to a CALL, a dashed "answer (not checked)" is drawn.
 
 `--format html` (one static page per suite: the case list with our titles and statuses, every diagram as inline
 SVG, no scripts), `mermaid` (default) or `json` (the neutral model). With `--suite`, `mermaid` / `json` write

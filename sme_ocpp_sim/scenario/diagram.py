@@ -8,10 +8,11 @@ static SVG (no JavaScript) and :func:`suite_html` puts a whole pre-certification
 Everything drawn comes from the scenario YAML (step kinds, actions, the payload fields the steps check) and the
 cert index (case ids, OCPPSim's own titles, statuses); no specification text is added.
 
-What is not drawn: ``until`` / ``clock``, ``save`` captures, ``send.timeout`` and ``from`` (where a frame search
-starts). Parallel tracks are drawn one after another, each under a section header; a ``repeat`` track's steps are
-drawn once (the header says how many rounds). A step with ``on_fail: continue`` is marked "on fail: continue".
-Where no later step checks the answer to a CALL, a dashed "answer (not checked)" is drawn.
+The scenario's ``clock`` (start time, time scale) and ``until`` head the diagram as a band. Parallel tracks (more
+than one track, or a ``for_each`` track) are drawn inside one ``par`` frame, one part per track split by a dashed
+line; a ``repeat`` track's steps are drawn inside a ``loop`` frame that says how many rounds run. Per step, ``save``
+captures, ``from`` (where a frame search starts), the ``send`` answer ``timeout`` and ``on_fail: continue`` are
+noted. Where no later step checks the answer to a CALL, a dashed "answer (not checked)" is drawn.
 """
 
 from __future__ import annotations
@@ -104,9 +105,37 @@ class _Builder:
         self.items: List[Dict[str, Any]] = []
 
     def add(self, step_id: str, kind: str, frm: str, to: str, label: str, *, track: str,
-            note: Optional[str] = None, within: Optional[str] = None) -> None:
+            note: Optional[str] = None, within: Optional[str] = None, frame: Optional[str] = None) -> None:
         self.items.append({"step_id": step_id, "kind": kind, "from": frm, "to": to, "label": label,
                            "note": note, "within": within, "track": track})
+        if frame is not None:
+            self.items[-1]["frame"] = frame   # "par" / "loop": which frame a "frame" item opens
+
+
+def _scenario_head(sc: Scenario) -> str:
+    """The scenario-wide timing drawn as a band above the steps: ``clock`` (start, time scale) and ``until``."""
+    bits = []
+    if sc.clock.start_at is not None:
+        bits.append(f"sim clock starts {sc.clock.start_at.isoformat()}")
+    if sc.clock.time_scale is not None:
+        bits.append(f"time scale ×{sc.clock.time_scale:g}")
+    if sc.until is not None:
+        bits.append(f"until {sc.until}")
+    return " · ".join(bits)
+
+
+def _step_notes(st: Step) -> List[str]:
+    """The per-step settings noted next to the step's first item."""
+    out = []
+    if st.from_ is not None:
+        out.append(f"from {st.from_.replace('_', ' ')}")
+    if st.save:
+        out.append("save " + ", ".join(f"{k} = {v}" for k, v in st.save.items()))
+    if st.do == "send" and st.timeout is not None:
+        out.append("answer timeout")
+    if st.on_fail == "continue":
+        out.append("on fail: continue")
+    return out
 
 
 def _answered(rest: List[Step], action: Optional[str], sender_is_station: bool) -> bool:
@@ -243,22 +272,26 @@ def to_model(sc: Scenario) -> Dict[str, Any]:
     """The neutral diagram model of ``sc``: ``{name, description, participants, items}``."""
     b = _Builder()
     stations: List[str] = []
-    sections = len(sc.tracks) > 1 or any(t.repeat > 1 or t.for_each is not None for t in sc.tracks)
+    head = _scenario_head(sc)
+    if head:
+        b.add("", "section", "", "", head, track="")
+    par = len(sc.tracks) > 1 or any(t.for_each is not None for t in sc.tracks)
+    if par:
+        b.add("", "frame", "", "", "parallel tracks", track="", frame="par")
     for ti, tr in enumerate(sc.tracks):
         ch = _charger_label(sc, ti)
         station = f"station:{ch}"
         if station not in stations:
             stations.append(station)
         track = tr.name or f"track{ti + 1}"
-        if sections:
-            bits = [f"track {track}", f"station {ch}"] + ([f"repeat ×{tr.repeat} (steps drawn once)"]
-                                                          if tr.repeat > 1 else [])
-            if len(sc.tracks) > 1:
-                bits.append("runs in parallel with the other tracks")
-            b.add("", "section", "", "", " · ".join(bits), track=track)
+        if par:
+            each = " (one track per charger)" if tr.for_each is not None else ""
+            b.add("", "frame_part", "", "", f"track {track} · station {ch}{each}", track=track)
         if tr.generate is not None:
             b.add("", "note", station, CSMS, "traffic generator: " + _short(sorted(tr.generate)), track=track)
             continue
+        if tr.repeat > 1:
+            b.add("", "frame", "", "", f"repeat ×{tr.repeat} (round 1..{tr.repeat})", track=track, frame="loop")
         for si, st in enumerate(tr.steps):
             sid = st.id or str(si + 1)
             rest = tr.steps[si + 1:]
@@ -269,12 +302,18 @@ def to_model(sc: Scenario) -> Dict[str, Any]:
             within = _dur(st.within if st.within is not None else st.within_sim)
             if st.within_sim is not None and within:
                 within += " sim"
+            if st.do == "send" and st.timeout is not None and within is None:
+                within = _dur(st.timeout)
             first = len(b.items)
             (_do if st.do is not None else _assert)(b, sid, st, rest, station, track, within)
-            if st.on_fail == "continue" and len(b.items) > first:
+            if len(b.items) > first:
                 it = b.items[first]
-                it["note"] = "; ".join(x for x in (it["note"], "on fail: continue") if x)
-    used = {i["from"] for i in b.items} | {i["to"] for i in b.items}
+                it["note"] = "; ".join(x for x in (it["note"], *_step_notes(st)) if x) or None
+        if tr.repeat > 1:
+            b.add("", "frame_end", "", "", "", track=track)
+    if par:
+        b.add("", "frame_end", "", "", "", track="")
+    used = ({i["from"] for i in b.items} | {i["to"] for i in b.items}) - {""}
     parts: List[Dict[str, str]] = []
     if OPERATOR in used:
         parts.append({"id": OPERATOR, "label": "Operator", "kind": "operator"})
@@ -304,12 +343,23 @@ def to_mermaid(sc: Scenario) -> str:
         out.append(f"    {kind} {ids[p['id']]} as {_mm_text(p['label'])}")
     first, last = ids[m["participants"][0]["id"]], ids[m["participants"][-1]["id"]]
     arrows = {"call": "->>", "link": "->>", "physical": "->>", "reply": "-->>", "trigger": "--)"}
+    pending_par = False
     for it in m["items"]:
         sid = f"[{it['step_id']}] " if it["step_id"] else ""
         tail = "".join(f" ({x})" for x in (it["within"] and f"≤{it['within']}", it["note"]) if x)
         text = _mm_text(sid + it["label"] + tail)
         if it["kind"] == "section":
             out.append(f"    Note over {first},{last}: {text}")
+        elif it["kind"] == "frame":
+            if it["frame"] == "loop":
+                out.append(f"    loop {text}")
+            else:
+                pending_par = True   # Mermaid names a par block by its first part
+        elif it["kind"] == "frame_part":
+            out.append(f"    {'par' if pending_par else 'and'} {text}")
+            pending_par = False
+        elif it["kind"] == "frame_end":
+            out.append("    end")
         elif it["kind"] in arrows:
             out.append(f"    {ids[it['from']]}{arrows[it['kind']]}{ids[it['to']]}: {text}")
         else:
@@ -383,10 +433,43 @@ def to_svg(sc: Scenario, uid: str = "d") -> str:
     body: List[str] = []
     y = _HEAD_H + 26
     span_all = (_LEFT, width - 10)
+    frames: List[Dict[str, Any]] = []   # the open par / loop frames: kind, top y, parts drawn
+
+    def inset() -> Tuple[float, float]:
+        d = len(frames) * 8
+        return span_all[0] + d, span_all[1] - d
+
     for it in m["items"]:
         kind = it["kind"]
         sid = it["step_id"]
         tail = " ".join(t for t in (it["within"] and f"≤{it['within']}", it["note"]) if t)
+        if kind == "frame":
+            lo, _ = inset()
+            frames.append({"kind": it["frame"], "top": y, "parts": 0})
+            if it["frame"] == "loop":
+                body.append(f'<text class="sq-frame-t" x="{lo + 48}" y="{y + 13}">[{_esc(it["label"])}]</text>')
+            y += 24
+            continue
+        if kind == "frame_part":
+            lo, hi = inset()
+            fr = frames[-1]
+            if fr["parts"]:
+                body.append(f'<line class="sq-frame-sep" x1="{lo - 8}" y1="{y}" x2="{hi + 8}" y2="{y}"/>')
+                body.append(f'<text class="sq-frame-t" x="{lo}" y="{y + 15}">[{_esc(it["label"])}]</text>')
+                y += 24
+            else:
+                body.append(f'<text class="sq-frame-t" x="{lo + 40}" y="{y - 11}">[{_esc(it["label"])}]</text>')
+            fr["parts"] += 1
+            continue
+        if kind == "frame_end":
+            fr = frames.pop()
+            lo, hi = inset()
+            body.append(f'<rect class="sq-frame" x="{lo}" y="{fr["top"]}" width="{hi - lo}" '
+                        f'height="{y - fr["top"]}" rx="2"/>'
+                        f'<path class="sq-frame-tab" d="M{lo},{fr["top"]} h34 v12 l-6,6 h-28 z"/>'
+                        f'<text class="sq-frame-k" x="{lo + 5}" y="{fr["top"] + 13}">{fr["kind"]}</text>')
+            y += 10
+            continue
         if kind == "section":
             lines = _wrap(it["label"], span_all[1] - span_all[0] - 20)
             h = 8 + len(lines) * _LINE_H
@@ -480,6 +563,9 @@ section h2{font-size:17px;margin:0 0 4px}.reason{color:var(--muted);margin:4px 0
 .sq-sid{fill:var(--muted);font-family:ui-monospace,Consolas,monospace;font-size:11px}
 .sq-note{fill:var(--note);stroke:var(--line)}.sq-check{fill:var(--check)}.sq-wait{fill:var(--wait)}
 .sq-neg{stroke:var(--neg);stroke-dasharray:4 3}.sq-sect{fill:var(--sect)}.sq-sect-t{fill:var(--fg);font-weight:600}
+.sq-frame{fill:none;stroke:var(--muted)}.sq-frame-tab{fill:var(--sect);stroke:var(--muted)}
+.sq-frame-sep{stroke:var(--muted);stroke-dasharray:6 4}.sq-frame-k{fill:var(--fg);font-weight:600;font-size:11px}
+.sq-frame-t{fill:var(--muted);font-size:12px}
 """
 
 _LEGEND = ("Solid arrow: a CALL. Dashed arrow: an answer (CALLRESULT / CALLERROR) or an operator trigger "

@@ -266,7 +266,7 @@ sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/
 
 公開ページは各スイートについて `--out docs/assets/precheck/` で再生成します。古くなるとテストが失敗します。
 
-描かないもの: `until` / `clock`、`save`、`send` のタイムアウト、`from`。並行トラックはセクション見出しの下に順に描き、`repeat` トラックのステップは 1 回だけ描きます。`on_fail: continue` のステップにはその旨を表示します。CALL の応答を後続ステップがチェックしない場合は、破線の「answer (not checked)」を描きます。
+シナリオの `clock`（開始時刻、時間倍率）と `until` は図の先頭に帯で示します。並行トラック（複数のトラック、または `for_each` トラック）は 1 つの `par` フレームの中に、トラックごとに破線で区切って描きます。`repeat` トラックのステップは回数を示す `loop` フレームの中に描きます。各ステップの横には `save` の取得、`from`（フレーム検索の起点）、`send` の応答タイムアウト（`≤`）、`on_fail: continue` を注記します。CALL の応答を後続ステップがチェックしない場合は、破線の「answer (not checked)」を描きます。
 
 `--format html`（スイートごとに 1 枚の静的ページ。ケース一覧（OCPPSim のタイトルとステータス）と各ケースの図をインライン SVG で、
 スクリプトなし）、`mermaid`（既定）、`json`（中立モデル）。`--suite` で `mermaid` / `json` の場合は `--out` フォルダーに

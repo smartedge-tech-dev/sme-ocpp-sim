@@ -247,7 +247,7 @@ sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/
 
 已发布的页面通过对每个套件执行 `--out docs/assets/precheck/` 重新生成；页面过期时测试会失败。
 
-不绘制：`until` / `clock`、`save`、`send` 的超时和 `from`。并行轨道在各自的分节标题下依次绘制，`repeat` 轨道的步骤只画一次。`on_fail: continue` 的步骤会标注出来。若后续步骤不检查某个 CALL 的应答，则画一条虚线「answer (not checked)」。
+场景的 `clock`（起始时刻、时间倍率）和 `until` 以横条画在图的最上方。并行轨道（多条轨道，或 `for_each` 轨道）画在同一个 `par` 框内，每条轨道一段、以虚线分隔；`repeat` 轨道的步骤画在标明轮数的 `loop` 框内。每个步骤旁注明其 `save` 捕获、`from`（帧搜索的起点）、`send` 的应答超时（`≤`）以及 `on_fail: continue`。若后续步骤不检查某个 CALL 的应答，则画一条虚线「answer (not checked)」。
 
 `--format html`（每个套件一个静态页面：用例列表（OCPPSim 的标题和状态）以及每个用例的内联 SVG 图，无脚本）、`mermaid`（默认）
 或 `json`（中立模型）。带 `--suite` 时，`mermaid` / `json` 会在 `--out` 文件夹中为每个用例写一个文件并附一个索引。Mermaid 示例（节选）:
