@@ -256,7 +256,7 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 | `maintenance.download_s` / `install_s` / `upload_s` | `2` / `2` / `2` | ダウンロード・インストール・アップロードの各ステップの所要秒数 |
 | `maintenance.retry_interval_s` | `5` | CSMS の要求に `retryInterval` がないときの試行間隔（秒） |
 | `maintenance.fail_download` / `fail_install` / `fail_upload` | `false` | そのステップの全試行が失敗 |
-| `maintenance.fail_signature` | `false` | 署名付きファームウェア更新（2.0.1 の署名付き UpdateFirmware、1.6 の SignedUpdateFirmware）が、ダウンロード後に `SignatureVerified` ではなく `InvalidSignature` を報告（署名は実際には検証しません） |
+| `maintenance.fail_signature` | `false` | 署名付きファームウェア更新（2.0.1 の署名付き UpdateFirmware、1.6 の SignedUpdateFirmware）が、ダウンロード後に `SignatureVerified` ではなく `InvalidSignature` を報告。模擬モードのみ（模擬では署名を検証しません。`real_transfer` では実際の検証結果に従います） |
 | `maintenance.fail_install_verification` | `false` | セキュア更新（2.0.1、1.6 の SignedUpdateFirmware）のインストールが `Installing` の後 `InstallVerificationFailed` で終了。それ以外は `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | 実行中のファームウェア更新はキャンセルできない：終わるまで新しい (Signed)UpdateFirmware は置き換え（`AcceptedCanceled`）ではなく `Rejected`（1.6 の UpdateFirmware は無視） |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充電器が Local Controller として動作）：MD5 チェック / 公開が失敗 |

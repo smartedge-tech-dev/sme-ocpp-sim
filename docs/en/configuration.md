@@ -260,7 +260,7 @@ Firmware update and diagnostics / log upload simulation of one charger (`charger
 | `maintenance.download_s` / `install_s` / `upload_s` | `2` / `2` / `2` | Seconds the download, install and upload step each takes |
 | `maintenance.retry_interval_s` | `5` | Seconds between attempts when the CSMS request has no `retryInterval` |
 | `maintenance.fail_download` / `fail_install` / `fail_upload` | `false` | Every attempt of that step fails |
-| `maintenance.fail_signature` | `false` | A signed firmware update (2.0.1 UpdateFirmware with a signature, 1.6 SignedUpdateFirmware) reports `InvalidSignature` after the download instead of `SignatureVerified` (no signature is really checked) |
+| `maintenance.fail_signature` | `false` | A signed firmware update (2.0.1 UpdateFirmware with a signature, 1.6 SignedUpdateFirmware) reports `InvalidSignature` after the download instead of `SignatureVerified`. Simulated mode only: no signature is checked there; with `real_transfer` the real check decides |
 | `maintenance.fail_install_verification` | `false` | The install of a secure update (2.0.1, 1.6 SignedUpdateFirmware) ends with `InstallVerificationFailed` after `Installing`; elsewhere `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | A running firmware update cannot be cancelled: a new (Signed)UpdateFirmware is `Rejected` (1.6 UpdateFirmware: ignored) until it has ended, instead of replacing it (`AcceptedCanceled`) |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware (the station as a Local Controller): the MD5 check / the publishing fails |
