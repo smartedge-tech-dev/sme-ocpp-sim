@@ -140,8 +140,9 @@ Interpretations (not defined by the spec)
   the scenario SimClock), a MeterValues (``Sample.Clock``, the boundary as timestamp, AlignedDataCtrlr.Measurands)
   for evseId 0 (the grid meter: summed energy / power / current, the supply voltage) and for every EVSE without a
   transaction (J01.FR.14), and queues an ``Updated`` ``MeterValueClock`` TransactionEvent for every EVSE with one
-  (J01.FR.22). With AlignedDataCtrlr.SendDuringIdle true nothing is sent while a transaction runs (J01.FR.20; the
-  per-EVSE instance of J01.FR.19 is not modelled). The loop runs while the boot is accepted and wakes at least
+  (J01.FR.22). With AlignedDataCtrlr.SendDuringIdle true nothing is sent while a transaction runs (J01.FR.20); with
+  the EVSE instance AlignedDataCtrlr(evse i).SendDuringIdle true, EVSE i sends no clock-aligned values while it has a
+  transaction (J01.FR.19, v0.8; the others still do). The loop runs while the boot is accepted and wakes at least
   every :data:`ALIGNED_POLL_S`, so an Interval change applies within that; a boundary passed offline is not sent
   later. Each of those MeterValues (evseId 0 and the idle EVSEs) is followed by an awaited FiscalMetering NotifyEvent
   (v0.5, the pre-check cases TC_J_01 / TC_J_02_CSMS): trigger ``Periodic``, ``HardWiredNotification``, the boundary
@@ -704,6 +705,7 @@ class Station201(VersionStation):
                            extra=self._extra_variables(cfg)
                            + dm.display_message_variables(lambda: len(self._live_messages()))
                            + dm.monitoring_variables() + self._fiscal_variables())
+        self.dm.persist = self._keep_variable  # v0.8: SetVariables values go into the config
         self.dm.models = self.models
         #: Variable monitors (v0.4, N02 - N08; ``monitoring``); events held while offline (N07.FR.04).
         self.monitors = MonitorStore(self.dm)
@@ -907,6 +909,13 @@ class Station201(VersionStation):
         files = self.security.connect_failed(kind, message)
         if files is not None:  # A02.FR.28: back to the previous client certificate
             self.host.use_client_certificate(*files, reconnect=False)
+
+    def _keep_variable(self, var: dm.Variable, attr: Any, value: str) -> None:
+        """Keep a SetVariables value in the charger config and tell the shell it changed (v0.8)."""
+        dm.persist_to_config(self.host.cfg, var, attr, value)
+        changed = getattr(self.host, "config_changed", None)
+        if changed is not None:
+            changed()
 
     def on_session_ended(self) -> None:
         self._start_offline_poll()
@@ -2666,6 +2675,7 @@ class Station201(VersionStation):
         finally:
             for e in self.evses.values():  # the reboot supersedes any EVSE Reset
                 self._cancel_evse_reset(e)
+            self.dm.apply_pending()  # B05: the RebootRequired values take effect with the reboot
             self._resetting = False
             self.host.end_session_for_reset()
 
@@ -3050,6 +3060,9 @@ class Station201(VersionStation):
             if tx is None:
                 idle.append(e)
                 continue
+            own = self.dm.lookup(*dm.ALIGNED_SEND_DURING_IDLE, evse_id=e.id)
+            if own is not None and own.value() == "true":
+                continue  # J01.FR.19: this EVSE sends clock-aligned values only while idle
             samples = self._samples(e, measurands)
             if samples:
                 self._queue_event(e, tx, TransactionEventEnumType.updated, T.meter_value_clock,

@@ -119,6 +119,9 @@ class ChargerRuntime:
         if ev is None and cfg.session.ev_model not in PRESETS:
             raise ValueError(f"EV model {cfg.session.ev_model!r} is not a preset; pass ev=")
         self.cfg = cfg
+        #: Set by the engine (v0.8): called after the station kept a SetVariables / ChangeConfiguration value in
+        #: ``cfg`` (:meth:`config_changed`).
+        self.on_config_changed: Optional[Callable[[], None]] = None
         #: The vehicle pool of ``session.ev_model: pool`` (``None``: every session uses :attr:`ev`).
         self.pool: Optional[VehiclePool] = ev if isinstance(ev, VehiclePool) else None
         self.vehicle_seed = vehicle_seed
@@ -277,6 +280,11 @@ class ChargerRuntime:
         imp = self.impairments
         self._drop_request = (mode or imp.drop_mode, imp.down_s if reconnect_after_s is None else reconnect_after_s)
         self._net_drop.set()
+
+    def config_changed(self) -> None:
+        """The station changed ``cfg`` (a kept SetVariables / ChangeConfiguration value): tell the engine."""
+        if self.on_config_changed is not None:
+            self.on_config_changed()
 
     def power_loss(self, reconnect_after_s: Optional[float] = None) -> None:
         """Lose the power supply: the connection is dropped (abort) and the charger reboots after

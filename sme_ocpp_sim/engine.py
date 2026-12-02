@@ -293,8 +293,29 @@ class OcppEngine(BaseEngine):
                                 behavior_dir=Path(self.config_path).resolve().parent
                                 if getattr(self, "config_path", None) else None,
                                 sim_clock=getattr(self, "clock", None))
+            rt.on_config_changed = (lambda cid=c.id: self._charger_config_changed(cid))  # type: ignore[misc]
             out[c.id] = _Entry(spec, rt)
         return out
+
+    #: Charger config fields a station writes (v0.8 persistence of SetVariables / ChangeConfiguration).
+    _KEPT_FIELDS = ("variables", "config_keys", "password")
+
+    def _charger_config_changed(self, charger_id: str) -> None:
+        """A station kept a SetVariables / ChangeConfiguration value in its charger config: copy it to the running
+        config (a reload may have kept this runtime with an equal, older config object), take it as the runtime's
+        spec (the value is already live: no restart for it) and re-render the config text, which is then unsaved."""
+        entry = self.state.get(charger_id)
+        c = next((x for x in self.config.chargers if x.id == charger_id), None)
+        if entry is None or c is None:
+            return
+        src = entry.runtime.cfg
+        if src is not c:
+            for name in self._KEPT_FIELDS:
+                value = getattr(src, name)
+                if getattr(c, name) != value:
+                    setattr(c, name, value.copy() if hasattr(value, "copy") else value)
+        entry.spec = self._spec(self.config, c)
+        self.config_changed()
 
     def _install(self, state: Dict[str, _Entry]) -> None:
         self.state = state

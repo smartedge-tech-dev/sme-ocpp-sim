@@ -145,14 +145,14 @@ REQUIRED = {
     ("Connector", "AvailabilityState", None, 2, 1): ("OptionList", "ReadOnly", None),
     ("OCPPCommCtrlr", "FileTransferProtocols", None, None, None): ("MemberList", "ReadOnly", None),
     ("OCPPCommCtrlr", "NetworkConfigurationPriority", None, None, None): ("SequenceList", "ReadWrite", None),
-    ("OCPPCommCtrlr", "NetworkProfileConnectionAttempts", None, None, None): ("integer", "ReadOnly", None),
-    ("OCPPCommCtrlr", "OfflineThreshold", None, None, None): ("integer", "ReadOnly", "s"),
-    ("OCPPCommCtrlr", "ResetRetries", None, None, None): ("integer", "ReadOnly", None),
-    ("OCPPCommCtrlr", "UnlockOnEVSideDisconnect", None, None, None): ("boolean", "ReadOnly", None),
+    ("OCPPCommCtrlr", "NetworkProfileConnectionAttempts", None, None, None): ("integer", "ReadWrite", None),
+    ("OCPPCommCtrlr", "OfflineThreshold", None, None, None): ("integer", "ReadWrite", "s"),
+    ("OCPPCommCtrlr", "ResetRetries", None, None, None): ("integer", "ReadWrite", None),
+    ("OCPPCommCtrlr", "UnlockOnEVSideDisconnect", None, None, None): ("boolean", "ReadWrite", None),
     ("TxCtrlr", "StopTxOnEVSideDisconnect", None, None, None): ("boolean", "ReadOnly", None),
     ("SecurityCtrlr", "CertificateEntries", None, None, None): ("integer", "ReadOnly", None),
     ("SmartChargingCtrlr", "Entries", "ChargingProfiles", None, None): ("integer", "ReadOnly", None),
-    ("SmartChargingCtrlr", "LimitChangeSignificance", None, None, None): ("decimal", "ReadOnly", None),
+    ("SmartChargingCtrlr", "LimitChangeSignificance", None, None, None): ("decimal", "ReadWrite", None),
 }
 
 
@@ -165,15 +165,16 @@ def test_required_variables_exist_with_their_characteristics():
         # YAML may not override them. Exempt: TxCtrlr.StopTxOnEVSideDisconnect is ReadOnly to the CSMS but, since
         # v0.4, the charger's own setting (`variables:` / the `set_variable` op choose E10 suspend vs. end), so it
         # is a stored variable, not one derived from the config. OCPPCommCtrlr.NetworkConfigurationPriority is
-        # ReadWrite since v0.4 (the SetNetworkProfile slots, B09).
+        # ReadWrite since v0.4 (the SetNetworkProfile slots, B09). v0.8: the required variables the spec makes
+        # ReadWrite are stored (settable by the CSMS and YAML).
         assert var.derived or (c, v) in (("TxCtrlr", "StopTxOnEVSideDisconnect"),
-                                         ("OCPPCommCtrlr", "NetworkConfigurationPriority")), var.label()
+                                         ("OCPPCommCtrlr", "NetworkConfigurationPriority"))             or var.mutability.value == "ReadWrite", var.label()
     assert model.lookup("EVSE", "Power", evse_id=1).max_limit == 7400.0
     assert model.lookup("EVSE", "SupplyPhases", evse_id=1).value() == "3"
     assert model.lookup("OCPPCommCtrlr", "FileTransferProtocols").values_list == dm.FILE_TRANSFER_PROTOCOLS
     with pytest.raises(ValueError, match="derived"):
         dm.build(_cfg(variables=[SimpleNamespace(
-            component="OCPPCommCtrlr", variable="OfflineThreshold", component_instance=None, variable_instance=None,
+            component="SecurityCtrlr", variable="Identity", component_instance=None, variable_instance=None,
             evse=None, connector=None, value="5", target=None, min_set=None, max_set=None,
             **{f: None for f in dm._DEFINITION_FIELDS})]))
 
@@ -198,8 +199,9 @@ def test_summary_inventory_follows_b07_fr_09():
     model = dm.build(_cfg())
     got = [(r.component.name, r.variable.name, r.component.evse.id if r.component.evse else None)
            for r in model.report(ReportBaseEnumType.summary_inventory)]
-    assert got == [("ChargingStation", "AvailabilityState", None), ("EVSE", "AvailabilityState", 1),
-                   ("EVSE", "AvailabilityState", 2)]
+    station = [("ChargingStation", n, None) for n in ("AvailabilityState", "Problem", "Tripped", "Overload", "Fallback")]
+    assert got == [*station, ("EVSE", "AvailabilityState", 1), ("EVSE", "Problem", 1),
+                   ("EVSE", "AvailabilityState", 2), ("EVSE", "Problem", 2)]
 
 
 # --------------------------------------------------------------------------------------------- authorization

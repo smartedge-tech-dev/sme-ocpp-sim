@@ -1564,6 +1564,31 @@ class Station16(VersionStation):
         return d.GetConfigResult(known, unknown)
 
     def _set_config(self, cmd: d.SetConfig) -> d.ConfigStatus:
+        st = self._change_config(cmd)
+        if st in (d.ConfigStatus.ACCEPTED, d.ConfigStatus.REBOOT_REQUIRED):
+            self._keep_config(cmd)
+        return st
+
+    def _keep_config(self, cmd: d.SetConfig) -> None:
+        """v0.8: keep an accepted ChangeConfiguration value in the charger config (``config_keys``; AuthorizationKey
+        in ``password``), so a reload starts with it and the Web UI shows the config as unsaved. SecurityProfile
+        is not kept: it follows the url / password / certificate at the next Reset (A05)."""
+        if cmd.key == SECURITY_PROFILE_KEY:
+            return
+        cfg = self.host.cfg
+        try:
+            if cmd.key == AUTH_KEY_KEY:
+                cfg.password = cmd.value
+            else:
+                cfg.config_keys = {**cfg.config_keys, cmd.key: self.store.value(cmd.key)}
+        except Exception:  # noqa: BLE001 - the value is live; failing to keep it must not fail the reply
+            log.exception("cannot keep %s in the config", cmd.key)
+            return
+        changed = getattr(self.host, "config_changed", None)
+        if changed is not None:
+            changed()
+
+    def _change_config(self, cmd: d.SetConfig) -> d.ConfigStatus:
         if cmd.key == SECURITY_PROFILE_KEY:
             return self._set_security_profile(cmd.value)
         if cmd.key != AUTH_KEY_KEY:
