@@ -142,3 +142,7 @@ Mini CSMS は適合性試験用の本物の CSMS の代わりにはなりませ�
 ## Security profile upgrade (1.6 A05)
 
 `tls.client_ca_file` と `tls.client_cert: optional` を指定すると、1 つの `wss://` エンドポイントでプロファイル 2（Basic 認証）と 3（クライアント証明書。Basic 認証の確認は省略）を受け付けます。既定の `client_cert: required` で `auth.basic` が有効な場合は、証明書と正しいパスワードの両方が必要です。証明書の CN とステーション ID は照合しません。ステーションごとに記録するプロファイルは `auth.basic` があるときだけ意味を持ちます（Authorization ヘッダーのない `wss://` はプロファイル 0、クライアント証明書があれば 3 と数えます）。`refuse_profile_downgrade: true` は、以前に受け付けた最高のプロファイルより低いプロファイルで戻ってきたステーションを拒否します（HTTP 401、A05.FR.09）。TC_083_CSMS が確認する CSMS の振る舞いです。
+
+## TLS と並ぶ平文リスナー（`plain_port`、v0.8）
+
+`tls` 併用時、`plain_port` で平文 `ws://` の 2 つ目のリスナーを開きます（0 = 空きポート）。TLS リスナーとステーション状態（セッション、パスワード、`refuse_profile_downgrade` の記憶）を共有するので、1 つの Mini CSMS でセキュリティプロファイル 0 / 1 と 2 / 3 を行き来できます（1.6 TC_083、2.0.1 TC_A_19）。`tls` なしでは無視されます。

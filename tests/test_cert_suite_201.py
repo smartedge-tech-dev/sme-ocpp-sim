@@ -60,6 +60,30 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _conn(tc: str, port: int):
+    """Mini CSMS settings, ``--param`` values and the charger's first url of the cases that set the station's
+    connection with ``do: set_connection`` (v0.8): the charger starts with no credentials; the scenario switches."""
+    wss, plain = f"wss://127.0.0.1:{port}/ocpp", _free_port()
+    basic = {"auth": {"basic": True, "credentials": [{"id": "CP1", "password": OLD_PASSWORD}]}}
+
+    def tls(**k):
+        return {"tls": {"cert_file": PKI["server"], "key_file": PKI["server_key"], **k}}
+    ca = {"client_ca_file": PKI["ca"]}
+    p1 = {"security_profile": "1", "password": OLD_PASSWORD}
+    p2 = {"security_profile": "2", "password": OLD_PASSWORD, "csms_url": wss, "ca_file": PKI["ca"]}
+    p3 = {"security_profile": "3", "csms_url": wss, "ca_file": PKI["ca"], "client_cert_file": PKI["client"],
+          "client_key_file": PKI["client_key"]}
+    table = {
+        "TC_A_01_CSMS": (basic, p1), "TC_A_02_CSMS": (basic, p1), "TC_A_03_CSMS": (basic, p1),
+        "TC_A_09_CSMS": (basic, p1), "TC_A_10_CSMS": (basic, p1), "TC_A_04_CSMS": ({**basic, **tls()}, p2),
+        "TC_A_07_CSMS": (tls(**ca), p3),
+        "TC_A_08_CSMS": (tls(**ca), {**p3, "bad_client_cert_file": PKI["bad_client"],
+                                     "bad_client_key_file": PKI["bad_client_key"]}),
+    }
+    mini, params, *url = table.get(tc, ({}, {}))
+    return mini, params, (url[0] if url else None)
+
+
 def _cfg(port: int, **mini) -> dict:
     m = {"enabled": True, "port": port, "versions": ["2.0.1"], "boot": {"interval": 2},
          "authorize": {"tags": TAGS}}
@@ -287,6 +311,14 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
                                        "variable": {"name": "AvailabilityState"}}]}
     if action == "CostUpdated":
         return {"totalCost": 1.5, "transactionId": _tx_id(engine)}
+    if action == "SetNetworkProfile" and name == "TC_A_19_CSMS":   # one profile higher, the TLS endpoint
+        rt = engine.state["CP1"].runtime
+        return {"configurationSlot": 2, "connectionData": {
+            "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": f"wss://127.0.0.1:{engine.csms.port}/ocpp",
+            "messageTimeout": 30, "securityProfile": rt.transport.security_profile + 1, "ocppInterface": "Wired0"}}
+    if action == "SetVariables" and f.get("setVariableData.0.variable.name") == "NetworkConfigurationPriority":
+        return {"setVariableData": [{"attributeValue": "2,1", "component": {"name": "OCPPCommCtrlr"},
+                                     "variable": {"name": "NetworkConfigurationPriority"}}]}
     if action == "SetNetworkProfile":
         return {"configurationSlot": int(_lit(f, "configurationSlot", 2)), "connectionData": {
             "ocppVersion": "OCPP20", "ocppTransport": "JSON", "ocppCsmsUrl": "ws://127.0.0.1:9/ocpp",
@@ -422,10 +454,13 @@ FAST = {"operator_within": "20s", "firmware_within": "20s", "download_s": "2", "
 @pytest.mark.parametrize("case", COVERED, ids=[c.id for c in COVERED])
 def test_covered_201_case_runs_green_against_mini_csms(case):
     sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, FAST, strict=False)
     port = _free_port()
-    cfg = _cfg(port, **MINI.get(case.id, {}))
+    mini, params, url = _conn(case.id, port)
+    cert.apply_params(sc, {**FAST, "refuse_within": "3s", **params}, strict=False)
+    cfg = _cfg(port, **{**MINI.get(case.id, {}), **mini})
     cfg["chargers"][0].update(CHARGER.get(case.id, {}))
+    if url:
+        cfg["csms_defaults"]["url"] = url
     v = asyncio.run(_run_case(port, cfg=cfg)(sc))
     assert v["result"] == "pass", json.dumps({"steps": [s for s in v["steps"] if s["status"] != "pass"],
                                               "last_frames": v.get("_frames")}, indent=1, default=str)
@@ -493,16 +528,7 @@ def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client:
 
 
 SECURITY = [
-    ("TC_A_01_CSMS", dict(profile=1, password=OLD_PASSWORD)),
-    ("TC_A_02_CSMS", dict(profile=1, password=OLD_PASSWORD, charger={"basic_auth_user": "NotTheChargerId"})),
-    ("TC_A_03_CSMS", dict(profile=1, password="WrongPassword-0123456789")),
-    ("TC_A_04_CSMS", dict(profile=2, password=OLD_PASSWORD)),
-    ("TC_A_07_CSMS", dict(profile=3, client="client", client_ca=True)),
-    ("TC_A_08_CSMS", dict(profile=3, client="bad_client", client_ca=True)),
-    ("TC_A_09_CSMS", dict(profile=1, password=OLD_PASSWORD)),
-    ("TC_A_10_CSMS", dict(profile=1, password=OLD_PASSWORD)),
     ("TC_A_11_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
-    ("TC_B_58_CSMS", dict(profile=0, charger={"offered_subprotocols": ["ocpp0.12"]})),
 ]
 
 
@@ -749,6 +775,6 @@ def test_mini_csms_signed_certificate_carries_the_configured_ocsp_url(tmp_path):
 def test_suite_201_status_counts():
     from collections import Counter
     assert len(CASES) == 251
-    assert Counter(c.status for c in CASES) == {"covered": 226, "partial": 12, "not_supported": 13}
+    assert Counter(c.status for c in CASES) == {"covered": 235, "partial": 3, "not_supported": 13}
     assert {c.id: c.status for c in CASES if c.id in ("TC_M_26_CSMS", "TC_M_28_CSMS")} == {
         "TC_M_26_CSMS": "not_supported", "TC_M_28_CSMS": "not_supported"}

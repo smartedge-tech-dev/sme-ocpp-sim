@@ -52,7 +52,8 @@ def test_model_boot_case_16():
 def test_model_await_csms_case():
     m = diagram.to_model(load_file(CERT / "2.0.1" / "TC_A_09_CSMS.yaml"))
     assert m["participants"][0] == {"id": "operator", "label": "Operator", "kind": "operator"}
-    trig, call, answer = m["items"][1:4]
+    i = next(i for i, x in enumerate(m["items"]) if x["kind"] == "trigger")  # after set_connection / online
+    trig, call, answer = m["items"][i:i + 3]
     assert trig["kind"] == "trigger" and (trig["from"], trig["to"]) == ("operator", "csms")
     assert trig["label"].startswith("trigger: From the CSMS: send SetVariables to CP1")
     assert call["kind"] == "call" and call["to"] == "station:CP1"

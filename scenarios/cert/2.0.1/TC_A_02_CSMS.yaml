@@ -5,6 +5,13 @@ name: TC_A_02_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (security): Basic auth, wrong username. OCPPSim''s own steps, not an OCA test.'
 params:
   cp: CP1
+  security_profile: ''
+  csms_url: ''
+  password: ''
+  ca_file: ''
+  client_cert_file: ''
+  client_key_file: ''
+  wrong_user: OCPPSim-not-the-station-id
   tag: TAG1
   reply_within: 30s
   operator_within: 10m
@@ -13,6 +20,16 @@ tracks:
 - name: precheck
   charger: ${cp}
   steps:
+  # the station settings of the case (empty = keep the charger's own)
+  - do: set_connection
+    connection:
+      security_profile: ${security_profile}
+      csms_url: ${csms_url}
+      password: ${password}
+      ca_file: ${ca_file}
+      client_cert_file: ${client_cert_file}
+      client_key_file: ${client_key_file}
+      basic_auth_user: ${wrong_user}
   - expect_not:
       dir: tx
       action: BootNotification
@@ -23,3 +40,17 @@ tracks:
         connect_failure:
           in: [unauthorized, forbidden]
     within: ${reply_within}
+  # positive control: the station id as username is accepted
+  - do: set_connection
+    connection:
+      basic_auth_user: ${cp}
+  - do: connect
+  - expect:
+      frame:
+        dir: tx
+        action: BootNotification
+      then:
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: 2m

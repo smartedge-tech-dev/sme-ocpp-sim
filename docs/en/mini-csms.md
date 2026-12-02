@@ -150,3 +150,7 @@ Configuration fields: [mini_csms](configuration.md#mini_csms). HTTP routes: [Min
 ## Security profile upgrade (1.6 A05)
 
 With `tls.client_ca_file` and `tls.client_cert: optional` one `wss://` endpoint serves profile 2 (Basic Auth) and profile 3 (client certificate; it skips the Basic Auth check). With the default `client_cert: required` and `auth.basic` a station needs both the certificate and a valid password. The certificate's CN is not compared with the station id. The profile tracked per station is meaningful only with `auth.basic`: `wss://` without an Authorization header counts as profile 0 (3 with a client certificate). `refuse_profile_downgrade: true` refuses (HTTP 401) a station that comes back with a lower profile than the highest one it was accepted with before (A05.FR.09), the CSMS behaviour TC_083_CSMS checks.
+
+## Plain listener next to TLS (`plain_port`, v0.8)
+
+With `tls`, `plain_port` opens a second plain `ws://` listener (0 = any free port). It shares the station state (sessions, passwords, the `refuse_profile_downgrade` memory) with the TLS listener, so a station can move between security profile 0 / 1 and 2 / 3 on one Mini CSMS (1.6 TC_083, 2.0.1 TC_A_19). Ignored without `tls`.

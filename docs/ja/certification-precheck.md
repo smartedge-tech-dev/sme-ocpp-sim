@@ -22,7 +22,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 | `not_covered` | シナリオなし（理由を記載） |
 | `not_supported` | 恒久的に対象外（ISO 15118 / V2G、TLS 1.2 未満）。シナリオなし |
 
-スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 70、partial 7、not covered 0、not supported 0。プロファイル：`core`、`cache`、
+スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 75、partial 2、not covered 0、not supported 0。プロファイル：`core`、`cache`、
 `local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
 v0.8 から、シナリオ自身が操作 `set_variable` で充電器をそのケース向けに準備します：TC_007_CSMS は
 LocalPreAuthorize / AuthorizationCacheEnabled を設定し、失敗ケースはシミュレータ専用スイッチ（component `OCPPSim`、
@@ -35,22 +35,19 @@ LocalPreAuthorize / AuthorizationCacheEnabled を設定し、失敗ケースは�
 （SignedUpdateFirmware）は covered。以下は partial のままです。シナリオは充電器の接続設定（起動時に決まる）を
 変更できず、これらのケースはまさにその設定を扱うためです：
 
+v0.8：シナリオ操作 `set_connection` がステーションの接続 / セキュリティ設定を `--param` の値（`security_profile`、`csms_url`、`password`、`ca_file`、`client_cert_file` / `client_key_file`、ケースにより `wrong_user`、`wrong_password`、`bad_client_cert_file` / `bad_client_key_file`、`offered_subprotocols`。空 = 充電器自身の設定のまま）で実行時に切り替えるので、TC_073/085/086/087/088_CSMS（1.6）と TC_A_01/02/03/04/07/08/09/10_CSMS・TC_B_58_CSMS（2.0.1）は covered。拒否系のケースは同じ実行内で肯定側の確認（正しいユーザー名 / パスワード / 証明書 / サブプロトコル一覧）も行います。pre-check 実行は次のケースの前に充電器自身の設定へ戻します。partial のまま：TC_074_CSMS / TC_A_11_CSMS（プロファイル 3 再接続での更新済みクライアント証明書が Mini CSMS 相手ではまだ完走しない）、TC_083_CSMS / TC_A_19_CSMS（プロファイル 2 / 3 への引き上げには先に CSMS ルート証明書 / クライアント証明書の導入が必要で、まだシナリオにない）、TC_M_24_CSMS（SignCertificate で発行したステーション証明書への GetCertificateStatus に Mini CSMS 実行がまだ応答しない）。
+
 | ケース | partial の理由 |
 |---|---|
-| TC_073_CSMS | `security_profile` 1 または 2 と、CSMS が知っている `password` で起動した充電器が必要。CSMS は再接続時に新しい AuthorizationKey を受け入れる必要があります |
 | TC_074_CSMS | `security_profile` 3 と CSMS が信頼するクライアント証明書が必要。CSMS は CSR に署名し、再接続時に更新後の証明書を受け入れる必要があります |
 | TC_083_CSMS | 2 -> 3 の引き上げには、SignCertificate で更新したクライアント証明書を持つプロファイル 2 の充電器と、その後古いプロファイルを拒否する CSMS が必要です（Mini CSMS の `tls.client_cert: optional`、`refuse_profile_downgrade: true`。テスト済み）。1 -> 2 の引き上げには同じ CSMS の `wss://` URL を持つ `security_profile_urls` が必要ですが、Mini CSMS は `ws://` か `wss://` のどちらか一つの口しか持たないため、Mini CSMS では実行しません |
-| TC_085_CSMS | `security_profile` 1 または 2 と、CSMS に登録した充電器のパスワードが必要。シミュレータは Authorization ヘッダなしの接続を先に試しません |
-| TC_086_CSMS | `security_profile` 2 または 3：`wss://` URL と、CSMS のサーバ証明書を信頼する `ca_file` が必要 |
-| TC_087_CSMS | `security_profile` 3：CSMS が信頼する `client_cert_file` / `client_key_file` が必要 |
-| TC_088_CSMS | `offered_subprotocols: [ocpp0.1]` が必要（CSMS は接続を拒否する必要があり、ネットワーク障害とは `connect_failure` で区別） |
 
 TC_053_CSMS（予約）は v0.8 から covered です：CSMS は `child_tag` の Authorize に予約タグを parentIdTag として返す
 必要があります（CSMS 側のデータ）。Mini CSMS は `authorize.groups` のタグにそう応答します（例 `{CHILD-TAG: TAG1}`）。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション
 （TC_037_1 / TC_037_3 / TC_039、`AllowOfflineTxForUnknownId` はシナリオが設定）は covered です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 226、partial 12、not covered 0、not supported 13（[38 ケース](#cert-201-gaps) 参照）。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 235、partial 3、not covered 0、not supported 13（[38 ケース](#cert-201-gaps) 参照）。
 機能ブロック別（covered / partial / not supported）：
 
 | ブロック | プロファイル | Covered | Partial | Not supported |
@@ -102,20 +99,20 @@ v0.8 より前は partial 27、not covered 11 でした。1 行ずつ、現在�
 
 | ケース | 現在 | 理由 / 方法 |
 |---|---|---|
-| TC_A_01_CSMS | partial | 充電器の `security_profile` 1 / 2 と、CSMS に登録したそのパスワード |
-| TC_A_02_CSMS | partial | 充電器 ID 以外の `basic_auth_user` |
-| TC_A_03_CSMS | partial | CSMS が受け付けない充電器パスワード |
-| TC_A_04_CSMS | partial | `wss://` の url と、CSMS のサーバー証明書を信頼する `ca_file` |
+| TC_A_01_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: 充電器の `security_profile` 1 / 2 と、CSMS に登録したそのパスワード |
+| TC_A_02_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: 充電器 ID 以外の `basic_auth_user` |
+| TC_A_03_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: CSMS が受け付けない充電器パスワード |
+| TC_A_04_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: `wss://` の url と、CSMS のサーバー証明書を信頼する `ca_file` |
 | TC_A_06_CSMS | 非対応 | TLS 1.2 未満（恒久的に対象外） |
-| TC_A_07_CSMS | partial | CSMS が信頼するクライアント証明書でのプロファイル 3 |
-| TC_A_08_CSMS | partial | CSMS が拒否すべきクライアント証明書でのプロファイル 3 |
-| TC_A_09_CSMS | partial | プロファイル 1 / 2（充電器パスワード） |
-| TC_A_10_CSMS | partial | プロファイル 1 / 2（充電器パスワード） |
+| TC_A_07_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: CSMS が信頼するクライアント証明書でのプロファイル 3 |
+| TC_A_08_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: CSMS が拒否すべきクライアント証明書でのプロファイル 3 |
+| TC_A_09_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: プロファイル 1 / 2（充電器パスワード） |
+| TC_A_10_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: プロファイル 1 / 2（充電器パスワード） |
 | TC_A_11_CSMS | partial | プロファイル 3。CSMS が CSR に署名 |
 | TC_A_12_CSMS | 非対応 | ISO 15118 の V2G 証明書（恒久的に対象外） |
 | TC_A_19_CSMS | partial | 1 段上のプロファイルのエンドポイントと、旧プロファイルを拒否する CSMS |
 | TC_B_44_CSMS | covered | シナリオがステーションを SetNetworkProfile に `Failed` を返す設定にする（`impair`） |
-| TC_B_58_CSMS | partial | 充電器設定の `offered_subprotocols: [ocpp0.12]`（接続の設定） |
+| TC_B_58_CSMS | covered | v0.8: `set_connection` が `--param` の値で設定: 充電器設定の `offered_subprotocols: [ocpp0.12]`（接続の設定） |
 | TC_C_08_CSMS | covered | シナリオが AuthCacheCtrlr.Enabled と AuthCtrlr.LocalPreAuthorize を設定（`set_variable`） |
 | TC_C_39_CSMS | covered | CSMS が `tag` と `group_tag` を同じグループで持つこと。2 回目の応答は同じ groupIdToken であること（`save`） |
 | TC_C_50/51/52_CSMS | 非対応 | ISO 15118（恒久的に対象外） |

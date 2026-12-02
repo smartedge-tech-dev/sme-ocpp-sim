@@ -45,6 +45,27 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _conn(tc: str, port: int):
+    """Mini CSMS settings, ``--param`` values and the charger's first url of the cases that set the station's
+    connection with ``do: set_connection`` (v0.8): the charger starts with no credentials; the scenario switches."""
+    wss, plain = f"wss://127.0.0.1:{port}/ocpp", _free_port()
+    basic = {"auth": {"basic": True, "credentials": [{"id": "CP1", "password": OLD_PASSWORD}]}}
+
+    def tls(**k):
+        return {"tls": {"cert_file": PKI["server"], "key_file": PKI["server_key"], **k}}
+    ca = {"client_ca_file": PKI["ca"]}
+    p1 = {"security_profile": "1", "password": OLD_PASSWORD}
+    p2 = {"security_profile": "2", "password": OLD_PASSWORD, "csms_url": wss, "ca_file": PKI["ca"]}
+    p3 = {"security_profile": "3", "csms_url": wss, "ca_file": PKI["ca"], "client_cert_file": PKI["client"],
+          "client_key_file": PKI["client_key"]}
+    table = {
+        "TC_073_CSMS": (basic, p1), "TC_085_CSMS": (basic, p1), "TC_086_CSMS": ({**basic, **tls()}, p2),
+        "TC_087_CSMS": (tls(**ca), p3),
+    }
+    mini, params, *url = table.get(tc, ({}, {}))
+    return mini, params, (url[0] if url else None)
+
+
 def _cfg(port: int, **mini) -> dict:
     return {
         "simulation": {"time_scale": 3600},
@@ -230,9 +251,15 @@ def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, pre=Non
 @pytest.mark.parametrize("case", COVERED_16, ids=[c.id for c in COVERED_16])
 def test_covered_case_runs_green_against_mini_csms(case):
     sc = cert.scenario_of(case, CERT)
+    port = _free_port()
+    mini, params, url = _conn(case.id, port)
     cert.apply_params(sc, {"operator_within": "20s", "heartbeat_within": "20s", "firmware_within": "20s",
-                           "expire_within": "20s", "offline_for": "2s"}, strict=False)
-    v = asyncio.run(_run_case(_free_port(), **MINI.get(case.id, {}))(sc))
+                           "expire_within": "20s", "offline_for": "2s", "refuse_within": "3s", **params},
+                      strict=False)
+    cfg = _cfg(port, **{**MINI.get(case.id, {}), **mini})
+    if url:
+        cfg["csms_defaults"]["url"] = url
+    v = asyncio.run(_run_case(port, cfg=cfg)(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
@@ -262,7 +289,7 @@ def test_suite_cli_counts_skipped_cases_in_verdict_and_junit(tmp_path, monkeypat
     """Through the CLI: a profile mixing a covered case (no CSMS CALL needed) with partial / not_covered ones."""
     root = tmp_path / "cert"
     (root / "1.6").mkdir(parents=True)
-    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_088_CSMS")]
+    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_083_CSMS")]
     assert sorted(c.status for c in picked) == ["covered", "partial"]
     for c in picked:
         if c.file:
@@ -319,7 +346,7 @@ def test_partial_cases_load_and_expand_but_are_not_run():
         return {"result": "pass", "wall_s": 0.1, "steps": []}
     v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["security"], root=CERT))
     assert ran == [c.id for c in CASES_16 if c.profile == "security" and c.status == "covered"]
-    assert next(c for c in v["cases"] if c["id"] == "TC_073_CSMS")["result"] == "skipped"
+    assert next(c for c in v["cases"] if c["id"] == "TC_083_CSMS")["result"] == "skipped"
     skipped = sum(c.profile == "security" and c.status != "covered" for c in CASES_16)
     assert ET.fromstring(cert.suite_junit(v)).find("testsuite").get("skipped") == str(skipped)
 
@@ -423,27 +450,6 @@ def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client:
     return cfg
 
 
-SECURITY = [
-    ("TC_073_CSMS", dict(profile=1, password=OLD_PASSWORD)),
-    ("TC_074_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
-    ("TC_085_CSMS", dict(profile=1, password=OLD_PASSWORD)),
-    ("TC_086_CSMS", dict(profile=2, password=OLD_PASSWORD)),
-    ("TC_087_CSMS", dict(profile=3, client="client", client_ca=True)),
-    ("TC_088_CSMS", dict(profile=0, charger={"offered_subprotocols": ["ocpp0.1"]})),
-]
-
-
-@pytest.mark.parametrize("tc, settings", SECURITY, ids=[s[0] for s in SECURITY])
-def test_partial_security_case_runs_green_with_its_settings(tc, settings):
-    case = next(c for c in CASES_16 if c.id == tc)
-    assert case.status == "partial"
-    sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, {"operator_within": "20s", "refuse_within": "5s"}, strict=False)
-    port = _free_port()
-    v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
-    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
-
-
 def test_mini_csms_without_signing_makes_077_fail():
     """Without mini_csms.signing the CSMS rejects SignCertificate, so TC_077_CSMS fails."""
     sc = cert.scenario_of(next(c for c in CASES_16 if c.id == "TC_077_CSMS"), CERT)
@@ -500,6 +506,22 @@ def test_secure_maintenance_answers_and_triggers():
     assert r1["status"] == "Accepted" and r1["filename"].startswith("CP1_DiagnosticsLog_")
     assert r2["status"] == "AcceptedCanceled"
     assert t1 == {"status": "Accepted"} and f1 == {"status": "Accepted"} and t2 == {"status": "Accepted"}
+
+SECURITY = [
+    ("TC_074_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
+]
+
+
+@pytest.mark.parametrize("tc, settings", SECURITY, ids=[s[0] for s in SECURITY])
+def test_partial_security_case_runs_green_with_its_settings(tc, settings):
+    case = next(c for c in CASES_16 if c.id == tc)
+    assert case.status == "partial"
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, {"operator_within": "20s", "refuse_within": "5s"}, strict=False)
+    port = _free_port()
+    v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+
 
 # ------------------------------------------------------------------ TC_083_CSMS: SecurityProfile upgrade (A05)
 

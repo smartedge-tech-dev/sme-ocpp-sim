@@ -21,7 +21,7 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 | `not_covered` | 无场景（附原因） |
 | `not_supported` | 永久不在范围内（ISO 15118 / V2G、低于 1.2 的 TLS）；无场景 |
 
-套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 70、partial 7、not covered 0、not supported 0。Profile：`core`、`cache`、
+套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 75、partial 2、not covered 0、not supported 0。Profile：`core`、`cache`、
 `local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
 自 v0.8 起，场景自己用操作 `set_variable` 为该用例准备充电桩：TC_007_CSMS 设置 LocalPreAuthorize /
 AuthorizationCacheEnabled，失败类用例设置模拟器专用开关（component `OCPPSim`，结束时复原）：TC_044_2_CSMS
@@ -32,22 +32,19 @@ AuthorizationCacheEnabled，失败类用例设置模拟器专用开关（compone
 TC_079_CSMS（GetLog）与 TC_080_CSMS（SignedUpdateFirmware）为 covered。以下仍为 partial：场景无法修改充电桩的连接
 设置（启动时即确定），而这些用例考察的正是这些设置：
 
+v0.8：场景操作 `set_connection` 在运行时按 `--param` 的值（`security_profile`、`csms_url`、`password`、`ca_file`、`client_cert_file` / `client_key_file`，按用例还有 `wrong_user`、`wrong_password`、`bad_client_cert_file` / `bad_client_key_file`、`offered_subprotocols`；空 = 保留充电桩自己的设置）切换充电桩的连接 / 安全设置，因此 TC_073/085/086/087/088_CSMS（1.6）与 TC_A_01/02/03/04/07/08/09/10_CSMS、TC_B_58_CSMS（2.0.1）为 covered；拒绝类用例在同一次运行中也做正向对照（正确的用户名 / 密码 / 证书 / 子协议列表）。pre-check 运行会在下一个用例前恢复充电桩自己的设置。仍为 partial：TC_074_CSMS / TC_A_11_CSMS（profile 3 重连时使用更新后的客户端证书，对 Mini CSMS 尚未跑通）、TC_083_CSMS / TC_A_19_CSMS（升级到 profile 2 / 3 需要先安装 CSMS 根证书 / 客户端证书，场景中尚未包含）、TC_M_24_CSMS（Mini CSMS 运行尚未对 SignCertificate 签发的充电桩证书应答 GetCertificateStatus）。
+
 | 用例 | 仍为 partial 的原因 |
 |---|---|
-| TC_073_CSMS | 需要以 `security_profile` 1 或 2、且 CSMS 已知的 `password` 启动的充电桩；CSMS 必须在重连时接受新的 AuthorizationKey |
 | TC_074_CSMS | 需要 `security_profile` 3 和 CSMS 信任的客户端证书；CSMS 为 CSR 签名，并必须在重连时接受更新后的证书 |
 | TC_083_CSMS | 2 -> 3 升级需要通过 SignCertificate 更新过客户端证书的 Profile 2 充电桩，以及之后拒绝旧 Profile 的 CSMS（Mini CSMS 的 `tls.client_cert: optional`、`refuse_profile_downgrade: true`；已测试）。1 -> 2 升级需要指向同一 CSMS 的 `wss://` 地址的 `security_profile_urls`；Mini CSMS 只有一个入口，`ws://` 或 `wss://` 二选一，因此不在 Mini CSMS 上运行 |
-| TC_085_CSMS | 需要 `security_profile` 1 或 2，且充电桩密码已在 CSMS 登记；模拟器不会先尝试不带 Authorization 头的连接 |
-| TC_086_CSMS | 需要 `security_profile` 2 或 3：`wss://` 地址和信任 CSMS 服务器证书的 `ca_file` |
-| TC_087_CSMS | 需要 `security_profile` 3：CSMS 信任的 `client_cert_file` / `client_key_file` |
-| TC_088_CSMS | 需要 `offered_subprotocols: [ocpp0.1]`（CSMS 必须拒绝连接；通过 `connect_failure` 与网络故障区分） |
 
 TC_053_CSMS（预约）自 v0.8 起为 covered：CSMS 必须对 `child_tag` 的 Authorize 返回预约标签作为 parentIdTag（CSMS 侧数据），
 Mini CSMS 对 `authorize.groups` 中的标签如此应答（例如 `{CHILD-TAG: TAG1}`）。
 ConnectionTimeOut（TC_004_2 / TC_011_2）、断电（TC_032_1，场景操作 `power_loss`）和离线交易（TC_037_1 / TC_037_3 /
 TC_039，`AllowOfflineTxForUnknownId` 由场景设置）为 covered。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 226、partial 12、not covered 0、not supported 13（见 [38 个用例](#cert-201-gaps)）。
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 235、partial 3、not covered 0、not supported 13（见 [38 个用例](#cert-201-gaps)）。
 按功能块（covered / partial / not supported）：
 
 | 功能块 | Profile | Covered | Partial | Not supported |
@@ -96,20 +93,20 @@ v0.8 之前为 partial 27 个、not covered 11 个。每行一个，列出当前
 
 | 用例 | 当前 | 原因 / 做法 |
 |---|---|---|
-| TC_A_01_CSMS | partial | 充电桩的 `security_profile` 1 / 2，以及在 CSMS 登记的密码 |
-| TC_A_02_CSMS | partial | 与充电桩 ID 不同的 `basic_auth_user` |
-| TC_A_03_CSMS | partial | CSMS 不接受的充电桩密码 |
-| TC_A_04_CSMS | partial | `wss://` url 以及信任 CSMS 服务器证书的 `ca_file` |
+| TC_A_01_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: 充电桩的 `security_profile` 1 / 2，以及在 CSMS 登记的密码 |
+| TC_A_02_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: 与充电桩 ID 不同的 `basic_auth_user` |
+| TC_A_03_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: CSMS 不接受的充电桩密码 |
+| TC_A_04_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: `wss://` url 以及信任 CSMS 服务器证书的 `ca_file` |
 | TC_A_06_CSMS | 不支持 | TLS 1.2 以下（永久不在范围内） |
-| TC_A_07_CSMS | partial | 使用 CSMS 信任的客户端证书的 profile 3 |
-| TC_A_08_CSMS | partial | 使用 CSMS 应拒绝的客户端证书的 profile 3 |
-| TC_A_09_CSMS | partial | profile 1 / 2（充电桩密码） |
-| TC_A_10_CSMS | partial | profile 1 / 2（充电桩密码） |
+| TC_A_07_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: 使用 CSMS 信任的客户端证书的 profile 3 |
+| TC_A_08_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: 使用 CSMS 应拒绝的客户端证书的 profile 3 |
+| TC_A_09_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: profile 1 / 2（充电桩密码） |
+| TC_A_10_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: profile 1 / 2（充电桩密码） |
 | TC_A_11_CSMS | partial | profile 3；由 CSMS 签发 CSR |
 | TC_A_12_CSMS | 不支持 | ISO 15118 V2G 证书（永久不在范围内） |
 | TC_A_19_CSMS | partial | 更高一级 profile 的端点，以及拒绝旧 profile 的 CSMS |
 | TC_B_44_CSMS | covered | 场景把充电桩设为对 SetNetworkProfile 应答 `Failed`（`impair`） |
-| TC_B_58_CSMS | partial | 充电桩配置中的 `offered_subprotocols: [ocpp0.12]`（连接设置） |
+| TC_B_58_CSMS | covered | v0.8：`set_connection` 按 `--param` 的值设置: 充电桩配置中的 `offered_subprotocols: [ocpp0.12]`（连接设置） |
 | TC_C_08_CSMS | covered | 场景设置 AuthCacheCtrlr.Enabled 与 AuthCtrlr.LocalPreAuthorize（`set_variable`） |
 | TC_C_39_CSMS | covered | CSMS 需把 `tag` 与 `group_tag` 设为同一组；第二次应答必须带相同的 groupIdToken（`save`） |
 | TC_C_50/51/52_CSMS | 不支持 | ISO 15118（永久不在范围内） |

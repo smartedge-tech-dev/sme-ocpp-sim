@@ -52,6 +52,13 @@ from ..rpc.impair import ImpairedSocket, impairment_seed, make_rng
 log = logging.getLogger(__name__)
 
 
+#: ``set_connection`` keys and the :class:`TransportConfig` field each sets (``security_profile`` and
+#: ``security_profile_urls`` are handled on their own).
+CONNECTION_KEYS: Dict[str, Optional[str]] = {
+    "security_profile": None, "csms_url": "csms_url", "password": "password", "basic_auth_user": "username",
+    "client_cert_file": "client_cert_file", "client_key_file": "client_key_file", "ca_file": "ca_file",
+    "offered_subprotocols": "offered_subprotocols", "security_profile_urls": None}
+
 def _drop_key(imp: ImpairmentConfig) -> tuple:
     """The settings of the periodic drop countdown (a change of anything else does not restart it)."""
     return imp.drop_every_s, imp.drop_jitter_s, imp.seed
@@ -211,6 +218,11 @@ class ChargerRuntime:
         self._fallback_failures = 0
         #: The live transport while a run uses an older profile (:meth:`connect_with_profile`); restored at its end.
         self._run_restore: Optional[TransportConfig] = None
+        #: Connection settings before the first ``set_connection`` (transport, url, profile urls); restored by
+        #: :meth:`restore_connection` (the pre-check restore between cases).
+        self._conn_baseline: Optional[tuple] = None
+        #: ``security_profile_urls`` given by ``set_connection``; they win over the config's.
+        self._profile_url_override: Dict[int, str] = {}
         rc = reconnect or ReconnectConfig()
         self._max_retries: Optional[int] = rc.max_retries
         self._backoff = backoff or Backoff(rc.min_s, BACKOFF_FACTOR, rc.max_s, rc.jitter)
@@ -820,12 +832,97 @@ class ChargerRuntime:
         if reconnect:
             self._after_reply(self._reset_done.set)
 
+    # ------------------------------------------------------------ runtime connection settings (set_connection)
+
+    def reconfigure_connection(self, changes: Dict[str, Any], *, reconnect: bool = True) -> bool:
+        """Change the connection / security settings at runtime (scenario op ``set_connection``): the keys of
+        :data:`CONNECTION_KEYS`; ``None`` / ``""`` = unchanged. File paths are resolved like the config's
+        (:meth:`config_file`). ``security_profile`` (0 - 3) drops what the profile does not use (the password for
+        0 / 3, the client certificate for 0 - 2) and must match the result, else ``ValueError``. The first change
+        keeps the old settings for :meth:`restore_connection`. With ``reconnect`` a live session is closed like a
+        simulated drop and reconnects at once: a BootNotification follows when the url or the profile changed
+        (the endpoint differs from the booted one), else the session resumes. True = a session was closed."""
+        unknown = sorted(set(changes) - set(CONNECTION_KEYS))
+        if unknown:
+            raise ValueError(f"unknown connection setting(s) {', '.join(unknown)}")
+        upd: Dict[str, Any] = {}
+        for key, v in changes.items():
+            if v is None or v == "" or key in ("security_profile", "security_profile_urls"):
+                continue
+            if key in ("client_cert_file", "client_key_file", "ca_file"):
+                v = self.config_file(str(v))
+            elif key == "offered_subprotocols":
+                v = [s.strip() for s in v.split(",")] if isinstance(v, str) else [str(s) for s in v]
+                if not v or not all(v):
+                    raise ValueError("offered_subprotocols: give one or more names")
+            elif key == "csms_url":
+                v = str(v)
+                if not v.lower().startswith(("ws://", "wss://")):
+                    raise ValueError(f"csms_url {v!r}: expected ws:// or wss://")
+            else:
+                v = str(v)
+            upd[CONNECTION_KEYS[key]] = v
+        profile = changes.get("security_profile")
+        if profile is not None and profile != "":
+            profile = int(profile)
+            if not 0 <= profile <= 3:
+                raise ValueError(f"security_profile {profile}: expected 0 - 3")
+            if profile in (0, 3):
+                upd["password"] = None
+            if profile < 3:
+                upd["client_cert_file"] = upd["client_key_file"] = None
+        else:
+            profile = None
+        new = dataclasses.replace(self.transport, **upd)
+        if (new.client_cert_file is None) != (new.client_key_file is None):
+            raise ValueError("client_cert_file and client_key_file go together")
+        if profile is not None and new.security_profile != profile:
+            raise ValueError(f"these settings give security profile {new.security_profile}, not {profile} "
+                             "(0 / 1: ws://, 2 / 3: wss://; 1 / 2 need a password, 3 a client certificate)")
+        urls = {int(k): str(u) for k, u in (changes.get("security_profile_urls") or {}).items() if u}
+        for k, u in urls.items():
+            if not 1 <= k <= 3 or not u.lower().startswith("wss://" if k >= 2 else "ws://"):
+                raise ValueError(f"security_profile_urls {k}: {u} does not fit")
+        if self._conn_baseline is None:
+            self._conn_baseline = (self.transport, self.csms_url, dict(self._profile_url_override))
+        self.transport, self.csms_url = new, new.csms_url
+        self._profile_url_override.update(urls)
+        self._profile_fallback = None
+        self._run_restore = None
+        self._remember_profile()
+        self._lifecycle("connection_changed", {"profile": new.security_profile, "url": new.csms_url})
+        if reconnect and self.connected:
+            self.drop("close", 0.0)
+            return True
+        return False
+
+    def restore_connection(self) -> bool:
+        """Back to the settings before the first :meth:`reconfigure_connection` (reconnecting a live session);
+        False when nothing was changed."""
+        if self._conn_baseline is None:
+            return False
+        (self.transport, self.csms_url, self._profile_url_override), self._conn_baseline = self._conn_baseline, None
+        self._profile_fallback = None
+        self._run_restore = None
+        self._remember_profile()
+        self._lifecycle("connection_changed", {"profile": self.transport.security_profile, "restored": True})
+        if self.connected:
+            self.drop("close", 0.0)
+        return True
+
+    async def wait_session_down(self, timeout: float) -> None:
+        try:
+            await asyncio.wait_for(self._session_down.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+
     # ------------------------------------------------------------ security profile upgrade (1.6 A05)
 
     def security_profile_url(self, profile: int) -> Optional[str]:
         """The CSMS url for ``profile``: ``security_profile_urls`` of the config, else the current url when its
         scheme fits (ws:// for 1, wss:// for 2 / 3); ``None`` = no usable url."""
-        url = (getattr(self.cfg, "security_profile_urls", None) or {}).get(profile) or self.transport.csms_url
+        url = (self._profile_url_override.get(profile)
+               or (getattr(self.cfg, "security_profile_urls", None) or {}).get(profile) or self.transport.csms_url)
         return url if url.lower().startswith("wss://" if profile >= 2 else "ws://") else None
 
     def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None, *,
