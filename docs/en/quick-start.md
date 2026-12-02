@@ -109,8 +109,8 @@ token, anyone who can reach the port can drive the simulator.
   Mini CSMS start / stop, errors). Open it for the list, filter by level and export the visible events as CSV.
   The frame log above is unchanged.
 - **Behavior editor**: **Behaviors** at the bottom of the charger detail lists the charger's
-  [behavior channels](configuration.md#behaviors) (for OCPP 2.1 also
-  `grid_frequency_hz`, and `ev_discharge_w.<evseId>` for each EVSE) with the behavior on each. **Edit** opens the
+  [behavior channels](configuration.md#behaviors) (`grid_frequency_hz`, OCPP 2.1 only, and
+  `ev_discharge_w.<evseId>` for each EVSE, any version) with the behavior on each. **Edit** opens the
   behavior dialog: pick a type and fill in its parameters (or use the advanced text mode); **Apply** sets it, the
   type *none* removes it. The edit reloads that charger (it reconnects; passwords are kept) and marks the
   configuration unsaved; File > Save writes it to the file.

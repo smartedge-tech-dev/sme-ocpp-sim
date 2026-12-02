@@ -27,6 +27,17 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 | POST | `/api/devices/{id}/duplicate` | 复制充电桩（ID 递增） |
 | DELETE | `/api/devices/{id}` | 删除充电桩；应答带有 `undo` token |
 | POST | `/api/undo/{token}` | 撤销删除（仅一次）：只恢复配置，应答 `{"ok": true, "runtime_restored": false}`；充电桩以新的运行时状态重新连接。未知或已用过的 token 为 `404`，ID 已被占用时为 `409` |
+| GET | `/api/chargers/{id}/behaviors` | 充电桩的 behavior 通道及各通道当前的 behavior：`{"channels": [{"channel": "ev_discharge_w.1", "behavior": {...} 或 null}, ...]}`（见 [behaviors](configuration.md#behaviors)） |
+| GET | `/api/devices/{id}/behavior-targets` | 可设置 behavior 的通道：`{"points": ["ev_discharge_w.1", ...]}`（`grid_frequency_hz` 仅 OCPP 2.1） |
+| PUT | `/api/devices/{id}/points/{channel}/behavior` | 设置 behavior：`{"behavior": spec}` 或 `{"yaml": text}`；`null`、`{}` 或类型 `none` 表示删除。通过重新加载生效（充电桩会重连），只有 `POST /api/config/save` 才写入文件；未知通道为 `404`，spec 无效或 replay 文件不存在为 `400` |
+
+`PUT /api/config` 的请求体无法解析或校验失败时返回 `400`，每个错误一行带位置的说明（YAML 行号、以 `id` 指明的条目、未知键的 "did you mean"），配置保持不变：
+
+```json
+{"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
+```
+
+`detail` 与 `error` 是同一字符串（各行以 `; ` 连接），`errors` 每个错误一个字符串，`error_details` 每个错误一个对象，含 `sheet`（固定为 `config`）、`message`、`path` 和 `line`（未知时省略）。
 
 密码始终以 `********` 返回；原样发回掩码会保留已保存的密码。由于 PUT 整项替换，省略 `password` 表示没有密码。
 

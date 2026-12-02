@@ -65,20 +65,38 @@ def default_config_path() -> Optional[Path]:
     into the package, the source tree or the temporary extraction directory of the exe (``sys._MEIPASS``, #27).
     An existing user file is never overwritten. ``None`` when there is neither a user file nor a bundled demo.
     The directory is shared with the user templates (``templates/``, :func:`.templates_builtin.user_data_dir`).
-    When that file cannot be created (home directory not writable), prints why and exits with status 2.
+    When that file cannot be created (home directory not writable, or no home directory at all), prints why and
+    exits with status 2.
     """
     from sme_sim_common.config import default_config_path as common_default
 
-    target = Path.home() / f".{APP_NAME}" / USER_CONFIG_NAME
+    try:
+        target = Path.home() / f".{APP_NAME}" / USER_CONFIG_NAME
+    except RuntimeError as e:  # no home directory (common#47)
+        print(f"cannot locate the home directory: {e}; pass -c CONFIG", file=sys.stderr)
+        raise SystemExit(2) from None
     created = not target.exists()
     try:
         user = common_default(APP_NAME, DEFAULT_CONFIG)
     except OSError as e:
         print(f"cannot create {target}: {e.strerror or e}; pass -c CONFIG", file=sys.stderr)
         raise SystemExit(2) from None
+    except RuntimeError as e:  # no home directory (common#47)
+        print(f"cannot locate the home directory: {e}; pass -c CONFIG", file=sys.stderr)
+        raise SystemExit(2) from None
     if created and user.exists():
         log.info("created %s from the bundled %s", user, DEFAULT_CONFIG.name)
     return user if user.exists() else None
+
+
+def config_error_text(e: BaseException, path: Optional[str]) -> str:
+    """A config load error for the console: a located error (``ConfigError``) gets one ``<file>:<line>: ...`` line
+    per error with its did-you-mean hint, as ``PUT /api/config`` reports them."""
+    from sme_sim_common.config_errors import ConfigError
+
+    if isinstance(e, ConfigError):
+        return "\n" + e.text(path)
+    return str(e)
 
 
 def _load_config(path: Optional[str]):
@@ -214,7 +232,7 @@ def scenario_main(argv) -> int:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
     except Exception as e:  # noqa: BLE001 - config errors
-        print(f"config error: {e}", file=sys.stderr)
+        print(f"config error: {config_error_text(e, args.config)}", file=sys.stderr)
         return 2
     if args.cmd == "validate":
         print(f"{args.file}: ok ({len(sc.tracks)} track(s))")
@@ -294,7 +312,7 @@ def _suite_main(args, params) -> int:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
     except Exception as e:  # noqa: BLE001 - config errors
-        print(f"config error: {e}", file=sys.stderr)
+        print(f"config error: {config_error_text(e, args.config)}", file=sys.stderr)
         return 2
     if not any(c.status == "covered" for c in chosen):
         print(f"scenario error: no covered case in selection ({args.suite}"
@@ -524,7 +542,7 @@ def main(argv=None) -> int:
         if path:
             engine.log_event("config", f"config file: {path}")  # also in the web UI event log
     except Exception as e:  # noqa: BLE001
-        print(f"config error: {e}", file=sys.stderr)
+        print(f"config error: {config_error_text(e, path)}", file=sys.stderr)
         return 2
 
     from .web import create_app

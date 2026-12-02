@@ -28,6 +28,17 @@ Connector numbers (`connector` in bodies and paths, `id` of a snapshot connector
 | POST | `/api/devices/{id}/duplicate` | Copy a charger (the id is incremented) |
 | DELETE | `/api/devices/{id}` | Remove a charger; the answer carries an `undo` token |
 | POST | `/api/undo/{token}` | Undo a delete (once): restores the configuration only, answer `{"ok": true, "runtime_restored": false}`; the charger reconnects with a fresh runtime state. `404` for an unknown or used token, `409` when the id is taken again |
+| GET | `/api/chargers/{id}/behaviors` | Behavior channels of a charger and the behavior on each: `{"channels": [{"channel": "ev_discharge_w.1", "behavior": {...} or null}, ...]}` (see [behaviors](configuration.md#behaviors)) |
+| GET | `/api/devices/{id}/behavior-targets` | The channels that take a behavior: `{"points": ["ev_discharge_w.1", ...]}` (`grid_frequency_hz` only for OCPP 2.1) |
+| PUT | `/api/devices/{id}/points/{channel}/behavior` | Set a behavior: `{"behavior": spec}` or `{"yaml": text}`; `null`, `{}` or type `none` removes it. Applied with a reload (the charger reconnects) and written to the file only by `POST /api/config/save`; an unknown channel is `404`, an invalid spec or a missing replay file `400` |
+
+A `PUT /api/config` body that does not parse or validate is answered `400` with one located line per error (YAML line number, the item named by its `id`, "did you mean" for an unknown key) and the configuration is left unchanged:
+
+```json
+{"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
+```
+
+`detail` and `error` are the same string (the lines joined with `; `), `errors` has one string per error and `error_details` one object per error with `sheet` (always `config`), `message`, `path` and `line` (both left out when unknown).
 
 Passwords are always returned as `********`; sending the mask back keeps the stored password. Since a PUT
 replaces the whole item, an omitted `password` means no password.

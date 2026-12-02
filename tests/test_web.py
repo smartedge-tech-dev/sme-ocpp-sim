@@ -328,7 +328,8 @@ def test_config_save_keeps_comments_and_password(setup):
     r = client.post("/api/config/save")
     assert r.status_code == 200 and r.json()["path"] == str(path)
     saved = path.read_text(encoding="utf-8")
-    assert "# comment kept by save" in saved and "s3cret#pw" in saved and "time_scale: 2" in saved
+    assert "# comment kept by save" in saved and "s3cret#pw" in saved
+    assert "time_scale" not in saved  # run-time clock, not a config edit (v0.8 audit)
     assert "s3cret" not in client.get("/api/config").text
 
 

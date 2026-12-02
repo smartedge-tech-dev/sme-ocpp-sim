@@ -26,10 +26,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that changed. Chargers align by `id`, `variables` entries by component / EVSE / connector / variable (and
   instances). A value the model coerces (`HeartbeatInterval: 60` read as `"60"`) and a configuration rebuilt from
   a full dump (settings PATCH, impairments PUT, behavior edits) no longer rewrite lines or spell out defaults. The
-  file's CRLF line ends and UTF-8 BOM are kept. Delete-and-undo now gives back the saved text byte for byte.
+  file's CRLF line ends and UTF-8 BOM are kept. Delete-and-undo restores the deleted charger's text with its comments
+  (byte-for-byte equality with the saved text needs sme-sim-common#28, not in 1.5.1).
 - A `PUT /api/config` body that does not parse or validate answers 400 with one located line per error (YAML line
   number, the item named by `id`, "did you mean" for unknown keys, a hint for unquoted `ON` / `OFF`) and
   `error_details` for the import result dialog (sme-sim-common#23).
+
+- Python API: `config.save_file(path, config, base=None)` merges into `base` (default: the file's current text);
+  `config.check_behavior_file(cid, channel, spec, base_dir)` checks one behavior (a `replay` file must exist);
+  `config.load_file` raises `sme_sim_common.config_errors.ConfigError` (a `ValueError`) for YAML / validation
+  errors; new `config.clock_as_written`.
+
+### Fixed
+
+- Save no longer writes the run-time clock into the file: after run / pause or a time scale change
+  (`POST /api/simulation`) the file keeps its own `simulation.running` / `time_scale` (or leaves them out), as
+  the Web UI already did not count them as unsaved changes.
+- Defaults the file spells out keep their text when a key next to them changes (`tick_seconds: 1` beside a
+  changed `time_scale`, `reconnect: {min_s: 1, max_s: 5}` beside a changed `security_profile`): only values that
+  really changed are rewritten.
+- Whole-number floats are written as ints (`max_power_w: 7400`, `time_scale: 7`, not `7400.0` / `7.0`).
+- A config file that does not parse or validate at startup (`sme-ocpp-sim -c FILE`, also `scenario` / suite runs)
+  prints one `<file>:<line>: <path>: <message>` line per error with a "did you mean" hint for unknown keys, as
+  `PUT /api/config` reports them.
+- Starting without `-c` when there is no home directory at all exits with status 2 and "pass -c CONFIG" instead of
+  a traceback (sme-sim-common#47).
 
 ### Removed
 

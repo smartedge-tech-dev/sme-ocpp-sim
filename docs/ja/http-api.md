@@ -27,6 +27,17 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 | POST | `/api/devices/{id}/duplicate` | 充電器を複製（ID は連番で増加） |
 | DELETE | `/api/devices/{id}` | 充電器を削除。応答に `undo` トークンが付きます |
 | POST | `/api/undo/{token}` | 削除を元に戻す（1 回限り）。復元するのは設定だけで、応答は `{"ok": true, "runtime_restored": false}`。充電器は実行時の状態を新しくして再接続します。未知または使用済みのトークンは `404`、ID がすでに使われていれば `409` |
+| GET | `/api/chargers/{id}/behaviors` | 充電器のビヘイビアチャネルと各チャネルのビヘイビア: `{"channels": [{"channel": "ev_discharge_w.1", "behavior": {...} または null}, ...]}`（[behaviors](configuration.md#behaviors) を参照） |
+| GET | `/api/devices/{id}/behavior-targets` | ビヘイビアを設定できるチャネル: `{"points": ["ev_discharge_w.1", ...]}`（`grid_frequency_hz` は OCPP 2.1 のみ） |
+| PUT | `/api/devices/{id}/points/{channel}/behavior` | ビヘイビアを設定: `{"behavior": spec}` または `{"yaml": text}`。`null`、`{}`、タイプ `none` で削除。再読み込みで適用され（充電器は再接続）、ファイルへは `POST /api/config/save` のときだけ書き込まれます。未知のチャネルは `404`、不正な spec や存在しない replay ファイルは `400` |
+
+`PUT /api/config` のボディが解析または検証に失敗すると、エラーごとに位置付きの 1 行（YAML の行番号、`id` で示した項目、未知のキーには "did you mean"）を付けて `400` を返し、設定は変更されません:
+
+```json
+{"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
+```
+
+`detail` と `error` は同じ文字列（各行を `; ` で連結）、`errors` はエラーごとの文字列、`error_details` はエラーごとのオブジェクトで、`sheet`（常に `config`）、`message`、`path`、`line`（不明な場合は省略）を持ちます。
 
 パスワードは常に `********` で返します。マスクのまま送り返すと保存済みのパスワードが維持されます。PUT は項目全体を
 置き換えるため、`password` を省略するとパスワードなしになります。

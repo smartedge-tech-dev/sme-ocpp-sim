@@ -22,8 +22,10 @@ inside the same charger - are kept. A removed charger goes together with the com
 ``chargers`` / ``mini_csms.auth.credentials`` items are aligned by ``id``, ``variables`` entries by their compound
 key (:data:`YAML_IDENTITY_KEYS`). The data is :func:`yaml_data` (``exclude_defaults``: defaults are not spelled
 out; a templated charger writes only its overrides of the template, :class:`ChargerConfig` serializer), and what
-counts as changed is decided on :func:`normalize_data` of the old and new data, so a value the model coerces
-(``HeartbeatInterval: 60`` read as ``"60"``) or a default the file spells out keeps its text.
+counts as changed is decided leaf by leaf on :func:`normalize_data` (full dump) of the old and new data, so a value
+the model coerces (``HeartbeatInterval: 60`` read as ``"60"``) or a default the file spells out keeps its text, also
+when a sibling key changes. Whole-number floats are written as ints. The run-time clock (``simulation.running`` /
+``time_scale``) is put back to the base text's values before a save or re-render (:func:`clock_as_written`).
 :data:`PASSWORD_MASK` is the mask placeholder: a masked password keeps the stored one and never reaches the file.
 When the merged text cannot be verified (or the base is empty / JSON / not a mapping) the plain dump is written and
 comments are lost.
@@ -36,13 +38,14 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Mapping, NamedTuple, Optional, Tuple, Union
 
 import yaml
 from pydantic import (AfterValidator, BeforeValidator, Discriminator, Field, SerializationInfo, Tag, field_validator,
-                      model_serializer, model_validator)
+                      ValidationError, model_serializer, model_validator)
 from pydantic_core import to_jsonable_python
 from sme_sim_common.config import StrictModel, write_config_text
+from sme_sim_common.config_errors import ConfigError, locate_errors
 from sme_sim_common.yaml_merge import merge_yaml_text
 from typing_extensions import Annotated
 
@@ -1224,7 +1227,14 @@ def parse_text(text: str) -> SimConfig:
 
 
 def load_file(path: Union[str, Path]) -> SimConfig:
-    config = parse_text(Path(path).read_text(encoding="utf-8"))
+    """Load and validate a config file. A YAML syntax or validation error raises
+    :class:`~sme_sim_common.config_errors.ConfigError` with one located line per error (line number, path and a
+    did-you-mean hint, as ``PUT /api/config`` answers them); ``ConfigError.text(source)`` prefixes the file."""
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        config = parse_text(text)
+    except (yaml.YAMLError, ValidationError) as e:
+        raise ConfigError(locate_errors(e, text, model=SimConfig)) from e
     check_behavior_files(config, Path(path).resolve().parent)
     return config
 
@@ -1278,11 +1288,12 @@ def _natural(v: Any, coerce: Any) -> Any:
 def yaml_data(config: SimConfig) -> Dict[str, Any]:
     """The data the write-back merges into the text: ``config`` without defaults (``exclude_defaults``, as the
     pre-1.5 block write-back; a templated charger only with its overrides of the template, :class:`ChargerConfig`
-    serializer), config key / variable values as plain YAML scalars where they round-trip (:func:`_natural`).
+    serializer), config key / variable values as plain YAML scalars where they round-trip (:func:`_natural`) and
+    whole-number floats as ints (``max_power_w: 7400``, not ``7400.0``; float fields accept ints).
     Unlike ``config_data`` (``exclude_unset``) this does not spell out defaults when a route rebuilt the config
     from a full ``model_dump()``; a key the text sets to its default explicitly is still kept, since
     :func:`normalize_data` makes it compare equal."""
-    data = config.model_dump(mode="json", exclude_defaults=True)
+    data = _whole_floats_as_int(config.model_dump(mode="json", exclude_defaults=True))
     for c in data.get("chargers", []):
         if isinstance(c.get("config_keys"), dict):
             c["config_keys"] = {k: _natural(v, _key_value) for k, v in c["config_keys"].items()}
@@ -1293,12 +1304,59 @@ def yaml_data(config: SimConfig) -> Dict[str, Any]:
     return data
 
 
+#: Free-form fields whose values are written as given (no whole-number float -> int rewrite).
+_FREE_FORM_KEYS = frozenset({"config_keys", "variables", "behaviors", "params"})
+
+
+def _whole_floats_as_int(data: Any) -> Any:
+    if isinstance(data, float) and data.is_integer():
+        return int(data)
+    if isinstance(data, dict):
+        return {k: v if k in _FREE_FORM_KEYS else _whole_floats_as_int(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_whole_floats_as_int(v) for v in data]
+    return data
+
+
 def normalize_data(data: Any) -> Any:
-    """What the write-back compares (``merge_yaml_text(normalize=...)``): ``data`` validated and dumped without
-    defaults, through the :class:`ChargerConfig` serializer (template overrides only, no ``connectors`` next to
-    ``evses``). Values the model coerces (``HeartbeatInterval: 60`` -> ``"60"``) and spelled-out defaults (a config
-    rebuilt from a full ``model_dump()``) therefore do not count as changed and keep the text as written."""
-    return SimConfig.model_validate(data).model_dump(mode="json", exclude_defaults=True)
+    """What the write-back compares (``merge_yaml_text(normalize=...)``): ``data`` validated and dumped in full
+    (defaults included), through the :class:`ChargerConfig` serializer (template overrides only, no ``connectors``
+    next to ``evses``). The merge then compares leaf by leaf: values the model coerces (``HeartbeatInterval: 60``
+    -> ``"60"``), whole-number floats written as ints and defaults - spelled out by a config rebuilt from a full
+    ``model_dump()``, or by the file itself next to a changed sibling (``tick_seconds: 1`` beside a changed
+    ``time_scale``) - do not count as changed and keep the text as written. A dump without defaults would drop a
+    whole default subtree and make every key below it look changed."""
+    return SimConfig.model_validate(data).model_dump(mode="json")
+
+
+#: ``simulation`` keys :meth:`~sme_sim_common.engine.BaseEngine.set_running` mirrors into the config at run time.
+CLOCK_KEYS = ("running", "time_scale")
+
+
+def clock_as_written(config: SimConfig, base: Optional[str], runtime: Mapping[str, Any]) -> SimConfig:
+    """``config`` with the run-time clock (``simulation.running`` / ``time_scale``, mirrored into the config by
+    ``set_running``) put back to what ``base`` says, or to the default (so it is not written) when ``base`` has
+    none: pause and time scale are not config edits and must not reach the file. A key whose config value differs
+    from the run-time value (``runtime``) was set through the config on purpose and is kept. Same approach as
+    sme-sim-common's ``_clock_as_written`` (common#30)."""
+    try:
+        doc = yaml.safe_load(base or "")
+    except yaml.YAMLError:
+        doc = None
+    written = doc.get("simulation") if isinstance(doc, dict) else None
+    written = written if isinstance(written, dict) else {}
+    sim = config.simulation
+    restore = {k: written.get(k, SimulationConfig.model_fields[k].default) for k in CLOCK_KEYS
+               if k in runtime and getattr(sim, k) == runtime[k]}
+    if not restore:
+        return config
+    try:
+        new_sim = SimulationConfig.model_validate({**sim.model_dump(), **restore})
+    except ValidationError:  # the base text's clock is invalid: keep the config as it is
+        return config
+    if new_sim == sim:
+        return config
+    return config.model_copy(update={"simulation": new_sim})
 
 
 def write_back(text: str, config: SimConfig) -> str:
