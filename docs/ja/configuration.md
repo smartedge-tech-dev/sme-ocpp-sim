@@ -3,6 +3,8 @@
 シミュレーターは 1 つの YAML ファイル（`-c FILE`）を読み込みます。どのブロックも省略可能で、未知のフィールドは
 エラーになります。完全な例は [`configs/demo-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/demo-site.yaml) です。
 
+**ファイルパス**（v0.8）: 設定ファイル内の相対パスはカレントディレクトリではなく設定ファイルのディレクトリ基準です: `ca_file`, `client_cert_file`, `client_key_file`, `meter.signing_key_file` (and the derived `<id>-meter-key.pem`), a behavior's replay `file`, `trace.path`, `mini_csms.tls.*_file`, `mini_csms.signing.*_file`。絶対パスはそのまま使います。ファイルのない設定（テストやコードで作成）はカレントディレクトリ基準です。コマンドラインの `--trace` / `--ca-file` はカレントディレクトリ基準のままです。
+
 ```yaml
 simulation:
   tick_seconds: 1
@@ -242,7 +244,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `custom_triggers` | `[]` | OCPP 2.1 のみ: TriggerMessage `CustomTrigger` で受け付けるカスタムトリガー名（1〜50 文字、カンマなし、重複なし）。CustomizationCtrlr.CustomTriggers として報告し、それぞれ messageId = その名前の DataTransfer を送ります（[メッセージ](messages.md#ocpp-21) を参照）。Excel では `extra` 列 |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 のバッテリー交換: ドライバーが返却バッテリーを挿入する／差し出されたバッテリーを取り出すまでの秒数（ステーション時計。BatterySwapCtrlr.Timeout[In] / [Out] が適用されます。[メッセージ](messages.md#ocpp-21) 参照） |
 | `battery_recharge_s` | `3600` | OCPP 2.1 のバッテリー交換（S04）: 返却バッテリーを SoC 0 から 100 % まで再充電する秒数 |
-| `battery_swap_slots` | `[]` | OCPP 2.1 のみ（S04）: 専用バッテリースロットにする EVSE id。各スロットのバッテリーは自身のトランザクションで充電し、車両はそのスロットを使えません（メッセージの RequestBatterySwap を参照）。スロットがあると TxCtrlr.TxStartPoint / TxStopPoint はステーション全体で `EVConnected` になり（S04.FR.08 / FR.09）、各スロットの EVSE に BatteryCartridge.Available / SoC があります（S04.FR.12）。スロットが 1 つだけだと交換できないため警告をログに出します。空なら交換は空いている任意の EVSE を使い、`battery_recharge_s` が適用されます。設計メモ: S04 は各バッテリースロットを論理 EVSE として扱うため、S04 の充電トランザクション（S04.FR.01〜FR.03、FR.11）には `battery_swap_slots` が必要です。スロットがなければスロットの EVSE もなく、返却バッテリーはトランザクションなしで `battery_recharge_s` に従って再充電します |
+| `battery_swap_slots` | `[]` | OCPP 2.1 のみ（S04）: 専用バッテリースロットにする EVSE id。各スロットのバッテリーは自身のトランザクションで充電し、車両はそのスロットを使えません（メッセージの RequestBatterySwap を参照）。スロットがあると TxCtrlr.TxStartPoint / TxStopPoint はステーション全体で `EVConnected` になり（S04.FR.08 / FR.09）、各スロットの EVSE に BatteryCartridge.Available / SoC があります（S04.FR.12）。スロットが 1 つだけだと交換できないため警告をログに出します。空なら交換は空いている任意の EVSE を使い、`battery_recharge_s` が適用されます。設計メモ: OCPP 2.1 はバッテリー交換ステーションを、各バッテリースロットが論理 EVSE である Charging Station として扱うため（S04 ユースケースの Remark(s)。FR 番号なし）、S04 の充電トランザクション（S04.FR.01〜FR.03、FR.11）には `battery_swap_slots` が必要です。スロットがなければスロットの EVSE もなく、返却バッテリーはトランザクションなしで `battery_recharge_s` に従って再充電します |
 | `template` | なし | 充電器テンプレート（組み込みまたはユーザー。[Excel とテンプレート](excel-templates.md) 参照）。この充電器が設定していないテンプレート項目はテンプレートの値 |
 | `params` | `{}` | `{param}` プレースホルダを持つユーザーテンプレートのパラメータ |
 | `meter_sample_interval_s` | キーの既定値 | `config_keys` で指定していない場合の `MeterValueSampleInterval` の既定値。2.0.1 では `SampledDataCtrlr.TxUpdatedInterval` の初期値 |

@@ -24,6 +24,7 @@ Interpretations (not defined by OCPP)
   created with a new key (mode 0600, written
   atomically; a key file readable by group / others is loaded with a warning). Without the option the key is
   persisted next to the charger's ``client_key_file`` as ``<charger id>-meter-key.pem``, and with neither it lives in memory for the run only.
+  Relative paths are relative to the config file's directory (the working directory without a config file).
 """
 
 from __future__ import annotations
@@ -56,12 +57,16 @@ _OBIS = {"Energy.Active.Import.Register": "1-b:1.8.0", "Energy.Active.Export.Reg
 _TX_PHASE = {"Transaction.Begin": "B", "Transaction.End": "E"}
 
 
-def key_path_for(charger_id: str, signing_key_file: Optional[str], client_key_file: Optional[str]) -> Optional[Path]:
-    """Where the charger's meter key is kept (see the module docstring); ``None`` = memory only."""
+def key_path_for(charger_id: str, signing_key_file: Optional[str], client_key_file: Optional[str],
+                 base_dir: Optional[Path] = None) -> Optional[Path]:
+    """Where the charger's meter key is kept (see the module docstring); ``None`` = memory only. Relative paths are
+    relative to ``base_dir``, the config file's directory (:func:`..config.config_relative`; ``None`` = the cwd)."""
+    from ..config import config_relative
+
     if signing_key_file:
-        return Path(signing_key_file)
+        return Path(str(config_relative(signing_key_file, base_dir)))
     if client_key_file:
-        return Path(client_key_file).with_name(f"{charger_id}-meter-key.pem")
+        return Path(str(config_relative(client_key_file, base_dir))).with_name(f"{charger_id}-meter-key.pem")
     return None
 
 
@@ -168,9 +173,10 @@ class MeterSigner:
         return f"OCMF|{body}|" + json.dumps({"SA": SIGNING_METHOD, "SD": sig.hex()}, separators=(",", ":"))
 
 
-def signer_for(cfg: Any) -> MeterSigner:
-    """The signer of a charger config (``ChargerConfig``; its ``meter`` options)."""
-    path = key_path_for(cfg.id, cfg.meter.signing_key_file, cfg.client_key_file)
+def signer_for(cfg: Any, base_dir: Optional[Path] = None) -> MeterSigner:
+    """The signer of a charger config (``ChargerConfig``; its ``meter`` options); ``base_dir``: see
+    :func:`key_path_for`."""
+    path = key_path_for(cfg.id, cfg.meter.signing_key_file, cfg.client_key_file, base_dir)
     return MeterSigner(load_or_create_key(path), vendor=cfg.vendor, serial=cfg.serial or cfg.id,
                        firmware=cfg.firmware or "")
 

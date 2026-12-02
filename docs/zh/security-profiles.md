@@ -11,7 +11,7 @@ OCPP 1.6 的安全配置文件（Security Profile）通过 `csms_defaults.securi
 | 3 | `wss://`（TLS，校验服务器证书） | TLS 客户端证书（不用 Basic 认证） | `client_cert_file` 和 `client_key_file`，不设 `password`，`wss://` URL |
 
 - **Basic 认证**：用户 ID = 充电桩 ID，密码 = 充电桩的 `password`。因此充电桩 ID 不能包含 `:`（RFC 7617）。
-- **服务器证书**：使用系统信任库校验；设置了 `ca_file`（PEM）时使用它。`verify_tls: false` 可在测试时关闭校验，日志中会输出警告。
+- **服务器证书**：使用系统信任库校验；设置了 `ca_file`（PEM）时使用它（相对路径的 `ca_file` / `client_cert_file` / `client_key_file` 以配置文件所在目录为基准，v0.8）。`verify_tls: false` 可在测试时关闭校验，日志中会输出警告。
 - **敏感信息**：HTTP API 中密码以 `********` 掩码显示，不会写入帧日志；握手的 `Authorization` 头也会从日志输出中去除。
 
 ```yaml

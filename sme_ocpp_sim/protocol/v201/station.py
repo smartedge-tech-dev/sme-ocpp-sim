@@ -400,6 +400,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from ...config import config_relative
 from ...charging import power
 from ...charging.ev import EvModel, Vehicle
 from ...charging.power import PowerState
@@ -669,11 +670,14 @@ class Station201(VersionStation):
     def __init__(self, host: StationHost, *, strict: bool = False) -> None:
         super().__init__(host, strict=strict)
         cfg = self.cfg = host.cfg
+        #: Relative file options of ``cfg`` are relative to the config file's directory (``config_relative``).
+        config_dir = getattr(host, "config_dir", None)
+        files = self._config_file = functools.partial(config_relative, base_dir=config_dir)
         self.ev, self.supply = host.ev, host.supply
         self._adapter = self.adapter_cls(strict=strict)
         #: Signed meter values (``meter.signed``, v0.6 real OCMF signatures): also used for MeterValues outside a
         #: transaction. ``_key_sent``: transactions whose publicKey went out (OncePerTransaction).
-        self.meter_signer = meter_signing.signer_for(cfg) if cfg.meter.signed else None
+        self.meter_signer = meter_signing.signer_for(cfg, config_dir) if cfg.meter.signed else None
         self._key_sent: Dict[str, None] = {}
         #: CSR re-sending (A02.FR.17 - FR.19, v0.6): the running re-send task and whether a CertificateSigned came.
         self._csr_task: Optional[asyncio.Task] = None
@@ -700,8 +704,9 @@ class Station201(VersionStation):
         self.cache = AuthCache(dm.AUTH_CACHE_MAX)
         self.reservations: Dict[int, Reservation] = {}
         #: Security log / events, CA certificates, client certificate (M8).
-        self.security = Security(clock=lambda: self.host.clock(), client_cert_file=cfg.client_cert_file,
-                                 client_key_file=cfg.client_key_file, max_certificates=dm.CERTIFICATE_ENTRIES_MAX,
+        self.security = Security(clock=lambda: self.host.clock(), client_cert_file=files(cfg.client_cert_file),
+                                 client_key_file=files(cfg.client_key_file),
+                                 max_certificates=dm.CERTIFICATE_ENTRIES_MAX,
                                  hash_algorithm=cfg.certificate_hash_algorithm)
         self.security.record(SE.STARTUP_OF_THE_DEVICE, connected=False)
         #: The Device Model (M4); ``ValueError`` when the charger's ``variables`` do not apply.
@@ -744,7 +749,7 @@ class Station201(VersionStation):
         #: Firmware update / log upload (M7).
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
-            verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
+            verify_tls=cfg.verify_tls, ca_file=files(cfg.ca_file),
             send_firmware=self._send_firmware_status, send_log=self._send_log_status,
             busy=lambda: any(e.tx is not None for e in self.evses.values()),
             hold_changed=self._refresh_all,
@@ -2962,7 +2967,7 @@ class Station201(VersionStation):
                 try:
                     data = await transfer.download(job["location"], timeout_s=mc.transfer_timeout_s,
                                                    max_bytes=mc.max_download_bytes, verify_tls=self.cfg.verify_tls,
-                                                   ca_file=self.cfg.ca_file)
+                                                   ca_file=self._config_file(self.cfg.ca_file))
                     break
                 except transfer.TransferError as e:
                     log.warning("%s: PublishFirmware download failed: %s", self.cfg.id, e)

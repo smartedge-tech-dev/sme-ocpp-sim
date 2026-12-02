@@ -41,7 +41,7 @@ from ..charging import power, sharing, thermal
 from ..charging.ev import PRESETS, EvModel, Vehicle
 from ..charging.power import AcSupply, PowerState
 from ..charging.vehicles import VehiclePool, build_pool, stream_rng
-from ..config import POOL, ChargerConfig, ImpairmentConfig, ReconnectConfig
+from ..config import POOL, ChargerConfig, ImpairmentConfig, ReconnectConfig, config_relative
 from ..protocol import base as d
 from ..protocol.registry import get_station_class
 from ..protocol.station import VersionStation
@@ -119,6 +119,10 @@ class ChargerRuntime:
         if ev is None and cfg.session.ev_model not in PRESETS:
             raise ValueError(f"EV model {cfg.session.ev_model!r} is not a preset; pass ev=")
         self.cfg = cfg
+        #: The config file's directory (``None``: none, the working directory applies): relative file paths of
+        #: ``cfg`` (``ca_file``, ``client_*_file``, ``meter.signing_key_file``, replay files) are resolved against it
+        #: by :meth:`config_file` (:func:`..config.config_relative`).
+        self.config_dir = behavior_dir
         #: Set by the engine (v0.8): called after the station kept a SetVariables / ChangeConfiguration value in
         #: ``cfg`` (:meth:`config_changed`).
         self.on_config_changed: Optional[Callable[[], None]] = None
@@ -183,10 +187,11 @@ class ChargerRuntime:
         self.station: VersionStation = station_cls(self, strict=strict)
         self.adapter: d.VersionAdapter = self.station.adapter
         self.transport = TransportConfig(
-            csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password, ca_file=cfg.ca_file,
-            verify_tls=cfg.verify_tls, require_subprotocol=cfg.require_subprotocol,
-            client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file,
-            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols,
+            csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password,
+            ca_file=self.config_file(cfg.ca_file), verify_tls=cfg.verify_tls,
+            require_subprotocol=cfg.require_subprotocol, client_cert_file=self.config_file(cfg.client_cert_file),
+            client_key_file=self.config_file(cfg.client_key_file), username=cfg.basic_auth_user,
+            offered_subprotocols=cfg.offered_subprotocols,
             auth_on_challenge=cfg.basic_auth_on_challenge)
         #: Transport of every security profile this charger used (1.6 SecurityProfile upgrade, A05): ``do: connect``
         #: with ``security_profile`` reconnects with an older one.
@@ -624,6 +629,10 @@ class ChargerRuntime:
 
     async def safe(self, aw: Awaitable[Any], what: str) -> Any:
         return await self._safe(aw, what)
+
+    def config_file(self, path: Optional[str]) -> Optional[str]:
+        """``path`` (a file option of :attr:`cfg`) resolved against :attr:`config_dir`."""
+        return config_relative(path, self.config_dir)
 
     def vehicle(self, connector_id: int) -> Vehicle:
         """The EV of a new session on ``connector_id``: drawn from :attr:`pool` (stream

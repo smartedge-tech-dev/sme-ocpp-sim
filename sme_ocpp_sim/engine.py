@@ -73,8 +73,8 @@ import yaml
 from sme_sim_common.config import write_config_text
 from sme_sim_common.engine import BaseEngine
 
-from .config import (PASSWORD_MASK, YAML_IDENTITY_KEYS, ChargerConfig, MiniCsmsConfig, SimConfig, normalize_data,
-                     yaml_data)
+from .config import (PASSWORD_MASK, YAML_IDENTITY_KEYS, ChargerConfig, MiniCsmsConfig, SimConfig, config_dir_of,
+                     config_relative, csms_with_config_paths, normalize_data, yaml_data)
 from .csms import MiniCsms, TlsConfigError
 from .framelog import FrameLog
 from .runtime.charger import ChargerRuntime
@@ -251,6 +251,12 @@ class OcppEngine(BaseEngine):
         self.clock = SimClock(self.time_scale, self.running)
 
     @property
+    def config_dir(self) -> Optional[Path]:
+        """The directory relative file paths of the config are resolved against (:func:`.config.config_relative`):
+        the config file's, ``None`` without a config file (the working directory then applies)."""
+        return config_dir_of(getattr(self, "config_path", None))
+
+    @property
     def chargers(self) -> Dict[str, ChargerRuntime]:
         return {cid: e.runtime for cid, e in self.state.items()}
 
@@ -279,8 +285,7 @@ class OcppEngine(BaseEngine):
                                 call_timeout=self.call_timeout, ev=config.resolve_ev(c),
                                 tick_s=sim.tick_seconds, time_scale=sim.time_scale,
                                 vehicle_seed=config.traffic.seed,
-                                behavior_dir=Path(self.config_path).resolve().parent
-                                if getattr(self, "config_path", None) else None,
+                                behavior_dir=self.config_dir,
                                 sim_clock=getattr(self, "clock", None))
             rt.on_config_changed = (lambda cid=c.id: self._charger_config_changed(cid))  # type: ignore[misc]
             out[c.id] = _Entry(spec, rt)
@@ -389,6 +394,7 @@ class OcppEngine(BaseEngine):
     async def _sync_csms(self, cfg: MiniCsmsConfig) -> None:
         """Bring the Mini CSMS in line with ``cfg`` (start / stop / restart / update in place); never raises for a
         port that cannot be bound (``csms_error``)."""
+        cfg = csms_with_config_paths(cfg, self.config_dir)  # relative tls / signing files: beside the config file
         cur = self.csms
         if cur is not None and cfg.enabled and cur.running and cur.listen_key == MiniCsms.listen_key_of(cfg):
             cur.update(cfg)
@@ -493,7 +499,7 @@ class OcppEngine(BaseEngine):
         self._apply_clock((e.runtime for e in self.state.values()), self.time_scale, self.running)
         self._sync_clock(self.time_scale, self.running)
         self.clock.reset()  # sim time starts with the engine (anchor = now), not when it was constructed
-        start_path = self.trace_start_path or self.config.trace.path
+        start_path = self.trace_start_path or config_relative(self.config.trace.path, self.config_dir)
         if start_path and not (self.trace is not None and self.trace.recording):
             try:
                 await self.start_trace(start_path)
@@ -598,12 +604,12 @@ class OcppEngine(BaseEngine):
         import sys
 
         if self.trace_start_path or self.config.trace.path:
-            return Path(self.trace_start_path or self.config.trace.path).expanduser().resolve().parent
+            path = self.trace_start_path or config_relative(self.config.trace.path, self.config_dir)
+            return Path(path).expanduser().resolve().parent
         if getattr(sys, "frozen", False):
             from .templates_builtin import user_data_dir
             return user_data_dir() / "traces"
-        base = Path(self.config_path).resolve().parent if getattr(self, "config_path", None) else Path.cwd()
-        return base / "traces"
+        return (self.config_dir or Path.cwd()) / "traces"
 
     async def open_recorder(self, path: Any, chargers: Optional[Iterable[str]] = None) -> Any:
         """Start a :class:`.trace.recorder.TraceRecorder` on ``path`` fed by this engine (``chargers`` = only

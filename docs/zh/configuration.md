@@ -3,6 +3,8 @@
 模拟器读取一个 YAML 文件（`-c FILE`）。所有块都可省略；未知字段会报错。完整示例见
 [`configs/demo-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/demo-site.yaml)。
 
+**文件路径**（v0.8）：配置文件中的相对路径以配置文件所在目录为基准，而不是当前目录：`ca_file`、`client_cert_file`、`client_key_file`、`meter.signing_key_file`（以及派生的 `<id>-meter-key.pem`）、behavior 的 replay `file`、`trace.path`、`mini_csms.tls.*_file`、`mini_csms.signing.*_file`。绝对路径原样使用；没有文件的配置（测试或代码中构建）以当前目录为基准。命令行的 `--trace` / `--ca-file` 仍以当前目录为基准。
+
 ```yaml
 simulation:
   tick_seconds: 1
@@ -234,7 +236,7 @@ chargers:
 | `custom_triggers` | `[]` | 仅 OCPP 2.1：TriggerMessage `CustomTrigger` 接受的自定义触发器名（1 - 50 字符，不含逗号，不重复），作为 CustomizationCtrlr.CustomTriggers 上报；每个发送 messageId = 该名称的 DataTransfer（见 [消息](messages.md#ocpp-21)）。Excel 中用 `extra` 列 |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 换电：驾驶员放入归还电池 / 取走提供电池所需秒数（充电站时钟；适用 BatterySwapCtrlr.Timeout[In] / [Out]，见[消息](messages.md#ocpp-21)） |
 | `battery_recharge_s` | `3600` | OCPP 2.1 换电（S04）：归还电池从 SoC 0 充到 100 % 所需秒数 |
-| `battery_swap_slots` | `[]` | 仅 OCPP 2.1（S04）：作为专用电池槽位的 EVSE id；每个槽位的电池在自己的交易中充电，车辆不能使用该槽位（见消息中的 RequestBatterySwap）。有槽位时 TxCtrlr.TxStartPoint / TxStopPoint 对整个充电站为 `EVConnected`（S04.FR.08 / FR.09），每个槽位 EVSE 有 BatteryCartridge.Available / SoC（S04.FR.12）。只有一个槽位时记录警告：永远无法换电。为空时换电使用任意空闲 EVSE，并适用 `battery_recharge_s`。设计说明：S04 把每个电池槽位当作一个逻辑 EVSE，因此 S04 的充电交易（S04.FR.01 - FR.03、FR.11）需要 `battery_swap_slots`；没有槽位就没有槽位 EVSE，归还的电池按 `battery_recharge_s` 充电，不产生交易 |
+| `battery_swap_slots` | `[]` | 仅 OCPP 2.1（S04）：作为专用电池槽位的 EVSE id；每个槽位的电池在自己的交易中充电，车辆不能使用该槽位（见消息中的 RequestBatterySwap）。有槽位时 TxCtrlr.TxStartPoint / TxStopPoint 对整个充电站为 `EVConnected`（S04.FR.08 / FR.09），每个槽位 EVSE 有 BatteryCartridge.Available / SoC（S04.FR.12）。只有一个槽位时记录警告：永远无法换电。为空时换电使用任意空闲 EVSE，并适用 `battery_recharge_s`。设计说明：OCPP 2.1 把换电站视为每个电池槽位都是一个逻辑 EVSE 的 Charging Station（S04 用例的 Remark(s)，无 FR 编号），因此 S04 的充电交易（S04.FR.01 - FR.03、FR.11）需要 `battery_swap_slots`；没有槽位就没有槽位 EVSE，归还的电池按 `battery_recharge_s` 充电，不产生交易 |
 | `template` | 无 | 充电桩模板（内置或用户模板，见 [Excel 与模板](excel-templates.md)）；本充电桩未设置的模板字段取模板的值 |
 | `params` | `{}` | 含 `{param}` 占位符的用户模板的参数 |
 | `meter_sample_interval_s` | 键的默认值 | `config_keys` 未设置时 `MeterValueSampleInterval` 的默认值；2.0.1 为 `SampledDataCtrlr.TxUpdatedInterval` 的初始值 |

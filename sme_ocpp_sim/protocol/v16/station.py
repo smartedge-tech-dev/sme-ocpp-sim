@@ -227,6 +227,7 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 
+from ...config import config_relative
 from ...charging import power
 from ...charging.ev import EvModel, Vehicle
 from ...charging.power import PowerState
@@ -427,6 +428,9 @@ class Station16(VersionStation):
     def __init__(self, host: StationHost, *, strict: bool = False) -> None:
         super().__init__(host, strict=strict)
         cfg = self.cfg = host.cfg
+        #: Relative file options of ``cfg`` are relative to the config file's directory (``config_relative``).
+        config_dir = getattr(host, "config_dir", None)
+        files = self._config_file = functools.partial(config_relative, base_dir=config_dir)
         self.ev, self.supply = host.ev, host.supply
         self.profiles = ProfileStore(cfg.connectors)
         #: Local limits in W (v0.8, ``set_external_limit``), connector -> W; 0 = the whole charge point, which caps
@@ -438,7 +442,7 @@ class Station16(VersionStation):
         self._csr_task: Optional[asyncio.Task] = None
         self._csr_signed = False
         #: Signed meter values (``meter.signed``, v0.6): OCMF SampledValues with format SignedData.
-        self.meter_signer = meter_signing.signer_for(cfg) if cfg.meter.signed else None
+        self.meter_signer = meter_signing.signer_for(cfg, config_dir) if cfg.meter.signed else None
         #: tx id -> id tag of ended transactions, for the IS / ID of their signed readings sent later.
         self._signed_tags: Dict[str, str] = {}
         if self.meter_signer is not None:
@@ -477,14 +481,14 @@ class Station16(VersionStation):
         #: Firmware update / diagnostics upload (M7).
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
-            verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
+            verify_tls=cfg.verify_tls, ca_file=files(cfg.ca_file),
             send_firmware=self._send_firmware,
             send_log=self._send_log,
             busy=lambda: any(c.tx is not None for c in self.conns.values()),
             hold_changed=self._refresh_all, reboot=functools.partial(self._do_reset, d.ResetKind.HARD))
         #: Security log / events, CA certificates, client certificate (M8).
-        self.security = Security(clock=lambda: self.host.clock(), client_cert_file=cfg.client_cert_file,
-                                 client_key_file=cfg.client_key_file,
+        self.security = Security(clock=lambda: self.host.clock(), client_cert_file=files(cfg.client_cert_file),
+                                 client_key_file=files(cfg.client_key_file),
                                  max_certificates=self.store.get_int(CERT_STORE_MAX_KEY),
                                  hash_algorithm=cfg.certificate_hash_algorithm)
         self.security.record(SE.STARTUP_OF_THE_DEVICE, connected=False)
