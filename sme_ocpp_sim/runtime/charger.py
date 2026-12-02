@@ -632,6 +632,15 @@ class ChargerRuntime:
     def after_reply(self, fn: Callable[[], Any]) -> None:
         self._after_reply(fn)
 
+    def note_event(self, event: str, detail: Dict[str, Any]) -> None:
+        self._lifecycle(event, detail)
+
+    async def sleep_sim(self, seconds: float) -> None:
+        if self._sim_clock is not None:
+            await self._sim_clock.sleep_sim(seconds)
+        else:
+            await asyncio.sleep(seconds)
+
     async def safe(self, aw: Awaitable[Any], what: str) -> Any:
         return await self._safe(aw, what)
 

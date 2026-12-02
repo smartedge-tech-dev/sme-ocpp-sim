@@ -493,6 +493,10 @@ MONITOR_BACKLOG_MAX = 1000
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
 REASON_INSTALLING = "Installing"
+#: OCPPCommCtrlr.ResetRetries (retries of a failed station Reset)
+RESET_RETRIES = (dm.OCPP_COMM, "ResetRetries")
+#: simulated seconds between two station Reset attempts (maintenance.fail_reset)
+RESET_RETRY_S = 1.0
 #: ... and of one refused because the running update cannot be cancelled (``maintenance.uncancellable``, L01.FR.27).
 REASON_UNCANCELLABLE = "UnableToCancel"
 #: ``statusInfo.reasonCode`` of a refused remote-control request (see the module docstring).
@@ -742,6 +746,8 @@ class Station201(VersionStation):
         self._reset_scheduled = False
         #: A Reset is ending the transactions / draining the outbox; cleared when it closes the session.
         self._resetting = False
+        #: Station Reset attempts failed so far by ``maintenance.fail_reset``.
+        self._reset_fails_used = 0
         #: When the connection was lost (simulated clock), for B04 / OfflineThreshold on the resume.
         self._offline_since: Optional[datetime] = None
         #: The station's own availability (ChangeAvailability without EVSE), apart from the EVSEs' (G04).
@@ -751,7 +757,10 @@ class Station201(VersionStation):
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
             verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
             send_firmware=self._send_firmware_status, send_log=self._send_log_status,
-            busy=lambda: any(e.tx is not None for e in self.evses.values()),
+            # a transaction counts until its queued Ended event is sent (while connected): Installing must
+            # not overtake it
+            busy=lambda: (any(e.tx is not None for e in self.evses.values())
+                          or (self.host.connected and any(x.tx_event for x in self._outq))),
             hold_changed=self._refresh_all,
             reboot=functools.partial(self._do_reset, reason=BootReasonEnumType.firmware_update))
         self._remote: Dict[type, Callable[[Any], m.OcppModel]] = {
@@ -2703,7 +2712,7 @@ class Station201(VersionStation):
             self._reset_scheduled = True  # a transaction started before this task ran: wait for it again
             return
         self._resetting = True  # refuses new starts until the session is closed
-        self.security.record(SE.RESET_OR_REBOOT, reason.value, connected=False)
+        abandoned = False
         try:
             self._reset_scheduled = False
             self._end_all_for_reset()
@@ -2716,14 +2725,49 @@ class Station201(VersionStation):
             except TimeoutError:
                 log.info("%s: Reset closes with %d queued message(s)", self.cfg.id, len(self._outq))
             self._end_all_for_reset()  # e.g. a transaction a CSMS answer ended / started meanwhile
+            if reason is BootReasonEnumType.remote_reset and not await self._reset_attempts():
+                abandoned = True
+                return
+            self.security.record(SE.RESET_OR_REBOOT, reason.value, connected=False)
             self._adapter.boot_reason = reason
             self._apply_network_priority()
         finally:
-            for e in self.evses.values():  # the reboot supersedes any EVSE Reset
-                self._cancel_evse_reset(e)
-            self.dm.apply_pending()  # B05: the RebootRequired values take effect with the reboot
-            self._resetting = False
-            self.host.end_session_for_reset()
+            if abandoned:  # every attempt failed: the station keeps running (no reboot, no Boot)
+                self._resetting = False
+                self._refresh_all()
+            else:
+                for e in self.evses.values():  # the reboot supersedes any EVSE Reset
+                    self._cancel_evse_reset(e)
+                self.dm.apply_pending()  # B05: the RebootRequired values take effect with the reboot
+                self._resetting = False
+                self.host.end_session_for_reset()
+
+    async def _reset_attempts(self) -> bool:
+        """Run the station Reset attempts: ``maintenance.fail_reset`` makes that many attempts fail; a failed one
+        is logged and retried after RESET_RETRY_S simulated seconds, up to OCPPCommCtrlr.ResetRetries times. True =
+        an attempt succeeded (the reboot follows); False = all failed (the Reset is abandoned; OCPP defines no
+        message for it)."""
+        attempts = 1 + max(0, self.dm.int_value(RESET_RETRIES))
+        for attempt in range(1, attempts + 1):
+            if self._reset_fails_used >= self.cfg.maintenance.fail_reset:
+                return True
+            self._reset_fails_used += 1
+            log.warning("%s: Reset attempt %d of %d failed (maintenance.fail_reset)", self.cfg.id, attempt, attempts)
+            self._note_event("reset_failed", {"attempt": attempt, "attempts": attempts})
+            if attempt < attempts:
+                await self._sleep_sim(RESET_RETRY_S)
+        log.warning("%s: Reset abandoned after %d failed attempt(s)", self.cfg.id, attempts)
+        self._note_event("reset_abandoned", {"attempts": attempts})
+        return False
+
+    def _note_event(self, event: str, detail: Dict[str, Any]) -> None:
+        note = getattr(self.host, "note_event", None)  # test hosts may not record events
+        if note is not None:
+            note(event, detail)
+
+    async def _sleep_sim(self, seconds: float) -> None:
+        sleep = getattr(self.host, "sleep_sim", None)
+        await (sleep(seconds) if sleep is not None else asyncio.sleep(seconds))
 
     def _change_availability(self, req: m.ChangeAvailabilityRequest) -> m.ChangeAvailabilityResponse:
         targets = self._addressed(req.evse)

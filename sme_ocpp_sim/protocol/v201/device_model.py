@@ -90,7 +90,7 @@ Interpretations (not defined by the spec)
   OCPPCommCtrlr.UnlockOnEVSideDisconnect        boolean    ReadWrite   true; no effect: no cable lock state
   (2.1.12)                                                             is modelled (the cable is always
                                                                        released with the plug-out)
-  OCPPCommCtrlr.ResetRetries (2.1.14)           integer    ReadWrite   0; no effect: a Reset never fails
+  OCPPCommCtrlr.ResetRetries (2.1.14)           integer    ReadWrite   0; retries of a failed station Reset (maintenance.fail_reset)
                                                                        in the simulator, so it is never
                                                                        retried
   SampledDataCtrlr.TxUpdatedInterval            integer s  ReadWrite   periodic Updated interval (0 = none;

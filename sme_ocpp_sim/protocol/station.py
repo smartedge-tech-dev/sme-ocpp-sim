@@ -100,6 +100,12 @@ class StationHost(Protocol):
     def abort_session(self, error: Optional[str] = None) -> None:
         """Drop the connection (the reconnect loop takes over); ``error`` records an internal error."""
 
+    def note_event(self, event: str, detail: Dict[str, Any]) -> None:
+        """Record a simulator event of this charger (the trace event log; never raises)."""
+
+    async def sleep_sim(self, seconds: float) -> None:
+        """Wait ``seconds`` of simulated time (the engine clock; wall seconds without one)."""
+
     def end_session_for_reset(self) -> None:
         """Close the session because of a Reset (reconnect without back-off)."""
 
