@@ -300,6 +300,10 @@ class VersionStation(ABC):
         """``unit`` "W" / "A" (``None`` = W); ``ValueError`` for another unit."""
         raise NotImplementedError
 
+    #: A lost connection (no Reset, no power loss, the run not restarted) is resumed without a BootNotification
+    #: (2.0.1 / 2.1: a Boot is only required after a reboot); ``False`` = boot on every connection.
+    boot_after_reboot_only: bool = False
+
     #: The version simulates :meth:`power_loss` (``runtime.power_loss``).
     supports_power_loss: bool = False
 

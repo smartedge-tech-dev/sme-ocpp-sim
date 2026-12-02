@@ -2767,6 +2767,10 @@ class Station21(Station201):
             out.append(("NotifyEvent", lambda: self._adapter.send_notify_event(self._availability_event(ev))))
         return out
 
+    def _load_phases(self, e: _Evse, n_ev: int) -> Tuple[int, ...]:
+        """The 2.0.1 per-phase split is not used: :meth:`_samples` sets the per-phase values from the setting."""
+        return tuple(range(1, n_ev + 1))
+
     def _report_phases(self, e: _Evse, s: Optional[Setting]) -> Tuple[int, ...]:
         """The supply phases (1 = L1) the EVSE's load is on: the setting's phases (numberPhases / phaseToUse) on
         the supply, at most as many as the EV uses."""

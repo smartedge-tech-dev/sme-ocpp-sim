@@ -80,7 +80,8 @@ Interpretations (not defined by the spec)
   .NetworkProfileConnectionAttempts (2.1.7)                            with back-off and only slot 1 is a
                                                                        real connection, so there is no
                                                                        next slot to fall back to (B10)
-  OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadWrite   60; no effect: B04.FR.01 / FR.02
+  OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadWrite   60; B04.FR.01 / FR.02 on a resume
+                                                                        without BootNotification
                                                                        choose the StatusNotifications of a
                                                                        reconnect without a boot, but the
                                                                        simulator sends a BootNotification

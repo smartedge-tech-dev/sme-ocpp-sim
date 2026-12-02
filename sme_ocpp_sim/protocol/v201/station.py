@@ -420,7 +420,7 @@ from .monitoring import Event as MonitorEvent
 from .monitoring import MonitorStore
 from .adapter import (LOCAL_TOKEN_TYPE, Adapter201, charging_profile, charging_profile_type, charging_schedule_type,
                       composite_schedule_type, connector_status, id_token, id_token_info, meter_value)
-from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at
+from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at, used_phases_at
 from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeAvailabilityStatusEnumType,
                     ChargingLimitSourceEnumType, ChargingProfileKindEnumType, ChargingProfilePurposeEnumType,
                     ChargingProfileStatusEnumType, ChargingRateUnitEnumType, ChargingStateEnumType,
@@ -597,6 +597,8 @@ class _Evse:
     status: S = S.AVAILABLE
     #: connectorStatus last reported (sent or queued) in this session, per connector id; missing = not yet.
     reported: Dict[int, ConnectorStatusEnumType] = field(default_factory=dict)
+    #: ``reported`` as the connection was lost (B04.FR.02: a resume reports only the connectors that changed).
+    offline_reported: Dict[int, ConnectorStatusEnumType] = field(default_factory=dict)
     #: connector id -> connector type (``None`` = not configured).
     connectors: Dict[int, Optional[str]] = field(default_factory=lambda: {CONNECTOR_ID: None})
     #: The connector in use: the plugged one; while none is plugged, the one the last operator swipe chose, else the
@@ -662,6 +664,7 @@ class _Out:
 
 class Station201(VersionStation):
     fault_codes = FAULT_CODES
+    boot_after_reboot_only = True  # a lost connection resumes without BootNotification (B04 applies)
     #: Message models and adapter class; OCPP 2.1 (``protocol.v21``) swaps in its own (class-attribute injection).
     models: Any = m
     adapter_cls: Any = Adapter201
@@ -739,6 +742,8 @@ class Station201(VersionStation):
         self._reset_scheduled = False
         #: A Reset is ending the transactions / draining the outbox; cleared when it closes the session.
         self._resetting = False
+        #: When the connection was lost (simulated clock), for B04 / OfflineThreshold on the resume.
+        self._offline_since: Optional[datetime] = None
         #: The station's own availability (ChangeAvailability without EVSE), apart from the EVSEs' (G04).
         self.station_operative = True
         #: Firmware update / log upload (M7).
@@ -889,9 +894,13 @@ class Station201(VersionStation):
         # Bring every state up to date first (a transaction may have ended while offline), then report.
         # ``reported`` is set for every EVSE before the first await, so a refresh meanwhile queues no duplicate.
         events = []
+        changed_only = self._b04_changed_only()
         for e in self.evses.values():
             e.status = self._target(e)
-            events += self._status_events(e, force=True)
+            if changed_only:
+                e.reported = dict(e.offline_reported)
+            events += self._status_events(e, force=not changed_only)
+        self._offline_since = None
         for ev in events:
             await self.host.safe(self._send_status(ev), "StatusNotification")
         self._adapter.boot_reason = BootReasonEnumType.power_up  # a RemoteReset boot has been accepted
@@ -914,6 +923,15 @@ class Station201(VersionStation):
         self.security.confirm()  # A02.FR.10
         self.host.spawn(self.security.deliver(self._adapter.send_security_event))
 
+    def _b04_changed_only(self) -> bool:
+        """B04 on a resume without BootNotification: offline for at most OfflineThreshold -> only the connectors
+        whose status changed while offline (B04.FR.02); longer -> all of them (B04.FR.01). After a boot: all."""
+        since = self._offline_since
+        if not getattr(self.host, "resumed", False) or since is None:
+            return False
+        offline_s = (self.host.clock() - since).total_seconds()
+        return offline_s <= self.dm.int_value(dm.OFFLINE_THRESHOLD)
+
     def on_connect_failed(self, kind: str, message: str) -> None:
         files = self.security.connect_failed(kind, message)
         if files is not None:  # A02.FR.28: back to the previous client certificate
@@ -928,9 +946,10 @@ class Station201(VersionStation):
 
     def on_session_ended(self) -> None:
         self._start_offline_poll()
+        self._offline_since = self.host.clock()
         for e in self.evses.values():
             e.meter_task = None  # cancelled with the other session tasks
-            e.reported = {}
+            e.offline_reported, e.reported = e.reported, {}
         for item in [x for x in self._outq if not x.transactional]:
             self._outq.remove(item)
 
@@ -1297,9 +1316,8 @@ class Station201(VersionStation):
                         for p, v in power.phase_voltages(self._sup(e), mode)]
                 continue
             if mode != "off" and name == CURRENT:
-                used = r.phases if r else self._sup(e).phases_used(self._ev(e))
                 out += [d.Sample(name, round(a, CURRENT_DECIMALS), "A", phase=p, location=LOCATION)
-                        for p, a in power.phase_currents(amps, self._sup(e), used, r.shares if r else None)]
+                        for p, a in self._phase_currents(e, r, watts, amps)]
                 continue
             if name == ENERGY:
                 out.append(d.Sample(name, round(e.meter_wh), "Wh", location=LOCATION))
@@ -1361,6 +1379,28 @@ class Station201(VersionStation):
         """Phases a limit in A applies to: the EV's while one charges, else the supply's."""
         e = self.evses.get(evse_id)
         return self._sup(e).phases_used(self._ev(e)) if e is not None and e.pw is not None else self._sup(e).phases
+
+    def _load_phases(self, e: _Evse, n_ev: int) -> Tuple[int, ...]:
+        """The supply phases (1 = L1) the load of a charging ``e`` is on: those of the prevailing profiles
+        (numberPhases / phaseToUse, :func:`composite.used_phases_at`) on the supply, at most ``n_ev`` (the phases
+        the EV uses); L1 .. L``n_ev`` without such a profile. As the 2.1 station (``Station21._report_phases``)."""
+        sup = self._sup(e)
+        used = used_phases_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
+                              number_phases=sup.phases)
+        rep = tuple(k for k in (used or ()) if k <= sup.phases)[:n_ev]
+        return rep or tuple(range(1, n_ev + 1))
+
+    def _phase_currents(self, e: _Evse, r: Any, watts: float, amps: float) -> List[Tuple[str, float]]:
+        """``[(phase, amps)]`` for every supply phase of ``e``: the EV's balanced (or unbalanced) currents from
+        L1, or, when the profiles put the load on other phases (numberPhases 1 + phaseToUse), the power spread
+        over those phases and 0 on the others."""
+        sup = self._sup(e)
+        n_ev = r.phases if r else sup.phases_used(self._ev(e))
+        rep = self._load_phases(e, n_ev) if r is not None and e.tx is not None else tuple(range(1, n_ev + 1))
+        if rep == tuple(range(1, n_ev + 1)):
+            return power.phase_currents(amps, sup, n_ev, r.shares if r else None)
+        per = power.watts_to_amps(watts, sup, len(rep))
+        return [(p, per if i + 1 in rep else 0.0) for i, p in enumerate(("L1", "L2", "L3")[:sup.phases])]
 
     def _transactions(self) -> Dict[int, ActiveTransaction]:
         return {e.id: ActiveTransaction(e.tx.tx_id, e.tx.started_at) for e in self.evses.values() if e.tx is not None}

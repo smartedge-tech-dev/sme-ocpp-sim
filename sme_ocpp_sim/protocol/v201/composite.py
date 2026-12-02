@@ -30,7 +30,10 @@ Interpretations (not defined by the schemas)
   week).
 - validFrom is inclusive, validTo is exclusive.
 - ``minChargingRate`` (K01.FR.31: "MAY be used") and ``phaseToUse`` do not alter the limit (the EV model does
-  not refuse low rates and does not model which phase is used).
+  not refuse low rates). :func:`used_phases_at` tells the station which supply phases the load is on: L1 ..
+  L(numberPhases), the smallest numberPhases of the prevailing periods (TxProfile-else-TxDefaultProfile,
+  ChargingStationMaxProfile, external constraints), or the ``phaseToUse`` of the transaction period with
+  numberPhases 1 (K01.FR.46-style, as the 2.1 station applies it).
 - An unconstrained interval is reported as ``limit=None``; the station decides how to encode it. No unit given
   -> W. Limits are returned unrounded except for float noise (6 decimals).
 - Period boundaries falling between whole seconds start at the next whole second (startPeriod is an integer).
@@ -291,3 +294,40 @@ def limit_at(
         voltage=voltage,
     )
     return schedule.periods[0].limit
+
+
+def _period_of(ctx: _Context, profiles: Sequence[ChargingProfile], t: datetime,
+               rel: datetime) -> Optional[SchedulePeriod]:
+    for profile in profiles:
+        period = _period_at(profile, t, rel)
+        if period is not None:
+            return period
+    return None
+
+
+def used_phases_at(
+    store: ProfileStore,
+    evse_id: int,
+    now: datetime,
+    *,
+    transactions: Optional[Mapping[int, ActiveTransaction]] = None,
+    number_phases: int = DEFAULT_PHASES,
+) -> Optional[Tuple[int, ...]]:
+    """The supply phases (1 = L1) the load of ``evse_id`` is on at ``now`` by the prevailing periods: L1 ..
+    L(smallest numberPhases), or ``(phaseToUse,)`` when the transaction period has numberPhases 1 and a
+    phaseToUse. ``None`` when no profile constrains the EVSE (the EV's own phases apply)."""
+    ctx = _Context(store, dict(transactions or {}), number_phases, DEFAULT_VOLTAGE, now)
+    rel = ctx.relative_origin(evse_id)
+    tx = (_period_of(ctx, ctx.candidates(evse_id, ChargingProfilePurpose.tx_profile), now, rel)
+          or _period_of(ctx, ctx.candidates(evse_id, ChargingProfilePurpose.tx_default_profile), now, rel))
+    others = [_period_of(ctx, ctx.candidates(0, ChargingProfilePurpose.charging_station_max_profile), now, now),
+              _period_of(ctx, ctx.candidates(0, EXTERNAL), now, now),
+              _period_of(ctx, ctx.candidates(evse_id, EXTERNAL), now, now)]
+    leads = [p for p in (tx, *others) if p is not None]
+    if not leads:
+        return None
+    phases = min(min(p.number_phases or DEFAULT_PHASES, number_phases) for p in leads)
+    ptu = tx.phase_to_use if tx is not None else None
+    if phases == 1 and ptu in (1, 2, 3):
+        return (int(ptu),)  # type: ignore[arg-type]
+    return tuple(range(1, max(1, phases) + 1))
