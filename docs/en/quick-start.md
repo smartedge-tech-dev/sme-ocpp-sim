@@ -109,6 +109,8 @@ token, anyone who can reach the port can drive the simulator.
   Mini CSMS start / stop, errors). Open it for the list, filter by level and export the visible events as CSV.
   The frame log above is unchanged.
 
+![Event log opened under the frame log, undo bar after deleting a charger](../assets/screenshots/en/web-ui-basics.png)
+
 ## First connection to SteVe
 
 1. Start SteVe. The demo configuration expects it at `ws://localhost:8180/steve/websocket/CentralSystemService`.

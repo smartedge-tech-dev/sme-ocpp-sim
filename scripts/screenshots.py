@@ -9,14 +9,15 @@ TxProfile), pays one charging session on CP-0010 by card (card payment, settled 
 sends a VAT number, and captures the web UI with Playwright in English, Japanese and Chinese (light) plus a dark
 overview: overview, live GIF, smart charging, frames, variables, settings, EVSE cards (charger.png), add charger,
 the OCPP 2.1 AC station (v2x.png) and DC station with an evses tree and its payment UI (evses-dc.png), the
-impairments dialog, the scenario and traffic panels. PNGs wider than 1280 px are scaled down. A second
+impairments dialog, the scenario and traffic panels, and (last) the expanded event log with the undo bar after a
+delete (web-ui-basics.png). PNGs wider than 1280 px are scaled down. A second
 simulator runs ``configs/mini-csms-demo.yaml`` (two chargers on the built-in Mini CSMS, its port moved to a free
 one, heartbeat interval 15 s, chargers authorizing at the CSMS) for the Mini CSMS panel and, against that Mini CSMS, for the pre-check page
 (``cert/1.6`` TC_001 / TC_003 / TC_012 in auto mode, then TC_003 in step mode and one step's details).
 Output: ``docs/assets/screenshots/{en,ja,zh}/``. Takes about 10 minutes.
 
     .venv\\Scripts\\python scripts\\screenshots.py                    # everything
-    .venv\\Scripts\\python scripts\\screenshots.py --only precheck    # one group: site, mini, precheck
+    .venv\\Scripts\\python scripts\\screenshots.py --only precheck    # one group: site, basics, mini, precheck
 
 Needs the dev dependencies (Playwright, Pillow, ``ocpp``) and ``python -m playwright install chromium`` once.
 """
@@ -70,6 +71,7 @@ DC = "CP-0010"                     # the OCPP 2.1 DC station (evses tree, CCS2 +
 MINI21 = (V21, DC)                 # the stations on the site's own Mini CSMS
 PAY_EVSE, PAY_CHARGE_S = 2, 8      # card payment of DC (evses-dc.png): its EVSE, charging time before the stop
 VAT_NUMBER = "DE123456789"         # VatNumberValidation of DC (evses-dc.png)
+BASICS_DELETE = "CP-0008"          # the 1.6 charger deleted (and restored) for web-ui-basics.png
 MAX_WIDTH = 1280                   # PNGs wider than this are scaled down (documentation images)
 EXTERNAL_LIMIT_W = 5000            # external (EMS) limit of the whole FOCUS station
 WARMUP_S = 15                      # let power ramp and frames accumulate before the first page
@@ -303,6 +305,27 @@ async def capture_lang(browser, lang: str, base: str) -> None:
         await ctx.close()
 
 
+async def capture_basics(browser, lang: str, base: str) -> None:
+    """web-ui-basics.png: the engine event log expanded and the undo bar (with the Unsaved marker) after deleting
+    BASICS_DELETE; the undo is clicked afterwards, so the site is back for the next language. Runs after all other
+    site captures, which so show no Unsaved marker."""
+    ctx, page = await page_for(browser, lang, "light", VIEWPORT, base)
+    await page.evaluate("document.getElementById('evLog').open = true")
+    page.once("dialog", lambda d: asyncio.ensure_future(d.accept()))  # the delete confirmation
+    await page.evaluate(f"deleteCharger({BASICS_DELETE!r})")
+    await page.wait_for_selector("#sh-undo-bar")
+    await page.wait_for_timeout(1500)
+    # The event log sits below the frame log in the scrolling main area; the undo bar and header stay in view.
+    await page.evaluate("document.getElementById('evLog').scrollIntoView({ block: 'end' })")
+    await page.wait_for_timeout(300)
+    await page.screenshot(path=OUT / lang / "web-ui-basics.png")
+    await page.click("#sh-undo-bar .sh-undo-btn")
+    await page.wait_for_function(f"[...document.querySelectorAll('#chargerRows tr')]"
+                                 f".some((tr) => tr.textContent.includes({BASICS_DELETE!r}))")
+    await page.wait_for_timeout(3000)  # the restored charger reconnects
+    await ctx.close()
+
+
 async def capture_mini_csms(browser, lang: str, base: str) -> None:
     ctx = await browser.new_context(viewport=MINI_VIEWPORT, device_scale_factor=1, locale=lang)
     await ctx.add_init_script(
@@ -530,6 +553,9 @@ async def main(parts: set) -> None:
             if "site" in parts:
                 for lang in LANGS:
                     await capture_lang(browser, lang, base)
+            if parts & {"site", "basics"}:
+                for lang in LANGS:  # last: the delete / undo marks the configuration unsaved
+                    await capture_basics(browser, lang, base)
             await asyncio.sleep(max(0.0, MINI_WARMUP_S - (time.monotonic() - mini_started)))
             if "mini" in parts:
                 for lang in LANGS:
@@ -553,7 +579,7 @@ async def main(parts: set) -> None:
         print(f"{p.relative_to(ROOT)}  {p.stat().st_size / 1024:.0f} KiB")
 
 
-PARTS = ("site", "mini", "precheck")
+PARTS = ("site", "basics", "mini", "precheck")  # basics: web-ui-basics.png only (also part of site)
 
 if __name__ == "__main__":
     import argparse
