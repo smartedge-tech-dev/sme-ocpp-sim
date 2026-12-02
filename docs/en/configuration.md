@@ -51,6 +51,11 @@ the YAML file. Saving replaces every top-level block that changed (`simulation`,
 - If a block cannot be spliced (unusual layout), the whole document is re-dumped and all comments are lost; a
   warning is logged.
 
+Unsaved changes (from the UI, the HTTP API or MCP) show as "Unsaved" in the header until they are
+saved; clicking the marker saves, as File > Save does. The check compares the normalized configuration with the
+file, so differences in formatting or comments alone are not flagged. Pause / resume, the time scale and command line overrides
+(`--mini-csms`, `--csms-port`, ...) are runtime values and do not mark the configuration as changed.
+
 Passwords are never returned by the HTTP API: they appear as `********`. Sending a configuration back with the
 mask keeps the stored password.
 

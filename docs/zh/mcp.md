@@ -6,7 +6,8 @@ SME OCPPSim 在 Web 端口上提供 [MCP](https://modelcontextprotocol.io/) 端�
 Desktop 及其他 MCP 客户端）可以借此操作模拟充电桩：列出充电桩、插枪、开始和停止交易、注入故障和网络异常、查看帧日志。
 
 - URL：`http://127.0.0.1:8082/mcp`（MCP streamable HTTP，无状态，JSON 应答；与 Web UI 同一端口）
-- 没有认证，与 Web UI 和 [HTTP API](http-api.md) 相同。默认的 `--host 127.0.0.1` 只接受 `Host` / `Origin`
+- 默认没有认证，与 Web UI 和 [HTTP API](http-api.md) 相同；设置 `--token` / `SME_SIM_TOKEN` 后，客户端发送
+  `Authorization: Bearer TOKEN`（见 [Token 认证](quick-start.md#token)）。默认的 `--host 127.0.0.1` 只接受 `Host` / `Origin`
   头为回环地址的请求（防 DNS 重绑定）；`--host 0.0.0.0`（Docker、局域网）时，任何能访问该端口的人都可使用。
 
 Claude Code：

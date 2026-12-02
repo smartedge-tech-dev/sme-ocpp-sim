@@ -8,10 +8,13 @@ OCPP 1.6 CSMS [SteVe](https://github.com/steve-community/steve)；任何支持 O
 ## Windows 可执行文件
 
 从 [最新发布](https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest) 下载
-`sme-ocpp-sim-vX.Y.Z-windows.exe` 并运行。不指定 `-c` 时使用用户目录下的 `%USERPROFILE%\.sme-ocpp-sim\config.yaml`
-（首次运行时由内置的演示配置 `configs/demo-site.yaml` 复制生成），并打开 <http://127.0.0.1:8082/> 的 Web UI。
-在 Web UI 中保存会写回该文件，因此重启后修改仍然保留；删除该文件即可从演示配置重新开始。指定 `-c FILE` 时使用并
-写回该文件。启动时控制台日志会显示正在使用的配置文件（`config file: ...`）。
+`sme-ocpp-sim-vX.Y.Z-windows.exe` 并运行，它会打开 <http://127.0.0.1:8082/> 的 Web UI。
+
+**默认配置文件**（所有运行方式：Windows 可执行文件、pip 和源码；v0.7.0）：不指定 `-c` 时使用用户目录下的
+`~/.sme-ocpp-sim/config.yaml`（Windows 上为 `%USERPROFILE%\.sme-ocpp-sim\config.yaml`），首次运行时由内置的演示配置
+`configs/demo-site.yaml` 复制生成。在 Web UI 中保存会写回该文件，因此重启后修改仍然保留；删除该文件即可从演示配置
+重新开始。指定 `-c FILE` 时使用并写回该文件。启动时控制台日志会显示正在使用的配置文件（`config file: ...`）。
+v0.7.0 之前，pip 和源码运行时直接使用内置的演示文件本身。
 
 ```powershell
 .\sme-ocpp-sim-v0.6.0-windows.exe -c my-site.yaml
@@ -56,7 +59,8 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway \
 
 | 选项 | 含义 |
 |---|---|
-| `-c, --config FILE` | YAML 配置文件（默认：内置的 `configs/demo-site.yaml`；Windows 可执行文件为 `~/.sme-ocpp-sim/config.yaml`，见上文） |
+| `-c, --config FILE` | YAML 配置文件（默认：`~/.sme-ocpp-sim/config.yaml`，首次运行时由演示配置生成，见上文） |
+| `--token TOKEN` | Web UI、HTTP API 和 MCP 需要此 token（默认：`$SME_SIM_TOKEN`；未设置时关闭），见[下文](#token) |
 | `--host 127.0.0.1` | Web UI 绑定地址（默认仅本机；`0.0.0.0` 对局域网开放） |
 | `--http-port 8082` | Web UI 端口 |
 | `--no-browser` | 启动时不打开浏览器 |
@@ -67,6 +71,31 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway \
 | `--trace FILE` | 从启动起把所有充电桩录制到 [trace](trace-replay.md) 文件（优先于 `trace.path`） |
 | `-v, --verbose` | 调试日志 |
 | `--version` | 显示版本 |
+
+## Token 认证 { #token }
+
+Web UI、HTTP API 和 MCP 端点默认没有认证。用 `--token SECRET`（或环境变量 `SME_SIM_TOKEN`，以命令行选项为准）
+启动后就需要 token：
+
+- 脚本和 MCP 客户端发送 `Authorization: Bearer SECRET`。
+- 浏览器打开一次 `http://HOST:8082/?token=SECRET`：token 保存在 HttpOnly Cookie 中，地址栏里不再显示。
+  没有 Cookie 的浏览器会看到一个输入 token 的小页面。带 `--token` 启动时自动打开的浏览器已带上 token。
+- `/healthz` 不需要认证；token 错误时返回 `401`（WebSocket 为关闭码 1008）。
+
+token 只保护 Web 端口（Web UI、HTTP API、MCP）。[Mini CSMS](mini-csms.md) 的端口是独立的服务器，使用自己的认证
+（`mini_csms.auth`）。请与 `--host 0.0.0.0` 配合使用；没有 token 时，任何能访问该端口的人都能操作模拟器。
+
+## Web UI 基础 { #web-ui }
+
+- **未保存标记**：来自 UI、HTTP API 或 MCP 的修改立即生效，保存前标题栏会显示“未保存”（点击它，或
+  文件 > 保存）。暂停 / 继续、时间倍率以及 `--csms-port` 等命令行覆盖不计入。显示该标记时关闭标签页会要求确认。
+  另见 [从 Web UI 保存](configuration.md#saving-from-the-web-ui)。
+- **删除与撤销**：充电桩详情中的 **删除** 会移除该充电桩；随后出现的撤销栏只恢复其**配置**——充电桩作为新的
+  充电站重新连接，交易和运行时状态（会话、电表、生效中的故障设置）会被重置。
+- **Excel 导入结果**：文件 > 导入 Excel 的错误和警告集中列在一个对话框中（工作表 / 行 / 列 / 消息，全部复制）。
+  导入失败时不做任何更改。
+- **事件日志**：帧日志下方折叠的栏显示最新的引擎事件（配置重新加载、Mini CSMS 启动 / 停止、错误）。展开后为
+  列表，可按级别筛选，并把显示中的事件导出为 CSV。上方的帧日志保持不变。
 
 ## 首次连接 SteVe
 

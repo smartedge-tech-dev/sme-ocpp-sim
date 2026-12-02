@@ -25,7 +25,8 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 | POST | `/api/devices` | 添加充电桩 |
 | GET / PUT | `/api/devices/{id}/config` | 单台充电桩的配置（PUT 整项替换） |
 | POST | `/api/devices/{id}/duplicate` | 复制充电桩（ID 递增） |
-| DELETE | `/api/devices/{id}` | 删除充电桩 |
+| DELETE | `/api/devices/{id}` | 删除充电桩；应答带有 `undo` token |
+| POST | `/api/undo/{token}` | 撤销删除（仅一次）：只恢复配置，应答 `{"ok": true, "runtime_restored": false}`；充电桩以新的运行时状态重新连接。未知或已用过的 token 为 `404`，ID 已被占用时为 `409` |
 
 密码始终以 `********` 返回；原样发回掩码会保留已保存的密码。由于 PUT 整项替换，省略 `password` 表示没有密码。
 

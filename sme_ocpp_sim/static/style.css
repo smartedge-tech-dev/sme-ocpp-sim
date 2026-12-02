@@ -25,8 +25,8 @@
 .main {
   display: grid; gap: 14px; padding: 14px 20px;
   grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
-  grid-template-rows: minmax(420px, auto) minmax(220px, 34vh);
-  grid-template-areas: "list detail" "log log";
+  grid-template-rows: minmax(420px, auto) minmax(220px, 34vh) auto;
+  grid-template-areas: "list detail" "log log" "ev ev";
 }
 /* The tool shell fixes the body to the viewport (overflow hidden) with the footer at the bottom. The grid can be
    taller than the space left (the detail row grows with its content), so let .sh-body scroll; without this the
@@ -37,8 +37,23 @@ body.sh-tool > .sh-body { overflow: auto; }
 .chargers { grid-area: list; }
 .detail { grid-area: detail; overflow: auto; }
 .frames { grid-area: log; }
+/* Engine event log (below the frame log, own grid row): one summary line while collapsed; opened, the list scrolls
+   inside a fixed height, so the frame log above never shrinks. */
+.evlog { grid-area: ev; padding: 8px 12px; }
+.evlog:not([open]) { gap: 0; }
+.evsum { cursor: pointer; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.evtitle { font-size: 13px; font-weight: 600; letter-spacing: .03em; flex: none; }
+.evlast { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.evlog[open] .evlast { display: none; }
+.evrows { list-style: none; margin: 0; padding: 0; max-height: 28vh; overflow: auto; font-size: 12px; }
+.evrows li { display: grid; grid-template-columns: max-content 70px minmax(0, 1fr); gap: 10px; padding: 2px 0;
+  border-bottom: 1px solid var(--line); }
+.evrows li > span:last-child { overflow-wrap: anywhere; }
+.evlvl { font-family: var(--mono); }
+.lv-warning { color: var(--warn); }
+.lv-error { color: var(--bad); }
 @media (max-width: 1000px) {
-  .main { grid-template-columns: 1fr; grid-template-areas: "list" "detail" "log"; grid-template-rows: 50vh auto 40vh; }
+  .main { grid-template-columns: 1fr; grid-template-areas: "list" "detail" "log" "ev"; grid-template-rows: 50vh auto 40vh auto; }
 }
 .panehead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .panehead h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .03em; }
@@ -54,8 +69,6 @@ body.sh-tool > .sh-body { overflow: auto; }
   font-size: 13px; }
 .display-panel .front { font-weight: 600; }
 .display-panel .meta { color: var(--muted); font-size: 11px; margin-right: 6px; }
-.errlist { color: var(--bad); font-size: 12px; margin: 0; padding-left: 18px; max-height: 50vh; overflow: auto; }
-.errlist li { margin: 2px 0; word-break: break-word; }
 .filter { width: 100%; }
 .bulkbar { display: flex; align-items: center; gap: 8px; }
 .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }

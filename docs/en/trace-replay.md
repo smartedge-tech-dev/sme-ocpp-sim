@@ -54,7 +54,7 @@ trace:
 ```
 
 The **trace directory** is the directory of `trace.path` when it is set, otherwise `traces/` beside the config
-file (Windows exe: `~/.sme-ocpp-sim/traces`). The HTTP API only writes and serves files in that directory.
+file (without `-c`: `~/.sme-ocpp-sim/traces`). The HTTP API only writes and serves files in that directory.
 
 **Rotation**: when a part reaches `rotate_mb`, it is closed with a footer whose `next` names the next part
 (`run.jsonl` → `run.1.jsonl` → `run.2.jsonl` ...). Every part starts with its own header. `analyze` given the

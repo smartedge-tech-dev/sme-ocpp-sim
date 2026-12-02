@@ -107,6 +107,7 @@ Rules:
 * No formulas: exported texts are always text cells, also a text starting with `=`, `+`, `-` or `@` (it gets
   Excel's quote prefix and is read back unchanged). An upload is limited to 10 MB and 5000 charger rows
   (50000 rows on the other sheets).
-* An import is all or nothing. Errors name the sheet, row and column, e.g.
+* An import is all or nothing. The web UI lists every error and warning in one dialog (Sheet / Row / Column /
+  Message, Copy all). Errors name the sheet, row and column, e.g.
   `chargers row 4, column 'ocpp_version': unknown OCPP version '3.0'` or
   `chargers row 6, column 'id': duplicate charger id 'CP-0001' (also row 3)`.

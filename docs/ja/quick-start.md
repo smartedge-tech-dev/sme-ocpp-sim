@@ -9,11 +9,14 @@ OCPP 1.6J に対応した CSMS であれば何でも使えます。
 ## Windows 実行ファイル
 
 [最新リリース](https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest) から
-`sme-ocpp-sim-vX.Y.Z-windows.exe` をダウンロードして実行します。`-c` を指定しない場合はユーザーごとの
-`%USERPROFILE%\.sme-ocpp-sim\config.yaml` を使います（初回起動時に同梱のデモ設定 `configs/demo-site.yaml` から作成）。
-<http://127.0.0.1:8082/> の Web UI を開きます。Web UI からの保存はこのファイルに書き戻されるため、再起動後も変更が
-残ります。デモ設定からやり直すにはこのファイルを削除してください。`-c FILE` を指定した場合はそのファイルを使い、
-保存もそのファイルに書き戻します。使用中の設定ファイルは起動時のコンソールログ（`config file: ...`）に表示されます。
+`sme-ocpp-sim-vX.Y.Z-windows.exe` をダウンロードして実行します。<http://127.0.0.1:8082/> の Web UI を開きます。
+
+**既定の設定ファイル**（Windows 実行ファイル・pip・ソースのすべての起動方法。v0.7.0）：`-c` を指定しない場合は
+ユーザーごとの `~/.sme-ocpp-sim/config.yaml`（Windows では `%USERPROFILE%\.sme-ocpp-sim\config.yaml`）を使います
+（初回起動時に同梱のデモ設定 `configs/demo-site.yaml` から作成）。Web UI からの保存はこのファイルに書き戻されるため、
+再起動後も変更が残ります。デモ設定からやり直すにはこのファイルを削除してください。`-c FILE` を指定した場合はその
+ファイルを使い、保存もそのファイルに書き戻します。使用中の設定ファイルは起動時のコンソールログ
+（`config file: ...`）に表示されます。v0.7.0 より前は、pip とソースからの起動では同梱のデモファイルそのものを使っていました。
 
 ```powershell
 .\sme-ocpp-sim-v0.6.0-windows.exe -c my-site.yaml
@@ -59,7 +62,8 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway \
 
 | オプション | 意味 |
 |---|---|
-| `-c, --config FILE` | YAML 設定ファイル（既定: 同梱の `configs/demo-site.yaml`。Windows 実行ファイルでは `~/.sme-ocpp-sim/config.yaml`、上記参照） |
+| `-c, --config FILE` | YAML 設定ファイル（既定: `~/.sme-ocpp-sim/config.yaml`。初回起動時にデモから作成、上記参照） |
+| `--token TOKEN` | Web UI・HTTP API・MCP にこのトークンを要求（既定: `$SME_SIM_TOKEN`。未設定なら無効）。[下記](#token)参照 |
 | `--host 127.0.0.1` | Web UI の待ち受けアドレス（既定は localhost のみ。`0.0.0.0` で LAN に公開） |
 | `--http-port 8082` | Web UI のポート |
 | `--no-browser` | 起動時にブラウザを開かない |
@@ -70,6 +74,36 @@ docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway \
 | `--trace FILE` | 起動時からすべての充電器を[トレース](trace-replay.md)ファイルに記録（`trace.path` より優先） |
 | `-v, --verbose` | デバッグログ |
 | `--version` | バージョンを表示 |
+
+## トークン認証 { #token }
+
+Web UI、HTTP API、MCP エンドポイントには既定では認証がありません。`--token SECRET`（または環境変数
+`SME_SIM_TOKEN`。オプションが優先）で起動するとトークンが必要になります。
+
+- スクリプトと MCP クライアントは `Authorization: Bearer SECRET` を送ります。
+- ブラウザは一度 `http://HOST:8082/?token=SECRET` を開きます。トークンは HttpOnly Cookie に保存され、アドレスバー
+  からは消えます。Cookie がないブラウザにはトークンを入力する小さなページを表示します。`--token` 付きで起動時に
+  開くブラウザには最初からトークンが付いています。
+- `/healthz` は認証不要です。トークンが違う場合は `401`（WebSocket はクローズコード 1008）です。
+
+トークンが保護するのは Web ポート（Web UI、HTTP API、MCP）だけです。[Mini CSMS](mini-csms.md) のポートは別の
+サーバーで、独自の認証（`mini_csms.auth`）を使います。`--host 0.0.0.0` と組み合わせて使ってください。トークン
+なしでは、ポートに届く誰でもシミュレーターを操作できます。
+
+## Web UI の基本 { #web-ui }
+
+- **未保存マーカー**：UI・HTTP API・MCP からの変更はすぐに反映され、保存するまでヘッダーに「未保存」が
+  表示されます（クリックするか、ファイル > 保存）。一時停止・再開、時間倍率、`--csms-port` などのコマンドライン
+  での上書きは対象外です。表示中にタブを閉じると確認が出ます。[Web UI からの保存](configuration.md#saving-from-the-web-ui)
+  も参照してください。
+- **削除と元に戻す**：充電器詳細の **削除** で充電器を削除します。続いて表示される「元に戻す」バーで復元されるのは
+  **設定だけ**です。充電器は新しいステーションとして再接続し、トランザクションと実行時の状態（セッション、
+  メーター、適用中の障害設定）はリセットされます。
+- **Excel インポート結果**：ファイル > Excel インポートのエラーと警告は 1 つのダイアログ（シート / 行 / 列 /
+  メッセージ、すべてコピー）に一覧表示されます。失敗したインポートは何も変更しません。
+- **イベントログ**：フレームログの下の折りたたまれたバーに、最新のエンジンイベント（設定の再読み込み、
+  Mini CSMS の起動・停止、エラー）を表示します。開くと一覧になり、レベルで絞り込み、表示中のイベントを CSV に
+  書き出せます。上のフレームログは変わりません。
 
 ## SteVe への初回接続
 
