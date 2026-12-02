@@ -25,7 +25,7 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 `local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
 自 v0.8 起，场景自己用操作 `set_variable` 为该用例准备充电桩：TC_007_CSMS 设置 LocalPreAuthorize /
 AuthorizationCacheEnabled，失败类用例设置模拟器专用开关（component `OCPPSim`，结束时复原）：TC_044_2_CSMS
-`FailDownload`、TC_044_3_CSMS `FailInstall`、TC_045_2_CSMS `FailUpload`、TC_081_CSMS `FailSignature`（启用
+`FailDownload`、TC_044_3_CSMS `FailInstall`、TC_045_2_CSMS `FailUpload`、TC_081_CSMS `FailSignature`（见[故障注入开关](configuration.md#failure-switches)；启用
 `maintenance.real_transfer: true` 时改为真实校验签名，CSMS 必须发送无效签名）。它们为 covered。
 安全（covered 8、partial 7）：证书安装 / 列表、无效证书安全事件和无效固件签名为 covered（TC_077_CSMS 需要能为 CSR
 签名的 CSMS）；TC_076_CSMS 执行 SHA256 / SHA384 / SHA512 各轮（`set_variable` OCPPSim.CertificateHashAlgorithm）；

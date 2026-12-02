@@ -268,6 +268,27 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 | `maintenance.max_download_bytes` | `67108864` | 超过此大小的下载失败（DownloadFailed） |
 | `maintenance.upload_method` | `PUT` | `PUT`（到 `remoteLocation`，以 `/` 结尾时附加文件名）或 `POST`（multipart/form-data 字段 `file`） |
 
+#### 故障注入开关 { #failure-switches }
+
+故障注入开关的唯一列表。状态只有 `maintenance` 字段：在配置中设置，或在运行时由场景通过两个等价入口之一修改：操作
+`set_maintenance`（`maintenance: {fail_download: true}`），或 component 为 `OCPPSim` 的操作 `set_variable`
+（`component: OCPPSim`、`variable: FailDownload`、`value: "true"`；名称为字段名的 CamelCase）。两者都拒绝不适用于
+当前版本的开关。`OCPPSim` 名称与 `OCPPSim.CertificateHashAlgorithm` 一样仅限模拟器：CSMS 无法读写
+（GetConfiguration / ChangeConfiguration / GetVariables / SetVariables 中不存在），运行时修改不写入配置文件、也不标记为
+未保存，Web 预检会在每个用例前与其他充电桩状态一起复原。
+
+| 配置字段 | `OCPPSim` 变量 | 值 | OCPP 版本 |
+|---|---|---|---|
+| `maintenance.fail_download` | `OCPPSim.FailDownload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install` | `OCPPSim.FailInstall` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_upload` | `OCPPSim.FailUpload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_signature` | `OCPPSim.FailSignature` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install_verification` | `OCPPSim.FailInstallVerification` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.uncancellable` | `OCPPSim.Uncancellable` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_checksum` | `OCPPSim.FailChecksum` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_publish` | `OCPPSim.FailPublish` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_reset` | `OCPPSim.FailReset` | >= 0 的整数 | 2.0.1 / 2.1 |
+
 ### variables（OCPP 2.0.1） { #variables }
 
 2.0.1 充电桩用 Device Model 代替 `config_keys`。它自带模拟器实际使用的标准变量集，例如

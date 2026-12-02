@@ -278,6 +278,28 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 | `maintenance.max_download_bytes` | `67108864` | これより大きいダウンロードは失敗（DownloadFailed） |
 | `maintenance.upload_method` | `PUT` | `PUT`（`remoteLocation` へ。`/` で終わるときはファイル名を付加）または `POST`（multipart/form-data のフィールド `file`） |
 
+#### 障害注入スイッチ { #failure-switches }
+
+障害注入スイッチの唯一の一覧です。状態は `maintenance` のフィールドだけで、設定ファイルで指定するか、実行中にシナリオが
+同等の 2 つの入口のどちらかで変更します：操作 `set_maintenance`（`maintenance: {fail_download: true}`）、または
+component `OCPPSim` の操作 `set_variable`（`component: OCPPSim`、`variable: FailDownload`、`value: "true"`。名前は
+フィールド名の CamelCase）。どちらも対象外のバージョンでは拒否します。`OCPPSim` の名前は
+`OCPPSim.CertificateHashAlgorithm` と同じくシミュレータ専用で、CSMS からは読み書きできません（GetConfiguration /
+ChangeConfiguration / GetVariables / SetVariables には現れません）。実行中の変更は設定ファイルに書かれず未保存にも
+なりません。Web の事前検査はケースごとに他のステーション状態と一緒に元に戻します。
+
+| 設定フィールド | `OCPPSim` 変数 | 値 | OCPP バージョン |
+|---|---|---|---|
+| `maintenance.fail_download` | `OCPPSim.FailDownload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install` | `OCPPSim.FailInstall` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_upload` | `OCPPSim.FailUpload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_signature` | `OCPPSim.FailSignature` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install_verification` | `OCPPSim.FailInstallVerification` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.uncancellable` | `OCPPSim.Uncancellable` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_checksum` | `OCPPSim.FailChecksum` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_publish` | `OCPPSim.FailPublish` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_reset` | `OCPPSim.FailReset` | 0 以上の整数 | 2.0.1 / 2.1 |
+
 ### variables（OCPP 2.0.1） { #variables }
 
 2.0.1 の充電器は `config_keys` の代わりに Device Model を持ちます。シミュレーターが動作に使う標準変数を

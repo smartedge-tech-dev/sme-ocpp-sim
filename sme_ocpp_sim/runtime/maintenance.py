@@ -38,9 +38,13 @@ whole download at once, retrying cannot help). A signed job is then verified aga
 (HTTP PUT / POST, FTP / FTPS / SFTP store). Installing stays simulated. The ``fail_*`` switches of the transferred
 steps do not apply then.
 
-Scenario switches (v0.8): :data:`SIM_SWITCHES` are simulator-only settings a scenario changes at run time (op
-``set_variable`` component ``OCPPSim``, e.g. ``FailDownload`` = ``true``), as a tester prepares a test station for
-a failure case; :meth:`Maintenance.set_switch` applies one to the settings of the following steps.
+Failure-injection switches (v0.8): :data:`SWITCHES` is the one table of the ``MaintenanceConfig`` switches a
+scenario changes at run time, as a tester prepares a test station for a failure case. The config fields are the
+only state; two front-ends write them: the scenario op ``set_maintenance`` (field names, :func:`update_settings`)
+and the scenario op ``set_variable`` with component ``OCPPSim`` (``OCPPSim.<CamelCase field>``, e.g.
+``fail_download`` <-> ``OCPPSim.FailDownload``; :meth:`Maintenance.set_switch`). Like
+``OCPPSim.CertificateHashAlgorithm`` they are simulator-only: no CSMS can read or set them, they are never persisted
+to the config file, and a web pre-check restores them with the rest of the station state before every case.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, FrozenSet, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, FrozenSet, Optional, Tuple
 
 from ..protocol.base import FirmwareState as F
 from ..protocol.base import FirmwareStatus, LogState, LogStatus
@@ -63,10 +67,70 @@ log = logging.getLogger(__name__)
 #: How often the install re-checks for running transactions (besides :meth:`Maintenance.wake`).
 TX_POLL_S = 0.5
 
-#: Simulator-only variables (component ``OCPPSim``) -> the ``MaintenanceConfig`` switch they set.
-SIM_SWITCHES = {"FailDownload": "fail_download", "FailInstall": "fail_install", "FailUpload": "fail_upload",
-                "FailSignature": "fail_signature", "FailInstallVerification": "fail_install_verification",
-                "Uncancellable": "uncancellable"}
+_ALL_VERSIONS = frozenset({"1.6", "2.0.1", "2.1"})
+_V2 = frozenset({"2.0.1", "2.1"})
+
+#: The failure-injection switches: ``MaintenanceConfig`` field -> the OCPP versions it applies to. The
+#: ``OCPPSim`` variable of a field is :func:`sim_name` of it (``fail_install_verification`` <->
+#: ``OCPPSim.FailInstallVerification``). Both front-ends refuse a switch on a version it does not apply to.
+SWITCHES: Dict[str, FrozenSet[str]] = {
+    "fail_download": _ALL_VERSIONS,              # (Signed)UpdateFirmware / PublishFirmware download
+    "fail_install": _ALL_VERSIONS,               # the firmware install
+    "fail_upload": _ALL_VERSIONS,                # GetDiagnostics / GetLog upload
+    "fail_signature": _ALL_VERSIONS,             # 1.6 SignedUpdateFirmware, 2.x signed UpdateFirmware
+    "fail_install_verification": _ALL_VERSIONS,  # secure update install (1.6 SignedUpdateFirmware, 2.x)
+    "uncancellable": _ALL_VERSIONS,              # a running firmware update cannot be replaced
+    "fail_checksum": _V2,                        # PublishFirmware (L03) MD5 check
+    "fail_publish": _V2,                         # PublishFirmware (L03) publishing
+    "fail_reset": _V2,                           # station Reset attempts (int: how many fail)
+}
+
+
+def sim_name(field: str) -> str:
+    """The ``OCPPSim`` variable of switch ``field``: ``fail_download`` -> ``FailDownload``."""
+    return "".join(p.capitalize() for p in field.split("_"))
+
+
+#: ``OCPPSim`` variable -> ``MaintenanceConfig`` field (derived from :data:`SWITCHES`).
+SIM_SWITCHES: Dict[str, str] = {sim_name(f): f for f in SWITCHES}
+
+
+def _check_version(field: str, version: Optional[str], what: str) -> None:
+    if version is not None and version not in SWITCHES[field]:
+        raise ValueError(f"{what} applies to OCPP {' / '.join(sorted(SWITCHES[field]))} only")
+
+
+def update_settings(live: "MaintenanceConfig", updates: Dict[str, Any], version: Optional[str] = None) -> None:
+    """Apply ``updates`` (field -> value) to ``live`` in place - the object the station, its
+    :class:`Maintenance` and the charger config share - after checking them like the config does and refusing a
+    switch of :data:`SWITCHES` that does not apply to ``version``. ``ValueError`` (nothing changed) otherwise."""
+    unknown = sorted(set(updates) - set(type(live).model_fields))
+    if unknown:
+        raise ValueError(f"unknown setting(s) {', '.join(unknown)}")
+    for k in updates:
+        if k in SWITCHES:
+            _check_version(k, version, k)
+    checked = type(live).model_validate({**live.model_dump(), **updates})   # a ValidationError is a ValueError
+    for k in updates:
+        object.__setattr__(live, k, getattr(checked, k))
+
+
+def parse_switch(name: str, value: str, version: Optional[str] = None) -> Tuple[str, Any]:
+    """``OCPPSim.<name>`` = ``value`` (text) -> ``(field, typed value)``: ``true`` / ``false`` (any case) for a
+    bool switch, a whole number >= 0 for ``fail_reset``. ``ValueError`` for an unknown name, a bad value or a
+    switch that does not apply to ``version``."""
+    field = SIM_SWITCHES.get(name)
+    if field is None:
+        raise ValueError(f"set_variable: no simulator setting OCPPSim.{name}")
+    _check_version(field, version, f"set_variable: OCPPSim.{name}")
+    text = value.strip().lower()
+    if field == "fail_reset":
+        if not text.isdigit():
+            raise ValueError(f"set_variable: OCPPSim.{name}: {value!r} is not a whole number >= 0")
+        return field, int(text)
+    if text not in ("true", "false"):
+        raise ValueError(f"set_variable: OCPPSim.{name}: {value!r} is not true / false")
+    return field, text == "true"
 
 
 @dataclass(frozen=True)
@@ -195,18 +259,12 @@ class Maintenance:
         task.cancel()
         return True
 
-    def set_switch(self, name: str, value: str) -> str:
-        """Set the switch of :data:`SIM_SWITCHES` ``name`` to ``value`` (``true`` / ``false``, any case); returns
-        the stored text. ``ValueError`` for an unknown name or value. Applies to the steps that follow (the switch
-        is read when a step runs) and lives until the charger's settings are reloaded."""
-        field = SIM_SWITCHES.get(name)
-        if field is None:
-            raise ValueError(f"set_variable: no simulator setting OCPPSim.{name}")
-        text = value.strip().lower()
-        if text not in ("true", "false"):
-            raise ValueError(f"set_variable: OCPPSim.{name}: {value!r} is not true / false")
-        self.settings = self.settings.model_copy(update={field: text == "true"})
-        return text
+    def set_switch(self, name: str, value: str, version: Optional[str] = None) -> str:
+        """``OCPPSim.<name>`` = ``value`` (:func:`parse_switch`) into the shared settings (:func:`update_settings`);
+        returns the stored text. Applies to the steps that follow (a switch is read when a step runs)."""
+        field, typed = parse_switch(name, value, version)
+        update_settings(self.settings, {field: typed}, version)
+        return str(typed).lower()
 
     def wake(self) -> None:
         """A transaction ended: re-check a waiting install now."""
