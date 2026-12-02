@@ -371,7 +371,7 @@ def _until(ws, pred, *, seqs, max_msgs: int = 300, timeout: float = 10.0):
         if "push_seq" in m:
             seqs.append(m["push_seq"])
         else:
-            assert m["type"] in ("log", "stats", "snapshot"), m
+            assert m["type"] in ("log", "stats", "snapshot", "dirty"), m
         if pred(m):
             return m
     pytest.fail("expected /ws message not received")

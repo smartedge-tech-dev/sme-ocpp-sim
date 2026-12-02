@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import shutil
 import sys
 from pathlib import Path
 from typing import Optional
@@ -49,7 +48,7 @@ APP_NAME = "sme-ocpp-sim"
 DEFAULT_HTTP_PORT = 8082  # series port table (sme-sim-common README)
 DEFAULT_CSMS_PORT = 9000  # Mini CSMS WebSocket port (plan §11 Q3)
 _PKG = Path(__file__).resolve().parent
-# Default config when started without -c (as sme-modbus-sim / sme-bac-sim).
+# Bundled demo config: copied to ~/.sme-ocpp-sim/config.yaml on the first run without -c (default_config_path).
 # Installed wheel: sme_ocpp_sim/configs; source tree, Docker image and Windows exe (PyInstaller puts the
 # package under sys._MEIPASS, so __file__ resolves there): configs/ beside the package.
 DEFAULT_CONFIG = next((p for p in (_PKG / "configs" / "demo-site.yaml", _PKG.parent / "configs" / "demo-site.yaml")
@@ -60,23 +59,18 @@ log = logging.getLogger(APP_NAME)
 
 
 def default_config_path() -> Optional[Path]:
-    """Config file used when started without ``-c``.
-
-    Windows executable (PyInstaller onefile, ``sys.frozen``): the bundled config lives in the temporary
-    extraction directory (``sys._MEIPASS``) that is deleted when the exe exits, so saving from the web UI there
-    would be lost (#27). The default is the per-user ``~/.sme-ocpp-sim/config.yaml`` instead; on the first run it
-    is created as a copy of the bundled demo config. Nothing is ever written below ``sys._MEIPASS``.
-
-    Everything else (pip, source tree, Docker): the bundled demo config itself, as before.
+    """Config file used when started without ``-c``: the per-user ``~/.sme-ocpp-sim/config.yaml`` in every run
+    mode (pip, source tree, Windows executable; Docker passes ``-c``). On the first run it is created as a copy of
+    the bundled demo config (``sme_sim_common.config.default_config_path``), so Save from the web UI never writes
+    into the package, the source tree or the temporary extraction directory of the exe (``sys._MEIPASS``, #27).
+    An existing user file is never overwritten. ``None`` when there is neither a user file nor a bundled demo.
+    The directory is shared with the user templates (``templates/``, :func:`.templates_builtin.user_data_dir`).
     """
-    if not getattr(sys, "frozen", False):
-        return DEFAULT_CONFIG if DEFAULT_CONFIG.exists() else None
-    from .templates_builtin import user_data_dir
+    from sme_sim_common.config import default_config_path as common_default
 
-    user = user_data_dir() / USER_CONFIG_NAME
-    if not user.exists() and DEFAULT_CONFIG.exists():
-        user.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(DEFAULT_CONFIG, user)
+    created = not (Path.home() / f".{APP_NAME}" / USER_CONFIG_NAME).exists()
+    user = common_default(APP_NAME, DEFAULT_CONFIG)
+    if created and user.exists():
         log.info("created %s from the bundled %s", user, DEFAULT_CONFIG.name)
     return user if user.exists() else None
 
@@ -483,8 +477,8 @@ def main(argv=None) -> int:
         rest = rest[1:]
     ap = argparse.ArgumentParser(prog=APP_NAME,
                                  description="OCPP charging station simulator with a web UI; "
-                                             "default config: the bundled configs/demo-site.yaml "
-                                             "(Windows exe: ~/.sme-ocpp-sim/config.yaml, created from it)")
+                                             "default config (no -c): ~/.sme-ocpp-sim/config.yaml, created on the "
+                                             "first run as a copy of the bundled demo-site.yaml")
     add_common_args(ap, default_http_port=DEFAULT_HTTP_PORT, app_name=APP_NAME, version=__version__,
                     templates=False, log_format=True)
     g = ap.add_argument_group("Mini CSMS (built-in simple CSMS, overrides the mini_csms block)")

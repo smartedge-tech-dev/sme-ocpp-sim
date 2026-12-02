@@ -24,8 +24,10 @@ def test_shipped_configs_load():
         load_file(str(path))
 
 
-def test_default_config_is_bundled_demo(monkeypatch):
-    """Started without -c, the CLI loads the bundled demo config (as sme-modbus-sim / sme-bac-sim)."""
+def test_default_config_is_copy_of_bundled_demo(monkeypatch):
+    """Started without -c, the CLI loads ~/.sme-ocpp-sim/config.yaml, created from the bundled demo config (the
+    autouse conftest fixture points the home directory to a temporary one)."""
+    from pathlib import Path as _P
     import sme_ocpp_sim.__main__ as cli
     import sme_ocpp_sim.web as web
 
@@ -36,5 +38,6 @@ def test_default_config_is_bundled_demo(monkeypatch):
     monkeypatch.setattr(cli, "run_web", lambda app, args, name: seen.update(app=app))
     assert cli.main(["--no-browser"]) == 0
     assert seen["app"] == "app"
-    assert seen["path"] == str(cli.DEFAULT_CONFIG)
+    assert seen["path"] == str(_P.home() / ".sme-ocpp-sim" / "config.yaml")
+    assert _P(seen["path"]).read_bytes() == cli.DEFAULT_CONFIG.read_bytes()
     assert seen["engine"].config.chargers, "demo config should define chargers"

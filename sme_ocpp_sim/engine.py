@@ -820,5 +820,8 @@ class OcppEngine(BaseEngine):
         async with lock:
             cfg = self.config.model_copy(deep=True)  # set_running may mutate it while the thread runs
             self.config_text = await asyncio.to_thread(save_file, self.config_path, cfg)
+            # The written text (comments kept) differs from the one before the save, so common's SaveTracker
+            # middleware skips mark_saved; the unsaved-changes flag is cleared here instead.
+            self.mark_saved()
         self.log_event("config", f"configuration saved to {self.config_path}")
         return str(self.config_path)
