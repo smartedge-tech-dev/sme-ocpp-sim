@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Requires sme-sim-common **==2.0.0rc4** (exact pin; `==2.0.0` once released). User-visible changes:
+- Requires sme-sim-common **==2.0.0** (exact pin). User-visible changes:
   - `POST /api/simulation`: `running` must be a JSON boolean and `time_scale` a JSON number (`"false"`, `0`, `"5"`
     are `400`).
   - A key given twice in a YAML / JSON config is an error naming its line (`400` for `PUT /api/config`, a load
