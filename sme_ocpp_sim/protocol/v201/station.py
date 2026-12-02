@@ -1432,7 +1432,22 @@ class Station201(VersionStation):
 
     def _step_power(self, e: _Evse, dt: float) -> None:
         """Step the power model of ``e`` by ``dt`` s with what applies now (2.1 adds the setpoint)."""
-        e.pw = self.host.step_power(e.pw, dt, self._limit_w(e), e.vehicle, **self._hw(e))
+        e.pw = self.host.step_power(e.pw, dt, self._limit_w(e), e.vehicle, **self._load_hw(e))
+
+    def _load_hw(self, e: _Evse, load_phases: Optional[Tuple[int, ...]] = None) -> Dict[str, Any]:
+        """:meth:`_hw` with the supply narrowed to the phases the profiles put the load on (``load_phases``;
+        default :meth:`_load_phases`). K01: numberPhases 1 makes a 3-phase EV charge on one phase, so the EV's
+        minimum current applies to that phase only and an A limit gives that phase up to the limit. The phase
+        voltage is kept (a line-to-line supply's per-phase voltage)."""
+        kw = self._hw(e)
+        sup = self._sup(e)
+        if e.tx is None or e.pw is None or sup.dc:
+            return kw
+        n_ev = sup.phases_used(self._ev(e))
+        n = len(load_phases if load_phases is not None else self._load_phases(e, n_ev))
+        if n < n_ev:
+            kw["supply"] = replace(sup, voltage_v=sup.phase_voltage_v(), phases=n, line_to_line=False)
+        return kw
 
     def settle(self) -> None:
         for e in self.evses.values():
@@ -2734,6 +2749,7 @@ class Station201(VersionStation):
         finally:
             if abandoned:  # every attempt failed: the station keeps running (no reboot, no Boot)
                 self._resetting = False
+                self._reset_abandoned()
                 self._refresh_all()
             else:
                 for e in self.evses.values():  # the reboot supersedes any EVSE Reset
@@ -2741,6 +2757,10 @@ class Station201(VersionStation):
                 self.dm.apply_pending()  # B05: the RebootRequired values take effect with the reboot
                 self._resetting = False
                 self.host.end_session_for_reset()
+
+    def _reset_abandoned(self) -> None:
+        """A station Reset was abandoned (every attempt failed): the station keeps running. 2.1 drops the
+        ImmediateAndResume state so a later reboot does not resume stale transactions."""
 
     async def _reset_attempts(self) -> bool:
         """Run the station Reset attempts: ``maintenance.fail_reset`` makes that many attempts fail; a failed one
