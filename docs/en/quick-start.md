@@ -132,6 +132,8 @@ token, anyone who can reach the port can drive the simulator.
 To use another CSMS, change `csms_defaults.url` in the YAML file or in the settings dialog of the UI. The
 charger id is appended to the URL as the last path segment.
 
+On a 2.0.1 / 2.1 charger each connector card also shows the cable lock: "cable locked" while the station holds the cable (from the plug-in until UnlockOnEVSideDisconnect, the authorizing driver or UnlockConnector releases it), else "cable unlocked". 1.6 chargers have no cable lock and show neither.
+
 ![Charger detail: connector cards grouped by EVSE](../assets/screenshots/en/charger.png)
 
 ![Frame log with one frame opened](../assets/screenshots/en/frames.png)

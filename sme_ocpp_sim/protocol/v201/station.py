@@ -1010,6 +1010,7 @@ class Station201(VersionStation):
                 "display_messages": dict(self.display_messages),
                 "station_operative": self.station_operative,
                 "operative": {i: e.operative for i, e in self.evses.items()},
+                "cable": {i: (e.cable_locked, e.lock_token) for i, e in self.evses.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()},
                 "hash_algorithm": self.security.hash_algorithm, **self._save_more()}
 
@@ -1042,6 +1043,10 @@ class Station201(VersionStation):
             if e is not None:
                 frames |= e.operative != op
                 e.operative, e.pending_operative = op, None
+        for i, (locked, token) in state.get("cable", {}).items():  # E09 / F05: not reported, so no frames
+            e = self.evses.get(i)
+            if e is not None:
+                e.cable_locked, e.lock_token = locked, token
         mons, next_id = state["monitors"]
         self.monitors.monitors = {i: copy.copy(x) for i, x in mons.items()}
         self.monitors._next_id = next_id

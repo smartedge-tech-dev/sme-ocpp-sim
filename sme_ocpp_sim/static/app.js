@@ -402,7 +402,7 @@ function renderVersionParts(c) {
 
 // The cards and the connector select are rebuilt only when the charger or its connector set changes; otherwise a
 // card is replaced only when its state (status, plug, transaction, error) changed.
-const cardSig = (x) => JSON.stringify([x.status, x.plugged, x.error_code, x.transaction, x.pending_tag,
+const cardSig = (x) => JSON.stringify([x.status, x.plugged, x.cable_locked, x.error_code, x.transaction, x.pending_tag,
   x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id, x.in_use_by,
   x.web_payment_until, x.allowed_energy_transfer, x.resuming, x.price, x.tariff_text]);
 // OCPP 2.1 transaction limits (E16) and cost (I12).
@@ -469,6 +469,8 @@ function card(c, x) {
     h("div", { class: "card-head" }, t("detail.connector", { n: conn }),
       h("span", { class: `badge ${statusClass(x.status)}` }, tk("status", x.status)),
       x.plugged ? h("span", { class: "muted" }, t("detail.plugged")) : null,
+      x.cable_locked != null ? h("span", { class: "muted", "data-k": "cable" },   // 2.0.1 / 2.1 only (E09 / F05)
+        t(x.cable_locked ? "detail.cable_locked" : "detail.cable_unlocked")) : null,
       x.in_use_by ? h("span", { class: "muted" }, t("detail.in_use_by", { n: x.in_use_by })) : null),
     x.evse_id != null ? h("div", { class: "muted small" },
       `EVSE ${x.evse_id} / ${x.connector_id}${x.connector_type ? ` · ${x.connector_type}` : ""}`) : null,

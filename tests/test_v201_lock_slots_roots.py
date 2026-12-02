@@ -62,6 +62,28 @@ def test_cable_stays_locked_until_the_transaction_token_or_unlock_connector():
     _scenario(body, cfg_kw={"auth_mode": "accept_all"})
 
 
+
+def test_save_and_restore_state_keep_the_cable_lock():
+    async def body(peer, rt):
+        await _online(peer, rt)
+        st, e = rt.station, rt.station.evses[1]
+        st.dm.put(dm.UNLOCK_ON_EV_SIDE_DISCONNECT, "false")
+        await rt.plug(1)
+        assert await rt.swipe(1, "TAG1") == AuthResult.ACCEPTED
+        await rt.unplug(1)
+        state = st.save_state()  # locked for TAG1
+        e.cable_locked, e.lock_token = False, None
+        st.restore_state(state)
+        assert e.cable_locked and e.lock_token == "TAG1"
+        assert await _unlock(peer) == "Unlocked"
+        st.restore_state(state)  # a snapshot taken while locked locks it again
+        assert e.cable_locked and e.lock_token == "TAG1"
+        state.pop("cable")  # a state saved before v0.8 leaves the lock as it is
+        e.cable_locked = False
+        st.restore_state(state)
+        assert not e.cable_locked
+    _scenario(body, cfg_kw={"auth_mode": "accept_all"})
+
 # ------------------------------------------------------------------------ several network slots (B10.FR.03)
 
 

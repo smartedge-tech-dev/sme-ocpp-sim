@@ -118,6 +118,8 @@ token 只保护 Web 端口（Web UI、HTTP API、MCP）。[Mini CSMS](mini-csms.
 
 要改用其它 CSMS，请在 YAML 文件或 UI 的设置对话框中修改 `csms_defaults.url`。充电桩 ID 会作为最后一段路径追加到 URL 上。
 
+2.0.1 / 2.1 充电桩的每张连接器卡片还会显示线缆锁：从插枪起到线缆被释放（UnlockOnEVSideDisconnect、授权的司机或 UnlockConnector）为止显示「线缆已锁定」，其余时候显示「线缆未锁定」。1.6 充电桩没有线缆锁，两者都不显示。
+
 ![充电桩详情：按 EVSE 分组的连接器卡片](../assets/screenshots/zh/charger.png)
 
 ![帧日志（展开一帧）](../assets/screenshots/zh/frames.png)

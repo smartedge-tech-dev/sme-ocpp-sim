@@ -129,6 +129,8 @@ Web UI、HTTP API、MCP エンドポイントには既定では認証があり�
 別の CSMS を使う場合は、YAML ファイルまたは UI の設定ダイアログで `csms_defaults.url` を変更します。
 充電器 ID は URL の最後のパスセグメントとして付加されます。
 
+2.0.1 / 2.1 の充電器では、各コネクタカードにケーブルロックも表示します。プラグ接続からケーブルが解放される（UnlockOnEVSideDisconnect、認証したドライバー、UnlockConnector のいずれか）までは「ケーブルロック中」、それ以外は「ケーブルロック解除」です。1.6 の充電器にはケーブルロックがなく、どちらも表示しません。
+
 ![充電器の詳細: EVSE ごとにまとめたコネクタカード](../assets/screenshots/ja/charger.png)
 
 ![フレームログ（1 フレームを展開）](../assets/screenshots/ja/frames.png)

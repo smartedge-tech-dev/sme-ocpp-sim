@@ -53,6 +53,8 @@ Shell.addStrings("ja", {
   "detail.evse": "EVSE {n}",
   "detail.in_use_by": "コネクタ {n} 使用中",
   "detail.plugged": "プラグ接続中",
+  "detail.cable_locked": "ケーブルロック中",
+  "detail.cable_unlocked": "ケーブルロック解除",
   "detail.error_code": "エラーコード",
   "detail.id_tag": "IDタグ",
   "detail.transaction": "トランザクション",

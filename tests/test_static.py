@@ -136,3 +136,9 @@ def test_behavior_editor_is_on():
     assert 'chargerUrl(id, "behaviors")' in js
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert 'id="behBox"' in html and 'id="behRows"' in html
+
+
+def test_card_shows_the_cable_lock_only_when_the_charger_has_it():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "x.cable_locked != null" in js and '"detail.cable_locked"' in js and '"detail.cable_unlocked"' in js
+    assert re.search(r"const cardSig = \(x\) => JSON\.stringify\(\[[^\]]*x\.cable_locked", js)
