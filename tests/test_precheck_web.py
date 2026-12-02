@@ -1109,3 +1109,38 @@ def test_201_restore_rolls_back_the_persisted_variables(tmp_path):
         before, kept, dirty, after, dirty_after = c.portal.call(go)
         assert len(kept) == len(before) + 1 and dirty
         assert after == before and not dirty_after
+
+
+def test_set_connection_is_undone_before_the_next_case_and_at_the_end_of_the_run(app):
+    """PrecheckRun._restore_connection: a case's ``set_connection`` (here a CSMS url nobody listens on, so the
+    charger goes offline) is undone by the reset before the next case and by the end of the run: the charger is
+    back on its own connection settings and online again."""
+    from sme_ocpp_sim.scenario import ops
+
+    c, engine = app
+    _online_station(engine)
+    rt = ops.runtime(engine, "CP1")
+    own = (rt.transport, rt.csms_url)
+    dead = f"ws://127.0.0.1:{_free_port()}/ocpp"
+
+    def go_offline():   # what a case's set_connection step does
+        assert rt.reconfigure_connection({"csms_url": dead})
+        assert rt.csms_url == dead
+
+    def until_offline():
+        end = time.monotonic() + 30
+        while rt.online:
+            assert time.monotonic() < end, "CP1 stayed online"
+            time.sleep(0.05)
+
+    run, sc = _run(engine, SUITE, BOOT)
+    c.portal.call(run._reset, sc)
+    c.portal.call(go_offline)
+    until_offline()
+    c.portal.call(run._reset, sc)    # before the next case
+    assert (rt.transport, rt.csms_url) == own and rt.online
+    assert not rt.restore_connection()   # nothing left to undo
+    c.portal.call(go_offline)
+    until_offline()
+    c.portal.call(run._finish)       # end of the run
+    assert (rt.transport, rt.csms_url) == own and rt.online

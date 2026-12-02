@@ -37,7 +37,9 @@ MASTER = {"authorize": {"tags": TAGS, "groups": {"MASTER-TAG": "MASTERPASS"}}}
 MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14_CSMS": SIGNING,
         "TC_I_02_CSMS": {"cost_per_kwh": 0.3}, "TC_B_30_CSMS": {"boot": {"status": "Rejected", "interval": 2}},
         "TC_B_31_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_C_39_CSMS": GROUPS, "TC_C_40_CSMS": GROUPS,
-        "TC_C_43_CSMS": GROUPS, "TC_C_47_CSMS": MASTER, "TC_C_48_CSMS": MASTER, "TC_C_49_CSMS": MASTER}
+        "TC_C_43_CSMS": GROUPS, "TC_C_47_CSMS": MASTER, "TC_C_48_CSMS": MASTER, "TC_C_49_CSMS": MASTER,
+        # the renewed station certificate names an OCSP responder, so the station can ask for its status
+        "TC_M_24_CSMS": {"signing": {**SIGNING["signing"], "ocsp_url": "http://127.0.0.1/ocsp"}}}
 #: Charger settings a case names in its description (beyond the defaults).
 SIGNED_METER = {"meter": {"signed": True}}
 CHARGER = {"TC_C_47_CSMS": {"connectors": 2}, "TC_C_48_CSMS": {"connectors": 2}, "TC_C_49_CSMS": {"connectors": 2},
@@ -775,6 +777,6 @@ def test_mini_csms_signed_certificate_carries_the_configured_ocsp_url(tmp_path):
 def test_suite_201_status_counts():
     from collections import Counter
     assert len(CASES) == 251
-    assert Counter(c.status for c in CASES) == {"covered": 235, "partial": 3, "not_supported": 13}
+    assert Counter(c.status for c in CASES) == {"covered": 236, "partial": 2, "not_supported": 13}
     assert {c.id: c.status for c in CASES if c.id in ("TC_M_26_CSMS", "TC_M_28_CSMS")} == {
         "TC_M_26_CSMS": "not_supported", "TC_M_28_CSMS": "not_supported"}

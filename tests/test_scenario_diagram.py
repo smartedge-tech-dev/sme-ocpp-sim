@@ -59,7 +59,12 @@ def test_model_await_csms_case():
     assert call["kind"] == "call" and call["to"] == "station:CP1"
     assert call["label"] == "SetVariables {name: BasicAuthPassword}"
     # the next step checks the station's answer, so no implicit "answer (not checked)" is drawn
-    assert answer["kind"] == "reply" and answer["step_id"] == "3" and "attributeStatus: Accepted" in answer["label"]
+    assert answer["kind"] == "reply" and answer["step_id"] == str(int(call["step_id"]) + 1)
+    assert "attributeStatus: Accepted" in answer["label"]
+    # the local set_connection step before it is a note on the station, secrets masked
+    note = next(x for x in m["items"] if x["kind"] == "note" and x["label"].startswith("connection: "))
+    assert note["from"] == note["to"] == "station:CP1"
+    assert "security_profile = " in note["label"] and "password = ***" in note["label"]
 
 
 def test_model_multi_track():

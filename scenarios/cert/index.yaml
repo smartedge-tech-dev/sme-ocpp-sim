@@ -1395,9 +1395,9 @@ suites:
     - id: TC_M_24_CSMS
       title: Certificate status (OCSP)
       profile: certificates
-      status: partial
+      status: covered
       file: 2.0.1/TC_M_24_CSMS.yaml
-      reason: 'the station builds the OCSP request data from its own station certificate (no --param), so it needs one the CSMS PKI issued, with an AuthorityInformationAccess OCSP url: security_profile 3 or a certificate signed through SignCertificate; the Mini CSMS answers it when mini_csms.signing issued the certificate (tested), the suite charger has none'
+      reason: 'the CSMS has the station renew its certificate through SignCertificate and must issue it with an AuthorityInformationAccess OCSP url (Mini CSMS: mini_csms.signing with ocsp_url); the station builds the OCSP request data from it (no --param)'
     - id: TC_M_26_CSMS
       title: EV certificate install
       profile: certificates

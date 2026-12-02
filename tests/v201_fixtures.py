@@ -709,4 +709,12 @@ FIXTURES: dict = {
         "min": {"status": "Rejected"},
         "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL},
     },
+    ("GetCertificateStatus", "request"): {
+        "min": {"ocspRequestData": {"hashAlgorithm": "SHA256", "issuerNameHash": "a" * 64, "issuerKeyHash": "b" * 64, "serialNumber": "1", "responderURL": "http://127.0.0.1/ocsp"}},
+        "full": {"customData": CUSTOM, "ocspRequestData": {"customData": CUSTOM, **{"hashAlgorithm": "SHA256", "issuerNameHash": "a" * 64, "issuerKeyHash": "b" * 64, "serialNumber": "1", "responderURL": "http://127.0.0.1/ocsp"}}},
+    },
+    ("GetCertificateStatus", "response"): {
+        "min": {"status": "Failed"},
+        "full": {"customData": CUSTOM, "status": "Accepted", "statusInfo": STATUS_INFO_FULL, "ocspResult": "MAo="},
+    },
 }

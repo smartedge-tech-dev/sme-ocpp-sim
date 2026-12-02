@@ -204,6 +204,11 @@ def _do(b: _Builder, sid: str, st: Step, rest: List[Step], station: str, track: 
     elif d == "set_maintenance":
         bits = ", ".join(f"{k} = {_short(v)}" for k, v in (st.maintenance or {}).items())
         add(sid, "note", station, station, f"maintenance: {bits}", track=track)
+    elif d == "set_connection":
+        # secrets (password / key material) are never drawn
+        bits = ", ".join(f"{k} = ***" if re.search(r"password|key|secret", k) else f"{k} = {_short(v)}"
+                         for k, v in (st.connection or {}).items())
+        add(sid, "note", station, station, f"connection: {bits}", track=track)
     elif d == "cache_token":
         add(sid, "note", station, station, f"cache {st.id_tag} ({st.status or 'Accepted'})", track=track)
     elif d == "external_limit":
