@@ -112,8 +112,8 @@ headers); the ``Authorization`` header of the handshake is redacted from the ``w
 :data:`PASSWORD_MASK` (:func:`mask_text` never returns a clear password); a config sent back with the mask keeps
 the stored password (``OcppEngine.reload``), and a ``PUT /api/devices/{id}/config`` that renames a charger keeps
 the password of ``{id}``. Device / config PUTs replace the whole item: an omitted ``password`` means no password.
-``POST /api/config/save`` writes through ``config.save_file`` (comments kept) in a worker thread under the engine
-lock (``OcppEngine.save_config``).
+``POST /api/config/save`` writes through ``config.save_file`` (the config merged node by node into the current
+config text: comments and layout kept) in a worker thread under the engine lock (``OcppEngine.save_config``).
 
 ``/ws`` client contract: the first message is ``{"type": "snapshot", "data": <GET /api/state>}``. Then the
 engine's pushes follow (``charger_state`` / ``values`` / ``frame``, see ``engine.py``), each with ``push_seq``

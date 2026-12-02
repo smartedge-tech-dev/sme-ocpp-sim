@@ -139,7 +139,8 @@ def test_cli_overrides_do_not_mark_dirty(tmp_path, monkeypatch):
 @pytest.mark.parametrize("site", ["demo-site.yaml", "mini-csms-demo.yaml", "evses-demo.yaml"])
 def test_bundled_config_delete_undo_with_cli_overrides_is_not_dirty(site, monkeypatch):
     """A real config file (comments, defaults left out, unquoted config_keys) started with --mini-csms: a delete +
-    undo re-dumps every default and the overrides, which is not an unsaved change. Nothing is saved."""
+    undo regenerates the text (merged node by node since sme-sim-common 1.5), which is not an unsaved change. Nothing
+    is saved."""
     import sme_ocpp_sim.__main__ as cli
     import sme_ocpp_sim.web as web
     from pathlib import Path
@@ -155,7 +156,7 @@ def test_bundled_config_delete_undo_with_cli_overrides_is_not_dirty(site, monkey
     with TestClient(create_app(engine, path)) as client:
         assert _dirty(client) is False
         _delete_undo(client, engine.config.chargers[0].id)
-        assert _dirty(client) is False and engine.config_text != engine.saved_text
+        assert _dirty(client) is False
 
 
 def _delete_undo(client, cid):
@@ -169,7 +170,7 @@ def test_delete_is_dirty_and_undo_clears_it(setup):
     r = client.delete("/api/devices/CP-LAST")
     assert r.status_code == 200 and _dirty(client) is True
     assert client.post(f"/api/undo/{r.json()['undo']}").status_code == 200
-    assert _dirty(client) is False and engine.config_text != engine.saved_text  # re-dumped, same config
+    assert _dirty(client) is False and engine.config_text == engine.saved_text  # merged back byte for byte
 
 
 def test_pause_time_scale_then_delete_undo_is_not_dirty(setup):

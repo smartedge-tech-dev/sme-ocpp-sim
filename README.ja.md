@@ -81,8 +81,8 @@ SteVe の準備とすべてのオプションは [クイックスタート](http
 
 ## ドキュメント
 
-- [設定](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/configuration/) — YAML の全フィールド。UI から保存すると `chargers:` ブロック全体を書き直すため、
-  個々の充電器エントリの中にはコメントを書かないでください。
+- [設定](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/configuration/) — YAML の全フィールド。UI から保存すると変更した値だけを書き直し、
+  コメント・キーの順序・クォートは保持されます。
 - [OCPP メッセージ](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/messages/) — 1.6J / 2.0.1 / 2.1 の対応・非対応のアクション
 - [Smart Charging](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/smart-charging/) — ルールと本実装での解釈
 - [セキュリティプロファイル](https://smartedge-tech-dev.github.io/sme-ocpp-sim/ja/security-profiles/) — プロファイル 0〜3 と証明書管理

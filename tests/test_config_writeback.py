@@ -6,7 +6,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from sme_ocpp_sim.config import load_file, parse_text, save_file, write_back, write_back_checked
+from sme_ocpp_sim.config import load_file, parse_text, save_file, write_back
 
 DEMO = Path(__file__).resolve().parent.parent / "configs" / "demo-site.yaml"
 URL = 'csms_defaults: {url: "ws://h/ocpp"}\n'
@@ -36,7 +36,7 @@ def test_demo_config_loads():
     assert cfg.resolve_ev(cfg.chargers[2]).id == "demo-60kwh"
 
 
-def test_write_back_keeps_comments_outside_changed_blocks(tmp_path):
+def test_write_back_keeps_comments_and_layout(tmp_path):
     text = DEMO.read_text(encoding="utf-8")
     cfg = load_file(DEMO)
     assert write_back(text, cfg) == text  # nothing changed, nothing rewritten
@@ -68,14 +68,11 @@ def test_save_file_keeps_crlf_and_bom(tmp_path):
     assert parse_text(out) == cfg
 
 
-def test_write_back_reports_full_redump():
-    cfg = load_file(DEMO)
-    text = DEMO.read_text(encoding="utf-8")
-    assert write_back_checked(text, cfg) == (text, False)
-    cfg.chargers[1].vendor = "Other"
-    assert write_back_checked(text, cfg)[1] is False
+def test_write_back_flow_style_document():
+    # an unchanged flow-style document is kept as is; a changed one still loads as the edited config
     flow = '{csms_defaults: {url: "ws://h/ocpp"}, chargers: [{id: "A"}]}  # flow style\n'
-    cfg2 = parse_text(flow)
-    cfg2.chargers[0].vendor = "Other"
-    out, redumped = write_back_checked(flow, cfg2)
-    assert redumped and parse_text(out) == cfg2
+    cfg = parse_text(flow)
+    assert write_back(flow, cfg) == flow
+    cfg.chargers[0].vendor = "Other"
+    out = write_back(flow, cfg)
+    assert parse_text(out) == cfg

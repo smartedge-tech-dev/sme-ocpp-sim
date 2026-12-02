@@ -72,7 +72,8 @@ import yaml
 
 from sme_sim_common.engine import BaseEngine
 
-from .config import PASSWORD_MASK, ChargerConfig, MiniCsmsConfig, SimConfig, save_file
+from .config import (PASSWORD_MASK, YAML_IDENTITY_KEYS, ChargerConfig, MiniCsmsConfig, SimConfig, normalize_data,
+                     save_file, yaml_data)
 from .csms import MiniCsms, TlsConfigError
 from .framelog import FrameLog
 from .runtime.charger import ChargerRuntime
@@ -181,11 +182,24 @@ async def _shielded(aw: Awaitable[Any]) -> None:
 
 class OcppEngine(BaseEngine):
     logger_name = "sme_ocpp_sim.engine"
+    #: Layout-preserving re-render of ``config_text`` (sme-sim-common 1.5 ``merge_yaml_text``).
+    yaml_identity_keys = YAML_IDENTITY_KEYS
+    yaml_mask = PASSWORD_MASK
     push_interval = 0.5        # seconds between incremental pushes
     max_frames_per_push = 500
     stop_grace_s = 2.0         # time a stopping charger gets to close its connection before it is cancelled
     gc_refreeze_s = 30.0       # second gc.freeze after start, when the chargers are connected (_gc_freeze)
     call_timeout = 30.0
+
+    def dump_config(self, config: SimConfig) -> Dict[str, Any]:
+        """The data merged into ``config_text`` when it is regenerated: :func:`~.config.yaml_data`, the same data
+        :meth:`save_config` writes."""
+        return yaml_data(config)
+
+    def yaml_normalize(self, data: Any) -> Any:
+        """What ``merge_yaml_text`` compares (sme-sim-common 1.5.1): :func:`~.config.normalize_data`, so coerced
+        values and spelled-out defaults do not rewrite ``config_text``."""
+        return normalize_data(data)
 
     def __init__(self, config: Optional[SimConfig] = None, **kwargs: Any):
         config = config if config is not None else SimConfig()
@@ -819,7 +833,7 @@ class OcppEngine(BaseEngine):
         """BaseEngine reload; a charger whose ``password`` is :data:`PASSWORD_MASK` (the Web API shows passwords
         masked) keeps the password of the current charger with the same id (:meth:`validate_config`, under the
         reload lock). The client's text then still holds the mask, so it is not stored as ``config_text``: the
-        unmasked config is re-dumped instead (comments of that text are lost)."""
+        unmasked config is merged into the current text instead (its layout and comments are kept)."""
         if (any(c.password == PASSWORD_MASK for c in config.chargers)
                 or any(c.password == PASSWORD_MASK for c in config.mini_csms.auth.credentials)):
             text = None
@@ -865,16 +879,17 @@ class OcppEngine(BaseEngine):
         config.mini_csms.auth.credentials = out
 
     async def save_config(self) -> str:
-        """Write the running config back into ``config_path`` (:func:`save_file`: comments outside the changed
-        blocks are kept) in a worker thread, serialised against reloads. ``ValueError`` without a config file."""
+        """Write the running config into ``config_path`` (:func:`save_file`: merged node by node into the current
+        ``config_text``, so comments and layout are kept; the file's CRLF / BOM are kept) in a worker thread,
+        serialised against reloads. ``ValueError`` without a config file."""
         if self.config_path is None:
             raise ValueError("no config file (started without -c); nothing to save to")
         lock = self._lock if self._lock is not None else asyncio.Lock()
         async with lock:
             cfg = self.config.model_copy(deep=True)  # set_running may mutate it while the thread runs
-            self.config_text = await asyncio.to_thread(save_file, self.config_path, cfg)
-            # The written text (comments kept) differs from the one before the save, so common's SaveTracker
-            # middleware skips mark_saved; the unsaved-changes flag is cleared here instead.
+            self.config_text = await asyncio.to_thread(save_file, self.config_path, cfg, self.config_text)
+            # The written text may differ from the one before the save (run-time fields merged in), so common's
+            # SaveTracker middleware skips mark_saved; the unsaved-changes flag is cleared here instead.
             self.mark_saved()
         self.log_event("config", f"configuration saved to {self.config_path}")
         return str(self.config_path)

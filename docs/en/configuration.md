@@ -41,22 +41,26 @@ chargers:
 ## Saving from the web UI { #saving-from-the-web-ui }
 
 Changes made in the UI apply immediately (only the chargers that changed reconnect) and can be saved back to
-the YAML file. Saving replaces every top-level block that changed (`simulation`, `frame_log`, `csms_defaults`,
-`ev_models`, `chargers`) as a whole:
+the YAML file. Saving merges the configuration into the file node by node: only the values that changed are
+rewritten, so changing one field changes one line.
 
-- Comments **outside** a changed block are kept, as are the file's line endings and a UTF-8 BOM.
-- Comments **inside** a changed block are lost. The whole `chargers:` block is rewritten when any charger
-  changes, so **don't put comments inside individual charger entries** — put them above the `chargers:` key.
-- Values equal to their default are not written out.
-- If a block cannot be spliced (unusual layout), the whole document is re-dumped and all comments are lost; a
-  warning is logged.
+- Comments, key order, quoting and flow style (`{ id: 1, type: "sType2" }`) of everything else are kept, also
+  inside the charger entry that changed, as are the file's line endings and a UTF-8 BOM.
+- A removed charger goes together with the comment lines right above it; a new one is added after its predecessor
+  in the file's indentation.
+- Chargers are matched by `id`, `variables` entries by component / EVSE / connector / variable (and instances).
+- Values equal to their default are not written out, unless the file already spells them out.
+- A value written differently but read the same (`HeartbeatInterval: 60` vs `"60"`) is not rewritten.
+- If the merged text cannot be verified (or the file is empty, JSON or not a mapping), the whole document is
+  dumped plainly and comments are lost.
 
 Unsaved changes (from the UI, the HTTP API or MCP) show as "Unsaved" in the header until they are
 saved; clicking the marker saves, as File > Save does. The check compares the normalized configuration with the
-file, so a re-dump that only changes formatting (a device edit, a settings change) is not flagged. A `PUT /api/config`
+file, so a rewrite that only changes formatting is not flagged. A `PUT /api/config`
 whose text differs from the running configuration only in comments or formatting *is* flagged, so such an edit can
-be saved; a text that holds the password mask is the exception: it is stored re-dumped with the kept passwords (its
-comments are dropped), so it is not flagged when nothing else changed. Pause / resume, the time scale and command line overrides
+be saved; a text that holds the password mask is the exception: it is not stored as sent: its configuration, with the kept
+passwords, is merged into the current text (comments only in the sent text are dropped), so it is not flagged
+when nothing else changed. Pause / resume, the time scale and command line overrides
 (`--mini-csms`, `--csms-port`, ...) are runtime values and do not mark the configuration as changed.
 
 Passwords are never returned by the HTTP API: they appear as `********`. Sending a configuration back with the

@@ -17,6 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   File > Save. New `GET /api/chargers/{id}/behaviors`; common's `GET /api/devices/{id}/behavior-targets` and
   `PUT /api/devices/{id}/points/{channel}/behavior` are now registered.
 
+### Changed
+
+- Requires sme-sim-common 1.5.1. Saving the configuration (File > Save, `POST /api/config/save`) and every
+  regenerated config text (device edits, undo, imports, a masked `PUT /api/config`) now merge the configuration
+  into the file node by node instead of replacing each changed top-level block: only the values that changed are
+  rewritten, and comments, key order, quoting and flow style are kept everywhere, also inside the charger entry
+  that changed. Chargers align by `id`, `variables` entries by component / EVSE / connector / variable (and
+  instances). A value the model coerces (`HeartbeatInterval: 60` read as `"60"`) and a configuration rebuilt from
+  a full dump (settings PATCH, impairments PUT, behavior edits) no longer rewrite lines or spell out defaults. The
+  file's CRLF line ends and UTF-8 BOM are kept. Delete-and-undo now gives back the saved text byte for byte.
+- A `PUT /api/config` body that does not parse or validate answers 400 with one located line per error (YAML line
+  number, the item named by `id`, "did you mean" for unknown keys, a hint for unquoted `ON` / `OFF`) and
+  `error_details` for the import result dialog (sme-sim-common#23).
+
+### Removed
+
+- `config.write_back_checked` and the block-level write-back (`WRITE_BACK_BLOCKS`): a plain dump (comments lost)
+  now happens only when the merged text cannot be verified or the file is empty, JSON or not a mapping.
+
 ## [0.7.1] - 2026-12-02
 
 ### Fixed

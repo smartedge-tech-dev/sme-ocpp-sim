@@ -512,7 +512,9 @@ def main(argv=None) -> int:
         override = {k: v for k, v in (("enabled", args.mini_csms), ("host", args.csms_host),
                                       ("port", args.csms_port)) if v is not None}
         if override:
-            cfg = SimConfig.model_validate({**cfg.model_dump(), "mini_csms": {**cfg.mini_csms.model_dump(), **override}})
+            # only the set fields: config_text is merged from them, defaults must not be spelled out
+            cfg = SimConfig.model_validate({**cfg.model_dump(exclude_unset=True),
+                                            "mini_csms": {**cfg.mini_csms.model_dump(exclude_unset=True), **override}})
         text = Path(path).read_text(encoding="utf-8") if path else None
         engine = OcppEngine(cfg, config_text=text, config_path=path)
         if override:  # not unsaved edits: the dirty test applies them to the saved file too

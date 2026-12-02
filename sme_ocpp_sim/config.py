@@ -15,15 +15,18 @@ YAML pitfall: unquoted ``0123``, ``1e5``-like numbers, ``ON`` / ``OFF`` / ``yes`
 YAML 1.1. Identity / text fields therefore only accept real strings and tell the user to quote the value,
 instead of silently turning ``0123`` into ``83``.
 
-YAML write-back (:func:`write_back` / :func:`save_file`): every top-level block whose value changed is replaced
-as a whole (``sme_sim_common.config.replace_yaml_block``). Comments outside the replaced blocks are kept;
-comments *inside* a replaced block - e.g. on a single ``chargers:`` entry - are lost (accepted v0.1 trade-off;
-per-item write-back needs sme-sim-common 1.2 ``replace_yaml_list_item``). Blocks are dumped with
-``exclude_defaults``: a value equal to its default is not written out, which keeps the file short but means a
-default changed in a later version applies to such a file too. A templated charger is compared with its template
-instead (a field set to the model default but differing from the template is written). If ``replace_yaml_block`` cannot splice a block
-(unusual layout) it re-dumps the whole document and *all* comments are lost; :func:`write_back_checked` reports
-that and :func:`write_back` / :func:`save_file` log a warning.
+YAML write-back (:func:`write_back` / :func:`save_file`): the config is merged node by node into the current text
+(``sme_sim_common.yaml_merge.merge_yaml_text``, sme-sim-common 1.5.1): only the nodes whose value changed are
+rewritten, so changing one field changes one line and comments, key order, quoting and flow style elsewhere - also
+inside the same charger - are kept. A removed charger goes together with the comment lines right above it.
+``chargers`` / ``mini_csms.auth.credentials`` items are aligned by ``id``, ``variables`` entries by their compound
+key (:data:`YAML_IDENTITY_KEYS`). The data is :func:`yaml_data` (``exclude_defaults``: defaults are not spelled
+out; a templated charger writes only its overrides of the template, :class:`ChargerConfig` serializer), and what
+counts as changed is decided on :func:`normalize_data` of the old and new data, so a value the model coerces
+(``HeartbeatInterval: 60`` read as ``"60"``) or a default the file spells out keeps its text.
+:data:`PASSWORD_MASK` is the mask placeholder: a masked password keeps the stored one and never reaches the file.
+When the merged text cannot be verified (or the base is empty / JSON / not a mapping) the plain dump is written and
+comments are lost.
 
 Product imports: the version metadata registry (no adapter) and the pure EV model / vehicle pool of
 :mod:`.charging`.
@@ -31,7 +34,6 @@ Product imports: the version metadata registry (no adapter) and the pure EV mode
 
 from __future__ import annotations
 
-import codecs
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
@@ -40,7 +42,8 @@ import yaml
 from pydantic import (AfterValidator, BeforeValidator, Discriminator, Field, SerializationInfo, Tag, field_validator,
                       model_serializer, model_validator)
 from pydantic_core import to_jsonable_python
-from sme_sim_common.config import StrictModel, atomic_write_text, replace_yaml_block, splice_yaml_block
+from sme_sim_common.config import StrictModel, write_config_text
+from sme_sim_common.yaml_merge import merge_yaml_text
 from typing_extensions import Annotated
 
 from .charging.ev import PRESETS, EvModel, validate_curve, validate_phase_split
@@ -1244,56 +1247,76 @@ def check_behavior_file(cid: str, channel: str, spec: Dict[str, Any], base_dir: 
         raise ValueError(f"charger {cid!r}: behaviors.{channel}: replay file {str(p)!r} not found")
 
 
-#: Top-level blocks :func:`write_back` may rewrite, and their value when everything in them is default.
-WRITE_BACK_BLOCKS: Dict[str, Any] = {"simulation": {}, "frame_log": {}, "trace": {}, "csms_defaults": {},
-                                     "ev_models": [],
-                                     "chargers": [], "mini_csms": {}, "traffic": {}}
+#: Identity keys of config lists for the layout-preserving write-back (``merge_yaml_text``): ``variables`` entries
+#: have no ``id``; the other lists (``chargers``, ``evses``, ``mini_csms.auth.credentials``, ...) align by ``id``.
+YAML_IDENTITY_KEYS: Dict[str, Any] = {
+    "chargers[].variables": ("component", "component_instance", "evse", "connector", "variable", "variable_instance")}
 
 
-def _blocks(config: SimConfig) -> Dict[str, Any]:
-    return config.model_dump(mode="json", exclude_defaults=True)
+_VARIABLE_VALUE_FIELDS = ("value", "target", "min_set", "max_set")
 
 
-def write_back_checked(text: str, config: SimConfig) -> Tuple[str, bool]:
-    """``(new_text, redumped)``: ``text`` with every changed top-level block replaced by ``config``'s value (see
-    the module docstring); ``redumped`` is ``True`` when a block could not be spliced and the whole document was
-    re-dumped, losing every comment."""
+def _natural(v: Any, coerce: Any) -> Any:
+    # The model keeps config key / variable values as strings (the OCPP wire form); write one back as the plain
+    # YAML scalar it was most likely written as (``120``, ``true``, ``1.5``) when that scalar coerces to exactly the
+    # same string again, so a changed value reads ``HeartbeatInterval: 120`` and not ``'120'``.
+    if not isinstance(v, str):
+        return v
     try:
-        old = _blocks(parse_text(text))
-    except Exception:  # noqa: BLE001 - unreadable / invalid text: rewrite every block
-        old = None
-    new = _blocks(config)
-    redumped = False
-    for key, empty in WRITE_BACK_BLOCKS.items():
-        value = new.get(key, empty)
-        if old is None or old.get(key, empty) != value:
-            spliced = splice_yaml_block(text, key, yaml.safe_dump({key: value}, allow_unicode=True,
-                                                                   sort_keys=False))
-            text = replace_yaml_block(text, key, value)
-            redumped = redumped or text != spliced
-    return text, redumped
+        y = yaml.safe_load(v)
+    except yaml.YAMLError:
+        return v
+    if isinstance(y, (bool, int, float)):
+        try:
+            if coerce(y) == v:
+                return y
+        except ValueError:
+            pass
+    return v
+
+
+def yaml_data(config: SimConfig) -> Dict[str, Any]:
+    """The data the write-back merges into the text: ``config`` without defaults (``exclude_defaults``, as the
+    pre-1.5 block write-back; a templated charger only with its overrides of the template, :class:`ChargerConfig`
+    serializer), config key / variable values as plain YAML scalars where they round-trip (:func:`_natural`).
+    Unlike ``config_data`` (``exclude_unset``) this does not spell out defaults when a route rebuilt the config
+    from a full ``model_dump()``; a key the text sets to its default explicitly is still kept, since
+    :func:`normalize_data` makes it compare equal."""
+    data = config.model_dump(mode="json", exclude_defaults=True)
+    for c in data.get("chargers", []):
+        if isinstance(c.get("config_keys"), dict):
+            c["config_keys"] = {k: _natural(v, _key_value) for k, v in c["config_keys"].items()}
+        for var in c.get("variables") or []:
+            for f in _VARIABLE_VALUE_FIELDS:
+                if f in var:
+                    var[f] = _natural(var[f], _variable_value)
+    return data
+
+
+def normalize_data(data: Any) -> Any:
+    """What the write-back compares (``merge_yaml_text(normalize=...)``): ``data`` validated and dumped without
+    defaults, through the :class:`ChargerConfig` serializer (template overrides only, no ``connectors`` next to
+    ``evses``). Values the model coerces (``HeartbeatInterval: 60`` -> ``"60"``) and spelled-out defaults (a config
+    rebuilt from a full ``model_dump()``) therefore do not count as changed and keep the text as written."""
+    return SimConfig.model_validate(data).model_dump(mode="json", exclude_defaults=True)
 
 
 def write_back(text: str, config: SimConfig) -> str:
-    """:func:`write_back_checked` without the flag (a full re-dump is logged as a warning)."""
-    out, redumped = write_back_checked(text, config)
-    if redumped:
-        log.warning("config write-back re-dumped the whole YAML document: comments were lost")
-    return out
+    """``text`` with ``config`` merged into it node by node (see the module docstring)."""
+    return merge_yaml_text(text, yaml_data(config), YAML_IDENTITY_KEYS, mask=PASSWORD_MASK,
+                           normalize=normalize_data)
 
 
-def save_file(path: Union[str, Path], config: SimConfig) -> str:
-    """Write ``config`` back into ``path`` (atomic), keeping comments outside the changed blocks.
+def save_file(path: Union[str, Path], config: SimConfig, base: Optional[str] = None) -> str:
+    """Write ``config`` into ``path`` (atomic), merged into ``base`` (default: the file's current text) with
+    :func:`write_back`, so comments and layout of the unchanged nodes are kept.
 
-    The file's newline style (LF / CRLF) and a UTF-8 BOM are kept. Returns the new text with ``\n`` newlines and
-    no BOM. Blocking file I/O: async callers run it via ``asyncio.to_thread`` and serialise it against reloads
-    (the web layer does both)."""
+    The file's newline style (LF / CRLF) and a UTF-8 BOM are kept (``write_config_text``). Returns the new text
+    with ``\n`` newlines and no BOM. Blocking file I/O: async callers run it via ``asyncio.to_thread`` and
+    serialise it against reloads (the web layer does both)."""
     p = Path(path)
-    raw = p.read_bytes() if p.exists() else b""
-    bom = raw.startswith(codecs.BOM_UTF8)
-    text = raw[len(codecs.BOM_UTF8) if bom else 0:].decode("utf-8")
-    crlf = "\r\n" in text
-    text = write_back(text.replace("\r\n", "\n"), config)
-    out = text.replace("\n", "\r\n") if crlf else text
-    atomic_write_text(p, ("\ufeff" if bom else "") + out)
+    if base is None:
+        base = p.read_text(encoding="utf-8") if p.exists() else ""
+    text = write_back(base.lstrip("\ufeff").replace("\r\n", "\n"), config).lstrip("\ufeff")
+    write_config_text(p, text)
     return text
