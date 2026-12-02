@@ -168,6 +168,14 @@ class ChargerRuntime:
         self.clock_offset_s: Optional[float] = None
         self.last_heartbeat: Optional[datetime] = None
         self._accepted_this_session = False
+        #: A BootNotification is owed: a new run (power-up), a Reset, a power loss, or no boot accepted yet. A
+        #: station with ``boot_after_reboot_only`` (2.0.1 / 2.1) resumes a mere lost connection without one.
+        self._boot_owed = True
+        #: The current session resumed without a BootNotification (read by the station: B04 OfflineThreshold).
+        self.resumed = False
+        #: The CSMS endpoint (url, security profile) of the last accepted boot: a switched network slot or security
+        #: profile (B10 / A05) reaches a CSMS that has not seen this boot, so it is booted again, not resumed.
+        self._booted_endpoint: Optional[Tuple[str, Optional[int]]] = None
         self._tasks: Set[asyncio.Task] = set()
         self._boot_kick = asyncio.Event()
         self._reset_done = asyncio.Event()
@@ -310,6 +318,7 @@ class ChargerRuntime:
         if not self.station.supports_power_loss:
             raise NotImplementedError(f"power loss is not simulated for OCPP {self.adapter.version}")
         if not self.connected:
+            self._boot_owed = True
             self.station.power_loss()
             return
         self._power_lost = True  # consumed (and cleared) by the _close_session of this session
@@ -395,6 +404,7 @@ class ChargerRuntime:
         """
         self.gave_up = None
         self._failures = self._boot_failures = 0
+        self._boot_owed = True  # a new run is a power-up
         timer = asyncio.ensure_future(self._drop_timer(stop))
         try:
             await self._run(stop)
@@ -438,6 +448,8 @@ class ChargerRuntime:
             # The back-off is reset only after an accepted boot (see _boot): a CSMS that accepts the socket and
             # then drops it must still be backed off.
             was_reset = await self._session(ws, stop)
+            if was_reset:
+                self._boot_owed = True  # a Reset reboots
             self._lifecycle("disconnected", {
                 "reason": "stopped" if stop.is_set() else "reset" if was_reset
                 else (self.last_error or {}).get("kind", "disconnected")})
@@ -535,6 +547,7 @@ class ChargerRuntime:
         await self._cancel_tasks()
         self.station.on_session_ended()
         if power_lost:
+            self._boot_owed = True
             self.station.power_loss()  # offline now: nothing goes out before the reboot
         await rpc.close()
         try:
@@ -633,6 +646,15 @@ class ChargerRuntime:
 
     def after_reply(self, fn: Callable[[], Any]) -> None:
         self._after_reply(fn)
+
+    def note_event(self, event: str, detail: Dict[str, Any]) -> None:
+        self._lifecycle(event, detail)
+
+    async def sleep_sim(self, seconds: float) -> None:
+        if self._sim_clock is not None:
+            await self._sim_clock.sleep_sim(seconds)
+        else:
+            await asyncio.sleep(seconds)
 
     async def safe(self, aw: Awaitable[Any], what: str) -> Any:
         return await self._safe(aw, what)
@@ -908,7 +930,11 @@ class ChargerRuntime:
             self.abort_session(repr(e))
 
     async def _online(self) -> None:
-        if not await self._boot():
+        self.resumed = (not self._boot_owed and self.station.boot_after_reboot_only
+                        and self._booted_endpoint == self._endpoint())
+        if self.resumed:
+            self._resume()
+        elif not await self._boot():
             return  # boot_max_retries hit: the session is closing
         await self.station.on_online()
         while True:
@@ -924,6 +950,8 @@ class ChargerRuntime:
             res = await self._send_boot()
             if res is not None:
                 if res.status is d.BootStatus.ACCEPTED:
+                    self._boot_owed = False
+                    self._booted_endpoint = self._endpoint()
                     self._backoff.reset()
                     self._failures = self._boot_failures = 0
                     self._accepted_this_session = True
@@ -940,6 +968,19 @@ class ChargerRuntime:
                     self._abort.set()  # close the session; _run sees gave_up and returns
                     return False
             await wait_event(self._boot_kick, delay)
+
+    def _endpoint(self) -> Tuple[str, Optional[int]]:
+        return self.transport.csms_url, self.transport.security_profile
+
+    def _resume(self) -> None:
+        """Reconnect after a lost connection without a reboot (2.0.1: no BootNotification is required): the
+        registration accepted before still holds."""
+        log.info("%s: connection restored without reboot: no BootNotification", self.cfg.id)
+        self.registration = d.BootStatus.ACCEPTED.value
+        self._backoff.reset()
+        self._failures = self._boot_failures = 0
+        self._accepted_this_session = True
+        self.last_error = None
 
     async def _send_boot(self, *, triggered: bool = False) -> Optional[d.BootResult]:
         ev = d.Booting(self.cfg.vendor, self.cfg.model, self.cfg.serial, self.cfg.firmware)

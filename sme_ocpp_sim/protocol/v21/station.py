@@ -724,6 +724,13 @@ class Station21(Station201):
 
         e.reset_timer = asyncio.get_running_loop().call_later(EVSE_RESET_S, done)
 
+    def _reset_abandoned(self) -> None:
+        """The ImmediateAndResume Reset did not reboot: the held transactions resume now (no reboot will) and the
+        flag is cleared, so a later unrelated reboot does not resume stale transactions."""
+        if self._resume_on_reboot:
+            self._resume_transactions()  # clears _resume_on_reboot
+        self._resume_on_reboot = False
+
     def _end_all_for_reset(self) -> None:
         if not self._resume_on_reboot:
             self._resume.clear()  # stale holds (EVSE reset, power loss) end with the transactions
@@ -2594,10 +2601,11 @@ class Station21(Station201):
         setpoint = s.setpoint
         if setpoint is not None and setpoint < 0 and not self._tx_bidirectional(e.tx.tx_id if e.tx else None):
             setpoint = 0.0
+        hw = self._load_hw(e, self._report_phases(e, s))  # numberPhases / phaseToUse narrow the supply (K01)
         if setpoint is None:
-            e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, **self._hw(e))
+            e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, **hw)
         else:
-            e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, setpoint_w=setpoint, **self._hw(e))
+            e.pw = self.host.step_power(e.pw, dt, s.limit, e.vehicle, setpoint_w=setpoint, **hw)
         cost = self._costs.get(e.tx.tx_id) if e.tx is not None and dt > 0 else None
         if cost is not None:  # I12: cost by the tariff, totalUsage.chargingTime / idleTime
             sim = dt * self.host.time_scale  # simulated seconds
@@ -2766,6 +2774,10 @@ class Station21(Station201):
         if mode in ("event", "both"):
             out.append(("NotifyEvent", lambda: self._adapter.send_notify_event(self._availability_event(ev))))
         return out
+
+    def _load_phases(self, e: _Evse, n_ev: int) -> Tuple[int, ...]:
+        """The 2.0.1 per-phase split is not used: :meth:`_samples` sets the per-phase values from the setting."""
+        return tuple(range(1, n_ev + 1))
 
     def _report_phases(self, e: _Evse, s: Optional[Setting]) -> Tuple[int, ...]:
         """The supply phases (1 = L1) the EVSE's load is on: the setting's phases (numberPhases / phaseToUse) on

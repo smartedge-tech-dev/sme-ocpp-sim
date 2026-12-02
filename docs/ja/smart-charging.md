@@ -89,7 +89,7 @@ GetChargingProfiles（EVSE と `chargingLimitSource` ごとに 1 通の ReportCh
 | EVSE の制限値 | min(ChargingStationMax、evseId 0 と当該 EVSE の外部制約、TxProfile なければ TxDefaultProfile) |
 | evseId 0 | min(ChargingStationMax、evseId 0 の外部制約、各 EVSE 制限値の合計)。制限のない EVSE があれば無制限 |
 | stackLevel の衝突 | 同じ EVSE・purpose・stackLevel で有効期間が重なる別プロファイル（K01.FR.06）、有効期間に関係なく stackLevel と `transactionId` が同じ TxProfile（K01.FR.39）、evseId 0 と個別 EVSE で同じ stackLevel の TxDefaultProfile（K01.FR.52 / FR.53）は `DuplicateProfile` で Rejected（同じ id は置き換え） |
-| `chargingSchedule` 配列 | スケジュールは 1 つだけ。複数は Rejected（K01.FR.34: ISO 15118 の場合のみ。模擬しない）。 `phaseToUse`（2.0.1）: 検査し（`numberPhases` 1 のときのみ、1..3）合成スケジュールに返しますが、2.0.1 の電力モデルは負荷をその相に移しません（2.1 の充電器は移します、K01.FR.46）。`startSchedule` は Absolute / Recurring で必須、Relative では不可（K01.FR.40 / FR.41） |
+| `chargingSchedule` 配列 | スケジュールは 1 つだけ。複数は Rejected（K01.FR.34: ISO 15118 の場合のみ。模擬しない）。 `phaseToUse`（2.0.1）: 検査し（`numberPhases` 1 のときのみ、1..3）合成スケジュールに返します。`numberPhases` 1 では 2.1 の充電器と同じく負荷をその相に置きます（K01.FR.46）: 相別の `Current.Import`（`meter.phase_values`）はその相に電流、他の相は 0 です（電源の相数を超える `phaseToUse` は L1 のまま）。`startSchedule` は Absolute / Recurring で必須、Relative では不可（K01.FR.40 / FR.41） |
 | ClearChargingProfile | `chargingProfileId` が条件より優先。条件は AND。外部制約は CSMS から削除されない |
 | Device Model | SmartChargingCtrlr ProfileStackLevel（100）、PeriodsPerSchedule（1024）、RateUnit（`A,W`。それ以外の単位は `UnsupportedRateUnit`、GetCompositeSchedule でも同様、K08.FR.07）を適用。ExternalControlSignalsEnabled が `false` なら外部制限値を拒否。NotifyChargingLimitWithSchedules で NotifyChargingLimit にスケジュールを含めるか決定 |
 

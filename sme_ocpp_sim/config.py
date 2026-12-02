@@ -343,6 +343,9 @@ class MaintenanceConfig(StrictModel):
     #: OCPP 2.0.1 PublishFirmware (L03, the station as a Local Controller): the MD5 check / the publishing fails.
     fail_checksum: bool = False
     fail_publish: bool = False
+    #: OCPP 2.0.1 / 2.1: the number of station Reset attempts that fail (each retried up to
+    #: OCPPCommCtrlr.ResetRetries times, 1 simulated second apart); 0 = none
+    fail_reset: int = 0
     #: v0.6: really transfer the files over HTTP(S) (``runtime.transfer``): UpdateFirmware / SignedUpdateFirmware /
     #: PublishFirmware download from ``location`` (a signed firmware is verified against its signing certificate),
     #: GetLog / GetDiagnostics upload a generated log to ``remoteLocation``. HTTP(S), FTP, FTPS (explicit TLS) and

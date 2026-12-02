@@ -81,19 +81,14 @@ Interpretations (not defined by the spec)
   OCPPCommCtrlr                                 integer    ReadWrite   3; failed attempts per slot before
   .NetworkProfileConnectionAttempts (2.1.7)                            the next priority slot is tried
                                                                        (B10.FR.03, v0.8; see the station)
-  OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadWrite   60; no effect: B04.FR.01 / FR.02
-                                                                       choose the StatusNotifications of a
-                                                                       reconnect without a boot, but the
-                                                                       simulator sends a BootNotification
-                                                                       on every connection, which reports
-                                                                       every connector (B01)
+  OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadWrite   60; B04.FR.01 / FR.02 on a resume
+                                                                       without BootNotification (v0.8)
   OCPPCommCtrlr.UnlockOnEVSideDisconnect        boolean    ReadWrite   true: the cable lock is released
   (2.1.12)                                                             with the EV-side unplug; false: it
                                                                        stays locked until the driver's
                                                                        token / UnlockConnector (E09, v0.8)
-  OCPPCommCtrlr.ResetRetries (2.1.14)           integer    ReadWrite   0; no effect: a Reset never fails
-                                                                       in the simulator, so it is never
-                                                                       retried
+  OCPPCommCtrlr.ResetRetries (2.1.14)           integer    ReadWrite   0; retries of a failed station Reset
+                                                                       (``maintenance.fail_reset``, v0.8)
   SampledDataCtrlr.TxUpdatedInterval            integer s  ReadWrite   periodic Updated interval (0 = none;
                                                                        ``meter_sample_interval_s`` / 60)
   SampledDataCtrlr.TxEndedInterval (2.7.8)      integer s  ReadWrite   Ended meterValue sampling interval
