@@ -18,7 +18,7 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 | GET | `/api/state` | 状態のスナップショット（充電器、コネクター、値） |
 | GET / PUT | `/api/config` | 現在の設定（PUT で新しい設定を適用。再接続するのは変更した充電器のみ） |
 | POST | `/api/config/save` | 設定を YAML ファイルへ書き戻す（[設定](configuration.md#saving-from-the-web-ui) を参照）。書き込めない場合は `500` |
-| POST | `/api/simulation` | 実行 / 一時停止と時間倍率: `{"running": true, "time_scale": 10}`（どちらも省略可。その他のフィールドは拒否） |
+| POST | `/api/simulation` | 実行 / 一時停止と時間倍率: `{"running": true, "time_scale": 10}`（どちらも省略可。その他のフィールドは拒否。`running` は JSON の真偽値、`time_scale` は JSON の数値であること：`"false"`・`0`・`"5"` は `400`） |
 | GET / PUT | `/api/csms-defaults` | `csms_defaults` ブロック（PUT で置き換えて再読み込み） |
 | GET / PATCH | `/api/chargers/{id}/settings` | 1 台の充電器の接続 / 認証設定（下記参照） |
 | GET | `/api/chargers/{id}/configuration` | GetConfiguration から見える実行時の設定キー。OCPP 2.0.1 は Device Model の変数（下記） |
@@ -31,7 +31,7 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 | GET | `/api/devices/{id}/behavior-targets` | ビヘイビアを設定できるチャネル: `{"points": ["ev_discharge_w.1", ...]}`（`grid_frequency_hz` は OCPP 2.1 のみ） |
 | PUT | `/api/devices/{id}/points/{channel}/behavior` | ビヘイビアを設定: `{"behavior": spec}` または `{"yaml": text}`。`null`、`{}`、タイプ `none` で削除。再読み込みで適用され（充電器は再接続）、ファイルへは `POST /api/config/save` のときだけ書き込まれます。未知のチャネルは `404`、不正な spec や存在しない replay ファイルは `400` |
 
-`PUT /api/config` のボディが解析または検証に失敗すると、エラーごとに位置付きの 1 行（YAML の行番号、`id` で示した項目、未知のキーには "did you mean"）を付けて `400` を返し、設定は変更されません:
+`PUT /api/config` のボディが解析または検証に失敗すると（空・コメントのみのボディや、同じキーが 2 回ある場合も）、エラーごとに位置付きの 1 行（YAML の行番号、`id` で示した項目、未知のキーには "did you mean"）を付けて `400` を返し、設定は変更されません:
 
 ```json
 {"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
@@ -63,7 +63,7 @@ WriteOnly の変数は `null`）を含み、CSMS が SetVariables で変更し�
 |---|---|---|
 | GET | `/api/config/xlsx` | 充電器・構成キー・変数・EV モデルを Excel ブックで取得（パスワードは `********`） |
 | GET | `/api/config/xlsx-template` | 列見出しだけの空のブック |
-| POST | `/api/config/import` | multipart の `file`：ブックを適用（全か無か）。`{"ok": true, "warnings": [...]}`、または `400` と `errors`（シート・行・列を示すメッセージ 1 件ずつ） |
+| POST | `/api/config/import` | multipart の `file`：ブックを適用（全か無か）。`{"ok": true, "warnings": [...]}`、または `400` と `errors`（シート・行・列を示すメッセージ 1 件ずつ）。`.xlsx` 以外のファイルは `400` "unsupported file type" |
 | GET | `/api/templates` | 充電器テンプレート：`name`、`title`、`description`、`params`、`source`（`builtin` / `user`） |
 | POST | `/api/templates/reload` | ユーザーテンプレートのディレクトリを再読込：`{"dir", "loaded", "errors", "templates"}` |
 | POST | `/api/templates/from-device/{id}` | `{"name", "title"?, "description"?, "overwrite"?}`：充電器のテンプレート項目をユーザーテンプレートとして保存（既にあり `overwrite` なしなら `409`） |

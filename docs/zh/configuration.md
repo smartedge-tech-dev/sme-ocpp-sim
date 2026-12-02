@@ -49,7 +49,8 @@ chargers:
 - 与默认值相同的值不会写出（文件里已经写了的保持不变，相邻的键变化时也一样）。整数值写出时不带 `.0`。
 - 运行 / 暂停与时间倍率是运行时状态：保存时保留文件自己的 `simulation.running` / `time_scale`（没写的不会写出）。
 - 写法不同但读出来相同的值（`HeartbeatInterval: 60` 与 `"60"`）不会被重写。
-- 如果合并结果无法校验（或文件为空、是 JSON、不是映射），会整体重新输出文档，注释丢失。
+- 如果合并结果无法校验（或文件为空、不是映射），会整体重新输出文档，注释丢失。
+- `.json` 配置文件保存后仍是 JSON（保持键顺序与缩进）；无法表示为 JSON 的配置以 `400` 拒绝。YAML / JSON 配置中同一个键出现两次会报错并指出行号。
 
 未保存的更改（来自 UI、HTTP API 或 MCP）在保存前会在标题栏显示为“未保存”；点击该标记即保存，与
 文件 > 保存相同。判定方式是把规范化后的配置与文件比较，因此只改变格式的重写不会被标记。
@@ -384,7 +385,8 @@ Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生�
 
 **behaviors。** 与 SME BACnet Sim / Modbus Sim 相同的语法（`sme_sim_common.behaviors`：`sine`、`random`、`random_walk`、
 `expr`、`follow`、`ramp`、`counter`、`pulse`、`replay`（CSV 路径相对于配置文件）），每个 `tick_seconds` 按模拟时钟步进
-（`t` = 引擎启动以来的模拟秒数、`dt`、`hour` = 模拟时钟（UTC；设置了 ClockCtrlr.TimeZone 的 OCPP 2.1 充电桩为该本地时间）的一天中时刻 0–24；各通道当前值也可作为名字引用；`pv` 返回 None）。只有以下通道（其他通道为配置错误）：
+（`t` = 引擎启动以来的模拟秒数、`dt`、`hour` = 模拟时钟（UTC；设置了 ClockCtrlr.TimeZone 的 OCPP 2.1 充电桩为该本地时间）的一天中时刻 0–24；各通道当前值也可作为名字引用；`pv` 返回 None）。只有以下通道（其他通道为配置错误；未知的 behavior 参数、非有限数值、`sine.period <= 0`、`random` / `random_walk` 的
+`min > max` 在加载时和 behavior 编辑器中同样是配置错误）：
 
 | 通道 | 作用 |
 |---|---|

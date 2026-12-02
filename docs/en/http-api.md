@@ -19,7 +19,7 @@ Connector numbers (`connector` in bodies and paths, `id` of a snapshot connector
 | GET | `/api/state` | Full state snapshot: chargers, connectors, values |
 | GET / PUT | `/api/config` | Current configuration (PUT applies a new one; only changed chargers reconnect) |
 | POST | `/api/config/save` | Write the configuration back to the YAML file (see [Configuration](configuration.md#saving-from-the-web-ui)); `500` when the file cannot be written |
-| POST | `/api/simulation` | Run / pause and time scale: `{"running": true, "time_scale": 10}` (both optional; other fields are rejected) |
+| POST | `/api/simulation` | Run / pause and time scale: `{"running": true, "time_scale": 10}` (both optional; other fields are rejected; `running` must be a JSON boolean and `time_scale` a JSON number: `"false"`, `0` or `"5"` are `400`) |
 | GET / PUT | `/api/csms-defaults` | The `csms_defaults` block (PUT replaces it and reloads) |
 | GET / PATCH | `/api/chargers/{id}/settings` | Connection / authorization settings of one charger (see below) |
 | GET | `/api/chargers/{id}/configuration` | Run-time configuration keys as GetConfiguration sees them; OCPP 2.0.1: the Device Model variables (see below) |
@@ -32,7 +32,7 @@ Connector numbers (`connector` in bodies and paths, `id` of a snapshot connector
 | GET | `/api/devices/{id}/behavior-targets` | The channels that take a behavior: `{"points": ["ev_discharge_w.1", ...]}` (`grid_frequency_hz` only for OCPP 2.1) |
 | PUT | `/api/devices/{id}/points/{channel}/behavior` | Set a behavior: `{"behavior": spec}` or `{"yaml": text}`; `null`, `{}` or type `none` removes it. Applied with a reload (the charger reconnects) and written to the file only by `POST /api/config/save`; an unknown channel is `404`, an invalid spec or a missing replay file `400` |
 
-A `PUT /api/config` body that does not parse or validate is answered `400` with one located line per error (YAML line number, the item named by its `id`, "did you mean" for an unknown key) and the configuration is left unchanged:
+A `PUT /api/config` body that does not parse or validate (also an empty or comment-only body, or a key given twice) is answered `400` with one located line per error (YAML line number, the item named by its `id`, "did you mean" for an unknown key) and the configuration is left unchanged:
 
 ```json
 {"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
@@ -65,7 +65,7 @@ See [Excel import / export and charger templates](excel-templates.md) for the wo
 |---|---|---|
 | GET | `/api/config/xlsx` | The chargers, config keys, variables and EV models as an Excel workbook (passwords as `********`) |
 | GET | `/api/config/xlsx-template` | A blank workbook with the column headers |
-| POST | `/api/config/import` | Multipart field `file`: apply a workbook (all or nothing). `{"ok": true, "warnings": [...]}`, or `400` with `errors`: one message per problem, naming sheet, row and column |
+| POST | `/api/config/import` | Multipart field `file`: apply a workbook (all or nothing). `{"ok": true, "warnings": [...]}`, or `400` with `errors`: one message per problem, naming sheet, row and column; a file that is not `.xlsx` is `400` "unsupported file type" |
 | GET | `/api/templates` | Charger templates: `name`, `title`, `description`, `params`, `source` (`builtin` / `user`) |
 | POST | `/api/templates/reload` | Read the user template directory again: `{"dir", "loaded", "errors", "templates"}` |
 | POST | `/api/templates/from-device/{id}` | `{"name", "title"?, "description"?, "overwrite"?}`: save a charger's template fields as a user template (`409` when it exists and `overwrite` is not set) |

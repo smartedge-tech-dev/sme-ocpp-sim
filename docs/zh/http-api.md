@@ -18,7 +18,7 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 | GET | `/api/state` | 完整状态快照：充电桩、connector、数值 |
 | GET / PUT | `/api/config` | 当前配置（PUT 应用新配置；只有变化的充电桩会重连） |
 | POST | `/api/config/save` | 把配置写回 YAML 文件（见 [配置](configuration.md#saving-from-the-web-ui)）；文件写入失败时为 `500` |
-| POST | `/api/simulation` | 运行 / 暂停与时间倍率：`{"running": true, "time_scale": 10}`（均可省略；其他字段会被拒绝） |
+| POST | `/api/simulation` | 运行 / 暂停与时间倍率：`{"running": true, "time_scale": 10}`（均可省略；其他字段会被拒绝；`running` 必须是 JSON 布尔值、`time_scale` 必须是 JSON 数值：`"false"`、`0`、`"5"` 均为 `400`） |
 | GET / PUT | `/api/csms-defaults` | `csms_defaults` 块（PUT 整块替换并重新加载） |
 | GET / PATCH | `/api/chargers/{id}/settings` | 单台充电桩的连接 / 认证设置（见下文） |
 | GET | `/api/chargers/{id}/configuration` | GetConfiguration 所见的运行时配置键；OCPP 2.0.1 为 Device Model 变量（见下文） |
@@ -31,7 +31,7 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 | GET | `/api/devices/{id}/behavior-targets` | 可设置 behavior 的通道：`{"points": ["ev_discharge_w.1", ...]}`（`grid_frequency_hz` 仅 OCPP 2.1） |
 | PUT | `/api/devices/{id}/points/{channel}/behavior` | 设置 behavior：`{"behavior": spec}` 或 `{"yaml": text}`；`null`、`{}` 或类型 `none` 表示删除。通过重新加载生效（充电桩会重连），只有 `POST /api/config/save` 才写入文件；未知通道为 `404`，spec 无效或 replay 文件不存在为 `400` |
 
-`PUT /api/config` 的请求体无法解析或校验失败时返回 `400`，每个错误一行带位置的说明（YAML 行号、以 `id` 指明的条目、未知键的 "did you mean"），配置保持不变：
+`PUT /api/config` 的请求体无法解析或校验失败时（包括空的或只有注释的请求体、同一个键出现两次）返回 `400`，每个错误一行带位置的说明（YAML 行号、以 `id` 指明的条目、未知键的 "did you mean"），配置保持不变：
 
 ```json
 {"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
@@ -61,7 +61,7 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 |---|---|---|
 | GET | `/api/config/xlsx` | 以 Excel 工作簿导出充电桩、配置键、变量和 EV 型号（密码为 `********`） |
 | GET | `/api/config/xlsx-template` | 只有列标题的空白工作簿 |
-| POST | `/api/config/import` | multipart 字段 `file`：应用工作簿（全部或全不）。返回 `{"ok": true, "warnings": [...]}`，或 `400` 加 `errors`（每个问题一条，含工作表、行、列） |
+| POST | `/api/config/import` | multipart 字段 `file`：应用工作簿（全部或全不）。返回 `{"ok": true, "warnings": [...]}`，或 `400` 加 `errors`（每个问题一条，含工作表、行、列）；不是 `.xlsx` 的文件返回 `400` "unsupported file type" |
 | GET | `/api/templates` | 充电桩模板：`name`、`title`、`description`、`params`、`source`（`builtin` / `user`） |
 | POST | `/api/templates/reload` | 重新读取用户模板目录：`{"dir", "loaded", "errors", "templates"}` |
 | POST | `/api/templates/from-device/{id}` | `{"name", "title"?, "description"?, "overwrite"?}`：把充电桩的模板字段保存为用户模板（已存在且未设 `overwrite` 时 `409`） |

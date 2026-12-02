@@ -317,7 +317,7 @@ def test_config_save_os_error_is_500(setup, monkeypatch):
     def denied(*args):
         raise PermissionError(13, "denied")
 
-    monkeypatch.setattr("sme_ocpp_sim.engine.save_file", denied)
+    monkeypatch.setattr("sme_ocpp_sim.engine.write_config_text", denied)
     r = client.post("/api/config/save")
     assert r.status_code == 500 and "denied" in r.json()["error"]
 

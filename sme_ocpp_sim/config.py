@@ -25,7 +25,8 @@ out; a templated charger writes only its overrides of the template, :class:`Char
 counts as changed is decided leaf by leaf on :func:`normalize_data` (full dump) of the old and new data, so a value
 the model coerces (``HeartbeatInterval: 60`` read as ``"60"``) or a default the file spells out keeps its text, also
 when a sibling key changes. Whole-number floats are written as ints. The run-time clock (``simulation.running`` /
-``time_scale``) is put back to the base text's values before a save or re-render (:func:`clock_as_written`).
+``time_scale`` changed by ``set_running``) is kept out of the text by common's re-render
+(``BaseEngine.render_config_text`` / ``clock_keys_to_write``, sme-sim-common#30), which the engine's save uses too.
 :data:`PASSWORD_MASK` is the mask placeholder: a masked password keeps the stored one and never reaches the file.
 When the merged text cannot be verified (or the base is empty / JSON / not a mapping) the plain dump is written and
 comments are lost.
@@ -38,7 +39,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Mapping, NamedTuple, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 
 import yaml
 from pydantic import (AfterValidator, BeforeValidator, Discriminator, Field, SerializationInfo, Tag, field_validator,
@@ -1367,36 +1368,6 @@ def normalize_data(data: Any) -> Any:
     ``time_scale``) - do not count as changed and keep the text as written. A dump without defaults would drop a
     whole default subtree and make every key below it look changed."""
     return SimConfig.model_validate(data).model_dump(mode="json")
-
-
-#: ``simulation`` keys :meth:`~sme_sim_common.engine.BaseEngine.set_running` mirrors into the config at run time.
-CLOCK_KEYS = ("running", "time_scale")
-
-
-def clock_as_written(config: SimConfig, base: Optional[str], runtime: Mapping[str, Any]) -> SimConfig:
-    """``config`` with the run-time clock (``simulation.running`` / ``time_scale``, mirrored into the config by
-    ``set_running``) put back to what ``base`` says, or to the default (so it is not written) when ``base`` has
-    none: pause and time scale are not config edits and must not reach the file. A key whose config value differs
-    from the run-time value (``runtime``) was set through the config on purpose and is kept. Same approach as
-    sme-sim-common's ``_clock_as_written`` (common#30)."""
-    try:
-        doc = yaml.safe_load(base or "")
-    except yaml.YAMLError:
-        doc = None
-    written = doc.get("simulation") if isinstance(doc, dict) else None
-    written = written if isinstance(written, dict) else {}
-    sim = config.simulation
-    restore = {k: written.get(k, SimulationConfig.model_fields[k].default) for k in CLOCK_KEYS
-               if k in runtime and getattr(sim, k) == runtime[k]}
-    if not restore:
-        return config
-    try:
-        new_sim = SimulationConfig.model_validate({**sim.model_dump(), **restore})
-    except ValidationError:  # the base text's clock is invalid: keep the config as it is
-        return config
-    if new_sim == sim:
-        return config
-    return config.model_copy(update={"simulation": new_sim})
 
 
 def write_back(text: str, config: SimConfig) -> str:

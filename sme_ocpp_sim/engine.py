@@ -70,10 +70,11 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Set
 
 import yaml
 
+from sme_sim_common.config import write_config_text
 from sme_sim_common.engine import BaseEngine
 
-from .config import (CLOCK_KEYS, PASSWORD_MASK, YAML_IDENTITY_KEYS, ChargerConfig, MiniCsmsConfig, SimConfig,
-                     clock_as_written, normalize_data, save_file, yaml_data)
+from .config import (PASSWORD_MASK, YAML_IDENTITY_KEYS, ChargerConfig, MiniCsmsConfig, SimConfig, normalize_data,
+                     yaml_data)
 from .csms import MiniCsms, TlsConfigError
 from .framelog import FrameLog
 from .runtime.charger import ChargerRuntime
@@ -196,19 +197,6 @@ class OcppEngine(BaseEngine):
         :meth:`save_config` writes."""
         return yaml_data(config)
 
-    def _clock_as_written(self, config: Any, base: Optional[str]) -> Any:
-        """``config`` with the run-time clock put back to what ``base`` says (:func:`~.config.clock_as_written`):
-        ``set_running`` mirrors pause / time scale into ``config.simulation``, but they are not config edits."""
-        if not isinstance(config, SimConfig):
-            return config
-        return clock_as_written(config, base, {k: getattr(self, k) for k in CLOCK_KEYS})
-
-    def render_config_text(self, config: Any, base: Optional[str] = None) -> str:
-        """common's re-render, without the run-time clock (:meth:`_clock_as_written`)."""
-        if base is None:
-            base = self.__dict__.get("config_text") or ""
-        return super().render_config_text(self._clock_as_written(config, base), base)
-
     def yaml_normalize(self, data: Any) -> Any:
         """What ``merge_yaml_text`` compares (sme-sim-common 1.5.1): :func:`~.config.normalize_data`, so coerced
         values and spelled-out defaults do not rewrite ``config_text``."""
@@ -251,6 +239,7 @@ class OcppEngine(BaseEngine):
         self._last_state: Dict[str, Dict[str, Any]] = {}
         self._last_values: Dict[str, List[Dict[str, Any]]] = {}
         self._frame_seq = 0
+        self._kept_tasks: Set[asyncio.Task] = set()     # _charger_config_changed waiting for config_lock
         self._resync: Set[asyncio.Queue] = set()        # subscribers whose next push is a full one
         self._push_seqs: Dict[asyncio.Queue, int] = {}  # last push_seq sent to each subscriber
         # Chargers disconnected by the operator (not launched until connect). In memory only: survives reloads
@@ -303,7 +292,23 @@ class OcppEngine(BaseEngine):
     def _charger_config_changed(self, charger_id: str) -> None:
         """A station kept a SetVariables / ChangeConfiguration value in its charger config: copy it to the running
         config (a reload may have kept this runtime with an equal, older config object), take it as the runtime's
-        spec (the value is already live: no restart for it) and re-render the config text, which is then unsaved."""
+        spec (the value is already live: no restart for it) and re-render the config text, which is then unsaved.
+
+        A config edit holds ``config_lock`` across its read, change and reload (sme-sim-common#42); a value kept
+        meanwhile would be lost by that reload, so it is copied once the edit is done (a task waiting for the lock).
+        With the lock free it is copied at once (no ``await``: nothing can interleave)."""
+        if self.config_lock.locked():
+            task = asyncio.get_running_loop().create_task(self._charger_config_changed_locked(charger_id))
+            self._kept_tasks.add(task)
+            task.add_done_callback(self._kept_tasks.discard)
+            return
+        self._copy_kept(charger_id)
+
+    async def _charger_config_changed_locked(self, charger_id: str) -> None:
+        async with self.config_lock:
+            self._copy_kept(charger_id)
+
+    def _copy_kept(self, charger_id: str) -> None:
         entry = self.state.get(charger_id)
         c = next((x for x in self.config.chargers if x.id == charger_id), None)
         if entry is None or c is None:
@@ -646,8 +651,8 @@ class OcppEngine(BaseEngine):
         are validated as :class:`SimConfig` and compared as ``model_dump(mode="json")``, so a re-dump with every
         default spelled out (a device edit / delete / undo) is not dirty; the command line overrides
         (:attr:`cli_overrides`) are applied to the saved side and ``simulation.running`` / ``time_scale`` are
-        ignored. Falls back to the common test when a text does not validate. Comment-only edits are flagged by
-        ``PUT /api/config`` (:meth:`mark_dirty`, ``saved_text`` = ``None``)."""
+        ignored. Falls back to the common test when a text does not validate. Comment-only edits are common's part
+        of ``dirty`` (``text_edited_dirty``, sme-sim-common#43), not this test's concern."""
         if self.saved_text is None:
             return True
         if self.config_text == self.saved_text:
@@ -913,9 +918,11 @@ class OcppEngine(BaseEngine):
         config.mini_csms.auth.credentials = out
 
     async def save_config(self) -> str:
-        """Write the running config into ``config_path`` (:func:`save_file`: merged node by node into the current
-        ``config_text``, so comments and layout are kept; the file's CRLF / BOM are kept) in a worker thread,
-        serialised against reloads. ``ValueError`` without a config file."""
+        """Write the running config into ``config_path``: :meth:`render_config_text` merges it node by node into
+        the current ``config_text`` (comments and layout kept; the run-time clock of ``set_running`` stays as the
+        text has it, common's ``clock_keys_to_write`` rule, sme-sim-common#30) and ``write_config_text`` writes it
+        in a worker thread (the file's CRLF / BOM kept, a ``.json`` file stays JSON, sme-sim-common#29), serialised
+        against reloads. ``ValueError`` without a config file or for a text with no JSON form (``.json``)."""
         if self.config_path is None:
             raise ValueError("no config file (started without -c); nothing to save to")
         lock = self._lock if self._lock is not None else asyncio.Lock()
@@ -925,9 +932,10 @@ class OcppEngine(BaseEngine):
             if base is None:
                 path = Path(self.config_path)
                 base = await asyncio.to_thread(path.read_text, encoding="utf-8") if path.exists() else ""
-            # pause / time scale are run-time state, not config edits: the file keeps its own clock
-            cfg = self._clock_as_written(cfg, base)
-            self.config_text = await asyncio.to_thread(save_file, self.config_path, cfg, base)
+            base = base.lstrip("\ufeff").replace("\r\n", "\n")
+            text = self.render_config_text(cfg, base).lstrip("\ufeff")  # in the loop: reads the clock record
+            await asyncio.to_thread(write_config_text, self.config_path, text)
+            self.config_text = text
             # The written text may differ from the one before the save (run-time fields merged in), so common's
             # SaveTracker middleware skips mark_saved; the unsaved-changes flag is cleared here instead.
             self.mark_saved()

@@ -80,10 +80,7 @@ def default_config_path() -> Optional[Path]:
         user = common_default(APP_NAME, DEFAULT_CONFIG)
     except OSError as e:
         print(f"cannot create {target}: {e.strerror or e}; pass -c CONFIG", file=sys.stderr)
-        raise SystemExit(2) from None
-    except RuntimeError as e:  # no home directory (common#47)
-        print(f"cannot locate the home directory: {e}; pass -c CONFIG", file=sys.stderr)
-        raise SystemExit(2) from None
+        raise SystemExit(2) from None  # also no home directory: common raises OSError since 2.0 (common#47)
     if created and user.exists():
         log.info("created %s from the bundled %s", user, DEFAULT_CONFIG.name)
     return user if user.exists() else None

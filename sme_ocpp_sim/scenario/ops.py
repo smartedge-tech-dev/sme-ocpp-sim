@@ -104,7 +104,9 @@ def charger_cfg(engine: OcppEngine, cid: str) -> Tuple[int, ChargerConfig]:
 
 
 async def apply_config(engine: OcppEngine, data: dict) -> None:
-    """Validate ``data`` (a whole config dump) and reload the engine with it; any rejection is ``invalid``."""
+    """Validate ``data`` (a whole config dump) and reload the engine with it; any rejection is ``invalid``. The
+    caller holds ``engine.config_lock`` around reading the config it built ``data`` from and this call
+    (sme-sim-common#42)."""
     try:
         cfg = SimConfig.model_validate(data)
     except ValueError as e:  # pydantic ValidationError
@@ -227,10 +229,11 @@ async def impair(engine: OcppEngine, cid: str, impairments: Union[ImpairmentConf
             impairments = ImpairmentConfig.model_validate(impairments)
         except ValueError as e:
             raise OpError("invalid", e) from None
-    i, c = charger_cfg(engine, cid)
-    data = engine.config.model_dump()
-    data["chargers"][i] = {**c.model_dump(), "impairments": impairments.model_dump()}
-    await apply_config(engine, data)  # impairments is not part of the restart key: no reconnect
+    async with engine.config_lock:  # read, change, reload (sme-sim-common#42)
+        i, c = charger_cfg(engine, cid)
+        data = engine.config.model_dump()
+        data["chargers"][i] = {**c.model_dump(), "impairments": impairments.model_dump()}
+        await apply_config(engine, data)  # impairments is not part of the restart key: no reconnect
     return {"ok": True, **charger_cfg(engine, cid)[1].impairments.model_dump(mode="json")}
 
 

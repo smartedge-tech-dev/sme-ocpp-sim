@@ -15,7 +15,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 import sme_ocpp_sim.__main__ as cli
-from sme_ocpp_sim.config import SimConfig, clock_as_written, load_file, parse_text, write_back, yaml_data
+from sme_ocpp_sim.config import SimConfig, load_file, parse_text, write_back, yaml_data
 from sme_ocpp_sim.engine import OcppEngine
 from sme_ocpp_sim.web import create_app
 from sme_sim_common.config_errors import ConfigError
@@ -37,18 +37,6 @@ def test_save_after_pause_and_time_scale_leaves_the_file_unchanged(tmp_path):
         assert engine.config.simulation.time_scale == 7  # mirrored into the config by set_running
         assert client.post("/api/config/save").status_code == 200
     assert path.read_text(encoding="utf-8") == before
-
-
-def test_clock_as_written_keeps_the_base_values_or_leaves_them_out():
-    base = "simulation:\n  time_scale: 3  # fast\n"
-    cfg = parse_text(base)
-    cfg.simulation.time_scale, cfg.simulation.running = 7.0, False  # what set_running mirrors
-    out = clock_as_written(cfg, base, {"time_scale": 7.0, "running": False})
-    assert out.simulation.time_scale == 3 and out.simulation.running is True
-    assert write_back(base, out) == base
-    # a value differing from the run-time one was set through the config on purpose: it is written
-    cfg.simulation.time_scale = 5.0
-    assert clock_as_written(cfg, base, {"time_scale": 7.0}).simulation.time_scale == 5.0
 
 
 # ------------------------------------------------------------------ 2: spelled-out defaults beside a changed key
@@ -138,13 +126,14 @@ def test_no_home_directory_exits_with_pass_c_config(monkeypatch, capsys):
     assert "pass -c CONFIG" in err and "Traceback" not in err
 
 
-def test_common_raising_runtime_error_exits_with_pass_c_config(tmp_path, monkeypatch, capsys):
+def test_common_raising_os_error_exits_with_pass_c_config(tmp_path, monkeypatch, capsys):
+    """common 2.0 raises ``OSError`` when it cannot determine the home directory (common#47)."""
     import sme_sim_common.config as common_config
 
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
 
     def boom(*a, **kw):
-        raise RuntimeError("Could not determine home directory.")
+        raise OSError("Could not determine home directory.")
 
     monkeypatch.setattr(common_config, "default_config_path", boom)
     with pytest.raises(SystemExit) as exc:

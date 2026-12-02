@@ -54,8 +54,10 @@ rewritten, so changing one field changes one line.
 - Run / pause and the time scale are run-time state: Save keeps the file's own `simulation.running` /
   `time_scale` (or leaves them out).
 - A value written differently but read the same (`HeartbeatInterval: 60` vs `"60"`) is not rewritten.
-- If the merged text cannot be verified (or the file is empty, JSON or not a mapping), the whole document is
+- If the merged text cannot be verified (or the file is empty or not a mapping), the whole document is
   dumped plainly and comments are lost.
+- A `.json` config file stays JSON (key order and indent kept); a configuration with no JSON form is refused
+  (`400`). A key given twice in a YAML or JSON config is an error naming its line.
 
 Unsaved changes (from the UI, the HTTP API or MCP) show as "Unsaved" in the header until they are
 saved; clicking the marker saves, as File > Save does. The check compares the normalized configuration with the
@@ -415,7 +417,8 @@ lowest per-phase limit / that phase's share of the current; a total in W stays t
 **behaviors.** The same syntax as SME BACnet Sim / Modbus Sim (`sme_sim_common.behaviors`: `sine`, `random`,
 `random_walk`, `expr`, `follow`, `ramp`, `counter`, `pulse`, `replay` with a CSV relative to the config file), stepped
 every `tick_seconds` on the simulated clock (`t` = simulated seconds since the engine started, `dt`, `hour` = time of day 0–24 of the simulated clock in UTC, for an OCPP 2.1 charger with ClockCtrlr.TimeZone set in that local time; the channels' own values are names too; `pv` gives None). Only these
-channels exist (anything else is a configuration error):
+channels exist (anything else is a configuration error; so are unknown behavior parameters, non-finite numbers,
+`sine.period <= 0` and `min > max` of `random` / `random_walk`, at load time and in the behavior editor):
 
 | Channel | Effect |
 |---|---|

@@ -19,15 +19,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Requires sme-sim-common 1.5.1. Saving the configuration (File > Save, `POST /api/config/save`) and every
+- Requires sme-sim-common **==2.0.0rc1** (exact pin; `==2.0.0` once released). User-visible changes:
+  - `POST /api/simulation`: `running` must be a JSON boolean and `time_scale` a JSON number (`"false"`, `0`, `"5"`
+    are `400`).
+  - A key given twice in a YAML / JSON config is an error naming its line (`400` for `PUT /api/config`, a load
+    error for `-c`); an empty or comment-only `PUT /api/config` is `400` and the configuration is kept.
+  - `POST /api/config/import` with a file that is not `.xlsx` is `400` "unsupported file type".
+  - Behaviors are checked strictly, at load time and in the behavior editor: unknown parameters (with a "did you
+    mean" hint), non-finite numbers, `sine.period <= 0` and `min > max` of `random` / `random_walk` are errors.
+  - A `.json` config file stays JSON when saved (it used to be written as YAML); a configuration with no JSON
+    form is refused with `400`.
+  - Concurrent configuration edits (settings PATCH, csms-defaults / traffic / impairments PUT, bulk create,
+    behavior edits, values a station keeps from SetVariables / ChangeConfiguration) no longer overwrite each other
+    (common's config edit lock).
+  - Pause and time scale set at run time never reach the saved file (common's clock rule
+    replaces OCPP's own).
+- Layout-preserving save (sme-sim-common 1.5.1): saving the configuration (File > Save, `POST /api/config/save`) and every
   regenerated config text (device edits, undo, imports, a masked `PUT /api/config`) now merge the configuration
   into the file node by node instead of replacing each changed top-level block: only the values that changed are
   rewritten, and comments, key order, quoting and flow style are kept everywhere, also inside the charger entry
   that changed. Chargers align by `id`, `variables` entries by component / EVSE / connector / variable (and
   instances). A value the model coerces (`HeartbeatInterval: 60` read as `"60"`) and a configuration rebuilt from
   a full dump (settings PATCH, impairments PUT, behavior edits) no longer rewrite lines or spell out defaults. The
-  file's CRLF line ends and UTF-8 BOM are kept. Delete-and-undo restores the deleted charger's text with its comments
-  (byte-for-byte equality with the saved text needs sme-sim-common#28, not in 1.5.1).
+  file's CRLF line ends and UTF-8 BOM are kept. Delete-and-undo with nothing changed in between restores the
+  configuration text byte for byte; after other edits the charger comes back with its own lines and comments
+  (sme-sim-common#28).
 - A `PUT /api/config` body that does not parse or validate answers 400 with one located line per error (YAML line
   number, the item named by `id`, "did you mean" for unknown keys, a hint for unquoted `ON` / `OFF`) and
   `error_details` for the import result dialog (sme-sim-common#23).

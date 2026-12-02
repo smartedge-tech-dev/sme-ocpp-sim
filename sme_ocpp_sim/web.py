@@ -112,8 +112,8 @@ headers); the ``Authorization`` header of the handshake is redacted from the ``w
 :data:`PASSWORD_MASK` (:func:`mask_text` never returns a clear password); a config sent back with the mask keeps
 the stored password (``OcppEngine.reload``), and a ``PUT /api/devices/{id}/config`` that renames a charger keeps
 the password of ``{id}``. Device / config PUTs replace the whole item: an omitted ``password`` means no password.
-``POST /api/config/save`` writes through ``config.save_file`` (the config merged node by node into the current
-config text: comments and layout kept) in a worker thread under the engine lock (``OcppEngine.save_config``).
+``POST /api/config/save`` re-renders the config into the current config text (``render_config_text``: merged node by
+node, comments and layout kept) and writes it with ``write_config_text`` under the engine lock (``OcppEngine.save_config``).
 
 ``/ws`` client contract: the first message is ``{"type": "snapshot", "data": <GET /api/state>}``. Then the
 engine's pushes follow (``charger_state`` / ``values`` / ``frame``, see ``engine.py``), each with ``push_seq``
@@ -132,7 +132,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import weakref
 from pathlib import Path
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Union
@@ -516,24 +515,13 @@ def behavior_validate(engine: OcppEngine, key: str, point: str, spec: Optional[D
         check_behavior_file(key, point, spec, base)
 
 
-_BEHAVIOR_LOCKS: "weakref.WeakKeyDictionary[OcppEngine, asyncio.Lock]" = weakref.WeakKeyDictionary()
-
-
-def _behavior_lock(engine: OcppEngine) -> asyncio.Lock:
-    """One lock per engine around the read-modify-write of :func:`behavior_apply`."""
-    lock = _BEHAVIOR_LOCKS.get(engine)
-    if lock is None:
-        lock = _BEHAVIOR_LOCKS[engine] = asyncio.Lock()
-    return lock
-
-
 async def behavior_apply(engine: OcppEngine, key: str, point: str, spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """``behavior_apply_hook``: set (``spec``) or remove (``None``) ``behaviors.<point>`` of charger ``key`` and
     reload, like ``PATCH /api/chargers/{id}/settings``: the dump holds the real passwords (never the mask), the
     config becomes unsaved (File > Save writes it), and the charger restarts with the new behavior. An unchanged
-    behavior is a no-op (no reload). Edits are serialised (:func:`_behavior_lock`) so a second edit starts from the
-    config the first one applied instead of dropping it."""
-    async with _behavior_lock(engine):
+    behavior is a no-op (no reload). Runs under ``engine.config_lock`` (common's config edit lock, sme-sim-common#42;
+    common's behavior PUT already holds it, the lock is reentrant) so a concurrent config edit cannot drop it."""
+    async with engine.config_lock:
         try:
             i, c = ops.charger_cfg(engine, key)
         except ops.OpError as e:
@@ -858,9 +846,14 @@ def _router(engine: OcppEngine) -> APIRouter:
             if pw is not None:
                 dev["password"] = pw
             new.append(dev)
-        data = engine.config.model_dump()
-        data["chargers"] += new
-        await apply(data)
+        async with engine.config_lock:  # read, change, reload (sme-sim-common#42)
+            taken = sorted(set(ids) & {c.id for c in engine.config.chargers})
+            if taken:
+                raise bad(409, f"charger id(s) already exist: {', '.join(taken[:10])}"
+                               f"{' ...' if len(taken) > 10 else ''}")
+            data = engine.config.model_dump()
+            data["chargers"] += new
+            await apply(data)
         what = f"template {body.template}" if body.template else "defaults"
         engine.log_event("config", f"{len(ids)} charger(s) added from {what}: "
                                    + (ids[0] if len(ids) == 1 else f"{ids[0]} .. {ids[-1]}"))
@@ -872,9 +865,10 @@ def _router(engine: OcppEngine) -> APIRouter:
 
     @r.put("/csms-defaults", summary="Replace the csms_defaults block (reload)")
     async def csms_defaults_put(body: CsmsDefaults):
-        data = engine.config.model_dump()
-        data["csms_defaults"] = body.model_dump()
-        await apply(data)
+        async with engine.config_lock:
+            data = engine.config.model_dump()
+            data["csms_defaults"] = body.model_dump()
+            await apply(data)
         return {"ok": True, **engine.config.csms_defaults.model_dump(mode="json")}
 
     @r.get("/chargers/{cid}/settings", summary="Connection / authorization settings of a charger")
@@ -883,6 +877,10 @@ def _router(engine: OcppEngine) -> APIRouter:
 
     @r.patch("/chargers/{cid}/settings", summary="Change some settings of a charger (reload)")
     async def settings_patch(cid: str, body: ChargerSettingsBody = Body(default_factory=ChargerSettingsBody)):
+        async with engine.config_lock:
+            return await _settings_patch(cid, body)
+
+    async def _settings_patch(cid: str, body: ChargerSettingsBody):
         i, c = charger_cfg(cid)
         changes = body.model_dump(include=body.model_fields_set)
         if changes.get("password") == PASSWORD_MASK:
@@ -1371,9 +1369,10 @@ def _router(engine: OcppEngine) -> APIRouter:
     async def traffic_put(body: TrafficConfig):
         if body.enabled and precheck_running():
             raise bad(409, f"pre-check {PC['run'].suite} is running (traffic would act on its chargers)")
-        data = engine.config.model_dump()
-        data["traffic"] = body.model_dump()
-        await apply(data)
+        async with engine.config_lock:
+            data = engine.config.model_dump()
+            data["traffic"] = body.model_dump()
+            await apply(data)
         return {"ok": True, **engine.traffic.status()}
 
     @r.post("/traffic/start", summary="Start the standing traffic now (not saved: traffic.enabled is unchanged)")
