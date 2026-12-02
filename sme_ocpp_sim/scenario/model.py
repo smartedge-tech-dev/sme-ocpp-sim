@@ -34,7 +34,7 @@ FORMAT = "ocppsim-scenario/1"
 DEFAULT_WITHIN_S = 30.0
 
 ACTIONS = ("plug", "unplug", "swipe", "start", "stop", "fault", "clear_fault", "connect", "disconnect", "drop",
-           "impair", "send", "set_ev", "set_variable", "set_monitor", "cache_token", "master_pass", "external_limit", "power_loss",
+           "impair", "send", "set_ev", "set_variable", "set_monitor", "set_maintenance", "cache_token", "master_pass", "external_limit", "power_loss",
            "set_frequency", "set_voltage", "wait", "log")
 #: Parameters each action takes (``connector`` defaults to 1; 0 = the station only for ``external_limit``).
 ACTION_PARAMS: Dict[str, frozenset] = {
@@ -47,12 +47,12 @@ ACTION_PARAMS: Dict[str, frozenset] = {
     "log": frozenset({"message"}), "set_variable": frozenset({"component", "variable", "value", "instance"}),
     "set_monitor": frozenset({"component", "variable", "evse", "instance", "type", "value", "severity",
                               "transaction"}),
-    "cache_token": frozenset({"id_tag", "status"}), "master_pass": frozenset({"connector", "id_tag"}),
+    "cache_token": frozenset({"id_tag", "status"}), "set_maintenance": frozenset({"maintenance"}), "master_pass": frozenset({"connector", "id_tag"}),
     "external_limit": frozenset({"connector", "limit_w"}), "power_loss": frozenset({"reconnect_after_s"}),
     "set_frequency": frozenset({"hz", "charger"}), "set_voltage": frozenset({"v", "charger"}),
 }
 _REQUIRED = {"set_variable": ("variable", "value"), "set_monitor": ("component", "variable", "type", "value"),
-             "swipe": ("id_tag",), "cache_token": ("id_tag",), "master_pass": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
+             "swipe": ("id_tag",), "cache_token": ("id_tag",), "set_maintenance": ("maintenance",), "master_pass": ("id_tag",), "impair": ("impairments",), "wait": ("duration",), "log": ("message",)}
 ASSERTIONS = ("expect", "expect_not", "await_csms")
 _TIMING = frozenset({"id", "at", "after", "on_fail"})
 _ALIASES = {"validate_": "validate", "from_": "from"}
@@ -265,6 +265,8 @@ class Step(_Strict):
     severity: Optional[int] = Field(None, ge=0, le=9)
     evse: Optional[int] = Field(None, ge=1)
     transaction: Optional[bool] = None
+    #: set_maintenance: charger ``maintenance`` settings to change, e.g. ``{fail_download: true, download_s: 600}``
+    maintenance: Optional[Dict[str, Any]] = None
     # cache_token (with id_tag above): the cached authorization status, default Accepted
     status: Optional[str] = Field(None, min_length=1)
     # assertion

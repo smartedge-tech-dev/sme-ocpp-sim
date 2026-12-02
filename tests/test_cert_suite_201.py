@@ -36,7 +36,7 @@ GROUPS = {"authorize": {"tags": TAGS, "groups": {"TAG1": "GROUP1", "TAG2": "GROU
 MASTER = {"authorize": {"tags": TAGS, "groups": {"MASTER-TAG": "MASTERPASS"}}}
 MINI = {"TC_B_02_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_A_14_CSMS": SIGNING,
         "TC_I_02_CSMS": {"cost_per_kwh": 0.3}, "TC_B_30_CSMS": {"boot": {"status": "Rejected", "interval": 2}},
-        "TC_B_31_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_C_40_CSMS": GROUPS,
+        "TC_B_31_CSMS": {"boot": {"status": "Pending", "interval": 2}}, "TC_C_39_CSMS": GROUPS, "TC_C_40_CSMS": GROUPS,
         "TC_C_43_CSMS": GROUPS, "TC_C_47_CSMS": MASTER, "TC_C_48_CSMS": MASTER, "TC_C_49_CSMS": MASTER}
 #: Charger settings a case names in its description (beyond the defaults).
 SIGNED_METER = {"meter": {"signed": True}}
@@ -414,7 +414,7 @@ def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, **mini)
     return run_case
 
 
-FAST = {"operator_within": "20s", "firmware_within": "20s", "expire_within": "20s", "log_within": "20s",
+FAST = {"operator_within": "20s", "firmware_within": "20s", "download_s": "2", "expire_within": "20s", "log_within": "20s",
         "meter_within": "10m", "aligned_interval": "2"}
 
 
@@ -501,7 +501,6 @@ SECURITY = [
     ("TC_A_09_CSMS", dict(profile=1, password=OLD_PASSWORD)),
     ("TC_A_10_CSMS", dict(profile=1, password=OLD_PASSWORD)),
     ("TC_A_11_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
-    ("TC_L_06_CSMS", dict(profile=0)),
     ("TC_B_58_CSMS", dict(profile=0, charger={"offered_subprotocols": ["ocpp0.12"]})),
 ]
 
@@ -531,45 +530,54 @@ def test_c48_fails_when_the_master_pass_stops_every_transaction():
     assert asyncio.run(_run_case(port, cfg=cfg)(sc))["result"] == "fail"
 
 
-def test_partial_b44_runs_green_when_the_csms_sends_the_slot_in_use():
-    case = next(c for c in CASES if c.id == "TC_B_44_CSMS")
-    assert case.status == "partial"
-    sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, FAST, strict=False)
-    v = asyncio.run(_run_case(_free_port())(sc))
-    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
+def _without(tc, op):
+    """Case ``tc``'s scenario with its ``do: <op>`` steps dropped (the station is not set up for the case)."""
+    data = yaml.safe_load((CERT / "2.0.1" / f"{tc}.yaml").read_text(encoding="utf-8"))
+    for tr in data["tracks"]:
+        tr["steps"] = [st for st in tr["steps"] if st.get("do") != op]
+    return load_text(yaml.safe_dump(data))
 
 
-#: Partial (publish) firmware cases and the charger ``maintenance`` settings their reason names.
-PUBLISH = [("TC_L_24_CSMS", {"fail_download": True}), ("TC_L_19_CSMS", {"fail_checksum": True}),
-           ("TC_L_20_CSMS", {"fail_publish": True}), ("TC_L_23_CSMS", {"download_s": 600}),
-           ("TC_L_07_CSMS", {"fail_download": True}), ("TC_L_09_CSMS", {"fail_install": True}),
-           ("TC_L_08_CSMS", {"fail_install_verification": True}),
-           ("TC_L_11_CSMS", {"uncancellable": True, "download_s": 2})]
+#: Covered cases whose station set-up step (``set_maintenance`` / ``set_variable`` / ``impair``) the scenario
+#: carries: without it they fail against the Mini CSMS.
+SETUP = [("TC_L_11_CSMS", "set_maintenance", {"download_s": 2}), ("TC_L_07_CSMS", "set_maintenance", {}),
+         ("TC_L_06_CSMS", "set_maintenance", {}), ("TC_B_44_CSMS", "impair", {})]
 
 
-@pytest.mark.parametrize("tc, maintenance", PUBLISH, ids=[p[0] for p in PUBLISH])
-def test_partial_publish_firmware_case_runs_green_with_its_settings(tc, maintenance):
-    case = next(c for c in CASES if c.id == tc)
-    assert case.status == "partial" and all(k in case.reason for k in maintenance)
-    sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, FAST, strict=False)
-    port = _free_port()
-    cfg = _cfg(port)
-    cfg["chargers"][0]["maintenance"].update(maintenance)
-    v = asyncio.run(_run_case(port, cfg=cfg)(sc))
-    assert v["result"] == "pass", json.dumps({"steps": [s for s in v["steps"] if s["status"] != "pass"],
-                                              "last_frames": v.get("_frames")}, indent=1, default=str)
-
-
-def test_l11_fails_when_the_running_update_can_be_cancelled():
-    """Without maintenance.uncancellable the second UpdateFirmware is AcceptedCanceled, so TC_L_11_CSMS fails."""
-    sc = cert.scenario_of(next(c for c in CASES if c.id == "TC_L_11_CSMS"), CERT)
+@pytest.mark.parametrize("tc, op, maintenance", SETUP, ids=[p[0] for p in SETUP])
+def test_covered_case_fails_without_its_station_setup(tc, op, maintenance):
+    """E.g. without maintenance.uncancellable the second UpdateFirmware of TC_L_11_CSMS is AcceptedCanceled."""
+    sc = _without(tc, op)
     cert.apply_params(sc, {**FAST, "firmware_within": "5s", "reply_within": "5s"}, strict=False)
     port = _free_port()
     cfg = _cfg(port)
-    cfg["chargers"][0]["maintenance"]["download_s"] = 2
+    cfg["chargers"][0]["maintenance"].update(maintenance)
     assert asyncio.run(_run_case(port, cfg=cfg)(sc))["result"] == "fail"
+
+
+def test_set_maintenance_checks_its_settings():
+    from sme_ocpp_sim.scenario import ops
+    port = _free_port()
+
+    async def main():
+        engine = OcppEngine(SimConfig.model_validate(_cfg(port)))
+        cid = engine.config.chargers[0].id
+        await engine.start()
+        try:
+            check(engine, cid)
+        finally:
+            await engine.stop()
+
+    def check(engine, cid):
+        out = ops.set_maintenance(engine, cid, {"fail_download": True, "download_s": 3})
+        assert out["maintenance"] == {"fail_download": True, "download_s": 3.0}
+        live = ops.runtime(engine, cid).station.cfg.maintenance
+        assert live.fail_download is True and live.download_s == 3.0
+        assert ops.runtime(engine, cid).station.maint.settings is live
+        for bad in ({"fail_downlaod": True}, {"download_s": -1}):
+            with pytest.raises(ops.OpError):
+                ops.set_maintenance(engine, cid, bad)
+    asyncio.run(main())
 
 
 def test_mini_csms_without_signing_makes_a_14_fail():

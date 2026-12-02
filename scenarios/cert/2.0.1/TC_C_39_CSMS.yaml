@@ -3,7 +3,7 @@
 format: ocppsim-scenario/1
 name: TC_C_39_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (authorization): Stop with a token of the same group. OCPPSim''s own steps, not an
-  OCA test.'
+  OCA test. Needs: the CSMS knows tag and group_tag as valid tokens with the same groupIdToken (C09).'
 params:
   cp: CP1
   tag: TAG1
@@ -32,6 +32,10 @@ tracks:
         message_type: CALLRESULT
         payload:
           idTokenInfo.status: Accepted
+          idTokenInfo.groupIdToken.idToken:
+            re: .+
+    save:
+      group: reply.idTokenInfo.groupIdToken.idToken
     within: ${reply_within}
   - expect:
       frame:
@@ -52,6 +56,7 @@ tracks:
         message_type: CALLRESULT
         payload:
           idTokenInfo.status: Accepted
+          idTokenInfo.groupIdToken.idToken: ${saved.group}
     within: ${reply_within}
   - expect:
       frame:

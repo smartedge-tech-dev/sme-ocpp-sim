@@ -316,11 +316,11 @@ def test_library_station_201():
     asyncio.run(main())
 
 
-@pytest.mark.parametrize("version", ["1.6", "2.0.1"])
+@pytest.mark.parametrize("version", ["1.6", "2.0.1", "2.1"])
 def test_every_cp_action_answer_matches_library_schema(version):
     """Each CP -> CSMS action of the version gets an answer valid against the ``ocpp`` library's response schema."""
     spec = SPECS[version]
-    folder = SCHEMAS / ("v16" if version == "1.6" else "v201") / "schemas"
+    folder = SCHEMAS / {"1.6": "v16", "2.0.1": "v201", "2.1": "v21"}[version] / "schemas"
 
     class Ctx:
         cfg = _cfg()
@@ -331,9 +331,86 @@ def test_every_cp_action_answer_matches_library_schema(version):
     handlers = build_handlers(spec, CpSession("X", version, spec.subprotocol), Ctx())
     assert set(handlers) == set(spec.cp_actions)
     for action, h in handlers.items():
-        answer = asyncio.run(h({}))
+        if action == "NotifyPeriodicEventStream":
+            continue   # a SEND: never answered
+        req = {"certificateStatusRequests": [{"source": "OCSP", "urls": ["http://ocsp"], "certificateHashData": {
+            "hashAlgorithm": "SHA256", "issuerNameHash": "a", "issuerKeyHash": "b", "serialNumber": "1"}}]} \
+            if action == "GetCertificateChainStatus" else {}   # its answer has one entry per requested certificate
+        answer = asyncio.run(h(req))
         schema = json.loads((folder / f"{action}Response.json").read_text(encoding="utf-8"))
         jsonschema.validate(answer, schema)
+
+
+def _answer(version, action, payload, **cfg):
+    spec = SPECS[version]
+
+    class Ctx:
+        def next_tx_id(self):
+            return 7
+    ctx = Ctx()
+    ctx.cfg = _cfg(**cfg)
+    session = CpSession("X", version, spec.subprotocol)
+    handlers = build_handlers(spec, session, ctx)
+    return session, handlers, asyncio.run(handlers[action](payload))
+
+
+def _valid(version, action, answer):
+    folder = SCHEMAS / {"1.6": "v16", "2.0.1": "v201", "2.1": "v21"}[version] / "schemas"
+    jsonschema.validate(answer, json.loads((folder / f"{action}Response.json").read_text(encoding="utf-8")))
+
+
+@pytest.mark.parametrize("version", ["2.0.1", "2.1"])
+def test_negative_answers_say_why(version):
+    """Item 37: a negative 2.0.1 / 2.1 answer carries a statusInfo, schema-valid."""
+    cases = {"DataTransfer": {"vendorId": "com.example"}, "GetCertificateStatus": {},
+             "Get15118EVCertificate": {}, "NotifyEVChargingNeeds": {}, "SignCertificate": {"csr": "x"}}
+    for action, payload in cases.items():
+        _, _, out = _answer(version, action, payload)
+        assert out["statusInfo"]["reasonCode"] and len(out["statusInfo"]["reasonCode"]) <= 20, action
+        _valid(version, action, out)
+    _, _, out = _answer(version, "DataTransfer", {"vendorId": "com.example"})
+    assert out["statusInfo"] == {"reasonCode": "UnknownVendorId",
+                                 "additionalInfo": "vendorId 'com.example' is not known"}
+    _, _, out = _answer(version, "BootNotification", {}, boot={"status": "Pending"})
+    assert out["statusInfo"]["reasonCode"] == "Pending"
+    _valid(version, "BootNotification", out)
+    _, _, out = _answer(version, "BootNotification", {})
+    assert "statusInfo" not in out    # an Accepted boot needs no reason
+    _, _, out = _answer(version, "Authorize", {"idToken": {"idToken": "T", "type": "ISO14443"},
+                                               "iso15118CertificateHashData": [{
+                                                   "hashAlgorithm": "SHA256", "issuerNameHash": "a",
+                                                   "issuerKeyHash": "b", "serialNumber": "1",
+                                                   "responderURL": "http://ocsp"}]})
+    assert out["certificateStatus"] == "NoCertificateAvailable"
+    _valid(version, "Authorize", out)
+
+
+def test_v16_answers_carry_parent_id_tag_and_no_status_info():
+    for action in ("Authorize", "StartTransaction", "StopTransaction"):
+        _, _, out = _answer("1.6", action, {"idTag": "T1", "connectorId": 1, "transactionId": 7},
+                            authorize={"groups": {"T1": "FLEET"}})
+        assert out["idTagInfo"] == {"status": "Accepted", "parentIdTag": "FLEET"}, action
+        _valid("1.6", action, out)
+    _, _, out = _answer("1.6", "SignCertificate", {"csr": "x"})
+    assert out == {"status": "Rejected"}
+    _, _, out = _answer("1.6", "BootNotification", {}, boot={"status": "Rejected"})
+    assert "statusInfo" not in out
+
+
+def test_ended_transaction_gets_cost_message_and_settlement_receipt():
+    tx = {"eventType": "Ended", "timestamp": "2026-01-01T00:00:00Z", "triggerReason": "EVDeparted", "seqNo": 1,
+          "transactionInfo": {"transactionId": "T"}, "meterValue": [{"timestamp": "2026-01-01T00:00:00Z",
+                                                                      "sampledValue": [{"value": 2500.0}]}]}
+    session, handlers, _ = _answer("2.0.1", "TransactionEvent", {**tx, "eventType": "Started", "meterValue": [
+        {"timestamp": "2026-01-01T00:00:00Z", "sampledValue": [{"value": 1000.0}]}]}, cost_per_kwh=0.5)
+    out = asyncio.run(handlers["TransactionEvent"](tx))
+    assert out["totalCost"] == 0.75
+    assert out["updatedPersonalMessage"] == {"format": "UTF8", "language": "en", "content": "Total 0.75 (1.500 kWh)"}
+    _valid("2.0.1", "TransactionEvent", out)
+    _, _, out = _answer("2.1", "NotifySettlement", {"pspRef": "PSP-1", "status": "Settled",
+                                                    "settlementAmount": 1.0, "settlementTime": "2026-01-01T00:00:00Z"})
+    assert out == {"receiptId": "R-PSP-1"}
+    _valid("2.1", "NotifySettlement", out)
 
 
 # --------------------------------------------------------------------------------------- engine + Web API

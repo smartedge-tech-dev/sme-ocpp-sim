@@ -21,7 +21,7 @@ OCPPSim 独自のもので、OCA の試験文書の文章は含みません。�
 | `partial` | シナリオはあるが、特別な充電器設定が必要か一部のみ。ファイル指定で実行する |
 | `not_covered` | シナリオなし（理由を記載） |
 
-スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 70、partial 7、not covered 0。プロファイル：`core`、`cache`、
+スイート `cert/1.6`（OCPP 1.6、77 ケース ID）：covered 69、partial 8、not covered 0。プロファイル：`core`、`cache`、
 `local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
 v0.8 から、シナリオ自身が操作 `set_variable` で充電器をそのケース向けに準備します：TC_007_CSMS は
 LocalPreAuthorize / AuthorizationCacheEnabled を設定し、失敗ケースはシミュレータ専用スイッチ（component `OCPPSim`、
@@ -49,23 +49,23 @@ TC_053_CSMS（予約）も partial です：CSMS は `child_tag` の Authorize �
 ConnectionTimeOut（TC_004_2 / TC_011_2）、停電（TC_032_1、シナリオ操作 `power_loss`）、オフライントランザクション
 （TC_037_1 / TC_037_3 / TC_039、`AllowOfflineTxForUnknownId` はシナリオが設定）は covered です。
 
-スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 213、partial 27、not covered 11。
+スイート `cert/2.0.1`（OCPP 2.0.1、251 ケース ID）：covered 226、partial 14、not covered 11（[38 ケース](#cert-201-gaps) 参照）。
 機能ブロック別（covered / partial / not covered）：
 
 | ブロック | プロファイル | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 10 | 2 |
-| B | `provisioning` | 20 | 2 | 0 |
-| C | `authorization` | 11 | 2 | 3 |
+| B | `provisioning` | 21 | 1 | 0 |
+| C | `authorization` | 13 | 0 | 3 |
 | D | `local_auth_list` | 6 | 0 | 0 |
 | E | `transactions` | 27 | 0 | 0 |
-| F | `remote_control` | 14 | 1 | 0 |
+| F | `remote_control` | 15 | 0 | 0 |
 | G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 9 | 0 | 0 |
 | I | `tariff_cost` | 2 | 0 | 0 |
 | J | `meter_values` | 9 | 0 | 0 |
 | K | `smart_charging` | 27 | 0 | 5 |
-| L | `firmware` | 10 | 9 | 0 |
+| L | `firmware` | 19 | 0 | 0 |
 | M | `certificates` | 14 | 3 | 1 |
 | N | `diagnostics` | 30 | 0 | 0 |
 | O | `display` | 21 | 0 | 0 |
@@ -77,13 +77,12 @@ v0.4 残件（2）：TC_B_30_CSMS（ブートが Pending / Rejected の間にス
 
 v0.4 残件 (3)：TC_C_20_CSMS は covered（シナリオ操作 `cache_token` でトークンを Accepted として認可キャッシュに入れます。LocalPreAuthorize によりステーションは Authorize なしで開始し、CSMS は TransactionEvent に Invalid で応答する必要があります。ステーションはキャッシュを更新します、C10.FR.05）。TC_N_48_CSMS は `OCPPSim.WriteOnlyProbe`（何も読まない無害な WriteOnly 変数。イベントの `actualValue` は空、N07.FR.10）で covered。TC_E_11/J_04/J_11_CSMS は covered（v0.6）：充電器設定 `meter.signed: true` が必要です。電力量レジスタの読み値を OCMF + ECDSA-secp256r1-SHA256 で実署名します（シナリオは `signingMethod` と `encodingMethod` を確認。TxStartPoint DataSigned は `SignedDataReceived` で開始）。TC_A_19_CSMS は partial：Reset 時に NetworkConfigurationPriority 先頭のスロットへ切り替え、接続できなければ前のスロットに戻ります（B10）が、上位プロファイル用のエンドポイントと旧プロファイルを拒否する CSMS が必要です。not covered に残るのは ISO 15118 / V2G（10 件）と TLS 1.2 未満（TC_A_06_CSMS）のみです。
 
-v0.4 の機能ブロック: TC_B_44_CSMS は partial（`Failed` を返すのは使用中のスロット configurationSlot 1 のみ）。TC_I_02_CSMS は Ended イベントに `totalCost` を返す CSMS が必要です（Mini CSMS では `mini_csms.cost_per_kwh`）。 v0.4 の表示メッセージと PublishFirmware: TC_O の 21 ケースは covered です（必要なステーション側の設定、例えば DisplayMessageCtrlr.SupportedPriorities や Enabled はシナリオ操作 `set_variable` で設定します）。TC_L_17/21/22_CSMS は covered、TC_L_19/20/23/24_CSMS は partial です（`maintenance.fail_checksum`、`fail_publish`、`fail_download` または長い `download_s` が必要）。TC_J_01/02_CSMS は covered です（v0.5）。時刻同期の MeterValues ごとに `Periodic` の FiscalMetering NotifyEvent を送ります（変数は EnergyImportRegister。ケースはコンポーネントとトリガーしか規定しないため、これは解釈です）。
+v0.4 の機能ブロック: TC_B_44_CSMS は covered（v0.8）。TC_I_02_CSMS は Ended イベントに `totalCost` を返す CSMS が必要です（Mini CSMS では `mini_csms.cost_per_kwh`）。 v0.4 の表示メッセージと PublishFirmware: TC_O の 21 ケースは covered です（必要なステーション側の設定、例えば DisplayMessageCtrlr.SupportedPriorities や Enabled はシナリオ操作 `set_variable` で設定します）。TC_L_17/21/22_CSMS は covered、TC_L_19/20/23/24_CSMS は covered です（v0.8: `set_maintenance`）。TC_J_01/02_CSMS は covered です（v0.5）。時刻同期の MeterValues ごとに `Periodic` の FiscalMetering NotifyEvent を送ります（変数は EnergyImportRegister。ケースはコンポーネントとトリガーしか規定しないため、これは解釈です）。
 
 セキュリティ（A）・証明書管理（M）・署名付きファームウェア（L）：Basic 認証 / TLS のケースは partial です（充電器の
 `security_profile`、`password`、`ca_file`、クライアント証明書が必要。各ケースの reason に記載）。証明書の
 インストール / 一覧 / 削除と署名付きファームウェアの応答は covered です（TC_M_20_CSMS は
-GetInstalledCertificateIds が常に SHA256 のハッシュを返し、SHA384 / SHA512 の回が実行されないため partial。TC_M_24/26/28_CSMS も partial、後述）。TC_L_02/03_CSMS（未来の installDateTime / retrieveDateTime）は covered。TC_L_08_CSMS は `maintenance.fail_install_verification: true`、TC_L_11_CSMS は `maintenance.uncancellable: true` と 2 回目の UpdateFirmware が間に合う長さの `download_s` が必要です。実際のファームウェア署名検証は `maintenance.real_transfer: true` のとき実装されています（v0.6：HTTP(S) でファイルをダウンロードし、署名証明書で署名を検証）。それ以外はシミュレーションで、署名はすべて有効とみなし、検証失敗は `maintenance.fail_signature` で代用します。TC_L_06_CSMS は `--param request_id`
-（CSMS の UpdateFirmware の requestId）、TC_M_24/26/28_CSMS は実際の OCSP / EXI リクエストデータが必要なため partial です。
+GetInstalledCertificateIds が常に SHA256 のハッシュを返し、SHA384 / SHA512 の回が実行されないため partial。TC_M_24/26/28_CSMS も partial、後述）。TC_L_02/03_CSMS（未来の installDateTime / retrieveDateTime）は covered。TC_L_08/11_CSMS は covered（v0.8: `set_maintenance`）。実際のファームウェア署名検証は `maintenance.real_transfer: true` のとき実装されています（v0.6：HTTP(S) でファイルをダウンロードし、署名証明書で署名を検証）。それ以外はシミュレーションで、署名はすべて有効とみなし、検証失敗は `maintenance.fail_signature` で代用します。TC_L_06_CSMS は covered（v0.8: `set_maintenance`）。
 Mini CSMS で自己テストするには任意設定の `mini_csms.tls` と `mini_csms.signing` を使います。
 
 2.0.1 で対象外のもの（11）：ISO 15118 のケース（TC_C_50/51/52_CSMS、TC_K_53/55/57/58/59_CSMS）、TLS 1.2 未満
@@ -95,6 +94,45 @@ TxStartPoint / TxStopPoint / StopTxOnEVSideDisconnect はステーション側�
 設定する Device Model 変数を理由欄に記載しています（例：CSMS から SetVariables で
 `AuthCtrlr.AuthorizeRemoteStart=true`）。追加パラメーター：`log_within` / `meter_within`（既定 `10m`）、
 `group_tag`（`TC_C_39_CSMS`、既定 `TAG2`）、`vendor_id` / `message_id`（`TC_P_02_CSMS` / `TC_P_03_CSMS`）。
+
+### partial / not covered だった 38 ケース { #cert-201-gaps }
+
+v0.8 より前は partial 27、not covered 11 でした。1 行ずつ、現在の状態と理由です。ISO 15118 / V2G と TLS 1.2 未満は恒久的に非対応です。partial のケースは、シナリオでは変えられない充電器や CSMS の設定（セキュリティプロファイル、パスワード、証明書、WebSocket サブプロトコル）か外部の実データを必要とします。新しいシナリオ操作 `set_maintenance` で、ファームウェアのシミュレーション設定をシナリオ自身が行います。
+
+| ケース | 現在 | 理由 / 方法 |
+|---|---|---|
+| TC_A_01_CSMS | partial | 充電器の `security_profile` 1 / 2 と、CSMS に登録したそのパスワード |
+| TC_A_02_CSMS | partial | 充電器 ID 以外の `basic_auth_user` |
+| TC_A_03_CSMS | partial | CSMS が受け付けない充電器パスワード |
+| TC_A_04_CSMS | partial | `wss://` の url と、CSMS のサーバー証明書を信頼する `ca_file` |
+| TC_A_06_CSMS | 非対応 | TLS 1.2 未満（恒久的に対象外） |
+| TC_A_07_CSMS | partial | CSMS が信頼するクライアント証明書でのプロファイル 3 |
+| TC_A_08_CSMS | partial | CSMS が拒否すべきクライアント証明書でのプロファイル 3 |
+| TC_A_09_CSMS | partial | プロファイル 1 / 2（充電器パスワード） |
+| TC_A_10_CSMS | partial | プロファイル 1 / 2（充電器パスワード） |
+| TC_A_11_CSMS | partial | プロファイル 3。CSMS が CSR に署名 |
+| TC_A_12_CSMS | 非対応 | ISO 15118 の V2G 証明書（恒久的に対象外） |
+| TC_A_19_CSMS | partial | 1 段上のプロファイルのエンドポイントと、旧プロファイルを拒否する CSMS |
+| TC_B_44_CSMS | covered | シナリオがステーションを SetNetworkProfile に `Failed` を返す設定にする（`impair`） |
+| TC_B_58_CSMS | partial | 充電器設定の `offered_subprotocols: [ocpp0.12]`（接続の設定） |
+| TC_C_08_CSMS | covered | シナリオが AuthCacheCtrlr.Enabled と AuthCtrlr.LocalPreAuthorize を設定（`set_variable`） |
+| TC_C_39_CSMS | covered | CSMS が `tag` と `group_tag` を同じグループで持つこと。2 回目の応答は同じ groupIdToken であること（`save`） |
+| TC_C_50/51/52_CSMS | 非対応 | ISO 15118（恒久的に対象外） |
+| TC_F_02_CSMS | covered | シナリオが AuthCtrlr.AuthorizeRemoteStart を設定（`set_variable`） |
+| TC_K_53/55/57/58/59_CSMS | 非対応 | ISO 15118（恒久的に対象外） |
+| TC_L_06_CSMS | covered | `set_maintenance` の `fail_signature`: ステーション自身が InvalidSignature を報告 |
+| TC_L_07_CSMS | covered | `set_maintenance` の `fail_download` |
+| TC_L_08_CSMS | covered | `set_maintenance` の `fail_install_verification` |
+| TC_L_09_CSMS | covered | `set_maintenance` の `fail_install` |
+| TC_L_11_CSMS | covered | `set_maintenance` の `uncancellable` と `download_s`（`--param download_s`、既定 60） |
+| TC_L_19_CSMS | covered | `set_maintenance` の `fail_checksum` |
+| TC_L_20_CSMS | covered | `set_maintenance` の `fail_publish` |
+| TC_L_23_CSMS | covered | `set_maintenance` の `download_s`（`--param publish_download_s`、既定 600） |
+| TC_L_24_CSMS | covered | `set_maintenance` の `fail_download` |
+| TC_M_15_CSMS | 非対応 | ISO 15118 の V2G 証明書チェーン（恒久的に対象外） |
+| TC_M_24_CSMS | partial | サブ CA の実際の OCSP 要求データ（`--param issuer_name_hash` など） |
+| TC_M_26_CSMS | partial | EV の実際の EXI CertificateInstallationReq（`--param exi_request`） |
+| TC_M_28_CSMS | partial | EV の実際の EXI CertificateUpdateReq（`--param exi_request`） |
 
 ## 実行
 
@@ -285,7 +323,7 @@ sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/
 
 公開ページは各スイートについて `--out docs/assets/precheck/` で再生成します。古くなるとテストが失敗します。
 
-描かないもの: `until` / `clock`、`save`、`send` のタイムアウト、`from`。並行トラックはセクション見出しの下に順に描き、`repeat` トラックのステップは 1 回だけ描きます。`on_fail: continue` のステップにはその旨を表示します。CALL の応答を後続ステップがチェックしない場合は、破線の「answer (not checked)」を描きます。
+シナリオの `clock`（開始時刻、時間倍率）と `until` は図の先頭に帯で示します。並行トラック（複数のトラック、または `for_each` トラック）は 1 つの `par` フレームの中に、トラックごとに破線で区切って描きます。`repeat` トラックのステップは回数を示す `loop` フレームの中に描きます。各ステップの横には `save` の取得、`from`（フレーム検索の起点）、`send` の応答タイムアウト（`≤`）、`on_fail: continue` を注記します。CALL の応答を後続ステップがチェックしない場合は、破線の「answer (not checked)」を描きます。
 
 `--format html`（スイートごとに 1 枚の静的ページ。ケース一覧（OCPPSim のタイトルとステータス）と各ケースの図をインライン SVG で、
 スクリプトなし）、`mermaid`（既定）、`json`（中立モデル）。`--suite` で `mermaid` / `json` の場合は `--out` フォルダーに

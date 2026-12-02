@@ -8,6 +8,7 @@ params:
   cp: CP1
   reply_within: 30s
   operator_within: 10m
+  publish_download_s: 600
   firmware_within: 5m
 tracks:
 - name: precheck
@@ -17,6 +18,9 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_maintenance
+    maintenance:
+      download_s: ${publish_download_s}
   - await_csms:
       action: PublishFirmware
       prompt: 'From the CSMS: send PublishFirmware to ${cp} now (a firmware location and its MD5 checksum)'

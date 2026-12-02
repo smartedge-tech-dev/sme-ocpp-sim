@@ -16,12 +16,16 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: impair
+    impairments:
+      answer:
+        SetNetworkProfile:
+          status: Failed
   - await_csms:
       action: SetNetworkProfile
-      prompt: 'From the CSMS: send SetNetworkProfile to ${cp} now (a JSON / OCPP20 profile for configurationSlot 1, the
-        slot in use)'
+      prompt: 'From the CSMS: send SetNetworkProfile to ${cp} now (a JSON / OCPP20 profile; the station fails to apply
+        it)'
       payload:
-        configurationSlot: 1
         connectionData.ocppTransport: JSON
         connectionData.ocppVersion: OCPP20
         connectionData.ocppCsmsUrl:

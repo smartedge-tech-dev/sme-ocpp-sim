@@ -20,7 +20,7 @@ OCPPSim 附带一套 **认证预检（pre-certification）** 场景集：OCPPSim
 | `partial` | 有场景，但需要特殊的充电桩配置或只覆盖一部分；按文件单独运行 |
 | `not_covered` | 无场景（附原因） |
 
-套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 70、partial 7、not covered 0。Profile：`core`、`cache`、
+套件 `cert/1.6`（OCPP 1.6，77 个用例 ID）：covered 69、partial 8、not covered 0。Profile：`core`、`cache`、
 `local_auth_list`、`firmware`、`reservation`、`remote_trigger`、`smart_charging`、`data_transfer`、`security`。
 自 v0.8 起，场景自己用操作 `set_variable` 为该用例准备充电桩：TC_007_CSMS 设置 LocalPreAuthorize /
 AuthorizationCacheEnabled，失败类用例设置模拟器专用开关（component `OCPPSim`，结束时复原）：TC_044_2_CSMS
@@ -46,23 +46,23 @@ TC_053_CSMS（预约）也是 partial：CSMS 必须对 `child_tag` 的 Authorize
 ConnectionTimeOut（TC_004_2 / TC_011_2）、断电（TC_032_1，场景操作 `power_loss`）和离线交易（TC_037_1 / TC_037_3 /
 TC_039，`AllowOfflineTxForUnknownId` 由场景设置）为 covered。
 
-套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 213、partial 27、not covered 11。
+套件 `cert/2.0.1`（OCPP 2.0.1，251 个用例 ID）：covered 226、partial 14、not covered 11（见 [38 个用例](#cert-201-gaps)）。
 按功能块（covered / partial / not covered）：
 
 | 功能块 | Profile | Covered | Partial | Not covered |
 |---|---|---|---|---|
 | A | `security` | 1 | 10 | 2 |
-| B | `provisioning` | 20 | 2 | 0 |
-| C | `authorization` | 11 | 2 | 3 |
+| B | `provisioning` | 21 | 1 | 0 |
+| C | `authorization` | 13 | 0 | 3 |
 | D | `local_auth_list` | 6 | 0 | 0 |
 | E | `transactions` | 27 | 0 | 0 |
-| F | `remote_control` | 14 | 1 | 0 |
+| F | `remote_control` | 15 | 0 | 0 |
 | G | `availability` | 10 | 0 | 0 |
 | H | `reservation` | 9 | 0 | 0 |
 | I | `tariff_cost` | 2 | 0 | 0 |
 | J | `meter_values` | 9 | 0 | 0 |
 | K | `smart_charging` | 27 | 0 | 5 |
-| L | `firmware` | 10 | 9 | 0 |
+| L | `firmware` | 19 | 0 | 0 |
 | M | `certificates` | 14 | 3 | 1 |
 | N | `diagnostics` | 30 | 0 | 0 |
 | O | `display` | 21 | 0 | 0 |
@@ -74,11 +74,11 @@ v0.4 遗留（2）：TC_B_30_CSMS（启动为 Pending / Rejected 期间站点自
 
 v0.4 遗留 (3)：TC_C_20_CSMS 为 covered（场景操作 `cache_token` 把令牌以 Accepted 放入授权缓存；在 LocalPreAuthorize 下充电桩不发 Authorize 直接开始，CSMS 须对 TransactionEvent 回 Invalid；充电桩随之更新缓存，C10.FR.05）。TC_N_48_CSMS 借 `OCPPSim.WriteOnlyProbe`（无任何读取方的无害 WriteOnly 变量；事件的 `actualValue` 为空，N07.FR.10）为 covered。TC_E_11/J_04/J_11_CSMS 为 covered（v0.6）：需要充电桩配置 `meter.signed: true`，以 OCMF + ECDSA-secp256r1-SHA256 对电能寄存器读数真实签名（场景检查 `signingMethod` 与 `encodingMethod`；TxStartPoint DataSigned 时以 `SignedDataReceived` 开始）。TC_A_19_CSMS 为 partial：Reset 时充电桩切换到 NetworkConfigurationPriority 的第一个槽位，连不上则回到之前的槽位（B10），但升级需要更高 profile 的端点以及拒绝旧 profile 的 CSMS。仍为 not covered 的只剩 ISO 15118 / V2G（10 个）和 TLS 1.2 以下（TC_A_06_CSMS）。
 
-v0.4 功能块：TC_B_44_CSMS 为 partial（仅对当前使用的槽位 configurationSlot 1 应答 `Failed`）；TC_I_02_CSMS 需要 CSMS 在 Ended 事件应答中返回 `totalCost`（Mini CSMS 用 `mini_csms.cost_per_kwh`）。 v0.4 显示消息与 PublishFirmware：TC_O 的 21 个用例为 covered（所需的充电桩侧设置，如 DisplayMessageCtrlr.SupportedPriorities 或 Enabled，由场景操作 `set_variable` 设置）；TC_L_17/21/22_CSMS 为 covered，TC_L_19/20/23/24_CSMS 为 partial（需要 `maintenance.fail_checksum`、`fail_publish`、`fail_download` 或较长的 `download_s`）。TC_J_01/02_CSMS 为 covered（v0.5）：每条时钟对齐的 MeterValues 之后发送一条 `Periodic` 的 FiscalMetering NotifyEvent（变量为 EnergyImportRegister；用例只规定了组件与触发方式，此为解释）。
+v0.4 功能块：TC_B_44_CSMS 为 covered（v0.8）；TC_I_02_CSMS 需要 CSMS 在 Ended 事件应答中返回 `totalCost`（Mini CSMS 用 `mini_csms.cost_per_kwh`）。 v0.4 显示消息与 PublishFirmware：TC_O 的 21 个用例为 covered（所需的充电桩侧设置，如 DisplayMessageCtrlr.SupportedPriorities 或 Enabled，由场景操作 `set_variable` 设置）；TC_L_17/21/22_CSMS 为 covered，TC_L_19/20/23/24_CSMS 为 covered（v0.8：`set_maintenance`）。TC_J_01/02_CSMS 为 covered（v0.5）：每条时钟对齐的 MeterValues 之后发送一条 `Periodic` 的 FiscalMetering NotifyEvent（变量为 EnergyImportRegister；用例只规定了组件与触发方式，此为解释）。
 
 安全（A）、证书管理（M）与签名固件（L）：Basic 认证 / TLS 用例为 partial（需要充电桩的 `security_profile`、
 `password`、`ca_file` 与客户端证书，各用例的 reason 写明所需设置）；证书安装 / 列表 / 删除与签名固件的应答为
-covered（TC_M_20_CSMS 执行 SHA256 / SHA384 / SHA512 各轮；TC_M_24/26/28_CSMS 为 partial，见下文；TC_A_02_CSMS 为 partial，需要充电桩设置 `basic_auth_user`）。TC_L_02/03_CSMS（未来的 installDateTime / retrieveDateTime）为 covered；TC_L_08_CSMS 需要 `maintenance.fail_install_verification: true`，TC_L_11_CSMS 需要 `maintenance.uncancellable: true` 以及足够长、能让第二个 UpdateFirmware 赶上的 `download_s`。`maintenance.real_transfer: true` 时实现了真正的固件签名校验（v0.6：通过 HTTP(S) 下载文件并用签名证书校验签名）；否则为模拟：所有签名都视为有效，校验失败用 `maintenance.fail_signature` 代替。TC_L_06_CSMS 需要 `--param request_id`（CSMS 的 UpdateFirmware requestId），TC_M_24/26/28_CSMS 因需要真实的
+covered（TC_M_20_CSMS 执行 SHA256 / SHA384 / SHA512 各轮；TC_M_24/26/28_CSMS 为 partial，见下文；TC_A_02_CSMS 为 partial，需要充电桩设置 `basic_auth_user`）。TC_L_02/03_CSMS（未来的 installDateTime / retrieveDateTime）为 covered；TC_L_08/11_CSMS 为 covered（v0.8：`set_maintenance`）。`maintenance.real_transfer: true` 时实现了真正的固件签名校验（v0.6：通过 HTTP(S) 下载文件并用签名证书校验签名）；否则为模拟：所有签名都视为有效，校验失败用 `maintenance.fail_signature` 代替。TC_L_06_CSMS 为 covered（v0.8：`set_maintenance`），TC_M_24/26/28_CSMS 因需要真实的
 OCSP / EXI 请求数据而为 partial。要用 Mini CSMS 自测，请使用可选的 `mini_csms.tls` 与 `mini_csms.signing`。
 
 2.0.1 未覆盖（11）：ISO 15118 用例（TC_C_50/51/52_CSMS、TC_K_53/55/57/58/59_CSMS）、低于 1.2 的 TLS
@@ -89,6 +89,45 @@ OCSP / EXI 请求数据而为 partial。要用 Mini CSMS 自测，请使用可�
 Device Model 变量（例如由 CSMS 用 SetVariables 设 `AuthCtrlr.AuthorizeRemoteStart=true`）。新增参数：
 `log_within` / `meter_within`（默认 `10m`）、`group_tag`（`TC_C_39_CSMS`，默认 `TAG2`）、
 `vendor_id` / `message_id`（`TC_P_02_CSMS` / `TC_P_03_CSMS`）。
+
+### 曾为 partial / not covered 的 38 个用例 { #cert-201-gaps }
+
+v0.8 之前为 partial 27 个、not covered 11 个。每行一个，列出当前状态与原因。ISO 15118 / V2G 和 TLS 1.2 以下永久不支持。partial 用例需要场景无法设置的充电桩或 CSMS 配置（安全 profile、密码、证书、WebSocket 子协议）或外部的真实数据；新增的场景操作 `set_maintenance` 让场景自己设置固件模拟。
+
+| 用例 | 当前 | 原因 / 做法 |
+|---|---|---|
+| TC_A_01_CSMS | partial | 充电桩的 `security_profile` 1 / 2，以及在 CSMS 登记的密码 |
+| TC_A_02_CSMS | partial | 与充电桩 ID 不同的 `basic_auth_user` |
+| TC_A_03_CSMS | partial | CSMS 不接受的充电桩密码 |
+| TC_A_04_CSMS | partial | `wss://` url 以及信任 CSMS 服务器证书的 `ca_file` |
+| TC_A_06_CSMS | 不支持 | TLS 1.2 以下（永久不在范围内） |
+| TC_A_07_CSMS | partial | 使用 CSMS 信任的客户端证书的 profile 3 |
+| TC_A_08_CSMS | partial | 使用 CSMS 应拒绝的客户端证书的 profile 3 |
+| TC_A_09_CSMS | partial | profile 1 / 2（充电桩密码） |
+| TC_A_10_CSMS | partial | profile 1 / 2（充电桩密码） |
+| TC_A_11_CSMS | partial | profile 3；由 CSMS 签发 CSR |
+| TC_A_12_CSMS | 不支持 | ISO 15118 V2G 证书（永久不在范围内） |
+| TC_A_19_CSMS | partial | 更高一级 profile 的端点，以及拒绝旧 profile 的 CSMS |
+| TC_B_44_CSMS | covered | 场景把充电桩设为对 SetNetworkProfile 应答 `Failed`（`impair`） |
+| TC_B_58_CSMS | partial | 充电桩配置中的 `offered_subprotocols: [ocpp0.12]`（连接设置） |
+| TC_C_08_CSMS | covered | 场景设置 AuthCacheCtrlr.Enabled 与 AuthCtrlr.LocalPreAuthorize（`set_variable`） |
+| TC_C_39_CSMS | covered | CSMS 需把 `tag` 与 `group_tag` 设为同一组；第二次应答必须带相同的 groupIdToken（`save`） |
+| TC_C_50/51/52_CSMS | 不支持 | ISO 15118（永久不在范围内） |
+| TC_F_02_CSMS | covered | 场景设置 AuthCtrlr.AuthorizeRemoteStart（`set_variable`） |
+| TC_K_53/55/57/58/59_CSMS | 不支持 | ISO 15118（永久不在范围内） |
+| TC_L_06_CSMS | covered | `set_maintenance` 的 `fail_signature`：由充电桩自己报告 InvalidSignature |
+| TC_L_07_CSMS | covered | `set_maintenance` 的 `fail_download` |
+| TC_L_08_CSMS | covered | `set_maintenance` 的 `fail_install_verification` |
+| TC_L_09_CSMS | covered | `set_maintenance` 的 `fail_install` |
+| TC_L_11_CSMS | covered | `set_maintenance` 的 `uncancellable` 与 `download_s`（`--param download_s`，默认 60） |
+| TC_L_19_CSMS | covered | `set_maintenance` 的 `fail_checksum` |
+| TC_L_20_CSMS | covered | `set_maintenance` 的 `fail_publish` |
+| TC_L_23_CSMS | covered | `set_maintenance` 的 `download_s`（`--param publish_download_s`，默认 600） |
+| TC_L_24_CSMS | covered | `set_maintenance` 的 `fail_download` |
+| TC_M_15_CSMS | 不支持 | ISO 15118 V2G 证书链（永久不在范围内） |
+| TC_M_24_CSMS | partial | 子 CA 的真实 OCSP 请求数据（`--param issuer_name_hash` 等） |
+| TC_M_26_CSMS | partial | EV 的真实 EXI CertificateInstallationReq（`--param exi_request`） |
+| TC_M_28_CSMS | partial | EV 的真实 EXI CertificateUpdateReq（`--param exi_request`） |
 
 ## 运行
 
@@ -264,7 +303,7 @@ sme-ocpp-sim scenario diagram --suite cert/1.6 --format json --out diagrams-1.6/
 
 已发布的页面通过对每个套件执行 `--out docs/assets/precheck/` 重新生成；页面过期时测试会失败。
 
-不绘制：`until` / `clock`、`save`、`send` 的超时和 `from`。并行轨道在各自的分节标题下依次绘制，`repeat` 轨道的步骤只画一次。`on_fail: continue` 的步骤会标注出来。若后续步骤不检查某个 CALL 的应答，则画一条虚线「answer (not checked)」。
+场景的 `clock`（起始时刻、时间倍率）和 `until` 以横条画在图的最上方。并行轨道（多条轨道，或 `for_each` 轨道）画在同一个 `par` 框内，每条轨道一段、以虚线分隔；`repeat` 轨道的步骤画在标明轮数的 `loop` 框内。每个步骤旁注明其 `save` 捕获、`from`（帧搜索的起点）、`send` 的应答超时（`≤`）以及 `on_fail: continue`。若后续步骤不检查某个 CALL 的应答，则画一条虚线「answer (not checked)」。
 
 `--format html`（每个套件一个静态页面：用例列表（OCPPSim 的标题和状态）以及每个用例的内联 SVG 图，无脚本）、`mermaid`（默认）
 或 `json`（中立模型）。带 `--suite` 时，`mermaid` / `json` 会在 `--out` 文件夹中为每个用例写一个文件并附一个索引。Mermaid 示例（节选）:

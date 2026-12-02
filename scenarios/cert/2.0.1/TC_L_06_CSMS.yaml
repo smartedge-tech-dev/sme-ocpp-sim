@@ -8,7 +8,7 @@ params:
   tag: TAG1
   reply_within: 30s
   operator_within: 10m
-  request_id: 1
+  firmware_within: 10m
 tracks:
 - name: precheck
   charger: ${cp}
@@ -17,14 +17,12 @@ tracks:
       state:
         online: true
     within: 60s
-  - do: impair
-    impairments:
-      answer:
-        UpdateFirmware:
-          status: Accepted
+  - do: set_maintenance
+    maintenance:
+      fail_signature: true
   - await_csms:
       action: UpdateFirmware
-      prompt: 'From the CSMS: send UpdateFirmware to ${cp} now (signed firmware with an invalid signature)'
+      prompt: 'From the CSMS: send UpdateFirmware to ${cp} now (signed firmware: signingCertificate and signature)'
     within: ${operator_within}
   - expect:
       frame:
@@ -34,53 +32,27 @@ tracks:
         payload:
           status: Accepted
     within: ${reply_within}
-  - do: impair
-    impairments: {}
-  - do: send
-    action: FirmwareStatusNotification
-    payload:
-      status: Downloading
-      requestId: ${request_id}
   - expect:
       frame:
         dir: tx
         action: FirmwareStatusNotification
+        payload:
+          status: Downloaded
       then:
         message_type: CALLRESULT
-    within: ${reply_within}
-  - do: send
-    action: FirmwareStatusNotification
-    payload:
-      status: Downloaded
-      requestId: ${request_id}
+    within: ${firmware_within}
   - expect:
       frame:
         dir: tx
         action: FirmwareStatusNotification
+        payload:
+          status: InvalidSignature
       then:
         message_type: CALLRESULT
-    within: ${reply_within}
-  - do: send
-    action: FirmwareStatusNotification
-    payload:
-      status: InvalidSignature
-      requestId: ${request_id}
-  - expect:
-      frame:
-        dir: tx
-        action: FirmwareStatusNotification
-      then:
-        message_type: CALLRESULT
-    within: ${reply_within}
-  - do: send
-    action: SecurityEventNotification
-    payload:
-      type: InvalidFirmwareSignature
-      timestamp: ${now}
-  - expect:
-      frame:
-        dir: tx
-        action: SecurityEventNotification
-      then:
-        message_type: CALLRESULT
-    within: ${reply_within}
+    within: ${firmware_within}
+  - expect_not:
+      dir: tx
+      action: FirmwareStatusNotification
+      payload:
+        status: Installing
+    within: 5s

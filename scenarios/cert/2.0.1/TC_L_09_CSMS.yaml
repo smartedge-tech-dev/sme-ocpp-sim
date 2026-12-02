@@ -17,6 +17,9 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_maintenance
+    maintenance:
+      fail_install: true
   - await_csms:
       action: UpdateFirmware
       prompt: 'From the CSMS: send UpdateFirmware to ${cp} now (a firmware location, retrieve now)'

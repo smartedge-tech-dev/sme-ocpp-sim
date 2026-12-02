@@ -579,9 +579,8 @@ suites:
     - id: TC_B_44_CSMS
       title: Set network profile, failed
       profile: provisioning
-      status: partial
+      status: covered
       file: 2.0.1/TC_B_44_CSMS.yaml
-      reason: the simulator answers Failed only for the slot of the connection in use, so the CSMS must send the profile for configurationSlot 1
     - id: TC_B_58_CSMS
       title: WebSocket subprotocol check
       profile: provisioning
@@ -606,9 +605,8 @@ suites:
     - id: TC_C_08_CSMS
       title: Start with a cached token
       profile: authorization
-      status: partial
+      status: covered
       file: 2.0.1/TC_C_08_CSMS.yaml
-      reason: needs AuthCacheCtrlr.Enabled=true and AuthCtrlr.LocalPreAuthorize=true at the station (SetVariables beforehand)
     - id: TC_C_20_CSMS
       title: Cached token now invalid
       profile: authorization
@@ -627,9 +625,8 @@ suites:
     - id: TC_C_39_CSMS
       title: Stop with a token of the same group
       profile: authorization
-      status: partial
+      status: covered
       file: 2.0.1/TC_C_39_CSMS.yaml
-      reason: needs a second token (param group_tag) with the same groupIdToken at the CSMS
     - id: TC_C_40_CSMS
       title: Group stop via the local list
       profile: authorization
@@ -845,9 +842,8 @@ suites:
     - id: TC_F_02_CSMS
       title: Remote start first, AuthorizeRemoteStart true
       profile: remote_control
-      status: partial
+      status: covered
       file: 2.0.1/TC_F_02_CSMS.yaml
-      reason: needs AuthCtrlr.AuthorizeRemoteStart=true at the station (SetVariables beforehand)
     - id: TC_F_03_CSMS
       title: Remote start first, AuthorizeRemoteStart false
       profile: remote_control
@@ -1255,27 +1251,23 @@ suites:
     - id: TC_L_06_CSMS
       title: Firmware, invalid signature
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_06_CSMS.yaml
-      reason: 'the scenario sends the FirmwareStatusNotifications itself: pass the CSMS''s UpdateFirmware requestId as --param request_id'
     - id: TC_L_07_CSMS
       title: Firmware download failed
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_07_CSMS.yaml
-      reason: needs maintenance.fail_download=true in the charger's config
     - id: TC_L_08_CSMS
       title: Firmware verification failed
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_08_CSMS.yaml
-      reason: 'needs maintenance.fail_install_verification: true in the charger config'
     - id: TC_L_09_CSMS
       title: Firmware install failed
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_09_CSMS.yaml
-      reason: needs maintenance.fail_install=true in the charger's config
     - id: TC_L_10_CSMS
       title: Second firmware update replaces the first
       profile: firmware
@@ -1284,10 +1276,8 @@ suites:
     - id: TC_L_11_CSMS
       title: Firmware update, cannot cancel
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_11_CSMS.yaml
-      reason: 'needs maintenance.uncancellable: true in the charger config, and a download_s long enough for the
-        CSMS to send its second UpdateFirmware while the first update runs'
     - id: TC_L_13_CSMS
       title: Firmware update during a transaction
       profile: firmware
@@ -1301,21 +1291,18 @@ suites:
     - id: TC_L_24_CSMS
       title: Publish firmware, download failed
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_24_CSMS.yaml
-      reason: 'needs maintenance.fail_download: true in the charger config'
     - id: TC_L_19_CSMS
       title: Publish firmware, bad checksum
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_19_CSMS.yaml
-      reason: 'needs maintenance.fail_checksum: true in the charger config'
     - id: TC_L_20_CSMS
       title: Publish firmware, failed
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_20_CSMS.yaml
-      reason: 'needs maintenance.fail_publish: true in the charger config'
     - id: TC_L_21_CSMS
       title: Unpublish firmware
       profile: firmware
@@ -1329,9 +1316,8 @@ suites:
     - id: TC_L_23_CSMS
       title: Unpublish firmware, download ongoing
       profile: firmware
-      status: partial
+      status: covered
       file: 2.0.1/TC_L_23_CSMS.yaml
-      reason: needs maintenance.download_s longer than the CSMS takes to send UnpublishFirmware (for example 600) in the charger config
     - id: TC_M_01_CSMS
       title: Install CSMS root
       profile: certificates

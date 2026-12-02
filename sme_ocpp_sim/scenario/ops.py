@@ -397,6 +397,28 @@ def set_variable(engine: OcppEngine, cid: str, variable: str, value: Any, compon
 
 
 @_seq
+def set_maintenance(engine: OcppEngine, cid: str, settings: Dict[str, Any]) -> Dict[str, Any]:
+    """Change the charger's ``maintenance`` settings (firmware / log simulation, e.g. ``fail_download``,
+    ``fail_signature``, ``uncancellable``, ``download_s``), as a tester configures a test station before a case.
+    The values are checked like the config's; they apply to the next firmware / log step. No message is sent; the
+    change lives until the next reload."""
+    rt = runtime(engine, cid)
+    live = getattr(getattr(rt.station, "cfg", None), "maintenance", None)
+    if live is None:
+        raise OpError("invalid", "set_maintenance: the charger has no maintenance settings")
+    unknown = sorted(set(settings) - set(type(live).model_fields))
+    if unknown:
+        raise OpError("invalid", f"set_maintenance: unknown setting(s) {', '.join(unknown)}")
+    try:
+        checked = type(live).model_validate({**live.model_dump(), **settings})
+    except ValueError as e:  # pydantic ValidationError
+        raise OpError("invalid", f"set_maintenance: {e}") from None
+    for k in settings:
+        object.__setattr__(live, k, getattr(checked, k))   # the object the station and Maintenance share
+    return {"ok": True, "maintenance": {k: getattr(live, k) for k in settings}}
+
+
+@_seq
 def set_monitor(engine: OcppEngine, cid: str, component: str, variable: str, type: str, value: Any, *,
                 severity: Optional[int] = None, evse: Optional[int] = None, instance: Optional[str] = None,
                 transaction: Optional[bool] = None) -> Dict[str, Any]:

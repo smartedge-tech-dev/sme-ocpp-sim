@@ -4,7 +4,7 @@ SME OCPPSim には簡易 CSMS が組み込まれています。同じプロセ�
 バックエンドなしでシミュレーターを試す（本ツールの充電器が本ツールの CSMS に接続する）、デモ、あるいは試験対象の実機充電器の
 CSMS として使うためのものです。
 
-意図的に小さく作っています。ステーションが送るすべてのメッセージに有効な最小限の応答を返し、得た情報を記録し、JSON エディターで
+意図的に小さく作っています。ステーションが送るすべてのメッセージに有効で完全な応答を返し、得た情報を記録し、JSON エディターで
 入力した CALL や計画（plan）に登録した CALL を送信します。データベース、ユーザー管理、エネルギー管理ロジックはありません。
 
 ## クイックスタート
@@ -30,14 +30,19 @@ sme-ocpp-sim run -c configs/mini-csms-demo.yaml
 | BootNotification | `boot.status`（`Accepted` / `Pending` / `Rejected`）と `boot.interval` |
 | 認可 | `authorize.default` と、タグごとの上書き `authorize.tags`（Authorize、StartTransaction、StopTransaction、TransactionEvent） |
 | トランザクション | 1.6 の StartTransaction には 1 つのカウンターから transactionId を払い出し、2.0.1 の TransactionEvent Started / Updated / Ended は transactionId で追跡 |
-| その他のアクション | そのバージョンの CP → CSMS アクションすべてに有効な最小応答（下記）。未知のアクションは CALLERROR `NotImplemented` |
+| その他のアクション | そのバージョンの CP → CSMS アクションすべてに完全でスキーマに適合する応答（下記）。未知のアクションは CALLERROR `NotImplemented` |
 | 許容性 | スキーマに合わないペイロードにも応答し、警告として記録。`strict: true` では CALLERROR を返す |
 | 再接続 | 同じ ID で再接続したステーションは古い接続を置き換える |
 
 判断を伴う固定応答: DataTransfer → `UnknownVendorId`、SignCertificate → `Rejected`（CA なし。`mini_csms.signing` があれば `Accepted` と CertificateSigned）、2.0.1 の
 Get15118EVCertificate / GetCertificateStatus → `Failed`、NotifyEVChargingNeeds → `Rejected`、
-NotifyEVChargingSchedule → `Accepted`。その他の応答は空オブジェクトです。すべての応答はテストで `ocpp` ライブラリの
-レスポンススキーマに対して検証しています。
+NotifyEVChargingSchedule → `Accepted`。2.0.1 / 2.1 の否定応答には理由を `statusInfo`（`reasonCode` と `additionalInfo`。
+例: DataTransfer `UnknownVendorId`、SignCertificate `NoCA`、GetCertificateStatus `NoOCSPResponder`、Pending / Rejected の
+BootNotification）で付けます。実際の CSMS が入れる項目も付けます: `authorize.groups` のグループのタグには 1.6 の `parentIdTag`、
+Ended のトランザクションには合計料金の `updatedPersonalMessage`（`cost_per_kwh` 設定時）、ISO 15118 証明書データ付きの
+Authorize には `certificateStatus` `NoCertificateAvailable`（OCSP ソースなし）、2.1 NotifySettlement には `receiptId`。
+残りの応答はレスポンススキーマに他の項目がないため空オブジェクトです。すべての応答（1.6、2.0.1、2.1）はテストで `ocpp`
+ライブラリのレスポンススキーマに対して検証しています。
 
 ## パネル
 
