@@ -318,15 +318,15 @@ suites:
     - id: TC_073_CSMS
       title: Update basic auth password
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_073_CSMS.yaml
-      reason: 'needs a charger started with security_profile 1 or 2 and a password the CSMS knows (the scenario cannot change the connection settings); the CSMS must accept the new AuthorizationKey on the reconnect'
+      reason: 'set_connection: give --param security_profile (1 / 2) and the password the CSMS knows; the CSMS must accept the new AuthorizationKey on the reconnect'
     - id: TC_074_CSMS
       title: Update charge point certificate
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_074_CSMS.yaml
-      reason: 'needs a charger started with security_profile 3 and a client certificate the CSMS trusts (the scenario cannot change the connection settings); the CSMS signs the CSR and must accept the renewed client certificate on the reconnect'
+      reason: 'set_connection: give --param security_profile 3, csms_url (wss://), ca_file and client_cert_file / client_key_file the CSMS trusts; the CSMS signs the CSR with the CA it trusts client certificates from and must accept the renewed certificate on the reconnect'
     - id: TC_075_1_CSMS
       title: Install manufacturer root certificate
       profile: security
@@ -370,60 +370,60 @@ suites:
     - id: TC_083_CSMS
       title: Upgrade security profile
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_083_CSMS.yaml
-      reason: 'needs security_profile 2, a client certificate signed through SignCertificate (the CSMS sends ChangeConfiguration SecurityProfile 3, then Reset Hard) and a CSMS that refuses the old profile afterwards (mini_csms: tls.client_cert: optional, refuse_profile_downgrade: true); the 1 -> 2 upgrade needs security_profile_urls (a wss:// url) and is not run against the Mini CSMS'
+      reason: 'set_connection: give --param security_profile 1, csms_url (ws://), password, ca_file (the CSMS root, A05.FR.03) and profile_2_url (wss://) for the 1 -> 2 upgrade (profile_3_url for 2 -> 3, which needs a client certificate signed through SignCertificate); the CSMS must refuse the old profile afterwards'
     - id: TC_085_CSMS
       title: Basic authentication
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_085_CSMS.yaml
-      reason: 'needs a charger started with security_profile 1 or 2 and its password configured at the CSMS (the scenario cannot change the connection settings); the simulator does not first try a connection without an Authorization header'
+      reason: 'set_connection: give --param security_profile (1 / 2) and the password the CSMS knows'
     - id: TC_086_CSMS
       title: TLS, server certificate
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_086_CSMS.yaml
-      reason: 'needs a charger started with security_profile 2 or 3: a wss:// url and ca_file trusting the CSMS server certificate (the scenario cannot change the connection settings)'
+      reason: 'set_connection: give --param security_profile 2, csms_url (wss://), password and ca_file'
     - id: TC_087_CSMS
       title: TLS, client certificate
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_087_CSMS.yaml
-      reason: 'needs a charger started with security_profile 3: client_cert_file / client_key_file the CSMS trusts (the scenario cannot change the connection settings)'
+      reason: 'set_connection: give --param security_profile 3, csms_url, ca_file and client_cert_file / client_key_file the CSMS trusts'
     - id: TC_088_CSMS
       title: WebSocket subprotocol negotiation
       profile: security
-      status: partial
+      status: covered
       file: 1.6/TC_088_CSMS.yaml
-      reason: 'needs offered_subprotocols: [ocpp0.1] in the charger config (the CSMS must refuse it); the listed-subprotocols round (ocpp0.1 then ocpp1.6) is the charger''s normal connection, a separate run without offered_subprotocols (the scenario cannot change the charger config, so it has no positive control of its own); the refusal is told from a network failure by expect.state.connect_failure'
+      reason: 'set_connection offers offered_subprotocols (ocpp0.1, refused), then ocpp0.1 + subprotocol (accepted); the refusal is told from a network failure by expect.state.connect_failure'
   2.0.1:
     title: OCPP 2.0.1 CSMS pre-certification (OCTT test case IDs)
     cases:
     - id: TC_A_01_CSMS
       title: Basic auth, valid credentials
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_01_CSMS.yaml
-      reason: needs security_profile 1 or 2 and the charger's password configured at the CSMS
+      reason: 'set_connection: give --param security_profile (1 / 2), password (and csms_url / ca_file for 2) the CSMS knows'
     - id: TC_A_02_CSMS
       title: Basic auth, wrong username
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_02_CSMS.yaml
-      reason: 'needs security_profile 1 or 2 and basic_auth_user set to a username other than the charger id; the positive control (the right username is accepted) is a separate run, e.g. TC_A_01_CSMS (the scenario cannot change the charger config); the refusal is told from a network failure by expect.state.connect_failure'
+      reason: 'set_connection: give --param security_profile (1 / 2) and the password the CSMS knows; the station connects with the username wrong_user (refused), then with its id (accepted)'
     - id: TC_A_03_CSMS
       title: Basic auth, wrong password
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_03_CSMS.yaml
-      reason: needs security_profile 1 or 2 with a charger password the CSMS does not accept
+      reason: 'set_connection: give --param security_profile (1 / 2) and the password the CSMS knows; the station connects with wrong_password (refused), then with password (accepted)'
     - id: TC_A_04_CSMS
       title: TLS server certificate, valid
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_04_CSMS.yaml
-      reason: 'needs security_profile 2 or 3: a wss:// url and ca_file trusting the CSMS server certificate'
+      reason: 'set_connection: give --param security_profile 2, csms_url (wss://), password and ca_file trusting the CSMS server certificate'
     - id: TC_A_06_CSMS
       title: TLS version too low
       profile: security
@@ -432,33 +432,33 @@ suites:
     - id: TC_A_07_CSMS
       title: TLS client certificate, valid
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_07_CSMS.yaml
-      reason: 'needs security_profile 3: client_cert_file / client_key_file the CSMS trusts'
+      reason: 'set_connection: give --param security_profile 3, csms_url (wss://), ca_file and client_cert_file / client_key_file the CSMS trusts'
     - id: TC_A_08_CSMS
       title: TLS client certificate, invalid
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_08_CSMS.yaml
-      reason: needs security_profile 3 with a client certificate the CSMS must refuse (unknown CA, expired or wrong CN); the reconnect with a valid certificate is TC_A_07_CSMS
+      reason: 'set_connection: give --param security_profile 3, csms_url, ca_file, bad_client_cert_file / bad_client_key_file the CSMS must refuse and client_cert_file / client_key_file it trusts'
     - id: TC_A_09_CSMS
       title: Update Basic auth password
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_09_CSMS.yaml
-      reason: needs security_profile 1 or 2 (a charger password)
+      reason: 'set_connection: give --param security_profile (1 / 2) and the password the CSMS knows'
     - id: TC_A_10_CSMS
       title: Update Basic auth password, rejected
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_10_CSMS.yaml
-      reason: needs security_profile 1 or 2 (a charger password)
+      reason: 'set_connection: give --param security_profile (1 / 2) and the password the CSMS knows'
     - id: TC_A_11_CSMS
       title: Renew station certificate (1)
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_11_CSMS.yaml
-      reason: needs security_profile 3; the CSMS signs the CSR and must accept the renewed certificate
+      reason: 'set_connection: give --param security_profile 3, csms_url (wss://), ca_file and client_cert_file / client_key_file the CSMS trusts; the CSMS signs the CSR with the CA it trusts client certificates from and must accept the renewed certificate on the reconnect'
     - id: TC_A_12_CSMS
       title: Renew station certificate (2)
       profile: security
@@ -472,9 +472,9 @@ suites:
     - id: TC_A_19_CSMS
       title: Upgrade security profile
       profile: security
-      status: partial
+      status: covered
       file: 2.0.1/TC_A_19_CSMS.yaml
-      reason: 'needs a station at security profile 1 / 2 and a CSMS endpoint the profile one higher reaches (a wss:// url for 2; for 3 a client certificate installed through SignCertificate and mini_csms tls.client_cert: optional), and a CSMS that refuses the old profile afterwards (refuse_profile_downgrade); not run against the Mini CSMS'
+      reason: 'set_connection: give --param security_profile 1, csms_url (ws://), password and ca_file (the CSMS root); the CSMS sends the wss:// url in SetNetworkProfile and must refuse the old profile afterwards'
     - id: TC_B_01_CSMS
       title: Cold boot, accepted
       profile: provisioning
@@ -583,9 +583,9 @@ suites:
     - id: TC_B_58_CSMS
       title: WebSocket subprotocol check
       profile: provisioning
-      status: partial
+      status: covered
       file: 2.0.1/TC_B_58_CSMS.yaml
-      reason: 'needs offered_subprotocols: [ocpp0.12] in the charger config (the CSMS must refuse an unsupported subprotocol); the round that also offers a supported one is the charger''s normal connection, a separate run without offered_subprotocols; the refusal is told from a network failure by expect.state.connect_failure'
+      reason: 'set_connection offers offered_subprotocols (ocpp0.12, refused), then ocpp0.12 + subprotocol (accepted); the refusal is told from a network failure by expect.state.connect_failure'
     - id: TC_C_02_CSMS
       title: Local start, invalid token
       profile: authorization
@@ -1395,9 +1395,9 @@ suites:
     - id: TC_M_24_CSMS
       title: Certificate status (OCSP)
       profile: certificates
-      status: partial
+      status: covered
       file: 2.0.1/TC_M_24_CSMS.yaml
-      reason: 'the station builds the OCSP request data from its own station certificate (no --param), so it needs one the CSMS PKI issued, with an AuthorityInformationAccess OCSP url: security_profile 3 or a certificate signed through SignCertificate; the Mini CSMS answers it when mini_csms.signing issued the certificate (tested), the suite charger has none'
+      reason: 'the CSMS has the station renew its certificate through SignCertificate and must issue it with an AuthorityInformationAccess OCSP url (Mini CSMS: mini_csms.signing with ocsp_url); the station builds the OCSP request data from it (no --param)'
     - id: TC_M_26_CSMS
       title: EV certificate install
       profile: certificates

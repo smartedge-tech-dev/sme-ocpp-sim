@@ -49,6 +49,8 @@ log = logging.getLogger("sme_ocpp_sim.precheck")
 MODES = ("auto", "step")
 #: Between cases: wait for this long without a new frame (at most SETTLE_MAX_S) after undoing a leftover session.
 SETTLE_S, SETTLE_MAX_S = 1.0, 10.0
+#: Wall seconds the restore of ``set_connection`` settings waits for the charger to be online again.
+RECONNECT_WAIT_S = 30.0
 SKIP_REASON = "skipped in the web UI (Skip step)"
 _ACTORS = {"operator": "operator", "csms": "csms", "ev": "ev"}
 _EV_ACTIONS = ("plug", "unplug", "swipe")
@@ -317,6 +319,7 @@ class PrecheckRun:
                     log.warning("pre-check %s: end of run %s: %s: %s", self.suite, cid, type(e).__name__, e)
                     continue
                 rts[cid] = rt
+                await self._restore_connection("(end of run)", cid, rt)
                 await self._teardown("(end of run)", cid, rt, n)
             await self._settle(lambda: all(self._idle(rt) and self._not_installing(rt) for rt in rts.values()),
                                honour_stop=False)
@@ -395,6 +398,25 @@ class PrecheckRun:
         """No firmware install (or its reboot) is running: the reset does not cancel one, it waits for it."""
         return not getattr(getattr(rt.station, "maint", None), "installing", False)
 
+    async def _restore_connection(self, case: str, cid: str, rt: Any) -> None:
+        """Undo an earlier case's ``set_connection`` (the charger's own connection settings again) and wait up to
+        :data:`RECONNECT_WAIT_S` for the charger to be online with them."""
+        restore = getattr(rt, "restore_connection", None)
+        if restore is None:
+            return
+        drops = rt.drops
+        was_connected = rt.connected
+        if not restore():
+            return
+        log.info("pre-check %s: %s: connection settings restored", case, cid)
+        loop = asyncio.get_running_loop()
+        end = loop.time() + RECONNECT_WAIT_S
+        while loop.time() < end:
+            if rt.online and (rt.drops > drops or not was_connected):
+                return
+            await asyncio.sleep(0.1)
+        log.warning("pre-check %s: %s is not online again after the connection restore", case, cid)
+
     def _restore(self, case: str, cid: str, rt: Any) -> bool:
         """Save or restore the persistent state of ``cid``'s station (configuration keys / variables and monitors,
         charging profiles, local list and cache, reservations, availability, display messages, CA certificates:
@@ -453,6 +475,7 @@ class PrecheckRun:
                 rt.next_vehicle.clear()   # a set_ev the previous case did not use up
             else:
                 self._impairments_baseline(sc.name, cid)
+            await self._restore_connection(sc.name, cid, rt)
             await self._teardown(sc.name, cid, rt, n)
         # always: the quiet window costs nothing once the last frame is older than SETTLE_S
         await self._settle(lambda: all(self._idle(rt) and self._not_installing(rt) for rt in rts.values()))

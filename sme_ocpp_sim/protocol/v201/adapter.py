@@ -18,8 +18,8 @@ name). DataTransfer goes to the
 station as the version-neutral domain command; a remote-control request is handed to the station as its parsed
 2.0.1 request model and the station answers with the 2.0.1 response model (the semantics are 2.0.1-specific,
 plan §11.2, so there is no domain command in between). Every other action has no handler and is answered
-CALLERROR NotImplemented by the RPC layer (ISO 15118 messages such as
-Get15118EVCertificate / GetCertificateStatus stay NotImplemented in v0.2, plan §11.1 Q9).
+CALLERROR NotImplemented by the RPC layer (ISO 15118 is not supported, plan §11.1 Q9; GetCertificateStatus
+has a model since v0.8 for the station's own certificate, M06).
 
 Outbound: the shell's version-neutral messages (BootNotification, Heartbeat, DataTransfer) come in as domain
 events (``protocol.base``); the transaction flow is 2.0.1-specific and is sent as ready-made

@@ -24,6 +24,7 @@ action          function                                 route
 ``set_ev``      :func:`set_ev`                           (scenario only)
 ``set_variable`` :func:`set_variable`                    (scenario only)
 ``set_monitor`` :func:`set_monitor`                      (scenario only)
+``set_connection`` :func:`set_connection`                (scenario only)
 ``cache_token`` :func:`cache_token`                      (scenario only)
 ``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
 ``power_loss``  :func:`power_loss`                       (scenario only)
@@ -426,6 +427,29 @@ def set_maintenance(engine: OcppEngine, cid: str, settings: Dict[str, Any]) -> D
     except ValueError as e:  # also a pydantic ValidationError
         raise OpError("invalid", f"set_maintenance: {e}") from None
     return {"ok": True, "maintenance": {k: getattr(live, k) for k in settings}}
+
+
+@_seq
+async def set_connection(engine: OcppEngine, cid: str, connection: Dict[str, Any]) -> Dict[str, Any]:
+    """Change the charger's connection / security settings at runtime and reconnect (``security_profile``,
+    ``csms_url``, ``password``, ``basic_auth_user``, ``client_cert_file`` / ``client_key_file``, ``ca_file``,
+    ``offered_subprotocols``, ``security_profile_urls``; empty = unchanged; ``reconnect: false`` = only the next
+    connection uses them), see :meth:`Charger.reconfigure_connection`. A live session is closed and the call returns
+    once it is down; the new connection sends a BootNotification when the url or the profile changed. The change
+    lives until the next reload; a pre-check run restores the old settings before the next case."""
+    rt = runtime(engine, cid)
+    changes = dict(connection or {})
+    reconnect = str(changes.pop("reconnect", True)).strip().lower() not in ("false", "0", "no", "off")
+    try:
+        dropped = rt.reconfigure_connection(changes, reconnect=reconnect)
+    except (ValueError, TypeError) as e:
+        raise OpError("invalid", f"set_connection: {e}") from None
+    except ConnectionError as e:
+        raise OpError("conflict", f"set_connection: {e}") from None
+    if dropped:
+        await rt.wait_session_down(10.0)
+    t = rt.transport
+    return {"ok": True, "security_profile": t.security_profile, "csms_url": t.csms_url, "reconnected": dropped}
 
 
 @_seq

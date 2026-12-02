@@ -381,6 +381,7 @@ class ScenarioRunner:
             "clear_fault": lambda: ops.clear_fault(eng, cid, s.connector),
             "connect": lambda: ops.connect(eng, cid, s.security_profile), "disconnect": lambda: ops.disconnect(eng, cid),
             "impair": lambda: ops.impair(eng, cid, s.impairments or {}),
+            "set_connection": lambda: ops.set_connection(eng, cid, s.connection or {}),
             "external_limit": lambda: ops.external_limit(eng, cid, s.connector, s.limit_w),
             "send": lambda: ops.send(eng, cid, action=s.action, raw=s.raw, timeout=s.timeout,
                                      payload=self._resolve(cid, track, s.payload)

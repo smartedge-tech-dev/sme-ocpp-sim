@@ -2987,9 +2987,10 @@ class Station201(VersionStation):
         self._csr_signed = True  # A02.FR.17: no more re-sending
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, "new client certificate",
                              connected=self.host.connected)
-        if self.cfg.client_cert_file is not None:  # profile 3: switch by reconnecting (A02.FR.08)
-            self.host.use_client_certificate(self.security.client_cert_file, self.security.client_key_file,
-                                             reconnect=True)
+        # profile 3 (the live connection's, which set_connection may have changed): switch by reconnecting
+        # (A02.FR.08); the host ignores it on profile 0 - 2
+        self.host.use_client_certificate(self.security.client_cert_file, self.security.client_key_file,
+                                         reconnect=True)
         return self.models.CertificateSignedResponse(status=CertificateSignedStatusEnumType.accepted)
 
     def _install_certificate(self, req: m.InstallCertificateRequest) -> m.InstallCertificateResponse:
@@ -3860,6 +3861,11 @@ class Station201(VersionStation):
             ocpp_version=OCPPVersionEnumType.ocpp20, ocpp_transport=OCPPTransportEnumType.json,
             ocpp_csms_url=self.host.csms_url, message_timeout=30,
             security_profile=self.dm.int_value(dm.SECURITY_PROFILE), ocpp_interface=OCPPInterfaceEnumType.wired0)
+
+    def on_connection_changed(self, transport: Any) -> None:
+        """set_connection: SecurityProfile follows the new settings (B09 compares a new slot with it)."""
+        if transport.security_profile is not None:
+            self.dm.put(dm.SECURITY_PROFILE, str(transport.security_profile))
 
     def on_security_profile_fallback(self, profile: Optional[int]) -> None:
         """The switched-to slot could not connect: the shell went back to the previous connection (B10)."""

@@ -1008,6 +1008,10 @@ class MiniCsmsConfig(StrictModel):
     #: 1.6 Security Whitepaper A05.FR.09: refuse (HTTP 401) a station that connects with a lower security profile
     #: than the highest one it was accepted with before (kept in memory per station id, until a restart of OCPPSim).
     refuse_profile_downgrade: bool = False
+    #: With ``tls``: a second, plain ``ws://`` listener on this port (0 = any free port) next to the TLS one. Both
+    #: share the station state (sessions, passwords, the ``refuse_profile_downgrade`` memory), so a station can move
+    #: between profile 0 / 1 and 2 / 3 on one Mini CSMS (1.6 TC_083, 2.0.1 TC_A_19). Ignored without ``tls``.
+    plain_port: Optional[int] = Field(None, ge=0, le=65535)
 
     @model_validator(mode="after")
     def _check_plan(self) -> "MiniCsmsConfig":

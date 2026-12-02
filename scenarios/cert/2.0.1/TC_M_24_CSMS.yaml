@@ -3,8 +3,8 @@
 format: ocppsim-scenario/1
 name: TC_M_24_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (certificates): Certificate status (OCSP). OCPPSim''s own steps, not an OCA test.
-  The station builds the OCSPRequestData from its own station certificate (security profile 3 or signed through
-  SignCertificate, with an AuthorityInformationAccess OCSP url).'
+  The CSMS has the station renew its station certificate (SignCertificate); the CSMS PKI must issue it with an
+  AuthorityInformationAccess OCSP url. The station then builds the OCSPRequestData from that certificate.'
 params:
   cp: CP1
   tag: TAG1
@@ -18,6 +18,37 @@ tracks:
       state:
         online: true
     within: 60s
+  - await_csms:
+      action: TriggerMessage
+      prompt: 'From the CSMS: send TriggerMessage to ${cp} now (requestedMessage SignChargingStationCertificate)'
+      payload:
+        requestedMessage: SignChargingStationCertificate
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TriggerMessage
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SignCertificate
+      then:
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: CertificateSigned
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
   - do: send
     action: GetCertificateStatus
   - expect:

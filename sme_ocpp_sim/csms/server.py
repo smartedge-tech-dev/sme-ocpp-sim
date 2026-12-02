@@ -81,6 +81,9 @@ class MiniCsms:
         self._tx_seq = int(clock()) % 1_000_000_000
         self._server: Optional[OcppServer] = None
         self.port: Optional[int] = None
+        #: The second, plain ws:// listener next to a TLS one (``plain_port``) and its bound port.
+        self._plain_server: Optional[OcppServer] = None
+        self.plain_port: Optional[int] = None
         #: Basic Auth passwords a station accepted through SetVariables SecurityCtrlr.BasicAuthPassword (A01);
         #: they override ``auth.credentials`` until the Mini CSMS is recreated.
         self._passwords: Dict[str, str] = {}
@@ -98,7 +101,8 @@ class MiniCsms:
     def listen_key_of(cfg: Any) -> tuple:
         """What needs a restart when it changes: host, port and the TLS settings."""
         tls = getattr(cfg, "tls", None)
-        return (cfg.host, cfg.port, None if tls is None else tuple(sorted(tls.model_dump().items())))
+        return (cfg.host, cfg.port, None if tls is None else tuple(sorted(tls.model_dump().items())),
+                getattr(cfg, "plain_port", None) if tls is not None else None)
 
     @property
     def running(self) -> bool:
@@ -124,6 +128,17 @@ class MiniCsms:
         except (OSError, ValueError) as e:  # ssl.SSLError is an OSError
             raise TlsConfigError(str(e)) from e
         self.port = await server.start(self.cfg.host, self.cfg.port, ssl_context=ctx)
+        plain = getattr(self.cfg, "plain_port", None)
+        if ctx is not None and plain is not None:
+            second = OcppServer(self._on_connection, select=self._select, check=self._check,
+                                on_reject=self._rejected)
+            try:
+                self.plain_port = await second.start(self.cfg.host, plain)
+            except OSError:
+                await server.stop()
+                raise
+            self._plain_server = second
+            log.info("Mini CSMS also listening on ws://%s:%s", self.cfg.host, self.plain_port)
         self._server = server
         log.info("Mini CSMS listening on %s://%s:%s", "ws" if ctx is None else "wss", self.cfg.host, self.port)
         return self.port
@@ -132,6 +147,10 @@ class MiniCsms:
         server, self._server = self._server, None
         if server is not None:
             await server.stop()
+        plain, self._plain_server = self._plain_server, None
+        if plain is not None:
+            await plain.stop()
+        self.plain_port = None
         for c in list(self._conns.values()):
             c.runner.cancel()
         pending = list(self._tasks)  # send_later CALLs not sent yet

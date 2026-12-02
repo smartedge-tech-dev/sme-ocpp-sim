@@ -135,3 +135,7 @@ Mini CSMS 不能替代用于一致性测试的真实 CSMS；本项目的 CI 也�
 ## Security profile upgrade (1.6 A05)
 
 指定 `tls.client_ca_file` 与 `tls.client_cert: optional` 时，一个 `wss://` 端点同时接受 Profile 2（Basic 认证）与 Profile 3（客户端证书，跳过 Basic 认证检查）。默认的 `client_cert: required` 且启用 `auth.basic` 时，站点需要同时提供证书和正确的密码。不比对证书 CN 与站点 ID。按站点记录的 Profile 只在启用 `auth.basic` 时有意义（没有 Authorization 头的 `wss://` 记为 Profile 0，带客户端证书记为 3）。`refuse_profile_downgrade: true` 拒绝（HTTP 401）以低于此前被接受过的最高 Profile 重新连接的站点（A05.FR.09），这正是 TC_083_CSMS 检查的 CSMS 行为。
+
+## 与 TLS 并存的明文监听（`plain_port`，v0.8）
+
+配合 `tls` 时，`plain_port` 再开一个明文 `ws://` 监听（0 = 任意空闲端口）。它与 TLS 监听共享充电桩状态（会话、密码、`refuse_profile_downgrade` 的记忆），因此同一个 Mini CSMS 上充电桩可在安全 profile 0 / 1 与 2 / 3 之间切换（1.6 TC_083、2.0.1 TC_A_19）。无 `tls` 时忽略。

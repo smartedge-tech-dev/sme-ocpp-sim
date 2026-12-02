@@ -5,6 +5,8 @@ name: TC_B_58_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (provisioning): WebSocket subprotocol check. OCPPSim''s own steps, not an OCA test.'
 params:
   cp: CP1
+  offered_subprotocols: ocpp0.12
+  subprotocol: ocpp2.0.1
   reply_within: 30s
   operator_within: 10m
   refuse_within: 30s
@@ -12,6 +14,14 @@ tracks:
 - name: precheck
   charger: ${cp}
   steps:
+  - expect:
+      state:
+        online: true
+    within: 60s
+  # the station settings of the case (empty = keep the charger's own)
+  - do: set_connection
+    connection:
+      offered_subprotocols: ${offered_subprotocols}
   - expect_not:
       dir: tx
       action: BootNotification
@@ -26,3 +36,12 @@ tracks:
           - forbidden
           - http_error
     within: ${reply_within}
+  # positive control: a list with a supported subprotocol is accepted
+  - do: set_connection
+    connection:
+      offered_subprotocols: ocpp0.12,${subprotocol}
+  - do: connect
+  - expect:
+      state:
+        online: true
+    within: 2m
