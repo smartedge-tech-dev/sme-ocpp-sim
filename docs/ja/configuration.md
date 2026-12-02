@@ -455,7 +455,7 @@ behaviors:
 | `transaction_limit` | `null` | OCPP 2.1 のみ: `max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`。TransactionEvent `Started` への応答ごとに `transactionLimit` として送信（E16 / F07） |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1: kWh 単価。設定すると TransactionEvent `Ended` への応答に `totalCost`（トランザクションのイベントで見た電力量レジスタの増分 × 単価、I02）を含めます |
 | `tls` | `null` | `wss://`（セキュリティプロファイル 2 / 3、TLS 1.2 以上）: `cert_file`、`key_file`（PEM のサーバー証明書と鍵）。`client_ca_file` を指定するとその CA が署名したクライアント証明書が必須（プロファイル 3）。`client_cert: optional` なら任意（プロファイル 2 と 3 を同じエンドポイントで受け付け、検証済みの証明書があれば Basic 認証を省略。`required` で `auth.basic` が有効なら両方が必要）。起動時に読み込み、変更すると再起動。テスト用の設定で、Python の `ssl` の既定値以上の暗号スイート制限はしない |
-| `signing` | `null` | SignCertificate 用のテスト CA: `ca_cert_file`、`ca_key_file`、`valid_days`（365）。指定すると SignCertificate は `Accepted` になり、発行したチェーンで CertificateSigned を送信。未指定なら `Rejected`。テスト用 CA に過ぎない（CRL / OCSP なし、CSR の subject と station id の照合なし） |
+| `signing` | `null` | SignCertificate 用のテスト CA: `ca_cert_file`、`ca_key_file`、`valid_days`（365）、任意の `ocsp_url`（未指定ならなし。指定すると発行する全証明書に、この URL の Authority Information Access OCSP エントリが入り、ステーションはそこから OCSPRequestData を組み立てられます）。指定すると SignCertificate は `Accepted` になり、発行したチェーンで CertificateSigned を送信。未指定なら `Rejected`。テスト用 CA に過ぎない（CRL / OCSP なし、CSR の subject と station id の照合なし） |
 | `refuse_profile_downgrade` | `false` | 以前に受け付けた最高のセキュリティプロファイルより低いプロファイルで接続したステーションを拒否（HTTP 401。1.6 A05.FR.09、station id ごとにメモリ上で保持） |
 
 `enabled`、`host`、`port` を変えると Mini CSMS は再起動します（ステーションは再接続）。その他の変更は即時反映されます

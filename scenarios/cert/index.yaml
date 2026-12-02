@@ -1401,15 +1401,13 @@ suites:
     - id: TC_M_26_CSMS
       title: EV certificate install
       profile: certificates
-      status: partial
-      file: 2.0.1/TC_M_26_CSMS.yaml
-      reason: 'needs a real EXI CertificateInstallationReq of an EV (base64): --param exi_request'
+      status: not_supported
+      reason: 'ISO 15118 case: needs a real EXI request of an EV; the simulator has no ISO 15118 stack'
     - id: TC_M_28_CSMS
       title: EV certificate update
       profile: certificates
-      status: partial
-      file: 2.0.1/TC_M_28_CSMS.yaml
-      reason: 'needs a real EXI CertificateUpdateReq of an EV (base64): --param exi_request'
+      status: not_supported
+      reason: 'ISO 15118 case: needs a real EXI request of an EV; the simulator has no ISO 15118 stack'
     - id: TC_N_01_CSMS
       title: Monitoring report by criteria
       profile: diagnostics

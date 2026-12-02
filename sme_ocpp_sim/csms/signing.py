@@ -4,7 +4,8 @@
   ``client_ca_file`` a client certificate signed by that CA (security profile 3), required or (``client_cert:
   optional``) optional so profile 2 and 3 stations share the endpoint.
 * :func:`sign_csr` - issue a certificate for a PEM CSR (SignCertificate, A02 / A03) with the configured CA; the
-  answer to send in CertificateSigned is the issued certificate followed by the CA certificate (PEM chain).
+  answer to send in CertificateSigned is the issued certificate followed by the CA certificate (PEM chain). With
+  ``ocsp_url`` the issued certificate carries that URL as its AIA OCSP responder.
 * :func:`ocsp_response` - the OCSP response (status good, signed by the CA) for a GetCertificateStatus whose
   OCSPRequestData names the configured CA as issuer (M06).
 
@@ -24,7 +25,7 @@ from typing import Any, Optional
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.x509 import ocsp
-from cryptography.x509.oid import ExtendedKeyUsageOID
+from cryptography.x509.oid import AuthorityInformationAccessOID, ExtendedKeyUsageOID
 
 
 def server_context(tls: Any) -> ssl.SSLContext:
@@ -56,7 +57,7 @@ def sign_csr(signing: Any, csr_pem: str) -> str:
     ca = x509.load_pem_x509_certificate(ca_pem)
     csr = check_csr(csr_pem)
     now = dt.datetime.now(dt.timezone.utc)
-    cert = (x509.CertificateBuilder()
+    builder = (x509.CertificateBuilder()
             .subject_name(csr.subject)
             .issuer_name(ca.subject)
             .public_key(csr.public_key())
@@ -64,8 +65,12 @@ def sign_csr(signing: Any, csr_pem: str) -> str:
             .not_valid_before(now - dt.timedelta(minutes=5))
             .not_valid_after(now + dt.timedelta(days=signing.valid_days))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
-            .sign(ca_key, hashes.SHA256()))
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False))
+    ocsp_url = getattr(signing, "ocsp_url", None)
+    if ocsp_url:
+        builder = builder.add_extension(x509.AuthorityInformationAccess([x509.AccessDescription(
+            AuthorityInformationAccessOID.OCSP, x509.UniformResourceIdentifier(ocsp_url))]), critical=False)
+    cert = builder.sign(ca_key, hashes.SHA256())
     return cert.public_bytes(serialization.Encoding.PEM).decode("ascii") + ca_pem.decode("ascii")
 
 

@@ -720,3 +720,35 @@ def test_ocsp_request_data_from_the_station_certificate_and_the_mini_csms_answer
     with pytest.raises(ValueError, match="no station certificate"):
         Security(clock=lambda: datetime.now(timezone.utc)).ocsp_request_data()
     expand(cert.scenario_of(next(c for c in CASES if c.id == "TC_M_24_CSMS"), CERT), ["CP1"])
+
+
+def test_mini_csms_signed_certificate_carries_the_configured_ocsp_url(tmp_path):
+    """mini_csms.signing.ocsp_url puts an AIA OCSP entry into every certificate sign_csr issues, so the station
+    can build OCSPRequestData (TC_M_24_CSMS) from a Mini CSMS-signed certificate; unset, there is no AIA."""
+    from cryptography import x509
+    from cryptography.x509.oid import AuthorityInformationAccessOID
+
+    from sme_ocpp_sim.config import MiniCsmsSigning
+    from sme_ocpp_sim.csms.signing import sign_csr
+    from sme_ocpp_sim.runtime.security import Security, load_chain
+    url = "http://127.0.0.1:9999/ocsp"
+    signing = MiniCsmsSigning(ca_cert_file=PKI["ca"], ca_key_file=PKI["ca_key"], ocsp_url=url)
+    sec = Security(clock=lambda: datetime.now(timezone.utc))
+    issued = sign_csr(signing, sec.new_csr("CP1", None))
+    aia = load_chain(issued)[0].extensions.get_extension_for_class(x509.AuthorityInformationAccess).value
+    assert [d.access_location.value for d in aia if d.access_method == AuthorityInformationAccessOID.OCSP] == [url]
+    chain = tmp_path / "issued.pem"
+    chain.write_text(issued, "ascii")
+    data = Security(clock=lambda: datetime.now(timezone.utc), client_cert_file=str(chain)).ocsp_request_data()
+    assert data["responderURL"] == url
+    plain = sign_csr(MiniCsmsSigning(ca_cert_file=PKI["ca"], ca_key_file=PKI["ca_key"]), sec.new_csr("CP1", None))
+    with pytest.raises(x509.ExtensionNotFound):
+        load_chain(plain)[0].extensions.get_extension_for_class(x509.AuthorityInformationAccess)
+
+
+def test_suite_201_status_counts():
+    from collections import Counter
+    assert len(CASES) == 251
+    assert Counter(c.status for c in CASES) == {"covered": 226, "partial": 12, "not_supported": 13}
+    assert {c.id: c.status for c in CASES if c.id in ("TC_M_26_CSMS", "TC_M_28_CSMS")} == {
+        "TC_M_26_CSMS": "not_supported", "TC_M_28_CSMS": "not_supported"}

@@ -438,7 +438,7 @@ behaviors:
 | `transaction_limit` | `null` | 仅 OCPP 2.1：`max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`，在每个 TransactionEvent `Started` 的应答中作为 `transactionLimit` 发送（E16 / F07） |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1：每 kWh 单价；设置后 TransactionEvent `Ended` 的应答带 `totalCost`（交易事件中电能寄存器的增量 × 单价，I02） |
 | `tls` | `null` | `wss://`（安全配置 2 / 3，TLS 1.2 及以上）：`cert_file`、`key_file`（PEM 服务器证书与私钥）；指定 `client_ca_file` 时必须提供由该 CA 签发的客户端证书（配置 3），`client_cert: optional` 时为可选（配置 2 与 3 共用一个端点；提供了已验证证书的站点跳过 Basic 认证；`required` 且启用 `auth.basic` 时两者都需要）。启动时读取，修改会重启。仅供测试：除 Python `ssl` 默认值外不限制密码套件 |
-| `signing` | `null` | SignCertificate 用的测试 CA：`ca_cert_file`、`ca_key_file`、`valid_days`（365）。设置后 SignCertificate 为 `Accepted`，随后发送含签发证书链的 CertificateSigned；未设置则 `Rejected`。仅是测试 CA（无 CRL / OCSP，不校验 CSR 的 subject 与 station id） |
+| `signing` | `null` | SignCertificate 用的测试 CA：`ca_cert_file`、`ca_key_file`、`valid_days`（365）、可选的 `ocsp_url`（未设置则无；设置后每张签发的证书都带有该 URL 的 Authority Information Access OCSP 项，充电桩可据此生成 OCSPRequestData）。设置后 SignCertificate 为 `Accepted`，随后发送含签发证书链的 CertificateSigned；未设置则 `Rejected`。仅是测试 CA（无 CRL / OCSP，不校验 CSR 的 subject 与 station id） |
 | `refuse_profile_downgrade` | `false` | 拒绝（HTTP 401）以低于此前被接受过的最高安全配置连接的站点（1.6 A05.FR.09；按 station id 保存在内存中） |
 
 修改 `enabled`、`host` 或 `port` 会重启 Mini CSMS（站点重连）；其他修改立即生效（计划的修改从下次连接起）。端口无法绑定时会在
