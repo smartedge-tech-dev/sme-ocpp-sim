@@ -8,6 +8,7 @@ params:
   tag: TAG1
   reply_within: 30s
   operator_within: 10m
+  download_s: 60
   firmware_within: 10m
 tracks:
 - name: precheck
@@ -17,6 +18,10 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_maintenance
+    maintenance:
+      uncancellable: true
+      download_s: ${download_s}
   - await_csms:
       action: UpdateFirmware
       prompt: 'From the CSMS: send UpdateFirmware to ${cp} now (a signed firmware, retrieve now)'

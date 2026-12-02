@@ -201,6 +201,9 @@ def _do(b: _Builder, sid: str, st: Step, rest: List[Step], station: str, track: 
     elif d == "set_monitor":
         add(sid, "note", station, station, f"monitor {st.component}.{st.variable} {st.type} {_short(st.value)}",
             track=track)
+    elif d == "set_maintenance":
+        bits = ", ".join(f"{k} = {_short(v)}" for k, v in (st.maintenance or {}).items())
+        add(sid, "note", station, station, f"maintenance: {bits}", track=track)
     elif d == "cache_token":
         add(sid, "note", station, station, f"cache {st.id_tag} ({st.status or 'Accepted'})", track=track)
     elif d == "external_limit":

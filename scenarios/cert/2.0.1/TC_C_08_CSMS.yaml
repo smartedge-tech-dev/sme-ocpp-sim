@@ -19,6 +19,14 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_variable
+    component: AuthCacheCtrlr
+    variable: Enabled
+    value: true
+  - do: set_variable
+    component: AuthCtrlr
+    variable: LocalPreAuthorize
+    value: true
   - do: plug
   - do: swipe
     id_tag: ${tag}
