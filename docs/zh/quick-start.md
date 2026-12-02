@@ -99,6 +99,8 @@ token 只保护 Web 端口（Web UI、HTTP API、MCP）。[Mini CSMS](mini-csms.
 - **事件日志**：帧日志下方折叠的栏显示最新的引擎事件（配置重新加载、Mini CSMS 启动 / 停止、错误）。展开后为
   列表，可按级别筛选，并把显示中的事件导出为 CSV。上方的帧日志保持不变。
 
+![帧日志下方展开的事件日志，以及删除充电桩后的撤销栏](../assets/screenshots/zh/web-ui-basics.png)
+
 ## 首次连接 SteVe
 
 1. 启动 SteVe。演示配置假定其地址为 `ws://localhost:8180/steve/websocket/CentralSystemService`。

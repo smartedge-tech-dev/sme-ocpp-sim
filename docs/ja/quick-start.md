@@ -107,6 +107,8 @@ Web UI、HTTP API、MCP エンドポイントには既定では認証があり�
   Mini CSMS の起動・停止、エラー）を表示します。開くと一覧になり、レベルで絞り込み、表示中のイベントを CSV に
   書き出せます。上のフレームログは変わりません。
 
+![フレームログの下で開いたイベントログと、充電器削除後の元に戻すバー](../assets/screenshots/ja/web-ui-basics.png)
+
 ## SteVe への初回接続
 
 1. SteVe を起動します。デモ設定は `ws://localhost:8180/steve/websocket/CentralSystemService` を想定しています。
