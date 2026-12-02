@@ -52,7 +52,8 @@ trace:
 ```
 
 **トレースディレクトリ**は、`trace.path` があればそのディレクトリ、なければ設定ファイルと同じ場所の `traces/`
-（Windows exe は `~/.sme-ocpp-sim/traces`）です。HTTP API はこのディレクトリの中だけを読み書きします。
+です。`-c` なしの設定ファイルは `~/.sme-ocpp-sim/config.yaml` なので `~/.sme-ocpp-sim/traces` になります。Windows 実行
+ファイルは、`trace.path` がなければ設定ファイルの場所にかかわらず常に `~/.sme-ocpp-sim/traces` を使います。HTTP API はこのディレクトリの中だけを読み書きします。
 
 **ローテーション**：パートが `rotate_mb` に達すると、`next` に次のパート名を書いたフッターで閉じます
 （`run.jsonl` → `run.1.jsonl` → `run.2.jsonl` …）。各パートは自身のヘッダーで始まります。`analyze` に

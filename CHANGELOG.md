@@ -8,6 +8,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
+Migration to sme-sim-common 1.4: unsaved-changes tracking, delete with undo, a structured import result dialog,
+an engine event log bar and optional token authentication.
+
+### Changed
+
+- **Default configuration file (behavior change)**: without `-c`, every run mode (pip, source and the Windows
+  executable) now uses `~/.sme-ocpp-sim/config.yaml`; the first run copies the bundled demo configuration there.
+  Before, pip and source runs used (and saved into) the bundled `configs/demo-site.yaml` itself. Docker passes
+  `-c` and is unaffected. The trace directory without `-c` follows: `~/.sme-ocpp-sim/traces`.
+- Requires `sme-sim-common>=1.4,<2`.
+- Excel import errors and warnings, and charger template reload errors, are shown in the shell's import result
+  dialog (Sheet / Row / Column / Message, Copy all) instead of OCPPSim's own list.
+
+### Added
+
+- **Unsaved marker**: the header shows unsaved configuration changes (UI, HTTP API, MCP) until they are saved;
+  clicking it saves, and closing the tab while it shows asks first. The check compares the normalized
+  configuration with the file, so a re-dump that only changes formatting is not flagged; a `PUT /api/config`
+  that changes only comments or formatting is flagged (unless its text holds the password mask: that text is
+  stored re-dumped, without its comments). Pause / resume, the time scale and command line overrides (`--mini-csms`,
+  `--csms-port`, ...) do not count; Save (`POST /api/config/save`) clears it. `/api/state` and the WebSocket
+  snapshot carry `dirty` / `has_file`; changes are pushed as `{"type": "dirty"}`.
+- **Delete with undo**: a **Delete** button in the charger detail; `DELETE /api/devices/{id}` answers an `undo`
+  token and `POST /api/undo/{token}` puts the charger back at its position with its full configuration
+  (password and EVSE tree included). The undo restores the configuration only (`runtime_restored: false`): the
+  charger reconnects and its transaction and runtime state are reset, as the undo bar says.
+- **Import with undo**: after File > Import Excel an undo bar restores the configuration from before the import
+  (the `undo` token of `POST /api/config/import`; runtime state is reset). A config template reload with errors
+  lists them in the import result dialog.
+- Started without `-c` and `~/.sme-ocpp-sim/config.yaml` cannot be created (home directory not writable), the
+  simulator exits with status 2 and `cannot create ...: <reason>; pass -c CONFIG` instead of a traceback.
+- **Event log bar** under the frame log (collapsed by default): engine events (configuration reloads, Mini CSMS
+  start / stop, errors) with a level filter and CSV export. `/api/state` and the WebSocket snapshot carry
+  `events`; new ones arrive as `{"type": "log"}` pushes. The frame log is unchanged.
+- **Optional token authentication**: `--token TOKEN` or `SME_SIM_TOKEN` protects the web UI, HTTP API and MCP
+  (Bearer header for scripts and MCP clients; `/?token=` once in a browser sets an HttpOnly cookie; `/healthz`
+  stays open). It does not cover the Mini CSMS port, which keeps `mini_csms.auth`.
+
 ## [0.6.0] - 2026-12-01
 
 OCPP 2.1 coverage is complete for the simulated functions (DER, LocalLoadBalancing, tariff and cost, battery swap),

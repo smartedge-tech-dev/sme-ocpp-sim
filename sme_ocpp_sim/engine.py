@@ -68,6 +68,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
+import yaml
+
 from sme_sim_common.engine import BaseEngine
 
 from .config import PASSWORD_MASK, ChargerConfig, MiniCsmsConfig, SimConfig, save_file
@@ -201,6 +203,9 @@ class OcppEngine(BaseEngine):
         #: ``--trace FILE``: where the engine's own recording starts, instead of ``config.trace.path``. Kept apart
         #: from the config, which is written back to the config file.
         self.trace_start_path: Optional[str] = None
+        #: Command line overrides applied to the loaded config at start (``{"mini_csms": {"enabled": True, ...}}``,
+        #: set by ``__main__``). :meth:`is_dirty` applies them to the saved text too: they are not unsaved edits.
+        self.cli_overrides: Dict[str, Dict[str, Any]] = {}
         #: The scenario runner of the current / last scenario (``scenario.runner``; one at a time).
         self.scenario: Optional[Any] = None
         #: The web pre-check run (``precheck.PrecheckRun``; set by the web app, one at a time), aborted by stop().
@@ -531,9 +536,12 @@ class OcppEngine(BaseEngine):
             rec.event(charger, event, detail)
 
     def trace_dir(self) -> Path:
-        """Where ``POST /api/trace/start`` and web-started scenarios write: the directory of ``trace.path``, else
-        ``traces/`` beside the config file (Windows exe: ``~/.sme-ocpp-sim/traces``; no config: the working
-        directory's ``traces/``)."""
+        """Where ``POST /api/trace/start`` and web-started scenarios write: the directory of ``--trace`` /
+        ``trace.path`` when set; else, in a frozen (Windows) executable, always ``~/.sme-ocpp-sim/traces``
+        whatever the config file; else ``traces/`` beside the config file. Started without ``-c`` the config file
+        is ``~/.sme-ocpp-sim/config.yaml`` (``__main__.default_config_path``), so that is
+        ``~/.sme-ocpp-sim/traces`` too; only an engine without any config file (no user file and no bundled demo,
+        or a test) falls back to the working directory's ``traces/``."""
         import sys
 
         if self.trace_start_path or self.config.trace.path:
@@ -579,6 +587,51 @@ class OcppEngine(BaseEngine):
         await self.close_recorder(rec)
         self.log_event("info", f"trace stopped: {rec.path} ({rec.frames} frame(s), {rec.dropped} dropped)")
         return rec
+
+    # ------------------------------------------------------------ unsaved changes
+
+    #: ``simulation`` fields that are run-time state (run / pause, time scale): never an unsaved change.
+    _RUNTIME_SIM_FIELDS = ("running", "time_scale")
+
+    def is_dirty(self) -> bool:
+        """Unsaved changes: the running config and the saved file describe different configurations. Both texts
+        are validated as :class:`SimConfig` and compared as ``model_dump(mode="json")``, so a re-dump with every
+        default spelled out (a device edit / delete / undo) is not dirty; the command line overrides
+        (:attr:`cli_overrides`) are applied to the saved side and ``simulation.running`` / ``time_scale`` are
+        ignored. Falls back to the common test when a text does not validate. Comment-only edits are flagged by
+        ``PUT /api/config`` (:meth:`mark_dirty`, ``saved_text`` = ``None``)."""
+        if self.saved_text is None:
+            return True
+        if self.config_text == self.saved_text:
+            return False
+        a, b = self._dirty_form(self.config_text, False), self._dirty_form(self.saved_text, True)
+        if a is None or b is None:
+            return super().is_dirty()
+        return a != b
+
+    def _dirty_form(self, text: str, saved: bool) -> Optional[Dict[str, Any]]:
+        """Comparable form of ``text`` for :meth:`is_dirty` (``None`` when it does not validate), cached by text:
+        the dirty test runs on every snapshot."""
+        cache: Dict[Any, Any] = self.__dict__.setdefault("_dirty_cache", {})
+        key = (text, saved, repr(self.cli_overrides) if saved else "")
+        if key not in cache:
+            try:
+                data = yaml.safe_load(text) or {}
+                if saved:
+                    for block, values in self.cli_overrides.items():
+                        cur = data.get(block)
+                        data[block] = {**(cur if isinstance(cur, dict) else {}), **values}
+                form = SimConfig.model_validate(data).model_dump(mode="json")
+            except Exception:  # noqa: BLE001 - unreadable / invalid text: the caller falls back
+                form = None
+            else:
+                sim = form.get("simulation") or {}
+                for f in self._RUNTIME_SIM_FIELDS:
+                    sim.pop(f, None)
+            cache[key] = form
+            while len(cache) > 4:
+                cache.pop(next(iter(cache)))
+        return cache[key]
 
     # ------------------------------------------------------------ clock
 
@@ -820,5 +873,8 @@ class OcppEngine(BaseEngine):
         async with lock:
             cfg = self.config.model_copy(deep=True)  # set_running may mutate it while the thread runs
             self.config_text = await asyncio.to_thread(save_file, self.config_path, cfg)
+            # The written text (comments kept) differs from the one before the save, so common's SaveTracker
+            # middleware skips mark_saved; the unsaved-changes flag is cleared here instead.
+            self.mark_saved()
         self.log_event("config", f"configuration saved to {self.config_path}")
         return str(self.config_path)

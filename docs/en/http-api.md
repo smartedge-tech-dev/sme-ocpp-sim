@@ -26,7 +26,8 @@ Connector numbers (`connector` in bodies and paths, `id` of a snapshot connector
 | POST | `/api/devices` | Add a charger |
 | GET / PUT | `/api/devices/{id}/config` | One charger's configuration (PUT replaces the whole item) |
 | POST | `/api/devices/{id}/duplicate` | Copy a charger (the id is incremented) |
-| DELETE | `/api/devices/{id}` | Remove a charger |
+| DELETE | `/api/devices/{id}` | Remove a charger; the answer carries an `undo` token |
+| POST | `/api/undo/{token}` | Undo a delete (once): restores the configuration only, answer `{"ok": true, "runtime_restored": false}`; the charger reconnects with a fresh runtime state. `404` for an unknown or used token, `409` when the id is taken again |
 
 Passwords are always returned as `********`; sending the mask back keeps the stored password. Since a PUT
 replaces the whole item, an omitted `password` means no password.

@@ -113,3 +113,16 @@ def test_settings_use_json_routes():
     assert "yaml" not in js.lower()
     for route in ("/api/csms-defaults", 'chargerUrl(SET.id, "settings")', 'chargerUrl(id, "configuration")'):
         assert route in js, route
+
+
+def test_import_offers_undo_and_template_errors_use_importresult_rows():
+    # importXlsx shows the undo bar from the import answer's ``undo`` token; reloadTemplates hands
+    # Shell.importResult rows of the shell's shape (sheet / row / column / message, no extra keys).
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    body = js[js.index("async function importXlsx"):js.index("async function reloadTemplates")]
+    assert "data.undo ? Shell.undoBar(" in body and "Shell.undo(data.undo)" in body and "Shell.refreshDirty()" in body
+    tmpl = js[js.index("async function reloadTemplates"):js.index("async function saveAsTemplate")]
+    rows = re.search(r"error_details: errs\.map\(\(e\) => \(\{(.*?)\}\)\)", tmpl)
+    assert rows, tmpl
+    keys = set(re.findall(r"(?:^|,)\s*(\w+):", rows.group(1)))
+    assert keys == {"sheet", "row", "column", "message"}, keys

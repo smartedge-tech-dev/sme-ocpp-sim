@@ -1,8 +1,9 @@
-"""Default config location of the Windows executable (#27).
+"""Default config location (#27; every run mode since v0.7.0).
 
-A PyInstaller onefile exe runs from a temporary extraction directory (``sys._MEIPASS``) that is deleted on exit,
-so started without ``-c`` it uses the per-user ``~/.sme-ocpp-sim/config.yaml`` (created from the bundled demo
-config on the first run) and never writes below ``sys._MEIPASS``. Frozen mode is faked here."""
+Started without ``-c`` the simulator uses the per-user ``~/.sme-ocpp-sim/config.yaml`` (created from the bundled
+demo config on the first run). A PyInstaller onefile exe runs from a temporary extraction directory
+(``sys._MEIPASS``) that is deleted on exit and is never written to; frozen mode is faked here. pip / source runs
+use the same user file, so Save never writes into the package or the source tree."""
 
 import asyncio
 import logging
@@ -104,8 +105,21 @@ def test_explicit_config_used_in_place(frozen, home, monkeypatch, tmp_path):
     assert not (home / ".sme-ocpp-sim").exists(), "no user config is created when -c is given"
 
 
-def test_not_frozen_uses_bundled_demo(home, monkeypatch):
+def test_not_frozen_uses_user_config_too(home, monkeypatch):
     monkeypatch.delattr(sys, "frozen", raising=False)
+    user = home / ".sme-ocpp-sim" / "config.yaml"
     _, path = _start(monkeypatch, [])
-    assert path == str(cli.DEFAULT_CONFIG) == str(DEMO)
-    assert not (home / ".sme-ocpp-sim").exists()
+    assert path == str(user)
+    assert user.read_bytes() == DEMO.read_bytes() == cli.DEFAULT_CONFIG.read_bytes()
+
+
+def test_unwritable_home_exits_with_a_clear_message(home, monkeypatch, capsys):
+    (home / ".sme-ocpp-sim").write_text("not a directory", encoding="utf-8")  # mkdir / copy fails: OSError
+    monkeypatch.setattr(cli, "setup_logging", lambda **kw: None)
+    monkeypatch.setattr(cli, "run_web", lambda app, args, name: pytest.fail("must not start"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--no-browser"])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert f"cannot create {home / '.sme-ocpp-sim' / 'config.yaml'}: " in err and "pass -c CONFIG" in err
+    assert "Traceback" not in err

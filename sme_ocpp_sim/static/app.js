@@ -1005,12 +1005,7 @@ async function addCharger() {
 
 // ------------------------------------------------------------------ Excel import / charger templates
 
-function showImportMessages(title, msgs) {
-  $("importTitle").textContent = title;
-  $("importErrors").replaceChildren(...msgs.map((m) => { const li = document.createElement("li"); li.textContent = m; return li; }));
-  $("dlgImport").showModal();
-}
-
+// Errors and warnings go to the shell's import result dialog (Sheet / Row / Column / Message, Copy all).
 async function importXlsx(file) {
   const form = new FormData();
   form.append("file", file, file.name);
@@ -1018,13 +1013,20 @@ async function importXlsx(file) {
     const r = await fetch("/api/config/import", { method: "POST", body: form });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
-      const errs = data.errors || [data.error || String(r.status)];
-      showImportMessages(t("xlsx.import.failed", { n: errs.length, file: file.name }), errs);
+      if (!(await Shell.importResult(data, { file: file.name }))) fail(data.error || data.detail || `HTTP ${r.status}`);
       return;
     }
-    Shell.toast(t("common.config.import_xlsx.ok"), "ok");
-    if ((data.warnings || []).length) showImportMessages(t("xlsx.import.warnings", { n: data.warnings.length }), data.warnings);
     await loadState();
+    Shell.refreshDirty();
+    // The undo restores the configuration text from before the import (runtime state is not restored).
+    const bar = data.undo ? Shell.undoBar(t("op.import.undo", { file: file.name }), async () => {
+      await Shell.undo(data.undo);
+      Shell.toast(t("op.import.restored"), "ok");
+      await loadState();
+      Shell.refreshDirty();
+    }, 15) : null;
+    if (!bar) Shell.toast(t("common.config.import_xlsx.ok"), "ok");
+    Shell.importResult(data, { file: file.name });   // shown only when there are warnings
   } catch (e) { fail(e); }
 }
 
@@ -1032,8 +1034,12 @@ async function reloadTemplates() {
   try {
     const r = await api("POST", "/api/templates/reload");
     Shell.toast(t("common.device_templates.reloaded", { n: (r.loaded || []).length, dir: r.dir }), "ok");
-    if ((r.errors || []).length) showImportMessages(t("common.device_templates.errors.title"),
-      r.errors.map((e) => `${e.path}: ${e.error}`));
+    const errs = r.errors || [];
+    // Shell.importResult rows are { sheet, row, column, message } (error_details); a template file has no
+    // sheet / row / column, so the file path goes into the message.
+    if (errs.length) Shell.importResult({ ok: false, errors: errs.map((e) => `${e.path}: ${e.error}`),
+      error_details: errs.map((e) => ({ sheet: "", row: null, column: "", message: `${e.path}: ${e.error}` })) },
+      { summary: t("common.device_templates.errors.title") });
   } catch (e) { fail(e); }
 }
 
@@ -1063,6 +1069,23 @@ async function selectWhenListed(id) {
   }
   if (S.chargers.has(id)) openChargerDialog(id);
   else Shell.toast(t("add.pending", { id }), "info");
+}
+
+// Delete with an undo bar. The undo restores the configuration only: the charger reconnects as a new station and
+// its transactions / runtime state start fresh (no runtime capture; decision C of v0.7.0).
+async function deleteCharger(id) {
+  if (!id || !window.confirm(t("op.delete.confirm", { id }))) return;
+  let r;
+  try { r = await api("DELETE", `/api/devices/${encodeURIComponent(id)}`); } catch (e) { fail(e); return; }
+  await loadState();
+  const bar = r && r.undo ? Shell.undoBar(t("op.delete.undo", { id }), async () => {
+    await Shell.undo(r.undo);
+    Shell.toast(t("op.delete.restored", { id }), "ok");
+    await loadState();
+    Shell.refreshDirty();
+    selectWhenListed(id);
+  }, 15) : null;
+  if (!bar) Shell.toast(t("op.delete.done", { id }), "ok");
 }
 
 const BLOCK_MODES = ["NotImplemented", "NotSupported", "NoReply"];
@@ -1182,6 +1205,7 @@ function applyState(st) {
   S.timeScale = st.time_scale || 1;
   syncSim();
   replaceChargers(st.chargers || []);
+  if (Array.isArray(st.events)) setEvents(st.events);
 }
 
 async function loadState() {
@@ -1218,6 +1242,9 @@ function handle(m) {
       addFrames(fr);
       break;
     }
+    case "log":     // BaseEngine.log_event(): engine events (config reloads, Mini CSMS, task crashes)
+      if (m.event) addEvent(m.event);
+      break;
     case "stats":   // BaseEngine pushes stats_snapshot() every stats_interval
       S.stats = m.stats || null;
       syncCount();
@@ -1248,6 +1275,7 @@ function connectWs() {
       if (last && m.push_seq !== last + 1) onGap(m.full);
       last = m.push_seq;
     }
+    Shell.onMessage(m);   // the shell reads the unsaved state (snapshot / "dirty" pushes) from this one socket
     handle(m);
   };
   ws.onclose = () => {
@@ -1255,6 +1283,51 @@ function connectWs() {
     setTimeout(connectWs, wsDelay * (0.5 + Math.random() / 2));
     wsDelay = Math.min(30000, wsDelay * 2);
   };
+}
+
+// ------------------------------------------------------------------ event log (engine events)
+// Collapsed bar under the frame log: the latest event in the summary, the list (newest first) when opened. The
+// kind / level filter and the CSV export are the shell's log toolbar (Shell.logFilter, created after Shell.init).
+const EV = { list: [], max: 500, ctl: null };
+
+function evItem(ev) {
+  const li = document.createElement("li");
+  const tm = document.createElement("span");
+  tm.className = "muted";
+  tm.textContent = typeof ev.t === "number" ? new Date(ev.t * 1000).toLocaleTimeString() : String(ev.t || "");
+  const lv = document.createElement("span");
+  lv.className = `evlvl lv-${ev.level || "info"}`;
+  lv.textContent = Shell.eventKind(ev) || "-";
+  const msg = document.createElement("span");
+  msg.textContent = String(ev.message ?? "");
+  li.append(tm, lv, msg);
+  return li;
+}
+
+function renderEvents() {
+  const shown = EV.ctl ? EV.ctl.filter(EV.list) : EV.list;
+  $("evRows").replaceChildren(...shown.slice().reverse().map(evItem));
+  $("evEmpty").hidden = shown.length > 0;
+  const n = EV.list.length;
+  $("evCount").textContent = n ? `(${shown.length === n ? n : `${shown.length}/${n}`})` : "";
+  const last = EV.list[n - 1];
+  $("evLast").textContent = last ? `${Shell.eventKind(last)}: ${last.message ?? ""}` : "";
+  $("evLast").className = `evlast lv-${(last && last.level) || "info"}`;
+}
+
+function setEvents(list) {
+  EV.list = list.slice(-EV.max);
+  if (EV.ctl) EV.ctl.update(EV.list);
+  renderEvents();
+}
+
+function addEvent(ev) {
+  const last = EV.list[EV.list.length - 1];
+  if (last && ev.seq != null && last.seq != null && ev.seq <= last.seq) return;   // already in the snapshot
+  EV.list.push(ev);
+  if (EV.list.length > EV.max) EV.list.shift();
+  if (EV.ctl) EV.ctl.update(EV.list);
+  renderEvents();
 }
 
 // ------------------------------------------------------------------ simulation / menus
@@ -1284,12 +1357,16 @@ async function saveConfig() {
     const r = await api("POST", "/api/config/save");
     Shell.toast(t("common.config.saved", { path: r.path || "" }), "ok");
   } catch (e) { fail(e); }
+  Shell.refreshDirty();   // the WS push clears the marker too; this covers a socket that is reconnecting
 }
 
 Shell.init({
   ...PRODUCT,
   vendor: Shell.vendors.smartEdge,
   about: [["about.stack", t("about.stack.value")]],
+  // Unsaved marker, undo bar, import result dialog and event log filter come from the shell. The behavior editor
+  // stays off: OCPP channels need a product target list first (follow-up after v0.7.0).
+  features: { behaviorEditor: false },
   menus: () => [
     { id: "file", label: "common.menu.file", items: [
       { id: "file.add", label: "menu.add_charger", onClick: openAddChargerDialog },
@@ -1325,6 +1402,9 @@ Shell.init({
   ],
 });
 
+EV.ctl = Shell.logFilter($("evTools"), { name: "ocpp-events", onChange: renderEvents });
+renderEvents();
+
 Shell.setStatus(`<span class="simstat"><span id="simState"></span>
   <select id="simScale">${TIME_SCALES.map((s) => `<option value="${s}">×${s}</option>`).join("")}</select>
   <button type="button" class="btn small" id="simBtn"></button>
@@ -1354,6 +1434,7 @@ $("selAll").addEventListener("change", (e) => {
 $("bulkConnect").addEventListener("click", () => bulk("connect"));
 $("bulkDisconnect").addEventListener("click", () => bulk("disconnect"));
 $("btnAdd").addEventListener("click", openAddChargerDialog);
+$("dDelete").addEventListener("click", () => deleteCharger(S.sel));
 $("dConnect").addEventListener("click", () => op(S.sel, "connect"));
 $("dSwap").addEventListener("click", () => swapThen(S.sel));
 $("dVat").addEventListener("click", () => vatThen(S.sel));

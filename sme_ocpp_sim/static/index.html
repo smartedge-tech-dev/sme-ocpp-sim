@@ -60,6 +60,7 @@
           <button class="btn small" id="dSettle" type="button" data-i18n="op.settle" hidden>Settlement</button>
           <button class="btn small" id="dSettings" type="button" data-i18n="settings.open">Settings</button>
           <button class="btn small" id="dImpair" type="button" data-i18n="imp.open">Impairments</button>
+          <button class="btn small" id="dDelete" type="button" data-i18n="op.delete">Delete</button>
         </div>
         <p id="dError" class="err"></p>
         <div id="dDisplay" class="display-panel" hidden></div>
@@ -152,6 +153,15 @@
         </table>
       </div>
     </section>
+
+    <!-- Engine event log: collapsed by default, so the frame log keeps its height. -->
+    <details class="pane evlog" id="evLog">
+      <summary class="evsum"><span class="evtitle" data-i18n="evlog.title">Event log</span>
+        <span id="evCount" class="muted"></span><span id="evLast" class="evlast"></span></summary>
+      <div class="panehead" id="evTools"></div>
+      <p id="evEmpty" class="empty" data-i18n="evlog.empty">No events yet.</p>
+      <ul class="evrows" id="evRows"></ul>
+    </details>
   </main>
 </div>
 
@@ -240,15 +250,6 @@
   </form>
 </dialog>
 
-<dialog id="dlgImport" class="dialog sh-dialog">
-  <form method="dialog" class="dlgform">
-    <h3 id="importTitle"></h3>
-    <ul class="errlist" id="importErrors"></ul>
-    <div class="dlgbtns">
-      <button class="btn primary" value="close" data-i18n="common.dlg.close">Close</button>
-    </div>
-  </form>
-</dialog>
 <input type="file" id="xlsxFile" accept=".xlsx" hidden>
 
 <!-- Impairments (charger impairments block): latency / jitter, drops, command blocking. Applied live. -->

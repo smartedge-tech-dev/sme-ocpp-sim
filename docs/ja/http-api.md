@@ -25,7 +25,8 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 | POST | `/api/devices` | 充電器を追加 |
 | GET / PUT | `/api/devices/{id}/config` | 1 台の充電器の設定（PUT は項目全体を置き換え） |
 | POST | `/api/devices/{id}/duplicate` | 充電器を複製（ID は連番で増加） |
-| DELETE | `/api/devices/{id}` | 充電器を削除 |
+| DELETE | `/api/devices/{id}` | 充電器を削除。応答に `undo` トークンが付きます |
+| POST | `/api/undo/{token}` | 削除を元に戻す（1 回限り）。復元するのは設定だけで、応答は `{"ok": true, "runtime_restored": false}`。充電器は実行時の状態を新しくして再接続します。未知または使用済みのトークンは `404`、ID がすでに使われていれば `409` |
 
 パスワードは常に `********` で返します。マスクのまま送り返すと保存済みのパスワードが維持されます。PUT は項目全体を
 置き換えるため、`password` を省略するとパスワードなしになります。

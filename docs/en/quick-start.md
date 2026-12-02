@@ -9,12 +9,15 @@ any OCPP 1.6J CSMS works. For OCPP 2.0.1 see [An OCPP 2.0.1 charger](#ocpp-201) 
 ## Windows executable
 
 Download `sme-ocpp-sim-vX.Y.Z-windows.exe` from the
-[latest release](https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest) and run it. Without
-`-c` it uses the per-user file `%USERPROFILE%\.sme-ocpp-sim\config.yaml`, created from the bundled demo
-configuration (`configs/demo-site.yaml`) on the first run, and opens the web UI at <http://127.0.0.1:8082/>.
-Saving from the web UI writes back to that file, so changes are kept across restarts; delete it to start
-again from the demo configuration. With `-c FILE` that file is used and saved in place. The console log shows
-the config file in use at startup (`config file: ...`).
+[latest release](https://github.com/smartedge-tech-dev/sme-ocpp-sim/releases/latest) and run it. It opens the web UI at
+<http://127.0.0.1:8082/>.
+
+**Default configuration file** (every run mode: Windows executable, pip and source; v0.7.0): without `-c` the
+simulator uses the per-user file `~/.sme-ocpp-sim/config.yaml` (`%USERPROFILE%\.sme-ocpp-sim\config.yaml` on
+Windows), created from the bundled demo configuration (`configs/demo-site.yaml`) on the first run. Saving from
+the web UI writes back to that file, so changes are kept across restarts; delete it to start again from the demo
+configuration. With `-c FILE` that file is used and saved in place. The console log shows the config file in use
+at startup (`config file: ...`). Before v0.7.0 pip and source runs used the bundled demo file itself.
 
 ```powershell
 .\sme-ocpp-sim-v0.6.0-windows.exe -c my-site.yaml
@@ -61,7 +64,8 @@ attached to every release.
 
 | Option | Meaning |
 |---|---|
-| `-c, --config FILE` | YAML configuration (default: the bundled `configs/demo-site.yaml`; Windows executable: `~/.sme-ocpp-sim/config.yaml`, see above) |
+| `-c, --config FILE` | YAML configuration (default: `~/.sme-ocpp-sim/config.yaml`, created from the demo on the first run, see above) |
+| `--token TOKEN` | Require this token for the web UI, HTTP API and MCP (default: `$SME_SIM_TOKEN`; off when unset), see [below](#token) |
 | `--host 127.0.0.1` | Web UI bind address (default localhost only; `0.0.0.0` exposes it on the LAN) |
 | `--http-port 8082` | Web UI port |
 | `--no-browser` | Do not open the browser on start |
@@ -72,6 +76,38 @@ attached to every release.
 | `--trace FILE` | Record every charger into a [trace](trace-replay.md) file from the start (overrides `trace.path`) |
 | `-v, --verbose` | Debug logging |
 | `--version` | Show the version |
+
+## Token authentication { #token }
+
+The web UI, the HTTP API and the MCP endpoint have no authentication by default. Start with `--token SECRET` (or
+set the environment variable `SME_SIM_TOKEN`; the option wins) to require a token:
+
+- Scripts and MCP clients send `Authorization: Bearer SECRET`.
+- Browsers open `http://HOST:8082/?token=SECRET` once: the token is kept in an HttpOnly cookie and the address
+  bar loses it. Without the cookie the browser gets a small page that asks for the token. With `--token` the
+  browser opened at start already carries it.
+- `/healthz` stays open; a wrong token is `401` (WebSocket: close code 1008).
+
+The token protects only the web port (web UI, HTTP API, MCP). The [Mini CSMS](mini-csms.md) port is a separate
+server and keeps its own authentication (`mini_csms.auth`). Use it together with `--host 0.0.0.0`; without a
+token, anyone who can reach the port can drive the simulator.
+
+## Web UI basics { #web-ui }
+
+- **Unsaved marker**: changes from the UI, the HTTP API or MCP apply at once; the header then shows
+  "Unsaved" until they are saved (click it, or File > Save). Pause / resume, the time scale and command
+  line overrides such as `--csms-port` do not count. Closing the tab while it shows asks for confirmation. See
+  [Saving from the web UI](configuration.md#saving-from-the-web-ui).
+- **Delete with undo**: **Delete** in the charger detail removes the charger; the undo bar that follows restores
+  its **configuration only** — the charger reconnects as a new station, its transaction and runtime state
+  (sessions, meter, impairments in effect) are reset.
+- **Import with undo**: after File > Import Excel an undo bar appears; **Undo** restores the configuration from
+  before the import (chargers reconnect with a fresh runtime state). It is offered for a short time only.
+- **Excel import result**: errors and warnings of File > Import Excel are listed in one dialog (Sheet / Row /
+  Column / Message, Copy all). A failed import changes nothing.
+- **Event log**: the collapsed bar under the frame log shows the latest engine event (configuration reloads,
+  Mini CSMS start / stop, errors). Open it for the list, filter by level and export the visible events as CSV.
+  The frame log above is unchanged.
 
 ## First connection to SteVe
 

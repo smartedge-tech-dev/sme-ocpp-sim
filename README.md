@@ -76,6 +76,14 @@ or run the Docker image (linux/amd64, linux/arm64):
 docker run --rm -p 8082:8082 --add-host=host.docker.internal:host-gateway ghcr.io/smartedge-tech-dev/sme-ocpp-sim
 ```
 
+Without `-c` the simulator uses `~/.sme-ocpp-sim/config.yaml` (every run mode since v0.7.0; the first run copies
+the demo configuration there), so Save from the web UI keeps your changes across restarts. The header shows
+unsaved changes, a deleted charger can be restored from the undo bar (configuration only; it reconnects with a
+fresh runtime state), Excel import errors are listed in one dialog, and engine events have their own log bar with
+filter and CSV export. `--token` / `SME_SIM_TOKEN` adds optional token authentication to the web UI, HTTP API and
+MCP (Bearer header for scripts, `/?token=` once in a browser); it does not cover the Mini CSMS port, which uses
+`mini_csms.auth`.
+
 Open <http://127.0.0.1:8082/>. The demo configuration connects three chargers to a SteVe CSMS at
 `ws://localhost:8180/steve/websocket/CentralSystemService`; from Docker use `host.docker.internal` instead of
 `localhost`. See the [quick start](https://smartedge-tech-dev.github.io/sme-ocpp-sim/quick-start/) for SteVe setup and all options.

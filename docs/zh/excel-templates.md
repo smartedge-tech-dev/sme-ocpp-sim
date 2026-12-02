@@ -98,6 +98,7 @@ config_keys: {MeterValueSampleInterval: "60"}
   因此前导零请以文本输入。
 * 不写出公式：以 `=`、`+`、`-`、`@` 开头的文本也导出为文本单元格（带 Excel 的引号前缀），读回时不变。
   上传上限为 10 MB、充电桩 5000 行（其他工作表 50000 行）。
-* 导入要么全部生效，要么全部不生效。错误信息包含工作表、行和列，例如
+* 导入要么全部生效，要么全部不生效。Web UI 把所有错误和警告集中列在一个对话框中（工作表 / 行 / 列 / 消息，
+  全部复制）。错误信息包含工作表、行和列，例如
   `chargers row 4, column 'ocpp_version': ...`、
   `chargers row 6, column 'id': duplicate charger id 'CP-0001' (also row 3)`。

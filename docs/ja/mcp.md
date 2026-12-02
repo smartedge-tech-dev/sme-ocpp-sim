@@ -7,7 +7,8 @@ SME OCPPSim は Web ポートで [MCP](https://modelcontextprotocol.io/) エン�
 故障やネットワーク障害の注入、フレームログの参照ができます。
 
 - URL: `http://127.0.0.1:8082/mcp`（MCP streamable HTTP、ステートレス、JSON 応答。Web UI と同じポート）
-- 認証はありません（Web UI・[HTTP API](http-api.md) と同じ）。既定の `--host 127.0.0.1` では `Host` / `Origin`
+- 既定では認証はありません（Web UI・[HTTP API](http-api.md) と同じ）。`--token` / `SME_SIM_TOKEN` を設定した場合、
+  クライアントは `Authorization: Bearer TOKEN` を送ります（[トークン認証](quick-start.md#token)参照）。既定の `--host 127.0.0.1` では `Host` / `Origin`
   ヘッダーがループバックのリクエストだけを受け付けます（DNS リバインディング対策）。`--host 0.0.0.0`（Docker、LAN）
   ではポートに届く誰からでも利用できます。
 

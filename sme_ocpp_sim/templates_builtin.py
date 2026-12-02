@@ -51,8 +51,8 @@ APP_NAME = "sme-ocpp-sim"
 
 
 def user_data_dir() -> Path:
-    """Per-user data directory ``~/.sme-ocpp-sim``: user templates (``templates/``) and, for the Windows
-    executable, the default config file (``config.yaml``, see ``__main__.default_config_path``)."""
+    """Per-user data directory ``~/.sme-ocpp-sim``: user templates (``templates/``) and the default config file
+    (``config.yaml``, used without ``-c``; see ``__main__.default_config_path``)."""
     return Path.home() / f".{APP_NAME}"
 
 #: Charger fields a template may set (``TemplateRegistry`` extra keys).

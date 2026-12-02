@@ -7,7 +7,8 @@ SME OCPPSim serves an [MCP](https://modelcontextprotocol.io/) endpoint on its we
 stop transactions, inject faults and network impairments, read the frame log.
 
 - URL: `http://127.0.0.1:8082/mcp` (MCP streamable HTTP, stateless, JSON responses; same port as the web UI)
-- No authentication, the same as the web UI and the [HTTP API](http-api.md). With the default `--host 127.0.0.1`
+- No authentication by default, the same as the web UI and the [HTTP API](http-api.md); with `--token` /
+  `SME_SIM_TOKEN` clients send `Authorization: Bearer TOKEN` (see [Token authentication](quick-start.md#token)). With the default `--host 127.0.0.1`
   only requests with a loopback `Host` / `Origin` header are accepted (DNS-rebinding protection); with
   `--host 0.0.0.0` (Docker, LAN) the endpoint is open to everyone who can reach the port.
 
