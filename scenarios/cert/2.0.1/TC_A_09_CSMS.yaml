@@ -45,20 +45,12 @@ tracks:
         payload:
           setVariableResult.0.attributeStatus: Accepted
     within: ${reply_within}
+  # The new password is no reboot (A01; the test case step: the station disconnects and reconnects): the station
+  # resumes on the same CSMS without BootNotification, so the check is that it is online again (old credentials
+  # are refused).
+  - do: wait
+    duration: 5s
   - expect:
-      frame:
-        dir: tx
-        action: BootNotification
-      then:
-        message_type: CALLRESULT
-        payload:
-          status: Accepted
+      state:
+        online: true
     within: 2m
-  - expect:
-      frame:
-        dir: tx
-        action: StatusNotification
-      then:
-        message_type: CALLRESULT
-    within: ${reply_within}
-    from: action

@@ -76,7 +76,9 @@ def _p3(body, version, tmp_path, *, trust_ca=True, cfg_kw=None):
 
 
 async def _online(peer, rt, sessions=1):
-    await _until(lambda: rt.online and len(peer.history) >= sessions and peer.history[-1].booted.is_set())
+    # 2.0.1 / 2.1 resume a reconnect with a renewed certificate without BootNotification (no reboot, A02)
+    await _until(lambda: rt.online and len(peer.history) >= sessions
+                 and (peer.history[-1].booted.is_set() or rt.resumed))
     return peer.history[-1]
 
 

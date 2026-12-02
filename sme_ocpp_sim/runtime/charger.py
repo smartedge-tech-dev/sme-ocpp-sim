@@ -125,7 +125,9 @@ class ChargerRuntime:
             ev = build_pool((), initial_soc_pct=cfg.session.initial_soc, target_soc_pct=cfg.session.target_soc)
         if ev is None and cfg.session.ev_model not in PRESETS:
             raise ValueError(f"EV model {cfg.session.ev_model!r} is not a preset; pass ev=")
-        self.cfg = cfg
+        # The maintenance settings are the runtime's own copy: set_maintenance / OCPPSim.Fail* change them in place,
+        # and those simulator-only switches must never reach the engine config that File > Save writes.
+        self.cfg = cfg = cfg.model_copy(update={"maintenance": cfg.maintenance.model_copy()})
         #: The config file's directory (``None``: none, the working directory applies): relative file paths of
         #: ``cfg`` (``ca_file``, ``client_*_file``, ``meter.signing_key_file``, replay files) are resolved against it
         #: by :meth:`config_file` (:func:`..config.config_relative`).
@@ -186,6 +188,11 @@ class ChargerRuntime:
         self._tasks: Set[asyncio.Task] = set()
         self._boot_kick = asyncio.Event()
         self._reset_done = asyncio.Event()
+        #: The session closes for a deliberate reconnect that is no reboot (a new BasicAuthPassword /
+        #: AuthorizationKey, A01; a renewed client certificate, A02 / A03): neither the spec (A01.FR.*, A02.FR.28,
+        #: A03.FR.24) nor the test cases (TC_A_11_CSMS, TC_073_CSMS / TC_074_CSMS: "disconnects ... and
+        #: reconnects") ask for a BootNotification, so 2.0.1 / 2.1 resume on the same endpoint without one.
+        self._reconnect_only = False
         self._abort = asyncio.Event()  # a session task failed unexpectedly: drop the connection
         # v0.8 power sharing / thermal derating: per EVSE (demand W, |power| W, power round) of the last step, in
         # arrival order; an EVSE not stepped in this or the previous power round no longer counts.
@@ -448,7 +455,8 @@ class ChargerRuntime:
                     log.exception("%s: on_connect_failed failed", self.cfg.id)
                 # B10.FR.03: a switched-to profile / slot gets NetworkProfileConnectionAttempts tries (1.6: one);
                 # a switch the station made just now (``pending`` replaced) starts its own count.
-                if pending is not None and self._profile_fallback is pending                         and self._fallback_failures >= self._fallback_attempts():
+                if (pending is not None and self._profile_fallback is pending
+                        and self._fallback_failures >= self._fallback_attempts()):
                     self._fall_back_profile()
                 if self._count_failure(e.kind):
                     break
@@ -460,11 +468,12 @@ class ChargerRuntime:
             # The back-off is reset only after an accepted boot (see _boot): a CSMS that accepts the socket and
             # then drops it must still be backed off.
             was_reset = await self._session(ws, stop)
-            if was_reset:
+            reconnect_only, self._reconnect_only = self._reconnect_only, False
+            if was_reset and not reconnect_only:
                 self._boot_owed = True  # a Reset reboots
             self._lifecycle("disconnected", {
-                "reason": "stopped" if stop.is_set() else "reset" if was_reset
-                else (self.last_error or {}).get("kind", "disconnected")})
+                "reason": "stopped" if stop.is_set() else "reconnect" if was_reset and reconnect_only
+                else "reset" if was_reset else (self.last_error or {}).get("kind", "disconnected")})
             if stop.is_set() or self.gave_up is not None:
                 break
             if self._reconnect_after is not None:
@@ -819,13 +828,20 @@ class ChargerRuntime:
         self._abort.set()
 
     def end_session_for_reset(self) -> None:
+        self._reconnect_only = False  # a Reset reboots, even after a pending reconnect
+        self._reset_done.set()
+
+    def _reconnect_now(self) -> None:
+        """Close the session for a deliberate reconnect that is no reboot (see ``_reconnect_only``)."""
+        if not self._reset_done.is_set():
+            self._reconnect_only = True
         self._reset_done.set()
 
     def reconnect_with_password(self, password: str) -> None:
         # The transport changes at once (a connection lost meanwhile reconnects with the new password too); the
         # session closes after the SetVariables answer: a deliberate close, no back-off, no "disconnected" error.
         self.transport = dataclasses.replace(self.transport, password=password)
-        self._after_reply(self._reset_done.set)
+        self._after_reply(self._reconnect_now)
 
     def use_client_certificate(self, cert_file: str, key_file: str, *, reconnect: bool) -> None:
         # The live transport decides, not the config: set_connection may have switched to profile 3 (or away).
@@ -833,7 +849,7 @@ class ChargerRuntime:
             return
         self.transport = dataclasses.replace(self.transport, client_cert_file=cert_file, client_key_file=key_file)
         if reconnect:
-            self._after_reply(self._reset_done.set)
+            self._after_reply(self._reconnect_now)
 
     # ------------------------------------------------------------ runtime connection settings (set_connection)
 

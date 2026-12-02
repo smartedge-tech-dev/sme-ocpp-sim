@@ -131,7 +131,48 @@ def test_each_slot_gets_its_attempts_then_the_next_one_then_the_last_successful(
     asyncio.run(run())
 
 
+def test_a_switched_slot_that_connected_counts_its_attempts_after_a_later_loss():
+    """Switched to slot 2 and connected: when slot 2 is lost later, it gets NetworkProfileConnectionAttempts
+    attempts (B10.FR.03) and the station moves on to the next priority slot (it used to retry slot 2 forever)."""
+    async def body(peer, rt):
+        await _online(peer, rt)
+        st = rt.station
+        st._slot_fallback, st.network_slot = (1, "0"), 2  # the switch to slot 2 (as _switch_to_slot leaves it)
+        await st.on_online()  # connected on slot 2
+        assert st._slot_fallback is None
+        moved = []
+        st._switch_to_next_slot = moved.append
+        for _ in range(st.network_connection_attempts()):
+            st.on_connect_failed("network", "slot 2 unreachable")
+        assert moved == [2]
+    _scenario(body)
+
+
 # --------------------------------------------------------------- AdditionalRootCertificateCheck (M05.FR.09 - .16)
+
+
+def test_restore_state_puts_back_the_fallback_root_and_the_trusted_roots():
+    old, old_key = make_ca("Old root")
+    new = _signed_root("New root", old, old_key)
+
+    async def body(peer, rt):
+        await _online(peer, rt)
+        st = rt.station
+        st.dm.put(dm.ADDITIONAL_ROOT_CERTIFICATE_CHECK, "true")
+        assert await _install(peer, _pem(old)) == "Accepted"
+        assert await _install(peer, _pem(new)) == "Accepted"
+        state = st.save_state()
+        fallback = st._root_fallback
+        st._root_fallback, st._on_fallback = None, False
+        rt.set_trusted_roots(None)
+        st.restore_state(state)
+        assert st._root_fallback is fallback and rt.transport.ca_data == _pem(new)
+        state["root_fallback"] = (fallback, True)  # saved while verifying with the fallback (M05.FR.14)
+        st.restore_state(state)
+        assert st._on_fallback and rt.transport.ca_data == _pem(old)
+    _scenario(body)
+
+
 
 
 async def _install(peer, pem) -> str:

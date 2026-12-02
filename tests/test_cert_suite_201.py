@@ -713,7 +713,8 @@ def test_reset_switches_back_to_the_yaml_slot_1():
 
 def test_ocsp_request_data_from_the_station_certificate_and_the_mini_csms_answer(tmp_path):
     """TC_M_24_CSMS: the station builds OCSPRequestData from its own certificate (no --param); the Mini CSMS
-    answers a request naming its signing CA with a real OCSP response (status good) and no other."""
+    answers a request naming its signing CA with a real OCSP response (good for a certificate it issued, unknown
+    for one it did not - the test PKI's client certificate) and no other."""
     import base64
     from types import SimpleNamespace
 
@@ -731,7 +732,15 @@ def test_ocsp_request_data_from_the_station_certificate_and_the_mini_csms_answer
     signing = SimpleNamespace(ca_cert_file=PKI["ca"], ca_key_file=PKI["ca_key"])
     r = ocsp.load_der_ocsp_response(base64.b64decode(ocsp_response(signing, data)))
     assert r.response_status == ocsp.OCSPResponseStatus.SUCCESSFUL
-    assert r.certificate_status == ocsp.OCSPCertStatus.GOOD and r.serial_number == int(data["serialNumber"], 16)
+    assert r.certificate_status == ocsp.OCSPCertStatus.UNKNOWN and r.serial_number == int(data["serialNumber"], 16)
+    from cryptography import x509
+
+    from sme_ocpp_sim.csms.signing import sign_csr
+    issued = x509.load_pem_x509_certificate(sign_csr(SimpleNamespace(**vars(signing), valid_days=1),
+                                                     sec.new_csr("CP1", None)).encode("ascii"))
+    r = ocsp.load_der_ocsp_response(base64.b64decode(ocsp_response(
+        signing, {**data, "serialNumber": f"{issued.serial_number:x}"})))
+    assert r.certificate_status == ocsp.OCSPCertStatus.GOOD
     assert ocsp_response(signing, {**data, "issuerKeyHash": "00" * 32}) is None
     with pytest.raises(ValueError, match="no station certificate"):
         Security(clock=lambda: datetime.now(timezone.utc)).ocsp_request_data()

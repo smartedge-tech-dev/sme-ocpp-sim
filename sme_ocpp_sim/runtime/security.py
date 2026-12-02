@@ -460,6 +460,15 @@ class Security:
             return None
         return "the certificate chain does not lead to an installed CA certificate"
 
+    def follow_connection(self, cert_file: Optional[str], key_file: Optional[str]) -> None:
+        """The live connection changed (``set_connection``): a client certificate it brings is the one in use and
+        the one :meth:`close` / :meth:`dispose` go back to after a renewal. None (profile 0 - 2) or a renewed
+        certificate of this store changes nothing."""
+        if not cert_file or not key_file or self._own(cert_file):
+            return
+        self._configured = (cert_file, key_file)
+        self.client_cert_file, self.client_key_file = cert_file, key_file
+
     def _own(self, path: Optional[str]) -> bool:
         """``path`` lies in this charger's temporary directory."""
         return bool(path) and self._tmp is not None and Path(path).parent == Path(self._tmp.name)

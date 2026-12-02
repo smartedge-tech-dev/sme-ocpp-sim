@@ -136,6 +136,7 @@ class MiniCsms:
                 self.plain_port = await second.start(self.cfg.host, plain)
             except OSError:
                 await server.stop()
+                self.port = None  # nothing listens
                 raise
             self._plain_server = second
             log.info("Mini CSMS also listening on ws://%s:%s", self.cfg.host, self.plain_port)
@@ -151,6 +152,7 @@ class MiniCsms:
         if plain is not None:
             await plain.stop()
         self.plain_port = None
+        self._profiles.clear()  # refuse_profile_downgrade: a restarted Mini CSMS starts afresh on both listeners
         for c in list(self._conns.values()):
             c.runner.cancel()
         pending = list(self._tasks)  # send_later CALLs not sent yet

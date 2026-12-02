@@ -322,8 +322,8 @@ class Maintenance:
                                                          ca_file=self._tls[1])
             return True
         except transfer.TransferError as e:
-            log.warning("firmware download %s failed: %s", url, e)
-            return None if e.kind == "unsupported" else False
+            log.warning("firmware download %s failed: %s", transfer.redact_url(url), e)
+            return None if e.kind in ("unsupported", "invalid") else False
 
     async def _put_log(self, job: LogJob) -> Optional[bool]:
         s = self.settings
@@ -333,8 +333,8 @@ class Maintenance:
                                   ca_file=self._tls[1])
             return True
         except transfer.TransferError as e:
-            log.warning("log upload %s failed: %s", job.location, e)
-            return None if e.kind == "unsupported" else False
+            log.warning("log upload %s failed: %s", transfer.redact_url(job.location), e)
+            return None if e.kind in ("unsupported", "invalid") else False
 
     def _attempts(self, retries: Optional[int]) -> int:
         return 1 + max(0, retries or 0)
@@ -433,7 +433,7 @@ class Maintenance:
         # The hold ends quietly: the station derives every connector state afresh when the next session comes
         # online, so a refresh now would only report Available just before the session closes.
         self.hold = False
-        log.info("firmware update %s: rebooting to activate", job.location)
+        log.info("firmware update %s: rebooting to activate", transfer.redact_url(job.location))
         await self._reboot()
         # Counted after the reboot returned: it has closed the session (or a Reset already running will), so a
         # boot accepted while it drained the outbox (an unrelated reconnect) does not count.

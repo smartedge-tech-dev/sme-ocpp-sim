@@ -58,7 +58,8 @@ case and every supported 2.0.1 case.
   - **ResetRetries**: `maintenance.fail_reset` (the number of failing attempts) makes station Reset attempts
     fail. A failed attempt is logged and retried after 1 simulated second, up to `OCPPCommCtrlr.ResetRetries`
     times. When every attempt fails, the station keeps running without reboot or BootNotification, and the
-    transactions an ImmediateAndResume held are resumed (2.0.1 / 2.1).
+    transactions an ImmediateAndResume held are resumed (2.1; 2.0.1 has no ImmediateAndResume: an Immediate
+    Reset ends the transactions before the attempts, B12, and they stay ended).
   - GetCertificateStatus (M06) for the station's own certificate: sent without payload, it carries
     OCSPRequestData built from the station certificate (hashes and the AIA OCSP URL).
 - OCPP 2.1:
@@ -70,7 +71,11 @@ case and every supported 2.0.1 case.
 - **FTP / FTPS / SFTP transfers** for `maintenance.real_transfer`: `ftp://` and `ftps://` (explicit TLS, PROT P)
   with the standard library, and `sftp://` with paramiko through the optional extra `sftp`
   (`pip install "sme-ocpp-sim[sftp]"`; bundled in the Windows executable). paramiko is LGPL-2.1: see
-  THIRD-PARTY-NOTICES. HTTP redirects stay HTTP(S)-only.
+  THIRD-PARTY-NOTICES. HTTP redirects stay HTTP(S)-only. SFTP host keys: with `verify_tls` (default) an unknown
+  host key is refused (RejectPolicy, system / `~/.ssh/known_hosts` keys); `verify_tls: false` accepts any
+  (AutoAddPolicy). `transfer_timeout_s` bounds each socket operation and the whole transfer, SFTP included. A
+  malformed location (bad port, CR / LF in an FTP path or login) fails at once without retries. Locations are
+  logged with the password and secret-like query parameters (password, token, key ...) shown as `***`.
 - Pre-check:
   - Sequence diagrams draw `par` / `loop` frames, the scenario clock / `until`, and each step's `save`, `from`
     and send timeout.
@@ -85,7 +90,9 @@ case and every supported 2.0.1 case.
   - Mini CSMS `plain_port`: with `tls`, a second plain `ws://` listener that shares the station state, so one
     Mini CSMS covers a profile 1 -> 2 upgrade and the refused downgrade.
   - Mini CSMS `signing.ocsp_url`: issued certificates carry an AIA OCSP entry with this URL. The Mini CSMS answers
-    GetCertificateStatus with a signed OCSP response when its `signing` CA is the issuer.
+    GetCertificateStatus with a signed OCSP response when its `signing` CA is the issuer: `good` for a
+    certificate it issued (SignCertificate) since it started, `unknown` for any other serial number. Ed25519 /
+    Ed448 CA keys are supported; the CA files are read once and cached.
   - New case status `not_supported` (loader, CLI, web filter) for the ISO 15118 / V2G and TLS-below-1.2 cases.
   - Coverage: 1.6 77 of 77 cases covered; 2.0.1 238 covered and 13 not supported (no partial case left).
 - One table of simulator-only failure-injection switches: `maintenance.fail_*` (config, scenario op
@@ -182,7 +189,20 @@ case and every supported 2.0.1 case.
 - OCPP 2.0.1: the answer to the station's GetCertificateStatus was rejected with CALLERROR NotImplemented (the
   message had no model).
 - A renewed client certificate (CertificateSigned) switches the live connection whenever the connection uses one,
-  not only when the config named a client certificate.
+  not only when the config named a client certificate; when the charger stops it goes back to the certificate the
+  live connection had (also one a `set_connection` to profile 3 brought), not only to a configured one.
+- OCPP 2.0.1 / 2.1: the reconnect after a new BasicAuthPassword (A01) or a renewed client certificate (A02 / A03)
+  is no reboot: the station resumes on the same CSMS without BootNotification. Neither the requirements
+  (A01.FR.*, A02.FR.28, A03.FR.24) nor the test cases (TC_A_11_CSMS, TC_073_CSMS / TC_074_CSMS: the station
+  "disconnects ... and reconnects") ask for one; the pre-check TC_A_09_CSMS / TC_A_11_CSMS expect the station
+  online again instead of a BootNotification. 1.6 boots on every connection as before.
+- OCPP 2.0.1 / 2.1: after a successful switch to another network slot (B10) a later loss of that connection
+  counts NetworkProfileConnectionAttempts and moves on to the next slot (it retried the slot forever).
+  `restore_state` also restores the AdditionalRootCertificateCheck fallback root and the trusted roots of the
+  connection.
+- `set_maintenance` / `OCPPSim.Fail*` switches no longer reach the saved config (File > Save wrote them).
+- Mini CSMS: a restart forgets the security profiles seen for `refuse_profile_downgrade`; a plain listener
+  (`plain_port`) that cannot bind leaves no stale `port`.
 
 ### Removed
 

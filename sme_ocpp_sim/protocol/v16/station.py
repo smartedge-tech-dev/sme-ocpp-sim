@@ -1067,7 +1067,7 @@ class Station16(VersionStation):
         self._pending_profile = None  # an accepted SecurityProfile not applied by a Reset is dropped with the run
         # Renewed certificates do not outlive the run (runtime.security), except the one an upgrade to profile 3 uses.
         files = self.security.close(keep_client=self._upgraded_to_3)
-        if files is not None and self.cfg.client_cert_file is not None:
+        if files is not None:  # the live connection decides (a profile-3 switch may have brought the certificate)
             self.host.use_client_certificate(*files, reconnect=False)
 
     def _drop_reservation(self, r: Reservation, why: str) -> None:
@@ -1686,6 +1686,7 @@ class Station16(VersionStation):
     def on_connection_changed(self, transport: Any) -> None:
         """set_connection: AuthorizationKey and SecurityProfile follow the new settings (A05.FR.01 / FR.02)."""
         self._pending_profile = None
+        self.security.follow_connection(transport.client_cert_file, transport.client_key_file)
         self.store.put(AUTH_KEY_KEY, transport.password or "")
         if transport.security_profile is not None:
             self.store.put(SECURITY_PROFILE_KEY, str(transport.security_profile))

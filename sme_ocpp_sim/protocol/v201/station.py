@@ -131,8 +131,9 @@ Interpretations (not defined by the spec)
   stop at the first part that fails. A report holds the values at the time of the request. Interpretation: a
   part holds at most ItemsPerMessage [GetReport] ``reportData`` entries; BytesPerMessage is not enforced.
 - SecurityCtrlr.BasicAuthPassword (A01): a new value is ``Accepted``; after the SetVariables answer the station
-  closes the connection and reconnects (without back-off) with the new password, SecurityProfile updated. The
-  password lives in memory only (it is not written to the YAML).
+  closes the connection and reconnects (without back-off) with the new password, SecurityProfile updated. This is
+  no reboot: the station resumes without BootNotification (A01 asks for none). The password lives in memory only
+  (it is not written to the YAML).
 - Triggered / operator MeterValues (outside the transaction flow) report AlignedDataCtrlr.Measurands
   (F06.FR.06), a triggered TransactionEvent the TxUpdatedMeasurands (F06.FR.07).
 - Clock-aligned meter values (J01, v0.4): with AlignedDataCtrlr.Interval > 0 the station sends, at every Interval
@@ -932,6 +933,9 @@ class Station201(VersionStation):
 
     async def on_online(self) -> None:
         self._slot_failures, self._slots_tried = 0, []
+        # A switched-to slot that connected is the connection in use now: a later loss counts its attempts
+        # (B10.FR.03) and toggles the root (M05.FR.14) like any other connection, no way back to the old slot.
+        self._slot_fallback = None
         self._root_connected()
         # Bring every state up to date first (a transaction may have ended while offline), then report.
         # ``reported`` is set for every EVSE before the first await, so a refresh meanwhile queues no duplicate.
@@ -1046,6 +1050,7 @@ class Station201(VersionStation):
                 "cable": {i: (e.cable_locked, e.lock_token) for i, e in self.evses.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()},
                 "hash_algorithm": self.security.hash_algorithm, "kept_config": self._save_kept_config(),
+                "root_fallback": (self._root_fallback, self._on_fallback),
                 "maintenance": self.cfg.maintenance.model_dump(), **self._save_more()}
 
     def _save_more(self) -> Dict[str, Any]:
@@ -1063,6 +1068,8 @@ class Station201(VersionStation):
         put_attrs(self.cache, state["cache"])
         self.display_messages = dict(state["display_messages"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
+        self._root_fallback, self._on_fallback = state.get("root_fallback", (None, False))
+        self.host.set_trusted_roots(self._trusted_roots())  # the restored roots verify the next connection
         self.security.hash_algorithm = state.get("hash_algorithm", self.security.hash_algorithm)   # set_variable of the simulator-only setting
         if "maintenance" in state:   # set_maintenance / OCPPSim.Fail* (runtime.maintenance.SWITCHES)
             update_settings(self.cfg.maintenance, state["maintenance"])
@@ -1991,7 +1998,7 @@ class Station201(VersionStation):
         self._stop_offline_poll()
         self.maint.close()
         files = self.security.close()  # renewed certificates do not outlive the run (runtime.security)
-        if files is not None and self.cfg.client_cert_file is not None:
+        if files is not None:  # the live connection decides (a profile-3 switch may have brought the certificate)
             self.host.use_client_certificate(*files, reconnect=False)
 
     def _drop_reservation(self, r: Reservation, update: Optional[ReservationUpdateStatusEnumType]) -> None:
@@ -3864,6 +3871,7 @@ class Station201(VersionStation):
 
     def on_connection_changed(self, transport: Any) -> None:
         """set_connection: SecurityProfile follows the new settings (B09 compares a new slot with it)."""
+        self.security.follow_connection(transport.client_cert_file, transport.client_key_file)
         if transport.security_profile is not None:
             self.dm.put(dm.SECURITY_PROFILE, str(transport.security_profile))
 
