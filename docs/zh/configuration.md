@@ -246,7 +246,7 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 | `maintenance.download_s` / `install_s` / `upload_s` | `2` / `2` / `2` | 下载、安装、上传各步骤的耗时（秒） |
 | `maintenance.retry_interval_s` | `5` | CSMS 请求没有 `retryInterval` 时的重试间隔（秒） |
 | `maintenance.fail_download` / `fail_install` / `fail_upload` | `false` | 该步骤每次尝试都失败 |
-| `maintenance.fail_signature` | `false` | 签名固件更新（2.0.1 带签名的 UpdateFirmware、1.6 SignedUpdateFirmware）在下载后报告 `InvalidSignature`，而不是 `SignatureVerified`（不会真的校验签名） |
+| `maintenance.fail_signature` | `false` | 签名固件更新（2.0.1 带签名的 UpdateFirmware、1.6 SignedUpdateFirmware）在下载后报告 `InvalidSignature`，而不是 `SignatureVerified`。仅对模拟模式有效（模拟时不校验签名；`real_transfer` 时以真实校验结果为准） |
 | `maintenance.fail_install_verification` | `false` | 安全更新（2.0.1、1.6 SignedUpdateFirmware）的安装在 `Installing` 之后以 `InstallVerificationFailed` 结束；其它情况为 `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | 进行中的固件更新不可取消：在其结束前，新的 (Signed)UpdateFirmware 被 `Rejected`（1.6 UpdateFirmware：忽略），而不是替换它（`AcceptedCanceled`） |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充电桩作为 Local Controller）：MD5 校验 / 发布失败 |
