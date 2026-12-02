@@ -89,8 +89,10 @@ ReportChargingProfiles，除最后一条外带 `tbc`）、NotifyChargingLimit、
 **外部限值。** `POST /api/chargers/{id}/external-limit` 代替能源管理系统：在 EVSE 或整站上安装
 ChargingStationExternalConstraints profile（stackLevel 0、单个 W 时段、负数 profile id），并发送 NotifyChargingLimit
 （`chargingLimitSource` `EMS`）；解除时发送 ClearedChargingLimit。两者只在 Boot 已被接受时发送（离线时设置的限值会生效，
-但之后不再补报）。GetChargingProfiles 以 source `EMS` 上报这些 profile，CSMS 设置的以 `CSO` 上报。OCPP 1.6 没有外部限值，
-返回 400。
+但之后不再补报）。GetChargingProfiles 以 source `EMS` 上报这些 profile，CSMS 设置的以 `CSO` 上报。OCPP 1.6 没有外部约束
+profile，也没有 NotifyChargingLimit / ClearedChargingLimit（v0.8）：同一调用设置连接器的本地限值（0 = 整个充电桩，
+同时限制每个连接器）。它限制功率并反映在 GetCompositeSchedule 中（1.6 §5.7 的 local limits）；不向 CSMS 发送任何消息，
+GetChargingProfiles 也不列出。
 
 交易进行中，若外部限值的变更改变了 EVSE 可充电的速率，还会把 TransactionEvent `Updated`（`ChargingRateChanged`）
 放入发送队列（K11.FR.04 / K13.FR.03）。

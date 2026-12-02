@@ -491,4 +491,3 @@ the station never sends the station-to-CSMS messages listed here.
 | ISO 15118 / Plug & Charge (V2G over OCPP, paid standard) | Get15118EVCertificate, GetCertificateStatus, GetCertificateChainStatus (2.1), NotifyEVChargingNeeds, NotifyEVChargingSchedule, contract certificates, ISO 15118-20 renegotiation; TriggerMessage SignV2GCertificate / SignCombinedCertificate / SignV2G20Certificate (2.1) answer `NotImplemented` | TC_A_12, TC_C_50 / 51 / 52, TC_K_53 / 55 / 57 / 58 / 59, TC_M_15 are not covered |
 | TLS below 1.2 | Security profiles 2 and 3 use TLS 1.2 or later only | TC_A_06 is not covered |
 | FTP / SFTP file transfer | `maintenance.real_transfer` transfers over HTTP(S) only; an `ftp://` / `sftp://` location fails (DownloadFailed / UploadFailure) | - |
-| DC power sharing between guns, thermal derating | Each DC EVSE has its own `max_power_w` | - |

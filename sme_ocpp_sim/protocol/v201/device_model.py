@@ -419,6 +419,7 @@ POWER = "Power.Active.Import"
 CURRENT = "Current.Import"
 VOLTAGE = "Voltage"
 SOC = "SoC"
+TEMPERATURE = "Temperature"  # only with the charger's ``thermal`` model (v0.8)
 #: Measurands the station can report (the valuesList of the Tx*Measurands variables).
 MEASURANDS: Tuple[str, ...] = (ENERGY, POWER, CURRENT, VOLTAGE, SOC)
 DEFAULT_TX_STARTED: Tuple[str, ...] = (ENERGY,)
@@ -1028,7 +1029,7 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
     installed charging profiles and ``list_entries()`` the tokens in the Local Authorization List."""
     mode = cfg.auth_mode
     local_first = mode in ("local_only", "local_then_csms")
-    meas = MEASURANDS
+    meas = MEASURANDS + ((TEMPERATURE,) if getattr(cfg, "thermal", None) is not None else ())
     meas_max = len(",".join(meas))
     started, updated, ended = DEFAULT_TX_STARTED, DEFAULT_TX_UPDATED, DEFAULT_TX_ENDED
     heartbeat_s = DEFAULT_HEARTBEAT_S

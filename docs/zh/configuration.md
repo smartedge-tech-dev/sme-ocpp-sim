@@ -164,6 +164,7 @@ chargers:
 | `suv-90kwh` | 90 kWh、11 kW、16 A、三相 | 1 | normal 40 ± 15，10–80 % |
 | `phev-12kwh` | 12 kWh、3.2 kW、16 A、单相 | 1 | uniform 0–40 % |
 | `van-75kwh` | 75 kWh、11 kW、16 A、三相、效率 0.88 | 1 | normal 30 ± 10，5–70 % |
+| `phev-dc-20kwh` | 20 kWh、3.7 kW、16 A、单相；DC（CHAdeMO 级）22 kW、60 A、300–390 V | 0（默认池不抽取；用 `session.ev_model` 或 `ev_models` 指定） | uniform 0–40 % |
 
 ## chargers
 
@@ -204,6 +205,10 @@ chargers:
 | `grid_voltage_v` | `null` | 启动时的电网电压（V），表示方式同 `voltage_v`（`line_to_line` 时为线电压；0 < 值 <= 1000）；`null` = 标称的 `voltage_v`。OCPP 2.1 DER VoltWatt / VoltVar 曲线据此动作（x = 相对 `voltage_v` 的 %），电表 Voltage 也跟随它（电流 / 功率换算仍用 `voltage_v`）。运行中可用场景动作 `set_voltage`、`POST /api/grid/voltage` 或 MCP 工具 `set_voltage` 修改（不带 `v` 或为 `null` 即恢复为此值）。OCPP 1.6 / 2.0.1 不使用 |
 | `ramp_up_w_per_s` | 无 | 每模拟秒的功率上升量（W）；无 = 阶跃变化 |
 | `ramp_down_w_per_s` | 无 | 功率下降量；无 = 阶跃变化（限值降低在一个 tick 内生效） |
+| `shared_max_power_w` | 无 | 充电桩所有 EVSE / 连接器共享的功率上限（W，v0.8，所有 OCPP 版本，AC / DC 均可）。无 = 每个 EVSE 可用到自己的 `max_power_w`（与之前相同）。EVSE 的需求功率是没有此上限时它会取的功率（`max_power_w`、`available_power_w` 通道、温度降额、Smart Charging 限值或 2.1 setpoint / LocalLoadBalancing、EV 接受的功率），上限按 `power_sharing` 分配。计量值跟随分配后的功率。也限制充电桩总最大值（2.0.1 / 2.1 的 evseId 0、1.6 GetCompositeSchedule 连接器 0） |
+| `power_sharing` | `equal` | `equal`：water-filling，各 EVSE 平分，不用的份额分给其他 EVSE。`first_come`：先开始取电的 EVSE 得到其全部需求，下一个得到剩余部分 |
+| `min_power_per_evse_w` | `0` | 分配低于此值（若需求更小则为需求）的 EVSE 得到 0 W（SuspendedEVSE），其份额分给其他 EVSE；`equal` 时后到的 EVSE 先被排除。不得超过 `shared_max_power_w` |
+| `thermal` | 无 | 温度降额（v0.8），默认关闭。整个充电桩一个温度：以时间常数 `time_constant_s`（600）趋向 `ambient_c`（25）+ `c_per_kw`（1.0 K/kW）x 总 kW，初值 `initial_c`（无 = 环境温度）。从 `derate_start_c`（60）到 `derate_end_c`（80），每个 EVSE 的 `max_power_w` 和 `shared_max_power_w` 线性降到 `derate_min_pct`（25）%。CSMS 配置时以 measurand `Temperature`（unit `Celsius`，location `Body`）上报温度：1.6 的 MeterValuesSampledData / AlignedData / StopTxn*Data 仅在有此模型时接受它；2.0.1 / 2.1 在 SampledDataCtrlr / AlignedDataCtrlr 的 measurand 变量 valuesList 中列出 |
 | `session.ev_model` | `compact-40kwh` | 插在 connector 上的 EV（预设或 `ev_models` 的 ID），或 `pool`：每笔交易从[车辆池](#vehicle-pool)中抽一台 |
 | `session.initial_soc` | `30.0` | 每次交易开始时的 SoC（%）；`pool` 时为未设 `initial_soc` 的 `ev_models` 条目的默认值 |
 | `session.target_soc` | `90.0` | 达到后 EV 不再接受功率（SuspendedEV） |
@@ -370,7 +375,8 @@ chargers:
 **DC（模型级别 L2）。** EV 接受 `max_dc_kw` x `dc_curve(SoC)`（上限为 `max_dc_current_a` x 电池电压与 EVSE 的
 `max_power_w`）；电池电压随 SoC 线性上升（`battery_voltage_v`）。计量值（1.6 / 2.0.1 / 2.1）：`Voltage` = 电池电压（无 EV
 充电时为 0 V）、`Current.Import` = P / V、`Power.Active.Import`、`SoC`，不分相（DC 忽略 `meter.phase_values`）。A 单位的
-Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生效。不模拟：同一充电桩多枪之间的功率分配、热降额、ISO 15118（不支持）。
+Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生效。DC 没有相，因此 `meter.phase_values` 不适用于 DC（按设计）。多枪功率分配用
+`shared_max_power_w`，温度降额用 `thermal`。不模拟：ISO 15118（不支持）。
 
 **不平衡负载。** 带 `phase_split` 的 EV 模型各相电流不同：分相的 `Current.Import`（2.1 还有 `Power.Active.Import`）按比例
 报告；A 单位限值（1.6 / 2.0.1 / 2.1 的总量）作用于负载最大的相。OCPP 2.1 的分相限值（`limit_L2` / `limit_L3`）按相生效：

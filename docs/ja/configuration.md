@@ -172,6 +172,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `suv-90kwh` | 90 kWh、11 kW、16 A、三相 | 1 | normal 40 ± 15、10〜80 % |
 | `phev-12kwh` | 12 kWh、3.2 kW、16 A、単相 | 1 | uniform 0〜40 % |
 | `van-75kwh` | 75 kWh、11 kW、16 A、三相、効率 0.88 | 1 | normal 30 ± 10、5〜70 % |
+| `phev-dc-20kwh` | 20 kWh、3.7 kW、16 A、単相。DC（CHAdeMO クラス）22 kW、60 A、300〜390 V | 0（既定プールでは選ばれません。`session.ev_model` か `ev_models` で指定） | uniform 0〜40 % |
 
 ## chargers
 
@@ -212,6 +213,10 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `grid_voltage_v` | `null` | 開始時の系統電圧（V）。`voltage_v` と同じ表し方（`line_to_line` なら線間。0 < 値 <= 1000）で、`null` = 公称の `voltage_v`。OCPP 2.1 の DER VoltWatt / VoltVar カーブはこれに対応し（x = `voltage_v` に対する %）、メーターの Voltage もこれに従います（電流・電力の換算は `voltage_v` のまま）。実行中はシナリオ操作 `set_voltage`、`POST /api/grid/voltage`、MCP ツール `set_voltage` で変更でき、`v` なし／`null` でこの値に戻ります。OCPP 1.6 / 2.0.1 では使いません |
 | `ramp_up_w_per_s` | なし | 模擬時間 1 秒あたりの電力の上昇幅（W）。なし = ステップ変化 |
 | `ramp_down_w_per_s` | なし | 電力の下降幅。なし = ステップ変化（制限値を下げると 1 tick 以内に反映） |
+| `shared_max_power_w` | なし | 充電器の全 EVSE / コネクタで共有する電力上限（W、v0.8、全 OCPP バージョン、AC / DC とも）。なし = 各 EVSE が自分の `max_power_w` まで引けます（従来どおり）。EVSE の要求電力は、この上限がない場合に引く電力（`max_power_w`、`available_power_w` チャネル、温度ディレーティング、Smart Charging 制限値や 2.1 の setpoint / LocalLoadBalancing、EV の受入電力）で、上限を `power_sharing` に従って分けます。メーター値は分配後の電力に従います。充電器全体の最大値（2.0.1 / 2.1 の evseId 0、1.6 の GetCompositeSchedule コネクタ 0）も制限します |
+| `power_sharing` | `equal` | `equal`：water-filling。各 EVSE が均等に分け、使わない分は他へ回します。`first_come`：先に電力を引き始めた EVSE が要求どおり受け取り、次の EVSE が残りを受け取ります |
+| `min_power_per_evse_w` | `0` | 配分がこの値（要求電力のほうが小さければ要求電力）未満になる EVSE は 0 W（SuspendedEVSE）になり、その分は他へ回ります。`equal` では後から来た EVSE から外れます。`shared_max_power_w` 以下 |
+| `thermal` | なし | 温度ディレーティング（v0.8）、既定はオフ。充電器全体で 1 つの温度が `ambient_c`（25）+ `c_per_kw`（1.0 K/kW）x 合計 kW に向かって時定数 `time_constant_s`（600）で変化します（初期値 `initial_c`、なし = 周囲温度）。`derate_start_c`（60）から `derate_end_c`（80）にかけて各 EVSE の `max_power_w` と `shared_max_power_w` が `derate_min_pct`（25）% まで直線的に下がります。CSMS が設定すれば温度を measurand `Temperature`（unit `Celsius`、location `Body`）で報告します。1.6 の MeterValuesSampledData / AlignedData / StopTxn*Data はこのモデルがあるときだけ受け付け、2.0.1 / 2.1 は SampledDataCtrlr / AlignedDataCtrlr の measurand 変数の valuesList に載せます |
 | `session.ev_model` | `compact-40kwh` | コネクターに接続する EV（プリセットまたは `ev_models` の ID）、または `pool`（トランザクションごとに[車両プール](#vehicle-pool)から選びます） |
 | `session.initial_soc` | `30.0` | 各トランザクション開始時の SoC（%）。`pool` では `initial_soc` のない `ev_models` エントリーの既定値 |
 | `session.target_soc` | `90.0` | この SoC に達すると EV は電力を受け付けなくなります（SuspendedEV） |
@@ -383,7 +388,8 @@ chargers:
 EVSE の `max_power_w` が上限）。バッテリー電圧は SoC に比例して上昇します（`battery_voltage_v`）。メーター値（1.6 / 2.0.1
 / 2.1）: `Voltage` = バッテリー電圧（充電中の EV がなければ 0 V）、`Current.Import` = P / V、`Power.Active.Import`、`SoC`。
 相ごとの値はありません（DC では `meter.phase_values` を無視）。A 単位の Smart Charging 制限はバッテリー電圧で W に換算
-（A x V）、W 単位はそのまま適用。モデル化しないもの: 充電器内のガン間の電力配分、熱によるディレーティング、ISO 15118（対応しません）。
+（A x V）、W 単位はそのまま適用。DC に相はないため `meter.phase_values` は DC に適用しません（仕様上の設計）。ガン間の電力配分は
+`shared_max_power_w`、温度ディレーティングは `thermal` で設定します。モデル化しないもの: ISO 15118（対応しません）。
 
 **不平衡負荷。** `phase_split` を持つ EV モデルは相ごとに異なる電流を流します。相ごとの `Current.Import`（2.1 では
 `Power.Active.Import` も）は比率に従い、A 単位の制限（1.6 / 2.0.1 / 2.1 の合計値）は最も負荷の大きい相に適用されます。

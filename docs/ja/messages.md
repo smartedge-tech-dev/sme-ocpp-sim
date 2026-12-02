@@ -476,4 +476,3 @@ Web UI（OCPP 2.1 の充電器のみ）では **カード決済** はコネク�
 | ISO 15118 / Plug & Charge（OCPP 経由の V2G、有償規格） | Get15118EVCertificate、GetCertificateStatus、GetCertificateChainStatus（2.1）、NotifyEVChargingNeeds、NotifyEVChargingSchedule、契約証明書、ISO 15118-20 の再ネゴシエーション。TriggerMessage の SignV2GCertificate / SignCombinedCertificate / SignV2G20Certificate（2.1）は `NotImplemented` | TC_A_12、TC_C_50 / 51 / 52、TC_K_53 / 55 / 57 / 58 / 59、TC_M_15 は対象外 |
 | TLS 1.2 未満 | セキュリティプロファイル 2 / 3 は TLS 1.2 以上のみ | TC_A_06 は対象外 |
 | FTP / SFTP によるファイル転送 | `maintenance.real_transfer` は HTTP(S) のみ。`ftp://` / `sftp://` の場所は失敗します（DownloadFailed / UploadFailure） | - |
-| DC のガン間電力配分、温度ディレーティング | DC の各 EVSE はそれぞれの `max_power_w` を持ちます | - |

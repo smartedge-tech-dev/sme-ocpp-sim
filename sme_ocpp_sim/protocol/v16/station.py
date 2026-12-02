@@ -246,6 +246,7 @@ from ..station import StationHost, VersionStation, copy_attrs, put_attrs
 from .adapter import Adapter16
 from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at
 from .config_store import ConfigStore
+from .config_keys import SUPPORTED_MEASURANDS, THERMAL_MEASURANDS
 from .enums import ChargePointErrorCode
 from .profiles import ChargingProfile, ChargingRateUnit, ClearStatus, InstalledProfile, ProfileStatus, ProfileStore
 from .state import ConnectorState, IllegalTransition
@@ -258,12 +259,21 @@ POWER = "Power.Active.Import"
 CURRENT = "Current.Import"
 VOLTAGE = "Voltage"
 SOC = "SoC"
+TEMPERATURE = "Temperature"
 
 POWER_DECIMALS = 1  # same resolution as the GetCompositeSchedule limits
 CURRENT_DECIMALS = 3
 SOC_DECIMALS = 1
 LOCATION = "Outlet"
 SOC_LOCATION = "EV"
+
+
+def temperature_samples(host: Any, measurands: Iterable[str]) -> List[d.Sample]:
+    """The charger temperature (option ``thermal``, v0.8) as measurand ``Temperature`` when it is configured."""
+    t = getattr(host, "temperature_c", None)
+    if t is None or TEMPERATURE not in measurands:
+        return []
+    return [d.Sample(TEMPERATURE, round(t, 1), "Celsius", location="Body")]
 
 #: The firmware steps 1.6 ``FirmwareStatus`` can report (M7).
 FIRMWARE_STATES = frozenset({d.FirmwareState.DOWNLOADING, d.FirmwareState.DOWNLOADED, d.FirmwareState.DOWNLOAD_FAILED,
@@ -419,6 +429,10 @@ class Station16(VersionStation):
         cfg = self.cfg = host.cfg
         self.ev, self.supply = host.ev, host.supply
         self.profiles = ProfileStore(cfg.connectors)
+        #: Local limits in W (v0.8, ``set_external_limit``), connector -> W; 0 = the whole charge point, which caps
+        #: every connector as well. OCPP 1.6 has no external-constraints profile and no message for them; §5.7 lets
+        #: GetCompositeSchedule take "possible local limits present in the Charge Point" into account.
+        self.local_limits: Dict[int, float] = {}
         self._adapter = Adapter16(strict=strict)
         #: CSR re-sending (v0.6): the running re-send task and whether a CertificateSigned came.
         self._csr_task: Optional[asyncio.Task] = None
@@ -441,7 +455,10 @@ class Station16(VersionStation):
             derived[SAMPLE_KEY] = str(cfg.meter_sample_interval_s)
         overrides = {k: v for k, v in derived.items() if k in names}
         overrides.update(cfg.config_keys)
-        self.store = ConfigStore(self._adapter.config_keys, overrides)
+        keys = self._adapter.config_keys
+        if cfg.thermal is not None:  # v0.8: the measurand lists also allow Temperature
+            keys = [replace(k, allowed=THERMAL_MEASURANDS) if k.allowed == SUPPORTED_MEASURANDS else k for k in keys]
+        self.store = ConfigStore(keys, overrides)
         #: SecurityProfile accepted by ChangeConfiguration, applied at the next Reset (A05).
         self._pending_profile: Optional[int] = None
         #: A SecurityProfile upgrade to 3 is in use (its client certificate is the connection identity).
@@ -1165,7 +1182,7 @@ class Station16(VersionStation):
                 out.append(d.Sample(name, self.supply.voltage_v, "V", location=LOCATION))
             elif name == SOC and r is not None:
                 out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
-        return self._faults(c).noisy(out)
+        return self._faults(c).noisy(out + temperature_samples(self.host, measurands))
 
     def _faults(self, c: _Conn) -> MeterFaults:
         return meter_faults(self._meter_faults, self.host, self.cfg.id, c.id)
@@ -1200,8 +1217,30 @@ class Station16(VersionStation):
         if tx is not None and (tx.energy_blocked or not c.plugged):
             return 0.0  # invalid id without StopTransactionOnInvalidId / cable unplugged at the EV side
         phases, volts = self._basis(c.id)
-        return limit_at(self.profiles, c.id, self.host.clock(), transactions=self._transactions(),
-                        number_phases=phases, voltage=volts)
+        lim = limit_at(self.profiles, c.id, self.host.clock(), transactions=self._transactions(),
+                       number_phases=phases, voltage=volts)
+        local = self._local_limit_w(c.id)
+        return local if lim is None else lim if local is None else min(lim, local)
+
+    def _local_limit_w(self, connector_id: int) -> Optional[float]:
+        """The local limit of a connector (its own and the charge point's), ``None`` = none."""
+        vals = [self.local_limits[k] for k in {0, connector_id} if k in self.local_limits]
+        return min(vals) if vals else None
+
+    async def set_external_limit(self, connector: int, limit_w: Optional[float]) -> None:
+        """OCPP 1.6 (v0.8): a local limit of ``connector`` (0 = the charge point) in W, ``None`` = remove it. 1.6 has
+        no external-constraints profile and no NotifyChargingLimit / ClearedChargingLimit, so nothing is sent: the
+        limit caps the power and shows in GetCompositeSchedule (§5.7 local limits)."""
+        if not 0 <= connector <= self.connector_count:
+            raise ValueError(f"no connector {connector} (0..{self.connector_count})")
+        if limit_w is not None and limit_w < 0:
+            raise ValueError(f"limit_w {limit_w}: must be >= 0")
+        self.settle()
+        if limit_w is None:
+            self.local_limits.pop(connector, None)
+        else:
+            self.local_limits[connector] = float(limit_w)
+        self.tick()
 
     def _basis(self, connector_id: int) -> Tuple[int, float]:
         """``(phases, volts)`` that turn an A limit into W: the charging EV's (:func:`power.limit_basis`: DC = the
@@ -1221,7 +1260,7 @@ class Station16(VersionStation):
         now = self.host.monotonic()
         if c.pw is not None and not self.host.paused:  # paused: frozen, the interval just restarts (no catch-up)
             dt = max(0.0, now - c.last_mono) if c.last_mono is not None else 0.0
-            c.pw = self.host.step_power(c.pw, dt, self._limit_w(c), c.vehicle)
+            c.pw = self.host.step_power(c.pw, dt, self._limit_w(c), c.vehicle, evse=c.id)
             c.meter_wh = c.pw.energy_wh
         c.last_mono = now
 
@@ -1542,7 +1581,15 @@ class Station16(VersionStation):
         phases, volts = self._basis(cmd.evse_id)
         sched = composite_schedule(self.profiles, cmd.evse_id, now, cmd.duration, cmd.unit,
                                    transactions=self._transactions(), number_phases=phases, voltage=volts)
-        max_w = self.cfg.max_power_w * (self.connector_count if cmd.evse_id == 0 else 1)
+        if cmd.evse_id == 0:  # local limits (v0.8, §5.7): the charge point's, and the sum of the connectors'
+            per = [min(self.cfg.max_power_w, self._local_limit_w(i) if self._local_limit_w(i) is not None
+                       else self.cfg.max_power_w) for i in range(1, self.connector_count + 1)]
+            max_w = sum(per) if 0 not in self.local_limits else min(sum(per), self.local_limits[0])
+        else:
+            local = self._local_limit_w(cmd.evse_id)
+            max_w = self.cfg.max_power_w if local is None else min(self.cfg.max_power_w, local)
+        if self.cfg.shared_max_power_w is not None and cmd.evse_id == 0:
+            max_w = min(max_w, self.cfg.shared_max_power_w)
 
         def cap(p: CompositePeriod) -> CompositePeriod:
             # The hardware maximum caps every period and stands for "no limit" (see the module docstring).

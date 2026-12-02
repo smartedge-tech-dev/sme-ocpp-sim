@@ -434,8 +434,9 @@ def cache_token(engine: OcppEngine, cid: str, id_tag: str, status: Optional[str]
 async def external_limit(engine: OcppEngine, cid: str, connector: int = 1,
                          limit_w: Optional[float] = None) -> Dict[str, Any]:
     """Set (``limit_w`` in W) or release (``None``) an external (EMS) charging limit on EVSE ``connector`` (0 = the
-    station), as the external control system of the test station would; 2.0.1 / 2.1 only. The station sends
-    NotifyChargingLimit / ClearedChargingLimit (and ChargingRateChanged for an affected transaction)."""
+    station), as the external control system of the test station would. 2.0.1 / 2.1 send NotifyChargingLimit /
+    ClearedChargingLimit (and ChargingRateChanged for an affected transaction); 1.6 applies it as a local limit
+    (GetCompositeSchedule, §5.7) without a message."""
     rt = runtime(engine, cid)
     try:
         await rt.set_external_limit(connector, limit_w)

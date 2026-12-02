@@ -184,5 +184,8 @@ PRESETS: Dict[str, EvModel] = {
         EvModel("phev-12kwh", capacity_kwh=12, max_ac_w=3200, max_current_a=16, phases=1),
         EvModel("van-75kwh", capacity_kwh=75, max_ac_w=11000, max_current_a=16, phases=3, efficiency=0.88,
                 max_dc_w=50000),
+        # a DC-capable PHEV class (CHAdeMO inlet, v0.8): small 350 V-class pack, DC limited by power and current
+        EvModel("phev-dc-20kwh", capacity_kwh=20, max_ac_w=3700, max_current_a=16, phases=1, max_dc_w=22000,
+                max_dc_current_a=60, battery_voltage_v=(300.0, 390.0)),
     )
 }
