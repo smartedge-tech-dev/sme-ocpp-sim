@@ -53,6 +53,8 @@ Shell.addStrings("en", {
   "detail.evse": "EVSE {n}",
   "detail.in_use_by": "connector {n} in use",
   "detail.plugged": "plugged in",
+  "detail.cable_locked": "cable locked",
+  "detail.cable_unlocked": "cable unlocked",
   "detail.error_code": "Error code",
   "detail.id_tag": "Id tag",
   "detail.transaction": "Transaction",

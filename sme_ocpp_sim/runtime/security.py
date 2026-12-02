@@ -512,3 +512,23 @@ class Security:
             "events": [{"type": e.kind.value, "timestamp": e.timestamp.isoformat(), "tech_info": e.tech_info}
                        for e in (self.events[i] for i in range(max(0, n - 5), n))],
         }
+
+
+def signed_by_current(pem: str, current: Any) -> bool:
+    """M05.FR.10 (2.0.1) / WP M05.FR.09 (1.6): ``pem`` is exactly one certificate, ``current`` itself or directly
+    issued (signed) by it (``current``: an ``x509.Certificate``)."""
+    from cryptography import x509
+    from cryptography.exceptions import InvalidSignature
+    try:
+        certs = x509.load_pem_x509_certificates(pem.encode("ascii"))
+    except (ValueError, UnicodeEncodeError):
+        return False
+    if len(certs) != 1:
+        return False
+    if certs[0] == current:
+        return True
+    try:
+        certs[0].verify_directly_issued_by(current)
+    except (ValueError, TypeError, InvalidSignature):
+        return False
+    return True

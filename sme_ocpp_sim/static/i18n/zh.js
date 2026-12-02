@@ -53,6 +53,8 @@ Shell.addStrings("zh", {
   "detail.evse": "EVSE {n}",
   "detail.in_use_by": "枪 {n} 使用中",
   "detail.plugged": "已插枪",
+  "detail.cable_locked": "线缆已锁定",
+  "detail.cable_unlocked": "线缆未锁定",
   "detail.error_code": "错误码",
   "detail.id_tag": "ID 标签",
   "detail.transaction": "交易",
