@@ -22,16 +22,16 @@ from PyInstaller.utils.hooks import collect_submodules
 root = os.path.abspath(os.path.join(SPECPATH, ".."))
 
 # Full license texts (THIRD-PARTY-LICENSES.txt, not committed) of everything the exe bundles: this
-# package and its requirement closure in the build environment, paramiko and its requirements when the
-# sftp extra is installed (the generator does not follow the extras of --dist), the PyInstaller bootloader
+# package and its requirement closure in the build environment (with the sftp extra, paramiko and its
+# requirements, when it is installed), the PyInstaller bootloader
 # and CPython (incl. OpenSSL / libffi ... of the Windows build). Regenerated on every build so it never lags
 # behind the dependencies (see sme-sim-common templates/CHECKLIST.md section 4). release.yml runs the same command.
 has_sftp = importlib.util.find_spec("paramiko") is not None
 third_party_licenses = os.path.join(root, "build", "third-party", "THIRD-PARTY-LICENSES.txt")
 subprocess.run(
-    [sys.executable, "-m", "sme_sim_common.third_party_licenses", "--dist", "sme-ocpp-sim"]
-    + (["--dist", "paramiko"] if has_sftp else [])
-    + ["--extra-dist", "pyinstaller", "-o", third_party_licenses],
+    [sys.executable, "-m", "sme_sim_common.third_party_licenses",
+     "--dist", "sme-ocpp-sim[sftp]" if has_sftp else "sme-ocpp-sim",
+     "--extra-dist", "pyinstaller", "-o", third_party_licenses],
     check=True,
 )
 if not os.path.isfile(third_party_licenses):

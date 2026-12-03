@@ -17,7 +17,7 @@ distribution when it is built:
   - pip / PyPI:    the wheel and sdist carry LICENSE and THIRD-PARTY-NOTICES; the dependencies are
                    installed by pip as separate packages, each with its own license files. Run
                    `python -m sme_sim_common.third_party_licenses --dist sme-ocpp-sim -o THIRD-PARTY-LICENSES.txt`
-                   (add `--dist paramiko` with the sftp extra) to collect them for your environment.
+                   (`--dist "sme-ocpp-sim[sftp]"` with the sftp extra) to collect them for your environment.
 
 
 What each distribution contains
