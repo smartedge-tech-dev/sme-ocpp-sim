@@ -2,6 +2,10 @@
 # on ghcr.io (+ offline image archives attached to the release). PyPI is published manually (as the sibling
 # simulators): run this workflow from the v* tag with publish_pypi=true.
 # Every publishing job first checks that sme_ocpp_sim.__version__ equals the tag without its leading "v".
+# License files (see sme-sim-common templates/CHECKLIST.md section 4): LICENSE and THIRD-PARTY-NOTICES (repo
+# root, committed) plus THIRD-PARTY-LICENSES.txt (full texts, generated at build time with
+# `python -m sme_sim_common.third_party_licenses`, not committed) are bundled into the exe and attached to the
+# release; the Docker image generates its own copy in the builder stage (see Dockerfile).
 # PyPI trusted publishing trusts exactly this workflow file name (release.yml) and the environment name
 # (pypi). Keep both names, and register them on PyPI before the first tag
 # (see sme-sim-common templates/CHECKLIST.md section 5).
@@ -43,6 +47,9 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install ".[sftp]" pyinstaller  # sftp: paramiko is bundled in the exe
+      # Full license texts of what the exe bundles (with the sftp extra: paramiko and its requirements). The spec
+      # runs the same command again (harmless); the explicit step makes a generator failure visible on its own.
+      - run: python -m sme_sim_common.third_party_licenses --dist "sme-ocpp-sim[sftp]" --extra-dist pyinstaller -o build/third-party/THIRD-PARTY-LICENSES.txt
       - run: pyinstaller packaging/sme-ocpp-sim.spec --noconfirm
       - name: Smoke test the exe
         shell: bash
@@ -52,7 +59,10 @@ jobs:
           echo "$out" | grep -qF "${GITHUB_REF_NAME#v}"
       - name: Rename artifact with version
         shell: bash
-        run: mv dist/sme-ocpp-sim.exe "dist/sme-ocpp-sim-${GITHUB_REF_NAME}-windows.exe"
+        run: |
+          mv dist/sme-ocpp-sim.exe "dist/sme-ocpp-sim-${GITHUB_REF_NAME}-windows.exe"
+          cp LICENSE THIRD-PARTY-NOTICES dist/
+          cp build/third-party/THIRD-PARTY-LICENSES.txt "dist/sme-ocpp-sim-${GITHUB_REF_NAME}-THIRD-PARTY-LICENSES-windows.txt"
       - name: Extract release notes from CHANGELOG.md
         id: notes
         shell: bash
@@ -72,7 +82,9 @@ jobs:
         with:
           files: |
             dist/sme-ocpp-sim-*-windows.exe
-            THIRD-PARTY-NOTICES
+            dist/sme-ocpp-sim-*-THIRD-PARTY-LICENSES-windows.txt
+            dist/LICENSE
+            dist/THIRD-PARTY-NOTICES
           body_path: ${{ steps.notes.outputs.found == 'true' && 'release-notes.md' || '' }}
           generate_release_notes: ${{ steps.notes.outputs.found != 'true' }}
 

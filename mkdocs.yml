@@ -3,6 +3,7 @@ site_url: https://smartedge-tech-dev.github.io/sme-ocpp-sim/
 site_description: Free, open-source OCPP charging station (charge point) simulator for OCPP 1.6J, 2.0.1 and 2.1 with a live web UI, for Windows, Linux and Docker. Test a CSMS or EMS, including Smart Charging, without real EV chargers.
 repo_url: https://github.com/smartedge-tech-dev/sme-ocpp-sim
 repo_name: smartedge-tech-dev/sme-ocpp-sim
+copyright: "&copy; 2026 smartedge-tech.com · MIT License"
 docs_dir: docs
 
 theme:

@@ -1,17 +1,17 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sme-ocpp-sim"
 dynamic = ["version"]
-description = "Free, open-source OCPP charging station (charge point) simulator for OCPP 1.6J and 2.0.1 with a live web UI, for Windows, Linux and Docker. Test a CSMS or EMS, including Smart Charging, without real EV chargers."
+description = "Free, open-source OCPP charging station (charge point) simulator for OCPP 1.6J, 2.0.1 and 2.1 with a live web UI, for Windows, Linux and Docker. Test a CSMS or EMS, including Smart Charging, without real EV chargers."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES"]
 requires-python = ">=3.11"
 keywords = ["simulator", "ocpp", "ocpp16", "ev-charging", "charge-point", "csms", "smart-charging", "ocpp201", "ocpp-simulator", "charging-station", "emulator"]
 classifiers = [
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
@@ -21,7 +21,7 @@ dependencies = [
   # [xlsx] = openpyxl for the Excel import / export of the charger list (v0.2 M10); 1.2.1+ quotes formula-like
   # texts on export and caps import size / rows. [mcp] = the official mcp SDK for the POST /mcp endpoint (v0.2.2).
   # 1.5.1+: layout-preserving config save (merge_yaml_text with normalize) and located config errors.
-  "sme-sim-common[xlsx,mcp]==2.0.0",
+  "sme-sim-common[xlsx,mcp]==2.0.1",
   "fastapi>=0.110",
   "uvicorn[standard]",
   "pydantic>=2",
@@ -75,7 +75,6 @@ packages = [
   "sme_ocpp_sim.scenarios",
 ]
 package-dir = { "sme_ocpp_sim.configs" = "configs", "sme_ocpp_sim.scenarios" = "scenarios" }
-license-files = ["LICENSE", "THIRD-PARTY-NOTICES"]
 
 [tool.setuptools.package-data]
 sme_ocpp_sim = ["static/**/*", "schemas/**/*.json"]

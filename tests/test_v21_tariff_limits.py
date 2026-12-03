@@ -274,6 +274,8 @@ def test_availability_report_switch(mode, status, event):
                 await _until(lambda: csms.connected("CP1") and csms.sessions["CP1"].boot_status == "Accepted")
                 await rt.plug(1)
                 await _until(lambda: csms.sessions["CP1"].statuses.get("1/1", {}).get("status") == "Occupied")
+                if event:   # in "both" mode the NotifyEvent may arrive after the StatusNotification set Occupied
+                    await _until(lambda: _payloads(csms, v, "NotifyEvent"))
                 events = _payloads(csms, v, "NotifyEvent")
                 assert bool(_payloads(csms, v, "StatusNotification")) is status
                 assert bool(events) is event

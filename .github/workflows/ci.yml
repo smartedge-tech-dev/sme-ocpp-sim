@@ -141,3 +141,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t sme-ocpp-sim:ci .
       - run: docker run --rm sme-ocpp-sim:ci sme-ocpp-sim --version
+      - name: License files are in the image
+        run: docker run --rm sme-ocpp-sim:ci sh -c 'test -s /app/LICENSE && test -s /app/THIRD-PARTY-NOTICES && grep -q "^uvloop " /app/THIRD-PARTY-LICENSES.txt && grep -q "^Python 3.*(PSF-2.0)" /app/THIRD-PARTY-LICENSES.txt'

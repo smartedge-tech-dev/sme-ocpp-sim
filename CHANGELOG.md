@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [0.8.0] - 2026-12-03
 
-Built on sme-sim-common 2.0.0: config saves keep the file's layout, config errors name their line, and undo
+Built on sme-sim-common 2.0.1: config saves keep the file's layout, config errors name their line, and undo
 gives deleted chargers back as written. The Web UI gets a behavior editor. Chargers get DC power sharing and
 thermal derating, and the remaining OCPP 2.0.1 / 2.1 gaps are closed: device model, reconnect without
 BootNotification, network profile slots, cable lock and Reset retries. Firmware and log transfers (`maintenance.real_transfer`)
@@ -105,7 +105,18 @@ case and every supported 2.0.1 case.
 
 ### Changed
 
-- Requires sme-sim-common **==2.0.0** (an exact pin instead of a range; accepted on its release candidates, #138).
+- **Copyright holder** is now smartedge-tech.com: `LICENSE`, the Web UI footer and About dialog (the
+  sme-sim-common 2.0.1 default), and the documentation site footer (#140).
+- **Third-party license files** follow the scheme shared by the SME simulators (sme-sim-common 2.0.1):
+  `THIRD-PARTY-NOTICES` is now a short summary (dependency table, Python, PyInstaller bootloader, Docker base
+  image, OCPP 2.1 schemas), and the full license texts with the copyright notices, including the license of
+  the embedded Python runtime (with OpenSSL, libffi, ...), are in `THIRD-PARTY-LICENSES.txt`, generated when
+  the Windows executable and the Docker image are built. The executable, each GitHub release and the Docker
+  image (`/app`) carry `LICENSE`, `THIRD-PARTY-NOTICES` and `THIRD-PARTY-LICENSES.txt`. The license page now says that the OCPP 2.1 JSON schemas are bundled
+  (CC BY-ND 4.0) and only the 1.6 / 2.0.1 ones are not (#141).
+- Package metadata: SPDX license expression (`license = "MIT"`, `license-files` in `[project]`, setuptools >= 77;
+  removes the setuptools deprecation warning), and the PyPI summary names OCPP 2.1.
+- Requires sme-sim-common **==2.0.1** (an exact pin instead of a range; accepted on its release candidates, #138, #140).
   User-visible changes:
   - **Layout-preserving save**: saving the configuration (File > Save, `POST /api/config/save`) and every
     regenerated config text (device edits, undo, imports, a masked `PUT /api/config`) merge the configuration
