@@ -114,6 +114,8 @@ case and every supported 2.0.1 case.
   the Windows executable and the Docker image are built. The executable, each GitHub release and the Docker
   image (`/app`) carry `LICENSE`, `THIRD-PARTY-NOTICES` and `THIRD-PARTY-LICENSES.txt`. The license page now says that the OCPP 2.1 JSON schemas are bundled
   (CC BY-ND 4.0) and only the 1.6 / 2.0.1 ones are not (#141).
+- Package metadata: SPDX license expression (`license = "MIT"`, `license-files` in `[project]`, setuptools >= 77;
+  removes the setuptools deprecation warning), and the PyPI summary names OCPP 2.1.
 - Requires sme-sim-common **==2.0.1** (an exact pin instead of a range; accepted on its release candidates, #138, #140).
   User-visible changes:
   - **Layout-preserving save**: saving the configuration (File > Save, `POST /api/config/save`) and every
