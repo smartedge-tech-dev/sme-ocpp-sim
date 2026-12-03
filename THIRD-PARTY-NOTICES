@@ -73,7 +73,7 @@ invoke               BSD-2-Clause   https://github.com/pyinvoke/invoke
 paramiko is used unmodified as a separate library. To satisfy LGPL-2.1 section 6, the complete
 source of OCPPSim (MIT) and its PyInstaller build file (packaging/sme-ocpp-sim.spec) are public,
 so the executable can be rebuilt with a modified paramiko; paramiko's source is available at
-its home page and on PyPI. The LGPL-2.1 text ships in paramiko's *.dist-info directory.
+its home page and on PyPI. The full LGPL-2.1 text is included below.
 
 Platform-specific (installed only on some platforms)
 ----------------------------------------------------
@@ -88,9 +88,14 @@ pywin32              PSF-2.0 (+ BSD, MIT)    Windows (via mcp); https://github.c
 Runtime environment
 -------------------
 
-Python               PSF-2.0                 Bundled in the Windows executable; the base of the
-                                             Docker image (python:3.12-slim, Debian packages under
-                                             their own licenses, see /usr/share/doc/*/copyright).
+Python               PSF-2.0                 Bundled in the Windows executable. Its license, with the
+                                             notices of the libraries the Windows CPython build bundles
+                                             (OpenSSL, libffi, zlib, ...), is the build Python's
+                                             LICENSE.txt: inside the exe as licenses/python/LICENSE.txt
+                                             and the release asset PYTHON-LICENSE.txt. The base of the
+                                             Docker image (python:3.12-slim: /usr/local/lib/python3.12/
+                                             LICENSE.txt; Debian packages under their own licenses, see
+                                             /usr/share/doc/*/copyright).
 PyInstaller          GPL-2.0-or-later        Windows executable only: its bootloader and runtime hooks
                      WITH Bootloader-        are embedded in the exe. The bootloader exception allows
                      exception               distributing programs built with it under any license.

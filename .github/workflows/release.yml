@@ -53,6 +53,9 @@ jobs:
       - name: Rename artifact with version
         shell: bash
         run: mv dist/sme-ocpp-sim.exe "dist/sme-ocpp-sim-${GITHUB_REF_NAME}-windows.exe"
+      - name: Copy the CPython license embedded in the exe
+        shell: bash
+        run: cp "$(python -c 'import os, sys; print(os.path.join(sys.base_prefix, "LICENSE.txt"))')" PYTHON-LICENSE.txt
       - name: Extract release notes from CHANGELOG.md
         id: notes
         shell: bash
@@ -73,6 +76,7 @@ jobs:
           files: |
             dist/sme-ocpp-sim-*-windows.exe
             THIRD-PARTY-NOTICES
+            PYTHON-LICENSE.txt
           body_path: ${{ steps.notes.outputs.found == 'true' && 'release-notes.md' || '' }}
           generate_release_notes: ${{ steps.notes.outputs.found != 'true' }}
 

@@ -15,6 +15,7 @@
 # is installed in the build environment, which `pip install .` guarantees. Do NOT list it here.
 import importlib.util
 import os
+import sys
 from PyInstaller.utils.hooks import collect_submodules
 
 root = os.path.abspath(os.path.join(SPECPATH, ".."))
@@ -31,7 +32,12 @@ datas = [
     (os.path.join(root, "scenarios"), "scenarios"),
     (os.path.join(root, "LICENSE"), "."),
     (os.path.join(root, "THIRD-PARTY-NOTICES"), "."),
+    # License of the embedded CPython runtime, with the notices of the libraries the Windows build bundles
+    # (OpenSSL, libffi, ...). THIRD-PARTY-NOTICES points here; release.yml also uploads it as PYTHON-LICENSE.txt.
+    (os.path.join(sys.base_prefix, "LICENSE.txt"), "licenses/python"),
 ]
+if not os.path.isfile(datas[-1][0]):
+    raise SystemExit(f"CPython license not found: {datas[-1][0]}")
 
 a = Analysis(
     [os.path.join(root, "packaging", "entry.py")],
