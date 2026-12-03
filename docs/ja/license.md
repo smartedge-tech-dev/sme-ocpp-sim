@@ -1,10 +1,11 @@
 # ライセンス
 
 SME OCPPSim は [MIT ライセンス](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/LICENSE) で公開しています。
-サードパーティのコンポーネント、その著作権表示とライセンス全文は
+サードパーティのコンポーネントとそのライセンスの概要は
 [THIRD-PARTY-NOTICES](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/THIRD-PARTY-NOTICES) に記載しています。
-このファイルは Windows 実行ファイルにも同梱し、各リリースにも添付しています。実行ファイルに組み込んだ Python
-ランタイムのライセンスは、各リリースに `PYTHON-LICENSE.txt` として添付しています。
+著作権表示を含むライセンス全文（実行ファイルに組み込んだ Python ランタイムのライセンスを含む）は
+`THIRD-PARTY-LICENSES.txt` にあり、Windows 実行ファイルと Docker イメージのビルド時に生成します。実行ファイル、
+各 GitHub リリース、Docker イメージ（`/app`）には `LICENSE`、`THIRD-PARTY-NOTICES`、`THIRD-PARTY-LICENSES.txt` を含めています。
 
 ## OCPP
 

@@ -1,10 +1,12 @@
 # License
 
 SME OCPPSim is released under the [MIT License](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/LICENSE).
-Third-party components, their copyright notices and full license texts are in
-[THIRD-PARTY-NOTICES](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/THIRD-PARTY-NOTICES),
-which is also inside the Windows executable and attached to each release. The license of the Python runtime
-embedded in the executable is attached to each release as `PYTHON-LICENSE.txt`.
+The third-party components and their licenses are summarized in
+[THIRD-PARTY-NOTICES](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/THIRD-PARTY-NOTICES).
+Their full license texts, with the copyright notices (including the license of the Python runtime embedded in
+the executable), are in `THIRD-PARTY-LICENSES.txt`, which is generated when the Windows executable and the
+Docker image are built. The executable, each GitHub release and the Docker image (`/app`) carry `LICENSE`,
+`THIRD-PARTY-NOTICES` and `THIRD-PARTY-LICENSES.txt`.
 
 ## OCPP
 

@@ -1,9 +1,10 @@
 # 许可证
 
 SME OCPPSim 以 [MIT 许可证](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/LICENSE) 发布。
-第三方组件及其版权声明和许可证全文见 [THIRD-PARTY-NOTICES](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/THIRD-PARTY-NOTICES)。
-该文件也打包在 Windows 可执行文件里，并随每个发布版本附带。可执行文件内嵌的 Python 运行时的许可证，以
-`PYTHON-LICENSE.txt` 随每个发布版本附带。
+第三方组件及其许可证的概要见 [THIRD-PARTY-NOTICES](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/THIRD-PARTY-NOTICES)。
+含版权声明的许可证全文（包括可执行文件内嵌的 Python 运行时的许可证）在 `THIRD-PARTY-LICENSES.txt` 中，
+该文件在构建 Windows 可执行文件和 Docker 镜像时生成。可执行文件、每个 GitHub 发布版本和 Docker 镜像（`/app`）
+都带有 `LICENSE`、`THIRD-PARTY-NOTICES` 和 `THIRD-PARTY-LICENSES.txt`。
 
 ## OCPP
 

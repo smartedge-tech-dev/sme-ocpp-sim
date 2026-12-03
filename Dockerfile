@@ -16,6 +16,10 @@ COPY configs /src/configs
 COPY scenarios /src/scenarios
 RUN pip install --prefix=/install /src
 
+# Full license texts (THIRD-PARTY-LICENSES.txt) of what this image ships, generated for this architecture
+# from the /install tree: the package, its requirement closure (uvloop etc. on Linux) and the CPython license
+RUN PYTHONPATH="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib", vars={"base": "/install"}))')"     python -m sme_sim_common.third_party_licenses --dist sme-ocpp-sim --prefix /install         -o /licenses/THIRD-PARTY-LICENSES.txt
+
 
 FROM python:3.12-slim
 
@@ -32,7 +36,10 @@ COPY --from=builder /install /usr/local
 
 WORKDIR /app
 COPY configs ./configs
-COPY THIRD-PARTY-NOTICES LICENSE ./
+# MIT license, third-party notices (summary) and full license texts: /app/LICENSE, /app/THIRD-PARTY-NOTICES,
+# /app/THIRD-PARTY-LICENSES.txt
+COPY LICENSE THIRD-PARTY-NOTICES ./
+COPY --from=builder /licenses/THIRD-PARTY-LICENSES.txt ./
 
 # Run as an unprivileged user
 RUN useradd --create-home --uid 10001 sim && chown -R sim /app

@@ -107,9 +107,12 @@ case and every supported 2.0.1 case.
 
 - **Copyright holder** is now smartedge-tech.com: `LICENSE`, the Web UI footer and About dialog (the
   sme-sim-common 2.0.1 default), and the documentation site footer (#140).
-- The Windows executable also contains the license of its embedded Python runtime (with the notices of the
-  libraries that build bundles, such as OpenSSL and libffi) as `licenses/python/LICENSE.txt`, and each release
-  attaches it as `PYTHON-LICENSE.txt`. The license page now says that the OCPP 2.1 JSON schemas are bundled
+- **Third-party license files** follow the scheme shared by the SME simulators (sme-sim-common 2.0.1):
+  `THIRD-PARTY-NOTICES` is now a short summary (dependency table, Python, PyInstaller bootloader, Docker base
+  image, OCPP 2.1 schemas), and the full license texts with the copyright notices, including the license of
+  the embedded Python runtime (with OpenSSL, libffi, ...), are in `THIRD-PARTY-LICENSES.txt`, generated when
+  the Windows executable and the Docker image are built. The executable, each GitHub release and the Docker
+  image (`/app`) carry `LICENSE`, `THIRD-PARTY-NOTICES` and `THIRD-PARTY-LICENSES.txt`. The license page now says that the OCPP 2.1 JSON schemas are bundled
   (CC BY-ND 4.0) and only the 1.6 / 2.0.1 ones are not (#141).
 - Requires sme-sim-common **==2.0.1** (an exact pin instead of a range; accepted on its release candidates, #138, #140).
   User-visible changes:
