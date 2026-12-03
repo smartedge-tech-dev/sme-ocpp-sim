@@ -89,6 +89,8 @@ def test_standard_names_are_the_ocpp_library_names():
         if v.component in physical:
             assert v.variable in physical[v.component], v.label()
             continue
+        if v.label() == "ChargingStation.Fallback":  # v0.8: B07.FR.09 names it; the library's list lacks it
+            continue
         assert v.component in components
         if v.component == "EVSE":
             assert v.variable in {x.value for x in enums.EVSEVariableName}
@@ -199,7 +201,10 @@ def test_set_write_only_and_reboot_required():
     r = _set(model, "SecurityCtrlr", "BasicAuthPassword", "x" * 20)
     assert r.attribute_status.value == "Accepted"  # A01: the station reconnects with it (not RebootRequired)
     r = _set(model, "VendorCtrlr", "Mode2", "FALSE")
-    assert r.attribute_status.value == "RebootRequired" and model.lookup("VendorCtrlr", "Mode2").value() == "false"
+    old = model.lookup("VendorCtrlr", "Mode2").value()
+    assert r.attribute_status.value == "RebootRequired" and old != "false"  # v0.8: applied at the reboot
+    model.apply_pending()
+    assert model.lookup("VendorCtrlr", "Mode2").value() == "false"
     # An invalid value is still Rejected, not RebootRequired.
     r = _set(model, "SecurityCtrlr", "BasicAuthPassword", "short")
     assert r.attribute_status.value == "Rejected" and _reason(r) == "OutOfRange"
@@ -261,7 +266,9 @@ def test_report_bases():
     assert conf and all(r.variable_attribute[0].mutability is not MutabilityEnumType.read_only for r in conf)
     assert len(conf) < len(full)
     summary = {(r.component.name, r.variable.name) for r in model.report(ReportBaseEnumType.summary_inventory)}
-    assert summary == {("ChargingStation", "AvailabilityState"), ("EVSE", "AvailabilityState"), ("VendorCtrlr", "Mode")}
+    assert summary == {("ChargingStation", "AvailabilityState"), ("EVSE", "AvailabilityState"), ("VendorCtrlr", "Mode"),
+                       ("ChargingStation", "Problem"), ("ChargingStation", "Tripped"),
+                       ("ChargingStation", "Overload"), ("ChargingStation", "Fallback"), ("EVSE", "Problem")}
     by_name = {(r.component.name, r.variable.name, r.variable.instance): r for r in full}
     mode = by_name[("VendorCtrlr", "Mode", None)]
     assert [(a.type.value, a.value) for a in mode.variable_attribute] == [("Actual", "Eco"), ("Target", "Fast")]

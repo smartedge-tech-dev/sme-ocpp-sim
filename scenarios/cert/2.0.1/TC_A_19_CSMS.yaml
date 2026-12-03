@@ -8,6 +8,10 @@ name: TC_A_19_CSMS
 description: 'OCPP 2.0.1 CSMS pre-check (security): Upgrade security profile. OCPPSim''s own steps, not an OCA test.'
 params:
   cp: CP1
+  security_profile: ''
+  csms_url: ''
+  password: ''
+  ca_file: ''
   reply_within: 30s
   operator_within: 10m
   refuse_within: 30s
@@ -15,6 +19,13 @@ tracks:
 - name: precheck
   charger: ${cp}
   steps:
+  # the station settings of the case (empty = keep the charger's own)
+  - do: set_connection
+    connection:
+      security_profile: ${security_profile}
+      csms_url: ${csms_url}
+      password: ${password}
+      ca_file: ${ca_file}
   - expect:
       state:
         online: true

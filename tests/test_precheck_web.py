@@ -73,7 +73,7 @@ def test_listing_and_diagram(app):
     assert [s["name"] for s in suites] == ["cert/1.6", "cert/2.0.1"]
     assert suites[0]["params"]["cp"] == "CP1" and "operator_within" in suites[0]["params"]
     cases = c.get("/api/precheck/cases", params={"suite": SUITE}).json()
-    assert {"covered", "partial"} <= {x["status"] for x in cases["cases"]} and "core" in cases["profiles"]
+    assert {x["status"] for x in cases["cases"]} == {"covered"} and "core" in cases["profiles"]   # 1.6: 77 covered (v0.8)
     assert c.get("/api/precheck/cases", params={"suite": "cert/9"}).status_code == 404
     d = c.get("/api/precheck/diagram", params={"suite": SUITE, "case": REMOTE_STOP}).json()
     root = ET.fromstring(d["svg"])
@@ -161,9 +161,11 @@ def test_mode_switch_and_bad_input(app):
     c, _ = app
     assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": ["TC_NOPE_CSMS"]}).status_code == 404
     assert c.post("/api/precheck/run", json={"suite": SUITE, "mode": "fast"}).status_code == 400
-    partial = [x["id"] for x in c.get("/api/precheck/cases", params={"suite": SUITE}).json()["cases"]
-               if x["status"] == "partial"][:1]
-    assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": partial}).status_code == 400
+    # only covered cases run: cert/1.6 has no other since v0.8, so take a not supported 2.0.1 one (TC_A_06_CSMS ...)
+    other = [x["id"] for x in c.get("/api/precheck/cases", params={"suite": "cert/2.0.1"}).json()["cases"]
+             if x["status"] != "covered"][:1]
+    assert other
+    assert c.post("/api/precheck/run", json={"suite": "cert/2.0.1", "cases": other}).status_code == 400
     assert c.post("/api/precheck/run", json={"suite": SUITE, "cases": [BOOT], "mode": "step"}).status_code == 200
     _until(c, lambda s: s["waiting"])
     assert c.post("/api/precheck/mode", json={"mode": "auto"}).json()["mode"] == "auto"
@@ -1065,3 +1067,82 @@ def test_engine_stop_aborts_a_running_precheck(tmp_path):
         run = engine.precheck
     # leaving the client stops the engine (lifespan): the paused pre-check ends as aborted
     assert run.done and run.cases[BOOT]["result"] == "aborted"
+
+
+def test_16_restore_rolls_back_the_persisted_config_keys(app):
+    """v0.8 persistence: a ChangeConfiguration value kept in ``config_keys`` goes back with the live value, so
+    the run leaves the config as it was (not unsaved); AuthorizationKey (``password``) is not rolled back."""
+    from sme_ocpp_sim.protocol.base import SetConfig
+
+    c, engine = app
+    st = _online_station(engine)
+
+    def go():
+        state = st.save_state()
+        before = dict(st.host.cfg.config_keys)
+        st.store.set("HeartbeatInterval", "77")
+        st._keep_config(SetConfig(key="HeartbeatInterval", value="77"))
+        kept, dirty = dict(st.host.cfg.config_keys), engine.is_dirty()
+        st.restore_state(state)
+        return before, kept, dirty, dict(st.host.cfg.config_keys), engine.is_dirty()
+
+    before, kept, dirty, after, dirty_after = c.portal.call(go)
+    assert kept.get("HeartbeatInterval") == "77" and dirty
+    assert after == before and not dirty_after
+
+
+def test_201_restore_rolls_back_the_persisted_variables(tmp_path):
+    from sme_ocpp_sim.protocol.v201 import device_model as dm
+
+    client, engine = _client(tmp_path, "2.0.1")
+    with client as c:
+        st = _online_station(engine)
+
+        def go():
+            state = st.save_state()
+            before = list(st.host.cfg.variables)
+            var = st.dm.lookup(*dm.HEARTBEAT_INTERVAL)
+            var.values[dm.AT.actual] = "77"
+            st._keep_variable(var, dm.AT.actual, "77")
+            kept, dirty = list(st.host.cfg.variables), engine.is_dirty()
+            st.restore_state(state)
+            return before, kept, dirty, list(st.host.cfg.variables), engine.is_dirty()
+
+        before, kept, dirty, after, dirty_after = c.portal.call(go)
+        assert len(kept) == len(before) + 1 and dirty
+        assert after == before and not dirty_after
+
+
+def test_set_connection_is_undone_before_the_next_case_and_at_the_end_of_the_run(app):
+    """PrecheckRun._restore_connection: a case's ``set_connection`` (here a CSMS url nobody listens on, so the
+    charger goes offline) is undone by the reset before the next case and by the end of the run: the charger is
+    back on its own connection settings and online again."""
+    from sme_ocpp_sim.scenario import ops
+
+    c, engine = app
+    _online_station(engine)
+    rt = ops.runtime(engine, "CP1")
+    own = (rt.transport, rt.csms_url)
+    dead = f"ws://127.0.0.1:{_free_port()}/ocpp"
+
+    def go_offline():   # what a case's set_connection step does
+        assert rt.reconfigure_connection({"csms_url": dead})
+        assert rt.csms_url == dead
+
+    def until_offline():
+        end = time.monotonic() + 30
+        while rt.online:
+            assert time.monotonic() < end, "CP1 stayed online"
+            time.sleep(0.05)
+
+    run, sc = _run(engine, SUITE, BOOT)
+    c.portal.call(run._reset, sc)
+    c.portal.call(go_offline)
+    until_offline()
+    c.portal.call(run._reset, sc)    # before the next case
+    assert (rt.transport, rt.csms_url) == own and rt.online
+    assert not rt.restore_connection()   # nothing left to undo
+    c.portal.call(go_offline)
+    until_offline()
+    c.portal.call(run._finish)       # end of the run
+    assert (rt.transport, rt.csms_url) == own and rt.online

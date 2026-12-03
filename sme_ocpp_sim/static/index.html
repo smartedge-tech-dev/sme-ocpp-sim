@@ -123,6 +123,15 @@
           </div>
           <p class="hint" data-i18n="vars.hint">Run-time values, as the CSMS sees them with GetVariables (incl. changes made by SetVariables). Read-only here: change them from the CSMS or with variables: in the YAML file.</p>
         </details>
+
+        <!-- behaviors: of the charger, one row per channel; Edit opens the shell behavior editor. Shown only when the
+             backend allows behavior edits (Shell.behaviorsEditable). -->
+        <details class="keys" id="behBox" hidden>
+          <summary data-i18n="beh.title">Behaviors</summary>
+          <table class="tbl"><thead><tr><th data-i18n="beh.channel">Channel</th><th data-i18n="beh.behavior">Behavior</th><th></th></tr></thead>
+            <tbody id="behRows"></tbody></table>
+          <p class="hint" data-i18n="beh.hint">Values driven each tick by a behavior. Applying an edit restarts the charger (it reconnects); File &gt; Save writes it to the configuration file.</p>
+        </details>
       </div>
     </section>
 
@@ -504,6 +513,7 @@
             <option value="covered" data-i18n="pc.cov.covered">covered</option>
             <option value="partial" data-i18n="pc.cov.partial">partial</option>
             <option value="not_covered" data-i18n="pc.cov.not_covered">not covered</option>
+            <option value="not_supported" data-i18n="pc.cov.not_supported">not supported</option>
           </select>
           <input id="pcSearch" type="search" data-i18n-placeholder="pc.filter.search">
         </div>

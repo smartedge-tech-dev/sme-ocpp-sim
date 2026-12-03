@@ -131,8 +131,9 @@ Interpretations (not defined by the spec)
   stop at the first part that fails. A report holds the values at the time of the request. Interpretation: a
   part holds at most ItemsPerMessage [GetReport] ``reportData`` entries; BytesPerMessage is not enforced.
 - SecurityCtrlr.BasicAuthPassword (A01): a new value is ``Accepted``; after the SetVariables answer the station
-  closes the connection and reconnects (without back-off) with the new password, SecurityProfile updated. The
-  password lives in memory only (it is not written to the YAML).
+  closes the connection and reconnects (without back-off) with the new password, SecurityProfile updated. This is
+  no reboot: the station resumes without BootNotification (A01 asks for none). The password lives in memory only
+  (it is not written to the YAML).
 - Triggered / operator MeterValues (outside the transaction flow) report AlignedDataCtrlr.Measurands
   (F06.FR.06), a triggered TransactionEvent the TxUpdatedMeasurands (F06.FR.07).
 - Clock-aligned meter values (J01, v0.4): with AlignedDataCtrlr.Interval > 0 the station sends, at every Interval
@@ -140,8 +141,9 @@ Interpretations (not defined by the spec)
   the scenario SimClock), a MeterValues (``Sample.Clock``, the boundary as timestamp, AlignedDataCtrlr.Measurands)
   for evseId 0 (the grid meter: summed energy / power / current, the supply voltage) and for every EVSE without a
   transaction (J01.FR.14), and queues an ``Updated`` ``MeterValueClock`` TransactionEvent for every EVSE with one
-  (J01.FR.22). With AlignedDataCtrlr.SendDuringIdle true nothing is sent while a transaction runs (J01.FR.20; the
-  per-EVSE instance of J01.FR.19 is not modelled). The loop runs while the boot is accepted and wakes at least
+  (J01.FR.22). With AlignedDataCtrlr.SendDuringIdle true nothing is sent while a transaction runs (J01.FR.20); with
+  the EVSE instance AlignedDataCtrlr(evse i).SendDuringIdle true, EVSE i sends no clock-aligned values while it has a
+  transaction (J01.FR.19, v0.8; the others still do). The loop runs while the boot is accepted and wakes at least
   every :data:`ALIGNED_POLL_S`, so an Interval change applies within that; a boundary passed offline is not sent
   later. Each of those MeterValues (evseId 0 and the idle EVSEs) is followed by an awaited FiscalMetering NotifyEvent
   (v0.5, the pre-check cases TC_J_01 / TC_J_02_CSMS): trigger ``Periodic``, ``HardWiredNotification``, the boundary
@@ -168,7 +170,16 @@ Interpretations (not defined by the spec)
   profile is stored (``network_profiles``, a security event is logged) and ``Accepted``. B10 (v0.4): at a Reset
   the station switches to the first NetworkConfigurationPriority slot when it holds a stored profile (its url and
   securityProfile; SecurityCtrlr.SecurityProfile follows) and goes back to the previous slot when that one cannot
-  connect; no other switching (no round-robin over all slots, none on a plain reconnect). CustomerInformation (N09 / N10): exactly one of idToken / customerIdentifier / customerCertificate,
+  connect. v0.8 (B10.FR.03 / FR.07): a slot gets OCPPCommCtrlr.NetworkProfileConnectionAttempts failed attempts
+  (the shell counts them), then the shell goes back to the previous connection and the station switches to the
+  next NetworkConfigurationPriority entry holding a profile; when every entry of the round failed it stays on the
+  last successful connection and keeps retrying it (B10.FR.09). The connection in use that cannot (re)connect
+  NetworkProfileConnectionAttempts times starts such a round as well. AdditionalRootCertificateCheck (M05, v0.8):
+  with SecurityCtrlr.AdditionalRootCertificateCheck true one CSMS root is installed at a time; a new one must be
+  signed by it (else ``Rejected``, M05.FR.11), replaces it and keeps it as a fallback (not listed by
+  GetInstalledCertificateIds). A TLS server check that fails on a reconnect tries the fallback next time
+  (M05.FR.14); during a B10 slot switch the new root is kept for the attempts (FR.15) and the fallback is used on
+  the way back (FR.16); an accepted boot with the new root removes the fallback (FR.13). CustomerInformation (N09 / N10): exactly one of idToken / customerIdentifier / customerCertificate,
   else ``Invalid``; ``report`` and ``clear`` both false -> ``Rejected``; otherwise ``Accepted`` and
   NotifyCustomerInformation parts (512 characters each, ``seqNo`` 0.., ``tbc`` on all but the last) follow, also
   for a clear without report (a summary line). The data of an idToken are its Local Authorization List and
@@ -249,8 +260,11 @@ Interpretations (not defined by the spec)
   ``Remote``), ``Rejected`` for any other ``transactionId``.
 - UnlockConnector: ``UnknownConnector`` for an unknown EVSE or a connector other than 1,
   ``OngoingAuthorizedTransaction`` while the EVSE has a transaction (it is not stopped), else ``Unlocked`` (or
-  ``UnlockFailed`` when :attr:`Station201.unlock_fails` is set). Unlocking changes no state (the cable stays
-  plugged until the operator unplugs it).
+  ``UnlockFailed`` when :attr:`Station201.unlock_fails` is set). ``Unlocked`` releases the EVSE's cable lock
+  (v0.8, also when none was locked); the cable stays plugged until the operator unplugs it. Cable lock (E09,
+  v0.8): locked at plug-in; the EV-side unplug releases it when OCPPCommCtrlr.UnlockOnEVSideDisconnect is true,
+  else it stays locked until the transaction's token is presented (or, without one, an ``Accepted``
+  authorization) or UnlockConnector. ``cable_locked`` in the snapshot.
 - EVSE Reset (``evseId`` given, B11.FR.08 / B12.FR.07 / FR.08, v0.4): an unknown EVSE is ``Rejected``
   (``UnknownEvse``). Without a transaction it is ``Accepted`` and the EVSE resets after the answer: its waiting
   token is dropped and it reports ``Unavailable`` for :data:`EVSE_RESET_S`, then its own state again (an
@@ -397,8 +411,11 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from cryptography.hazmat.primitives import serialization
+
+from ...config import config_relative
 from ...charging import power
 from ...charging.ev import EvModel, Vehicle
 from ...charging.power import PowerState
@@ -406,8 +423,8 @@ from ...charging.tx_data import TxDataBuffer, TxReading, aligned_boundary, union
 from ...rpc import CallError, wait_event
 from ...runtime.local_auth import AuthCache, ListUpdate, LocalAuthList, Reservation
 from ...runtime import meter_signing, transfer
-from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
-from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
+from ...runtime.maintenance import SIM_SWITCHES, FirmwareJob, LogJob, Maintenance, update_settings
+from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security, signed_by_current
 from .. import base as d
 from ..base import AuthResult as A
 from ..base import DomainStatus as S
@@ -419,7 +436,7 @@ from .monitoring import Event as MonitorEvent
 from .monitoring import MonitorStore
 from .adapter import (LOCAL_TOKEN_TYPE, Adapter201, charging_profile, charging_profile_type, charging_schedule_type,
                       composite_schedule_type, connector_status, id_token, id_token_info, meter_value)
-from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at
+from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at, used_phases_at
 from .enums import (BootReasonEnumType, CancelReservationStatusEnumType, ChangeAvailabilityStatusEnumType,
                     ChargingLimitSourceEnumType, ChargingProfileKindEnumType, ChargingProfilePurposeEnumType,
                     ChargingProfileStatusEnumType, ChargingRateUnitEnumType, ChargingStateEnumType,
@@ -447,6 +464,7 @@ from .profiles import (REASON_INVALID, REASON_UNSUPPORTED_RATE_UNIT, ChargingPro
 log = logging.getLogger(__name__)
 
 ENERGY, POWER, CURRENT, VOLTAGE, SOC = dm.ENERGY, dm.POWER, dm.CURRENT, dm.VOLTAGE, dm.SOC
+TEMPERATURE = dm.TEMPERATURE
 POWER_DECIMALS = 1
 #: O01 display order of the message priorities (AlwaysFront, InFront, NormalCycle).
 _MESSAGE_RANK = {p.value: i for i, p in enumerate(MessagePriorityEnumType)}
@@ -454,6 +472,14 @@ CURRENT_DECIMALS = 3
 SOC_DECIMALS = 1
 LOCATION = "Outlet"
 SOC_LOCATION = "EV"
+
+
+def temperature_samples(host: Any, measurands: Iterable[str]) -> List[d.Sample]:
+    """The charger temperature (option ``thermal``, v0.8) as measurand ``Temperature`` when it is configured."""
+    t = getattr(host, "temperature_c", None)
+    if t is None or TEMPERATURE not in measurands:
+        return []
+    return [d.Sample(TEMPERATURE, round(t, 1), "Celsius", location="Body")]
 #: The NotifyEvent sent with each clock-aligned MeterValues (TC_J_01 / TC_J_02_CSMS, see the module docstring).
 FISCAL_METERING = "FiscalMetering"
 FISCAL_REGISTER = "EnergyImportRegister"
@@ -483,6 +509,10 @@ MONITOR_BACKLOG_MAX = 1000
 FIRMWARE_STATES = frozenset(d.FirmwareState) - {d.FirmwareState.IDLE}
 #: statusInfo reasonCode of an UpdateFirmware refused while installing (L02.FR.18).
 REASON_INSTALLING = "Installing"
+#: OCPPCommCtrlr.ResetRetries (retries of a failed station Reset)
+RESET_RETRIES = (dm.OCPP_COMM, "ResetRetries")
+#: simulated seconds between two station Reset attempts (maintenance.fail_reset)
+RESET_RETRY_S = 1.0
 #: ... and of one refused because the running update cannot be cancelled (``maintenance.uncancellable``, L01.FR.27).
 REASON_UNCANCELLABLE = "UnableToCancel"
 #: ``statusInfo.reasonCode`` of a refused remote-control request (see the module docstring).
@@ -587,12 +617,19 @@ class _Evse:
     status: S = S.AVAILABLE
     #: connectorStatus last reported (sent or queued) in this session, per connector id; missing = not yet.
     reported: Dict[int, ConnectorStatusEnumType] = field(default_factory=dict)
+    #: ``reported`` as the connection was lost (B04.FR.02: a resume reports only the connectors that changed).
+    offline_reported: Dict[int, ConnectorStatusEnumType] = field(default_factory=dict)
     #: connector id -> connector type (``None`` = not configured).
     connectors: Dict[int, Optional[str]] = field(default_factory=lambda: {CONNECTOR_ID: None})
     #: The connector in use: the plugged one; while none is plugged, the one the last operator swipe chose, else the
     #: last one used (connector 1 at start). A RequestStartTransaction with ``evseId`` uses it as it is.
     active: int = CONNECTOR_ID
     plugged: bool = False
+    #: The station-side cable lock (E09, v0.8): locked at plug-in; released by UnlockConnector, by an EV-side
+    #: unplug with UnlockOnEVSideDisconnect true, or else by the authorization that unlocks it (``lock_token``).
+    cable_locked: bool = False
+    #: The idToken of the transaction that ended / continued when the EV side was unplugged with the lock kept.
+    lock_token: Optional[str] = None
     operative: bool = True
     fault: Optional[str] = None
     finishing: bool = False
@@ -652,6 +689,7 @@ class _Out:
 
 class Station201(VersionStation):
     fault_codes = FAULT_CODES
+    boot_after_reboot_only = True  # a lost connection resumes without BootNotification (B04 applies)
     #: Message models and adapter class; OCPP 2.1 (``protocol.v21``) swaps in its own (class-attribute injection).
     models: Any = m
     adapter_cls: Any = Adapter201
@@ -659,11 +697,14 @@ class Station201(VersionStation):
     def __init__(self, host: StationHost, *, strict: bool = False) -> None:
         super().__init__(host, strict=strict)
         cfg = self.cfg = host.cfg
+        #: Relative file options of ``cfg`` are relative to the config file's directory (``config_relative``).
+        config_dir = getattr(host, "config_dir", None)
+        files = self._config_file = functools.partial(config_relative, base_dir=config_dir)
         self.ev, self.supply = host.ev, host.supply
         self._adapter = self.adapter_cls(strict=strict)
         #: Signed meter values (``meter.signed``, v0.6 real OCMF signatures): also used for MeterValues outside a
         #: transaction. ``_key_sent``: transactions whose publicKey went out (OncePerTransaction).
-        self.meter_signer = meter_signing.signer_for(cfg) if cfg.meter.signed else None
+        self.meter_signer = meter_signing.signer_for(cfg, config_dir) if cfg.meter.signed else None
         self._key_sent: Dict[str, None] = {}
         #: CSR re-sending (A02.FR.17 - FR.19, v0.6): the running re-send task and whether a CertificateSigned came.
         self._csr_task: Optional[asyncio.Task] = None
@@ -690,8 +731,9 @@ class Station201(VersionStation):
         self.cache = AuthCache(dm.AUTH_CACHE_MAX)
         self.reservations: Dict[int, Reservation] = {}
         #: Security log / events, CA certificates, client certificate (M8).
-        self.security = Security(clock=lambda: self.host.clock(), client_cert_file=cfg.client_cert_file,
-                                 client_key_file=cfg.client_key_file, max_certificates=dm.CERTIFICATE_ENTRIES_MAX,
+        self.security = Security(clock=lambda: self.host.clock(), client_cert_file=files(cfg.client_cert_file),
+                                 client_key_file=files(cfg.client_key_file),
+                                 max_certificates=dm.CERTIFICATE_ENTRIES_MAX,
                                  hash_algorithm=cfg.certificate_hash_algorithm)
         self.security.record(SE.STARTUP_OF_THE_DEVICE, connected=False)
         #: The Device Model (M4); ``ValueError`` when the charger's ``variables`` do not apply.
@@ -704,6 +746,7 @@ class Station201(VersionStation):
                            extra=self._extra_variables(cfg)
                            + dm.display_message_variables(lambda: len(self._live_messages()))
                            + dm.monitoring_variables() + self._fiscal_variables())
+        self.dm.persist = self._keep_variable  # v0.8: SetVariables values go into the config
         self.dm.models = self.models
         #: Variable monitors (v0.4, N02 - N08; ``monitoring``); events held while offline (N07.FR.04).
         self.monitors = MonitorStore(self.dm)
@@ -728,14 +771,21 @@ class Station201(VersionStation):
         self._reset_scheduled = False
         #: A Reset is ending the transactions / draining the outbox; cleared when it closes the session.
         self._resetting = False
+        #: Station Reset attempts failed so far by ``maintenance.fail_reset``.
+        self._reset_fails_used = 0
+        #: When the connection was lost (simulated clock), for B04 / OfflineThreshold on the resume.
+        self._offline_since: Optional[datetime] = None
         #: The station's own availability (ChangeAvailability without EVSE), apart from the EVSEs' (G04).
         self.station_operative = True
         #: Firmware update / log upload (M7).
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
-            verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
+            verify_tls=cfg.verify_tls, ca_file=files(cfg.ca_file),
             send_firmware=self._send_firmware_status, send_log=self._send_log_status,
-            busy=lambda: any(e.tx is not None for e in self.evses.values()),
+            # a transaction counts until its queued Ended event is sent (while connected): Installing must
+            # not overtake it
+            busy=lambda: (any(e.tx is not None for e in self.evses.values())
+                          or (self.host.connected and any(x.tx_event for x in self._outq))),
             hold_changed=self._refresh_all,
             reboot=functools.partial(self._do_reset, reason=BootReasonEnumType.firmware_update))
         self._remote: Dict[type, Callable[[Any], m.OcppModel]] = {
@@ -794,6 +844,13 @@ class Station201(VersionStation):
         #: The slot the connection uses (B10, v0.4); a failed switch goes back to ``_slot_fallback``'s slot.
         self.network_slot = 1
         self._slot_fallback: Optional[Tuple[int, str]] = None
+        #: B10.FR.03: consecutive failed attempts of the slot in use, and the slots already tried in this round.
+        self._slot_failures = 0
+        self._slots_tried: List[int] = []
+        #: AdditionalRootCertificateCheck (M05.FR.12 - .16): the replaced CSMS root kept as a fallback, and whether
+        #: the current connection attempt trusts it instead of the new root.
+        self._root_fallback: Optional[Any] = None
+        self._on_fallback = False
         self._event_id = 0
         self.dm.on_change(dm.LOCK_PROBLEM, self._lock_problem_changed)
 
@@ -871,16 +928,25 @@ class Station201(VersionStation):
     def _hw(self, e: _Evse) -> Dict[str, Any]:
         """``host.step_power`` keywords for an EVSE with its own limit / supply (none otherwise)."""
         if self.cfg.evses is None:
-            return {}
-        return {"evse_max_w": self._hw_max_w(e), "supply": self._sup(e)}
+            return {"evse": e.id}
+        return {"evse_max_w": self._hw_max_w(e), "supply": self._sup(e), "evse": e.id}
 
     async def on_online(self) -> None:
+        self._slot_failures, self._slots_tried = 0, []
+        # A switched-to slot that connected is the connection in use now: a later loss counts its attempts
+        # (B10.FR.03) and toggles the root (M05.FR.14) like any other connection, no way back to the old slot.
+        self._slot_fallback = None
+        self._root_connected()
         # Bring every state up to date first (a transaction may have ended while offline), then report.
         # ``reported`` is set for every EVSE before the first await, so a refresh meanwhile queues no duplicate.
         events = []
+        changed_only = self._b04_changed_only()
         for e in self.evses.values():
             e.status = self._target(e)
-            events += self._status_events(e, force=True)
+            if changed_only:
+                e.reported = dict(e.offline_reported)
+            events += self._status_events(e, force=not changed_only)
+        self._offline_since = None
         for ev in events:
             await self.host.safe(self._send_status(ev), "StatusNotification")
         self._adapter.boot_reason = BootReasonEnumType.power_up  # a RemoteReset boot has been accepted
@@ -903,16 +969,46 @@ class Station201(VersionStation):
         self.security.confirm()  # A02.FR.10
         self.host.spawn(self.security.deliver(self._adapter.send_security_event))
 
+    def _b04_changed_only(self) -> bool:
+        """B04 on a resume without BootNotification: offline for at most OfflineThreshold -> only the connectors
+        whose status changed while offline (B04.FR.02); longer -> all of them (B04.FR.01). After a boot: all."""
+        since = self._offline_since
+        if not getattr(self.host, "resumed", False) or since is None:
+            return False
+        offline_s = (self.host.clock() - since).total_seconds()
+        return offline_s <= self.dm.int_value(dm.OFFLINE_THRESHOLD)
+
     def on_connect_failed(self, kind: str, message: str) -> None:
+        if kind == "tls_verify" and self._root_fallback is not None and self._slot_fallback is None:
+            # M05.FR.14: a reconnect (no B10 migration) tries the other root next time; a migration keeps the
+            # new root for its NetworkProfileConnectionAttempts (M05.FR.15) and falls back with the slot (FR.16).
+            self._on_fallback = not self._on_fallback
+            self.host.set_trusted_roots(self._trusted_roots())
         files = self.security.connect_failed(kind, message)
         if files is not None:  # A02.FR.28: back to the previous client certificate
             self.host.use_client_certificate(*files, reconnect=False)
+        if self._slot_fallback is None:  # B10.FR.03: the connection in use was lost / cannot connect
+            self._slot_failures += 1
+            if self._slot_failures >= self.network_connection_attempts():
+                self._slot_failures = 0
+                self._switch_to_next_slot(self.network_slot)
+
+    def network_connection_attempts(self) -> int:
+        return max(1, self.dm.int_value(dm.NETWORK_PROFILE_CONNECTION_ATTEMPTS) or 1)
+
+    def _keep_variable(self, var: dm.Variable, attr: Any, value: str) -> None:
+        """Keep a SetVariables value in the charger config and tell the shell it changed (v0.8)."""
+        dm.persist_to_config(self.host.cfg, var, attr, value)
+        changed = getattr(self.host, "config_changed", None)
+        if changed is not None:
+            changed()
 
     def on_session_ended(self) -> None:
         self._start_offline_poll()
+        self._offline_since = self.host.clock()
         for e in self.evses.values():
             e.meter_task = None  # cancelled with the other session tasks
-            e.reported = {}
+            e.offline_reported, e.reported = e.reported, {}
         for item in [x for x in self._outq if not x.transactional]:
             self._outq.remove(item)
 
@@ -951,8 +1047,11 @@ class Station201(VersionStation):
                 "display_messages": dict(self.display_messages),
                 "station_operative": self.station_operative,
                 "operative": {i: e.operative for i, e in self.evses.items()},
+                "cable": {i: (e.cable_locked, e.lock_token) for i, e in self.evses.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()},
-                "hash_algorithm": self.security.hash_algorithm, **self._save_more()}
+                "hash_algorithm": self.security.hash_algorithm, "kept_config": self._save_kept_config(),
+                "root_fallback": (self._root_fallback, self._on_fallback),
+                "maintenance": self.cfg.maintenance.model_dump(), **self._save_more()}
 
     def _save_more(self) -> Dict[str, Any]:
         """Version state for :meth:`save_state` beside the 2.0.1 one (2.1: DER controls, streams ...)."""
@@ -969,7 +1068,11 @@ class Station201(VersionStation):
         put_attrs(self.cache, state["cache"])
         self.display_messages = dict(state["display_messages"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
+        self._root_fallback, self._on_fallback = state.get("root_fallback", (None, False))
+        self.host.set_trusted_roots(self._trusted_roots())  # the restored roots verify the next connection
         self.security.hash_algorithm = state.get("hash_algorithm", self.security.hash_algorithm)   # set_variable of the simulator-only setting
+        if "maintenance" in state:   # set_maintenance / OCPPSim.Fail* (runtime.maintenance.SWITCHES)
+            update_settings(self.cfg.maintenance, state["maintenance"])
         frames = False
         for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);
             if rid not in state["reservations"]:          # one cancelled since is not re-created
@@ -983,11 +1086,18 @@ class Station201(VersionStation):
             if e is not None:
                 frames |= e.operative != op
                 e.operative, e.pending_operative = op, None
+        for i, (locked, token) in state.get("cable", {}).items():  # E09 / F05: not reported, so no frames
+            e = self.evses.get(i)
+            if e is not None:
+                e.cable_locked, e.lock_token = locked, token
         mons, next_id = state["monitors"]
         self.monitors.monitors = {i: copy.copy(x) for i, x in mons.items()}
         self.monitors._next_id = next_id
         self._restore_more(state)
         self.dm.restore_values(state["variables"], keep=self._KEEP_VARIABLES, watch=False)
+        self._restore_kept_config(state.get("kept_config"),
+                                  lambda field, e: (getattr(e, "component", None), getattr(e, "variable", None))
+                                  in self._KEEP_VARIABLES)
         if frames:
             self._refresh_all()
         return frames
@@ -1011,7 +1121,8 @@ class Station201(VersionStation):
             return {"id": index, "evse_id": e.id, "connector_id": c, "connector_type": e.connectors[c],
                     "in_use_by": None, "status": e.status.value,
                     "connector_status": connector_status(e.status).value, "error_code": e.fault,
-                    "plugged": e.plugged, "operative": self._operative(e), "pending_operative": e.pending_operative,
+                    "plugged": e.plugged, "cable_locked": e.cable_locked,
+                    "operative": self._operative(e), "pending_operative": e.pending_operative,
                     "pending_tag": e.pending_tag, "meter_wh": round(e.meter_wh, 3),
                     "power_w": round(e.pw.power_w, POWER_DECIMALS) if e.pw is not None else 0.0,
                     "soc_pct": round(e.pw.soc_pct, SOC_DECIMALS) if e.pw is not None else None,
@@ -1108,13 +1219,9 @@ class Station201(VersionStation):
             if not item.transactional:
                 log.warning("%s: %s failed: %r", self.cfg.id, item.what, e)
                 return _Delivery.DONE, None
-            codes = self._adapter.error_codes
-            if (not item.tx_event and isinstance(e, CallError)
-                    and e.code in (codes.not_implemented, codes.not_supported)):
-                # A queued non-TransactionEvent message (2.1 NotifySettlement / NotifyPriorityCharging) the CSMS
-                # does not implement or support: retrying cannot help, so it does not hold up the queue.
-                log.warning("%s: %s discarded: the CSMS does not support it (%r)", self.cfg.id, item.what, e)
-                return _Delivery.DONE, None
+            # E13.FR.02 - FR.04: every failure to process (also CALLERROR NotImplemented / NotSupported of a queued
+            # 2.1 NotifySettlement / NotifyPriorityCharging) is retried until MessageAttemptsTransactionEvent, then
+            # the message is discarded and the queue goes on.
             item.failures += 1
             attempts = self.dm.int_value(dm.MESSAGE_ATTEMPTS, dm.INSTANCE_TX_EVENT)
             if item.failures >= attempts:
@@ -1271,7 +1378,7 @@ class Station201(VersionStation):
         ``meter.phase_values`` asks for one value per phase (SampledValue.phase). A DC EVSE reports the DC
         Voltage (battery) / Current.Import once (0 V when no EV charges)."""
         if self._sup(e).dc:
-            return self._faults(e).noisy(self._dc_samples(e, measurands))
+            return self._faults(e).noisy(self._dc_samples(e, measurands) + temperature_samples(self.host, measurands))
         r = power.meter_reading(e.pw, self._ev(e), self._sup(e)) if e.pw is not None else None
         watts = r.power_active_import_w if r else 0.0
         amps = r.current_import_a if r else 0.0
@@ -1283,9 +1390,8 @@ class Station201(VersionStation):
                         for p, v in power.phase_voltages(self._sup(e), mode)]
                 continue
             if mode != "off" and name == CURRENT:
-                used = r.phases if r else self._sup(e).phases_used(self._ev(e))
                 out += [d.Sample(name, round(a, CURRENT_DECIMALS), "A", phase=p, location=LOCATION)
-                        for p, a in power.phase_currents(amps, self._sup(e), used, r.shares if r else None)]
+                        for p, a in self._phase_currents(e, r, watts, amps)]
                 continue
             if name == ENERGY:
                 out.append(d.Sample(name, round(e.meter_wh), "Wh", location=LOCATION))
@@ -1297,6 +1403,7 @@ class Station201(VersionStation):
                 out.append(d.Sample(name, self._sup(e).voltage_v, "V", location=LOCATION))
             elif name == SOC and r is not None:
                 out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
+        out += temperature_samples(self.host, measurands)
         return self._faults(e).noisy(self._scale_voltage(out))  # scaled before the meter faults, which then override exactly
 
     def _dc_samples(self, e: _Evse, measurands: Sequence[str]) -> List[d.Sample]:
@@ -1347,6 +1454,28 @@ class Station201(VersionStation):
         e = self.evses.get(evse_id)
         return self._sup(e).phases_used(self._ev(e)) if e is not None and e.pw is not None else self._sup(e).phases
 
+    def _load_phases(self, e: _Evse, n_ev: int) -> Tuple[int, ...]:
+        """The supply phases (1 = L1) the load of a charging ``e`` is on: those of the prevailing profiles
+        (numberPhases / phaseToUse, :func:`composite.used_phases_at`) on the supply, at most ``n_ev`` (the phases
+        the EV uses); L1 .. L``n_ev`` without such a profile. As the 2.1 station (``Station21._report_phases``)."""
+        sup = self._sup(e)
+        used = used_phases_at(self.profiles, e.id, self.host.clock(), transactions=self._transactions(),
+                              number_phases=sup.phases)
+        rep = tuple(k for k in (used or ()) if k <= sup.phases)[:n_ev]
+        return rep or tuple(range(1, n_ev + 1))
+
+    def _phase_currents(self, e: _Evse, r: Any, watts: float, amps: float) -> List[Tuple[str, float]]:
+        """``[(phase, amps)]`` for every supply phase of ``e``: the EV's balanced (or unbalanced) currents from
+        L1, or, when the profiles put the load on other phases (numberPhases 1 + phaseToUse), the power spread
+        over those phases and 0 on the others."""
+        sup = self._sup(e)
+        n_ev = r.phases if r else sup.phases_used(self._ev(e))
+        rep = self._load_phases(e, n_ev) if r is not None and e.tx is not None else tuple(range(1, n_ev + 1))
+        if rep == tuple(range(1, n_ev + 1)):
+            return power.phase_currents(amps, sup, n_ev, r.shares if r else None)
+        per = power.watts_to_amps(watts, sup, len(rep))
+        return [(p, per if i + 1 in rep else 0.0) for i, p in enumerate(("L1", "L2", "L3")[:sup.phases])]
+
     def _transactions(self) -> Dict[int, ActiveTransaction]:
         return {e.id: ActiveTransaction(e.tx.tx_id, e.tx.started_at) for e in self.evses.values() if e.tx is not None}
 
@@ -1368,7 +1497,22 @@ class Station201(VersionStation):
 
     def _step_power(self, e: _Evse, dt: float) -> None:
         """Step the power model of ``e`` by ``dt`` s with what applies now (2.1 adds the setpoint)."""
-        e.pw = self.host.step_power(e.pw, dt, self._limit_w(e), e.vehicle, **self._hw(e))
+        e.pw = self.host.step_power(e.pw, dt, self._limit_w(e), e.vehicle, **self._load_hw(e))
+
+    def _load_hw(self, e: _Evse, load_phases: Optional[Tuple[int, ...]] = None) -> Dict[str, Any]:
+        """:meth:`_hw` with the supply narrowed to the phases the profiles put the load on (``load_phases``;
+        default :meth:`_load_phases`). K01: numberPhases 1 makes a 3-phase EV charge on one phase, so the EV's
+        minimum current applies to that phase only and an A limit gives that phase up to the limit. The phase
+        voltage is kept (a line-to-line supply's per-phase voltage)."""
+        kw = self._hw(e)
+        sup = self._sup(e)
+        if e.tx is None or e.pw is None or sup.dc:
+            return kw
+        n_ev = sup.phases_used(self._ev(e))
+        n = len(load_phases if load_phases is not None else self._load_phases(e, n_ev))
+        if n < n_ev:
+            kw["supply"] = replace(sup, voltage_v=sup.phase_voltage_v(), phases=n, line_to_line=False)
+        return kw
 
     def settle(self) -> None:
         for e in self.evses.values():
@@ -1854,7 +1998,7 @@ class Station201(VersionStation):
         self._stop_offline_poll()
         self.maint.close()
         files = self.security.close()  # renewed certificates do not outlive the run (runtime.security)
-        if files is not None and self.cfg.client_cert_file is not None:
+        if files is not None:  # the live connection decides (a profile-3 switch may have brought the certificate)
             self.host.use_client_certificate(*files, reconnect=False)
 
     def _drop_reservation(self, r: Reservation, update: Optional[ReservationUpdateStatusEnumType]) -> None:
@@ -2569,6 +2713,7 @@ class Station201(VersionStation):
             return self.models.UnlockConnectorResponse(status=UnlockStatusEnumType.ongoing_authorized_transaction)
         if self.unlock_fails:
             return self.models.UnlockConnectorResponse(status=UnlockStatusEnumType.unlock_failed)
+        e.cable_locked, e.lock_token = False, None  # F05: released (already released: Unlocked as well)
         return self.models.UnlockConnectorResponse(status=UnlockStatusEnumType.unlocked)
 
     def _reset(self, req: m.ResetRequest) -> m.ResetResponse:
@@ -2648,7 +2793,7 @@ class Station201(VersionStation):
             self._reset_scheduled = True  # a transaction started before this task ran: wait for it again
             return
         self._resetting = True  # refuses new starts until the session is closed
-        self.security.record(SE.RESET_OR_REBOOT, reason.value, connected=False)
+        abandoned = False
         try:
             self._reset_scheduled = False
             self._end_all_for_reset()
@@ -2661,13 +2806,54 @@ class Station201(VersionStation):
             except TimeoutError:
                 log.info("%s: Reset closes with %d queued message(s)", self.cfg.id, len(self._outq))
             self._end_all_for_reset()  # e.g. a transaction a CSMS answer ended / started meanwhile
+            if reason is BootReasonEnumType.remote_reset and not await self._reset_attempts():
+                abandoned = True
+                return
+            self.security.record(SE.RESET_OR_REBOOT, reason.value, connected=False)
             self._adapter.boot_reason = reason
             self._apply_network_priority()
         finally:
-            for e in self.evses.values():  # the reboot supersedes any EVSE Reset
-                self._cancel_evse_reset(e)
-            self._resetting = False
-            self.host.end_session_for_reset()
+            if abandoned:  # every attempt failed: the station keeps running (no reboot, no Boot)
+                self._resetting = False
+                self._reset_abandoned()
+                self._refresh_all()
+            else:
+                for e in self.evses.values():  # the reboot supersedes any EVSE Reset
+                    self._cancel_evse_reset(e)
+                self.dm.apply_pending()  # B05: the RebootRequired values take effect with the reboot
+                self._resetting = False
+                self.host.end_session_for_reset()
+
+    def _reset_abandoned(self) -> None:
+        """A station Reset was abandoned (every attempt failed): the station keeps running. 2.1 drops the
+        ImmediateAndResume state so a later reboot does not resume stale transactions."""
+
+    async def _reset_attempts(self) -> bool:
+        """Run the station Reset attempts: ``maintenance.fail_reset`` makes that many attempts fail; a failed one
+        is logged and retried after RESET_RETRY_S simulated seconds, up to OCPPCommCtrlr.ResetRetries times. True =
+        an attempt succeeded (the reboot follows); False = all failed (the Reset is abandoned; OCPP defines no
+        message for it)."""
+        attempts = 1 + max(0, self.dm.int_value(RESET_RETRIES))
+        for attempt in range(1, attempts + 1):
+            if self._reset_fails_used >= self.cfg.maintenance.fail_reset:
+                return True
+            self._reset_fails_used += 1
+            log.warning("%s: Reset attempt %d of %d failed (maintenance.fail_reset)", self.cfg.id, attempt, attempts)
+            self._note_event("reset_failed", {"attempt": attempt, "attempts": attempts})
+            if attempt < attempts:
+                await self._sleep_sim(RESET_RETRY_S)
+        log.warning("%s: Reset abandoned after %d failed attempt(s)", self.cfg.id, attempts)
+        self._note_event("reset_abandoned", {"attempts": attempts})
+        return False
+
+    def _note_event(self, event: str, detail: Dict[str, Any]) -> None:
+        note = getattr(self.host, "note_event", None)  # test hosts may not record events
+        if note is not None:
+            note(event, detail)
+
+    async def _sleep_sim(self, seconds: float) -> None:
+        sleep = getattr(self.host, "sleep_sim", None)
+        await (sleep(seconds) if sleep is not None else asyncio.sleep(seconds))
 
     def _change_availability(self, req: m.ChangeAvailabilityRequest) -> m.ChangeAvailabilityResponse:
         targets = self._addressed(req.evse)
@@ -2808,23 +2994,51 @@ class Station201(VersionStation):
         self._csr_signed = True  # A02.FR.17: no more re-sending
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, "new client certificate",
                              connected=self.host.connected)
-        if self.cfg.client_cert_file is not None:  # profile 3: switch by reconnecting (A02.FR.08)
-            self.host.use_client_certificate(self.security.client_cert_file, self.security.client_key_file,
-                                             reconnect=True)
+        # profile 3 (the live connection's, which set_connection may have changed): switch by reconnecting
+        # (A02.FR.08); the host ignores it on profile 0 - 2
+        self.host.use_client_certificate(self.security.client_cert_file, self.security.client_key_file,
+                                         reconnect=True)
         return self.models.CertificateSignedResponse(status=CertificateSignedStatusEnumType.accepted)
 
     def _install_certificate(self, req: m.InstallCertificateRequest) -> m.InstallCertificateResponse:
-        st = self.security.install(d.CertUse(req.certificate_type.value), req.certificate)
+        use = d.CertUse(req.certificate_type.value)
+        old = list(self.security.roots.get(d.CertUse.CSMS_ROOT) or [])
+        check = use is d.CertUse.CSMS_ROOT and self.dm.bool_value(dm.ADDITIONAL_ROOT_CERTIFICATE_CHECK) and old
+        if check and not signed_by_current(req.certificate, old[-1]):
+            st = d.CertStatus.REJECTED  # M05.FR.11 (or not exactly one PEM certificate)
+        else:
+            st = self.security.install(use, req.certificate, replace=bool(check))
         if st is d.CertStatus.ACCEPTED:
-            self.host.set_trusted_roots(self.security.trusted_pem())
+            if check and self.security.roots[d.CertUse.CSMS_ROOT] != old:
+                # M05.FR.09 / .12: the old root was replaced; keep it as the fallback until the new one connects
+                self._root_fallback, self._on_fallback = old[-1], False
+            self.host.set_trusted_roots(self._trusted_roots())
         return self.models.InstallCertificateResponse(status=InstallCertificateStatusEnumType(st.value))
+
+    def _trusted_roots(self) -> Optional[str]:
+        """The CSMS roots the next connection trusts: the installed ones, or the fallback while trying it."""
+        if self._root_fallback is not None and self._on_fallback:
+            return self._root_fallback.public_bytes(serialization.Encoding.PEM).decode("ascii")
+        return self.security.trusted_pem()
+
+    def _root_connected(self) -> None:
+        """An accepted boot: with the new root, the fallback is removed (M05.FR.13); with the fallback, the next
+        connection tries the new root again. A ws:// session used no root at all: nothing changes."""
+        if self._root_fallback is None or not (getattr(self.host, "csms_url", "") or "").lower().startswith("wss://"):
+            return
+        if not self._on_fallback:
+            self._root_fallback = None
+        self._on_fallback = False
+        self.host.set_trusted_roots(self._trusted_roots())
 
     def _delete_certificate(self, req: m.DeleteCertificateRequest) -> m.DeleteCertificateResponse:
         h = req.certificate_hash_data
         st = self.security.delete(d.CertificateHashData(h.hash_algorithm.value, h.issuer_name_hash, h.issuer_key_hash,
                                                         h.serial_number))
         if st is d.CertStatus.ACCEPTED:
-            self.host.set_trusted_roots(self.security.trusted_pem())
+            if not self.security.roots.get(d.CertUse.CSMS_ROOT):  # the CSMS root is gone: no fallback either
+                self._root_fallback, self._on_fallback = None, False
+            self.host.set_trusted_roots(self._trusted_roots())
         return self.models.DeleteCertificateResponse(status=DeleteCertificateStatusEnumType(st.value))
 
     def _get_installed_certificate_ids(
@@ -2942,7 +3156,7 @@ class Station201(VersionStation):
                 try:
                     data = await transfer.download(job["location"], timeout_s=mc.transfer_timeout_s,
                                                    max_bytes=mc.max_download_bytes, verify_tls=self.cfg.verify_tls,
-                                                   ca_file=self.cfg.ca_file)
+                                                   ca_file=self._config_file(self.cfg.ca_file))
                     break
                 except transfer.TransferError as e:
                     log.warning("%s: PublishFirmware download failed: %s", self.cfg.id, e)
@@ -3050,6 +3264,9 @@ class Station201(VersionStation):
             if tx is None:
                 idle.append(e)
                 continue
+            own = self.dm.lookup(*dm.ALIGNED_SEND_DURING_IDLE, evse_id=e.id)
+            if own is not None and own.value() == "true":
+                continue  # J01.FR.19: this EVSE sends clock-aligned values only while idle
             samples = self._samples(e, measurands)
             if samples:
                 self._queue_event(e, tx, TransactionEventEnumType.updated, T.meter_value_clock,
@@ -3303,6 +3520,7 @@ class Station201(VersionStation):
         if e.plugged:
             return
         e.active = c
+        e.cable_locked, e.lock_token = True, None  # E09: the station locks the cable while it is plugged
         if e.tx is not None:  # started before the cable, or kept over an unplug (E10)
             self._advance(e)
             e.plugged = True
@@ -3333,6 +3551,10 @@ class Station201(VersionStation):
         if tx is not None:
             self._advance(e)
         e.plugged, e.finishing = False, False
+        if e.cable_locked and self.dm.bool_value(dm.UNLOCK_ON_EV_SIDE_DISCONNECT):
+            e.cable_locked = False  # E09: unlocked with the EV-side unplug
+        elif e.cable_locked:
+            e.lock_token = tx.id_token if tx is not None else None  # stays locked until authorized / unlocked
         self._clear_pending(e)  # a waiting token does not outlive the cable
         if tx is None:
             self._refresh(e)
@@ -3369,6 +3591,28 @@ class Station201(VersionStation):
         return A.STOPPED if running else A.UNAVAILABLE
 
     async def swipe(self, connector: int, id_tag: str) -> A:
+        """Present an id token (:meth:`_swipe`). E09 (v0.8): on an unplugged EVSE whose cable lock was kept
+        (UnlockOnEVSideDisconnect false) the token of the transaction unlocks it without a CSMS round trip (also
+        when it ends a transaction kept over the unplug, E10); without such a token any ``Accepted`` authorization
+        unlocks it. Such an unlock starts nothing and answers ``Accepted`` (another token: ``Invalid``)."""
+        e, _ = self._point(connector)
+        if e.cable_locked and not e.plugged and e.tx is None:
+            if e.lock_token is not None:
+                if id_tag != e.lock_token:
+                    return A.INVALID
+                status = A.ACCEPTED
+            else:
+                status = (await self._authorize_info(id_tag))[0].status
+            if status is A.ACCEPTED and not e.plugged:
+                e.cable_locked, e.lock_token = False, None
+            return status
+        locked = e.cable_locked and not e.plugged
+        result = await self._swipe(connector, id_tag)
+        if locked and result is A.STOPPED and not e.plugged:
+            e.cable_locked, e.lock_token = False, None
+        return result
+
+    async def _swipe(self, connector: int, id_tag: str) -> A:
         """Present an id token. ``Accepted`` = a transaction started (or the token waits for the cable),
         ``Stopped`` = it ended its own transaction; the authorization status when refused; ``Busy`` /
         ``Unavailable`` / ``Offline`` / ``Error`` when no transaction could be started."""
@@ -3482,6 +3726,8 @@ class Station201(VersionStation):
             raise ValueError("set_variable: a 2.0.1 / 2.1 charger needs component")
         if (component, variable) == (SIM_COMPONENT, HASH_SETTING):  # simulator-only setting
             return self.security.set_hash_algorithm(value)
+        if component == SIM_COMPONENT and variable in SIM_SWITCHES:  # simulator-only (runtime.maintenance.SWITCHES)
+            return self.maint.set_switch(variable, value, "2.0.1")
         try:
             self.dm.configure((component, variable), value, instance)
         except KeyError:
@@ -3568,21 +3814,45 @@ class Station201(VersionStation):
         goes back to the previous slot (:meth:`on_security_profile_fallback`), i.e. the next slot of the list in the
         usual "new slot first, old slot second" order. Slot 1 is the YAML connection; a slot without a stored
         profile, or a switch the shell refuses (no usable url / certificate), keeps the connection in use."""
-        prio = [int(x) for x in self.dm.list_value(dm.NETWORK_CONFIGURATION_PRIORITY) if x.isdigit()]
+        prio = self._priority()
+        self._slot_failures, self._slots_tried = 0, []
         if not prio or prio[0] == self.network_slot:
             return
-        slot, p = prio[0], self.network_profiles.get(prio[0])
-        if p is None:
+        if self.network_profiles.get(prio[0]) is None:
             log.info("%s: NetworkConfigurationPriority slot %d holds no profile; keeping slot %d", self.cfg.id,
-                     slot, self.network_slot)
+                     prio[0], self.network_slot)
             return
+        self._switch_slot(prio[0])
+
+    def _priority(self) -> List[int]:
+        return [int(x) for x in self.dm.list_value(dm.NETWORK_CONFIGURATION_PRIORITY) if x.isdigit()]
+
+    def _switch_to_next_slot(self, failed: int) -> bool:
+        """B10.FR.03 / FR.07 (v0.8): slot ``failed`` used up its NetworkProfileConnectionAttempts; switch to the
+        next NetworkConfigurationPriority entry (cyclically) that holds a profile and was not tried in this round.
+        None left: stay on the connection in use (the last successful one, B10.FR.07) and keep retrying it
+        (B10.FR.09); the next round starts after its own NetworkProfileConnectionAttempts failures."""
+        prio = self._priority()
+        if failed not in self._slots_tried:
+            self._slots_tried.append(failed)
+        start = prio.index(failed) + 1 if failed in prio else 0
+        for slot in prio[start:] + prio[:start]:
+            if slot != self.network_slot and slot not in self._slots_tried and self.network_profiles.get(slot) \
+                    is not None and self._switch_slot(slot):
+                return True
+        self._slots_tried = []
+        return False
+
+    def _switch_slot(self, slot: int) -> bool:
+        """Connect with stored slot ``slot`` from the next attempt on; the connection in use is the fallback."""
+        p = self.network_profiles[slot]
         cert = (self.security.client_cert_file, self.security.client_key_file) if p.security_profile == 3 else None
         current = self._current_network_profile()
         try:
             self.host.apply_security_profile(p.security_profile, cert, url=p.ocpp_csms_url)
         except (ValueError, TypeError) as e:
             log.warning("%s: cannot switch to network slot %d: %s", self.cfg.id, slot, e)
-            return
+            return False
         # The connection left behind stays a slot, so a later priority list can switch back to it (slot 1 = YAML).
         self.network_profiles.setdefault(self.network_slot, current)
         self._slot_fallback = (self.network_slot, self.dm.value(dm.SECURITY_PROFILE) or "0")
@@ -3590,6 +3860,7 @@ class Station201(VersionStation):
         self.dm.put(dm.SECURITY_PROFILE, str(p.security_profile))
         log.info("%s: reconnecting with network slot %d (security profile %d)", self.cfg.id, slot,
                  p.security_profile)
+        return True
 
     def _current_network_profile(self) -> Any:
         """The connection in use as a NetworkConnectionProfileType (for the slot it occupies, e.g. the YAML slot 1)."""
@@ -3598,13 +3869,27 @@ class Station201(VersionStation):
             ocpp_csms_url=self.host.csms_url, message_timeout=30,
             security_profile=self.dm.int_value(dm.SECURITY_PROFILE), ocpp_interface=OCPPInterfaceEnumType.wired0)
 
+    def on_connection_changed(self, transport: Any) -> None:
+        """set_connection: SecurityProfile follows the new settings (B09 compares a new slot with it)."""
+        self.security.follow_connection(transport.client_cert_file, transport.client_key_file)
+        if transport.security_profile is not None:
+            self.dm.put(dm.SECURITY_PROFILE, str(transport.security_profile))
+
     def on_security_profile_fallback(self, profile: Optional[int]) -> None:
         """The switched-to slot could not connect: the shell went back to the previous connection (B10)."""
         if self._slot_fallback is None:
             return
+        failed = self.network_slot
         (self.network_slot, previous), self._slot_fallback = self._slot_fallback, None
         self.dm.put(dm.SECURITY_PROFILE, str(profile) if profile is not None else previous)
-        log.warning("%s: network slot failed to connect, back to slot %d", self.cfg.id, self.network_slot)
+        log.warning("%s: network slot %d failed to connect, back to slot %d", self.cfg.id, failed, self.network_slot)
+        if self._root_fallback is not None:  # M05.FR.16: back on the old profile, verify with the old root
+            self._on_fallback = True
+            self.host.set_trusted_roots(self._trusted_roots())
+        self._slot_failures = 0
+        if self.network_slot not in self._slots_tried:
+            self._slots_tried.append(self.network_slot)
+        self._switch_to_next_slot(failed)  # B10.FR.03: the next entry of NetworkConfigurationPriority
 
     def has_transaction(self, connector: int) -> bool:
         return self._evse(connector).tx is not None

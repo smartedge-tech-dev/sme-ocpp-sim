@@ -3,7 +3,8 @@
 format: ocppsim-scenario/1
 name: TC_081_CSMS
 description: 'OCPP 1.6 CSMS pre-check (security): Signed firmware, invalid signature. OCPPSim''s own steps, not an
-  OCA test. Needs maintenance.fail_signature: true on the charger.'
+  OCA test. The scenario sets OCPPSim.FailSignature (the charger reports InvalidSignature; with
+  maintenance.real_transfer the signature is really checked).'
 params:
   cp: CP1
   tag: TAG1
@@ -18,6 +19,10 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_variable
+    component: OCPPSim
+    variable: FailSignature
+    value: true
   - await_csms:
       action: SignedUpdateFirmware
       prompt: 'From the CSMS: send SignedUpdateFirmware to ${cp} now (any location, retrieveDateTime now, an invalid signature)'
@@ -54,7 +59,7 @@ tracks:
         message_type: CALLRESULT
     within: ${firmware_within}
   - do: log
-    message: the charger deems the signature invalid (maintenance.fail_signature)
+    message: the charger deems the signature invalid (OCPPSim.FailSignature or the real check)
   - expect:
       frame:
         dir: tx
@@ -75,3 +80,7 @@ tracks:
         message_type: CALLRESULT
     from: action
     within: ${reply_within}
+  - do: set_variable
+    component: OCPPSim
+    variable: FailSignature
+    value: false

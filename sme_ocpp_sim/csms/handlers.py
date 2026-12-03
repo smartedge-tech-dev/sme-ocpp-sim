@@ -10,14 +10,21 @@ by the RPC layer with CALLERROR NotImplemented. The answers that carry a decisio
 * StartTransaction (1.6) - a transactionId from one counter per Mini CSMS;
 * DataTransfer - ``UnknownVendorId`` (the Mini CSMS knows no vendor extension);
 * SignCertificate - ``Rejected``, or ``Accepted`` + a CertificateSigned with ``mini_csms.signing`` (a test CA);
-* 2.0.1 Get15118EVCertificate / GetCertificateStatus - ``Failed``; NotifyEVChargingNeeds - ``Rejected`` (no
+* 2.0.1 GetCertificateStatus - ``Accepted`` with an OCSP response when ``mini_csms.signing`` is the issuer, else
+  ``Failed``; Get15118EVCertificate - ``Failed``; NotifyEVChargingNeeds - ``Rejected`` (no
   charging schedule will follow); NotifyEVChargingSchedule - ``Accepted``.
+
+A negative 2.0.1 / 2.1 answer carries a ``statusInfo`` that says why (``_why``), as a real CSMS would; 1.6
+answers have no such field. Answers also carry what a real CSMS adds on its own: 1.6 ``parentIdTag`` for a tag
+of an ``authorize.groups`` group, a ``updatedPersonalMessage`` with the total cost of an Ended transaction,
+``certificateStatus`` for an Authorize with ISO 15118 certificate data (``NoCertificateAvailable``: no OCSP
+source), and a 2.1 NotifySettlement ``receiptId``.
 * 2.1 TransactionEvent - also ``mini_csms.transaction_limit`` in the answer to a Started event; 2.1 NotifyEvent
   with Connector.AvailabilityState - recorded as the connector status (G01).
 * 2.0.1 / 2.1: while the station's last BootNotification was answered ``Rejected``, every other CALL is answered
   CALLERROR ``SecurityError`` (B03.FR.07).
 
-All other answers are empty objects (their response schemas have no required field). Inbound payloads of actions
+All other answers are empty objects (their response schemas define no field besides ``customData``). Inbound payloads of actions
 with a model are checked with the version's codec: a violation is a CALLERROR with ``strict: true`` and a recorded
 warning otherwise (tolerant towards real stations, plan §7).
 
@@ -161,6 +168,20 @@ def _has_model(spec: VersionSpec, action: str) -> bool:
     return action in models.REQUESTS
 
 
+def _why(code: str, info: str) -> Dict[str, Any]:
+    """A 2.0.1 / 2.1 ``statusInfo`` (reasonCode: at most 20 characters)."""
+    return {"statusInfo": {"reasonCode": code[:20], "additionalInfo": info[:512]}}
+
+
+def _id_tag_info(ctx: Ctx, tag: Any) -> Dict[str, Any]:
+    """1.6 idTagInfo: the status and, for a tag of an ``authorize.groups`` group, its ``parentIdTag``."""
+    info: Dict[str, Any] = {"status": _auth_status(ctx, tag, True)}
+    group = ctx.cfg.authorize.groups.get(tag) if isinstance(tag, str) else None
+    if group is not None:
+        info["parentIdTag"] = group[:20]
+    return info
+
+
 def _auth_status(ctx: Ctx, tag: Any, v16: bool) -> str:
     a = ctx.cfg.authorize
     status = a.tags.get(tag, a.default) if isinstance(tag, str) else a.default
@@ -170,7 +191,11 @@ def _auth_status(ctx: Ctx, tag: Any, v16: bool) -> str:
 def _boot(session: "CpSession", ctx: Ctx, payload: dict) -> dict:
     b = ctx.cfg.boot
     session.on_boot(payload, b.status)
-    return {"currentTime": now_iso(), "interval": b.interval, "status": b.status}
+    out = {"currentTime": now_iso(), "interval": b.interval, "status": b.status}
+    if b.status != "Accepted" and session.version != "1.6":
+        out.update(_why("Pending" if b.status == "Pending" else "NotAllowed",
+                        f"boot status {b.status} (mini_csms.boot.status)"))
+    return out
 
 
 def _plan_tx(session: "CpSession", tx_id: Any, evse: Any) -> None:
@@ -183,20 +208,20 @@ def _plan_tx(session: "CpSession", tx_id: Any, evse: Any) -> None:
 
 def _answers16(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], dict]]:
     def authorize(p: dict) -> dict:
-        return {"idTagInfo": {"status": _auth_status(ctx, p.get("idTag"), True)}}
+        return {"idTagInfo": _id_tag_info(ctx, p.get("idTag"))}
 
     def start(p: dict) -> dict:
         tx_id = ctx.next_tx_id()
-        status = _auth_status(ctx, p.get("idTag"), True)
+        info = _id_tag_info(ctx, p.get("idTag"))
         session.tx_start(str(tx_id), p.get("connectorId"), p.get("idTag"), p.get("meterStart"), p.get("timestamp"))
         _plan_tx(session, tx_id, p.get("connectorId"))  # the plan's transaction trigger
-        return {"transactionId": tx_id, "idTagInfo": {"status": status}}
+        return {"transactionId": tx_id, "idTagInfo": info}
 
     def stop(p: dict) -> dict:
         session.tx_stop(str(p.get("transactionId")), p.get("meterStop"), p.get("timestamp"), p.get("reason"))
         session.meter_values(None, p.get("transactionId"), p.get("transactionData") or [])
         if "idTag" in p:
-            return {"idTagInfo": {"status": _auth_status(ctx, p.get("idTag"), True)}}
+            return {"idTagInfo": _id_tag_info(ctx, p.get("idTag"))}
         return {}
 
     def status(p: dict) -> dict:
@@ -228,8 +253,9 @@ def _sign(session: "CpSession", ctx: Ctx, p: dict) -> dict:
     """SignCertificate (1.6 Security Whitepaper, 2.0.1, 2.1): ``Rejected`` without ``mini_csms.signing``; with it ``Accepted`` and a
     CertificateSigned with the issued chain follows (A02 / A03)."""
     signing = getattr(ctx.cfg, "signing", None)
+    v16 = session.version == "1.6"
     if signing is None:
-        return {"status": "Rejected"}
+        return {"status": "Rejected", **({} if v16 else _why("NoCA", "no signing CA (mini_csms.signing)"))}
     import asyncio
     import os
 
@@ -243,7 +269,7 @@ def _sign(session: "CpSession", ctx: Ctx, p: dict) -> dict:
             raise OSError(f"no such file: {', '.join(map(str, missing))}")
     except (OSError, ValueError) as e:
         session.warn(f"SignCertificate: cannot sign the CSR: {e}")
-        return {"status": "Rejected"}
+        return {"status": "Rejected", **({} if v16 else _why("InvalidCSR", f"cannot sign the CSR: {e}"))}
 
     async def signed() -> dict:  # the CA files are read and the certificate signed off the event loop
         out = {"certificateChain": await asyncio.to_thread(sign_csr, signing, csr)}
@@ -252,6 +278,24 @@ def _sign(session: "CpSession", ctx: Ctx, p: dict) -> dict:
         return out
     ctx.send_later(session.cp_id, "CertificateSigned", signed)
     return {"status": "Accepted"}
+
+
+
+def _ocsp(session: "CpSession", ctx: Ctx, p: dict) -> dict:
+    """GetCertificateStatus (2.0.1 / 2.1, M06): ``Accepted`` with an OCSP response signed by the
+    ``mini_csms.signing`` CA when the request names that CA as issuer; otherwise ``Failed``."""
+    signing = getattr(ctx.cfg, "signing", None)
+    data = p.get("ocspRequestData")
+    if signing is not None and isinstance(data, dict):
+        from .signing import ocsp_response  # lazy: cryptography is needed only with signing configured
+        try:
+            result = ocsp_response(signing, data)
+        except (OSError, ValueError) as e:
+            session.warn(f"GetCertificateStatus: cannot answer from the signing CA: {e}")
+            result = None
+        if result:
+            return {"status": "Accepted", "ocspResult": result}
+    return {"status": "Failed", **_why("NoOCSPResponder", "no OCSP responder is reachable")}
 
 
 def _energy_wh(meter_values: List[Any]) -> Optional[float]:
@@ -306,6 +350,14 @@ def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], di
             t = session.transactions.get(tx_id) or {}
             used = max(0.0, (t.get("cost_last_wh") or 0.0) - (t.get("cost_start_wh") or 0.0))
             out["totalCost"] = round(used / 1000.0 * price, 2)
+            out["updatedPersonalMessage"] = {"format": "UTF8", "language": "en",
+                                             "content": f"Total {out['totalCost']:.2f} ({used / 1000.0:.3f} kWh)"}
+        return out
+
+    def authorize(p: dict) -> dict:
+        out: Dict[str, Any] = {"idTokenInfo": token(p)}
+        if p.get("iso15118CertificateHashData") or p.get("certificate"):
+            out["certificateStatus"] = "NoCertificateAvailable"   # no OCSP source to check a contract certificate
         return out
 
     def status(p: dict) -> dict:
@@ -324,15 +376,19 @@ def _answers201(session: "CpSession", ctx: Ctx) -> Dict[str, Callable[[dict], di
     return {
         "BootNotification": lambda p: _boot(session, ctx, p),
         "Heartbeat": heartbeat,
-        "Authorize": lambda p: {"idTokenInfo": token(p)},
         "TransactionEvent": tx_event,
         "StatusNotification": status,
         "MeterValues": meter,
-        "DataTransfer": lambda p: {"status": "UnknownVendorId"},
+        "Authorize": authorize,
+        "DataTransfer": lambda p: {"status": "UnknownVendorId",
+                                   **_why("UnknownVendorId", f"vendorId {str(p.get('vendorId', ''))[:255]!r} "
+                                                             "is not known")},
         "SignCertificate": lambda p: _sign(session, ctx, p),
-        "Get15118EVCertificate": lambda p: {"status": "Failed", "exiResponse": ""},
-        "GetCertificateStatus": lambda p: {"status": "Failed"},
-        "NotifyEVChargingNeeds": lambda p: {"status": "Rejected"},
+        "Get15118EVCertificate": lambda p: {"status": "Failed", "exiResponse": "",
+                                            **_why("NoContractService", "no ISO 15118 contract certificate service")},
+        "GetCertificateStatus": lambda p: _ocsp(session, ctx, p),
+        "NotifyEVChargingNeeds": lambda p: {"status": "Rejected",
+                                           **_why("NoChargingSchedule", "no charging schedule will be sent")},
         "NotifyEVChargingSchedule": lambda p: {"status": "Accepted"},
     }
 
@@ -347,9 +403,10 @@ _ANSWERS21: Dict[str, Callable[[dict], dict]] = {
         {"certificateHashData": c.get("certificateHashData"), "source": c.get("source"), "status": "Unknown",
          "nextUpdate": "1970-01-01T00:00:00Z"} for c in p.get("certificateStatusRequests") or ()]},
     "OpenPeriodicEventStream": lambda p: {"status": "Accepted"},
-    "NotifySettlement": lambda p: {},
+    "NotifySettlement": lambda p: {"receiptId": f"R-{p.get('pspRef', '')}"[:50]},
     # C18.FR.10: the same evseId as the request
     "VatNumberValidation": lambda p: {"vatNumber": p.get("vatNumber", ""), "status": "Rejected",
+                                      **_why("NoVatService", "no VAT number validation service"),
                                       **({"evseId": p["evseId"]} if "evseId" in p else {})},
 }
 

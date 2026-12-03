@@ -18,7 +18,7 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 | GET | `/api/state` | 状態のスナップショット（充電器、コネクター、値） |
 | GET / PUT | `/api/config` | 現在の設定（PUT で新しい設定を適用。再接続するのは変更した充電器のみ） |
 | POST | `/api/config/save` | 設定を YAML ファイルへ書き戻す（[設定](configuration.md#saving-from-the-web-ui) を参照）。書き込めない場合は `500` |
-| POST | `/api/simulation` | 実行 / 一時停止と時間倍率: `{"running": true, "time_scale": 10}`（どちらも省略可。その他のフィールドは拒否） |
+| POST | `/api/simulation` | 実行 / 一時停止と時間倍率: `{"running": true, "time_scale": 10}`（どちらも省略可。その他のフィールドは拒否。`running` は JSON の真偽値、`time_scale` は JSON の数値であること：`"false"`・`0`・`"5"` は `400`） |
 | GET / PUT | `/api/csms-defaults` | `csms_defaults` ブロック（PUT で置き換えて再読み込み） |
 | GET / PATCH | `/api/chargers/{id}/settings` | 1 台の充電器の接続 / 認証設定（下記参照） |
 | GET | `/api/chargers/{id}/configuration` | GetConfiguration から見える実行時の設定キー。OCPP 2.0.1 は Device Model の変数（下記） |
@@ -27,6 +27,17 @@ CSMS が時間内に応答しない DataTransfer は `504`、CALLERROR で応答
 | POST | `/api/devices/{id}/duplicate` | 充電器を複製（ID は連番で増加） |
 | DELETE | `/api/devices/{id}` | 充電器を削除。応答に `undo` トークンが付きます |
 | POST | `/api/undo/{token}` | 削除を元に戻す（1 回限り）。復元するのは設定だけで、応答は `{"ok": true, "runtime_restored": false}`。充電器は実行時の状態を新しくして再接続します。未知または使用済みのトークンは `404`、ID がすでに使われていれば `409` |
+| GET | `/api/chargers/{id}/behaviors` | 充電器のビヘイビアチャネルと各チャネルのビヘイビア: `{"channels": [{"channel": "ev_discharge_w.1", "behavior": {...} または null}, ...]}`（[behaviors](configuration.md#behaviors) を参照） |
+| GET | `/api/devices/{id}/behavior-targets` | ビヘイビアを設定できるチャネル: `{"points": ["ev_discharge_w.1", ...]}`（`grid_frequency_hz` は OCPP 2.1 のみ） |
+| PUT | `/api/devices/{id}/points/{channel}/behavior` | ビヘイビアを設定: `{"behavior": spec}` または `{"yaml": text}`。`null`、`{}`、タイプ `none` で削除。再読み込みで適用され（充電器は再接続）、ファイルへは `POST /api/config/save` のときだけ書き込まれます。未知のチャネルは `404`、不正な spec や存在しない replay ファイルは `400` |
+
+`PUT /api/config` のボディが解析または検証に失敗すると（空・コメントのみのボディや、同じキーが 2 回ある場合も）、エラーごとに位置付きの 1 行（YAML の行番号、`id` で示した項目、未知のキーには "did you mean"）を付けて `400` を返し、設定は変更されません:
+
+```json
+{"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
+```
+
+`detail` と `error` は同じ文字列（各行を `; ` で連結）、`errors` はエラーごとの文字列、`error_details` はエラーごとのオブジェクトで、`sheet`（常に `config`）、`message`、`path`、`line`（不明な場合は省略）を持ちます。
 
 パスワードは常に `********` で返します。マスクのまま送り返すと保存済みのパスワードが維持されます。PUT は項目全体を
 置き換えるため、`password` を省略するとパスワードなしになります。
@@ -52,7 +63,7 @@ WriteOnly の変数は `null`）を含み、CSMS が SetVariables で変更し�
 |---|---|---|
 | GET | `/api/config/xlsx` | 充電器・構成キー・変数・EV モデルを Excel ブックで取得（パスワードは `********`） |
 | GET | `/api/config/xlsx-template` | 列見出しだけの空のブック |
-| POST | `/api/config/import` | multipart の `file`：ブックを適用（全か無か）。`{"ok": true, "warnings": [...]}`、または `400` と `errors`（シート・行・列を示すメッセージ 1 件ずつ） |
+| POST | `/api/config/import` | multipart の `file`：ブックを適用（全か無か）。`{"ok": true, "warnings": [...]}`、または `400` と `errors`（シート・行・列を示すメッセージ 1 件ずつ）。`.xlsx` 以外のファイルは `400` "unsupported file type" |
 | GET | `/api/templates` | 充電器テンプレート：`name`、`title`、`description`、`params`、`source`（`builtin` / `user`） |
 | POST | `/api/templates/reload` | ユーザーテンプレートのディレクトリを再読込：`{"dir", "loaded", "errors", "templates"}` |
 | POST | `/api/templates/from-device/{id}` | `{"name", "title"?, "description"?, "overwrite"?}`：充電器のテンプレート項目をユーザーテンプレートとして保存（既にあり `overwrite` なしなら `409`） |
@@ -158,7 +169,7 @@ CSMS 側がタイムアウトします。フレームログでは受信した CA
 |---|---|---|
 | GET | `/api/chargers/{id}/profiles?connector=` | インストール済みの充電プロファイル |
 | GET | `/api/chargers/{id}/composite?connector=&duration=&unit=` | GetCompositeSchedule の応答をローカルで計算した結果（`connector` 0 = 充電器全体。別名 `evse` も可） |
-| POST | `/api/chargers/{id}/external-limit` | ボディ `{"connector": 0, "limit_w": 7000}`（`limit_w` が `null` で解除）。外部（エネルギーマネジメント）制限値: OCPP 2.0.1 / 2.1 は ChargingStationExternalConstraints プロファイルを設定し NotifyChargingLimit / ClearedChargingLimit を送信。OCPP 1.6 は 400（未対応） |
+| POST | `/api/chargers/{id}/external-limit` | ボディ `{"connector": 0, "limit_w": 7000}`（`limit_w` が `null` で解除）。外部（エネルギーマネジメント）制限値: OCPP 2.0.1 / 2.1 は ChargingStationExternalConstraints プロファイルを設定し NotifyChargingLimit / ClearedChargingLimit を送信。OCPP 1.6（v0.8）はローカル制限値（§5.7）として電力を制限し GetCompositeSchedule に反映する。1.6 には対応するメッセージがないため CSMS へは何も送信しない |
 | POST | `/api/grid/frequency` | ボディ `{"hz": 49.8, "charger": null}`（`hz` は 40〜70。`null` または省略で設定の `grid_frequency_hz` に戻る。`charger` 省略 = すべての OCPP 2.1 充電器）。OCPP 2.1 の LocalFrequency のトランザクションが従う、シミュレートする系統周波数を設定します。応答は `{"ok": true, "hz": ..., "chargers": {"<id>": <適用した Hz>}, "last_seq": n}`。影響を受ける OCPP 2.1 充電器がない場合（例：全充電器が 1.6 / 2.0.1）は 409、`charger` が OCPP 2.1 でない充電器を指す場合や範囲外の値は 400、不明な充電器は 404。OCPP 2.1 充電器のスナップショットは `grid_frequency_hz`（設定した周波数）と `applied_frequency_hz`（`LocalFrequencyUpdateThreshold` のヒステリシス後にステーションが対応している周波数。`hz` が null なら両方が設定値にそのまま戻ります）、そのコネクターは `evse_sleep` を持ちます |
 | POST | `/api/grid/voltage` | ボディ `{"v": 245, "charger": null}`（`v` は 0 超〜1000 V、`voltage_v` と同じ表し方。`null` または省略で設定の `grid_voltage_v`、なければ `voltage_v` に戻る。`charger` 省略 = すべての OCPP 2.1 充電器）。OCPP 2.1 の DER VoltWatt / VoltVar 制御が対応する、シミュレートする系統電圧を設定します。メーターの Voltage もこれに従います。応答は `{"ok": true, "v": ..., "chargers": {"<id>": <適用した V>}, "last_seq": n}`。影響を受ける OCPP 2.1 充電器がない場合は 409、`charger` が OCPP 2.1 でない充電器を指す場合や範囲外の値は 400、不明な充電器は 404。OCPP 2.1 充電器のスナップショットは `grid_voltage_v` を持ちます |
 | POST | `/api/chargers/{id}/priority-charging` | ボディ `{"connector": 1, "on": true}`。OCPP 2.1：コネクターのトランザクションのローカル優先充電（K22）を開始／終了し、変化があれば NotifyPriorityCharging を送信します。応答は `{"ok": true, "connector": 1, "priority_charging": true, "changed": true, "last_seq": n}`。トランザクションがない場合、または開始時に PriorityCharging プロファイルがない場合は 409、OCPP 2.1 でない充電器は 400 |
@@ -222,7 +233,7 @@ OCPP 2.0.1 の充電器では `connector` は EVSE id です（0 = ステーシ�
 | メソッド | パス | 意味 |
 |---|---|---|
 | GET | `/api/precheck/suites` | `{"suites": [...]}`：名前、タイトル、カバレッジ状態別のケース数、プロファイル、パラメーター（名前 -> 既定値） |
-| GET | `/api/precheck/cases?suite=` | スイートのケース一覧（id、タイトル、プロファイル、状態 `covered` / `partial` / `not_covered`、ファイル、理由）。実行されるのは covered のみ |
+| GET | `/api/precheck/cases?suite=` | スイートのケース一覧（id、タイトル、プロファイル、状態 `covered` / `partial` / `not_covered` / `not_supported`、ファイル、理由）。実行されるのは covered のみ |
 | GET | `/api/precheck/diagram?suite=&case=` | ケースのシーケンス図：SVG（ステップのグループに `data-step` / `data-track`）とそのモデル |
 | POST | `/api/precheck/run` | ボディ `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}`（`cases` 省略：covered の全ケース）。応答に `ignored_params`（スイートが知らないパラメーター）と実行状態を含みます。プレチェック・シナリオ・トラフィックジェネレーターの実行中は `409` |
 | GET | `/api/precheck/current?case=` | 現在 / 直前のプレチェックの状態（なければ `{"state": "idle"}`）：ケース別の結果、トラックごとの次 / 実行中のステップ（誰が・何を・残り秒）、現在のケース（または `case`）のステップ記録 |

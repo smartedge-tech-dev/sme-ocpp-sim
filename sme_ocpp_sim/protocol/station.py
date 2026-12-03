@@ -77,11 +77,13 @@ class StationHost(Protocol):
         """The ``charging.ev.Vehicle`` (model + initial / target SoC) of a new session on ``connector_id``."""
 
     def step_power(self, pw: Any, dt_s: float, evse_limit_w: Optional[float], vehicle: Any = None, *,
-                   setpoint_w: Optional[float] = None, evse_max_w: Optional[float] = None, supply: Any = None) -> Any:
+                   setpoint_w: Optional[float] = None, evse_max_w: Optional[float] = None, supply: Any = None,
+                   evse: Optional[int] = None) -> Any:
         """Step one connector's power model (``charging.power.step``) by ``dt_s`` wall seconds at the time scale;
         ``vehicle`` is the session's ``host.vehicle`` (``None``: ``ev`` with the session's target SoC);
         ``setpoint_w`` is the signed OCPP 2.1 setpoint (negative = discharge; only 2.1 passes it); ``evse_max_w`` /
-        ``supply`` replace the charger's ``max_power_w`` / supply for an EVSE of the ``evses`` tree (2.0.1 / 2.1)."""
+        ``supply`` replace the charger's ``max_power_w`` / supply for an EVSE of the ``evses`` tree (2.0.1 / 2.1);
+        ``evse`` is the EVSE id (1.6: the connector id) for the shared limit / thermal model (v0.8)."""
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> Optional[asyncio.Task]:
         """Start a session task; refused (``coro`` closed, ``None`` returned) when the session is not connected."""
@@ -98,6 +100,12 @@ class StationHost(Protocol):
     def abort_session(self, error: Optional[str] = None) -> None:
         """Drop the connection (the reconnect loop takes over); ``error`` records an internal error."""
 
+    def note_event(self, event: str, detail: Dict[str, Any]) -> None:
+        """Record a simulator event of this charger (the trace event log; never raises)."""
+
+    async def sleep_sim(self, seconds: float) -> None:
+        """Wait ``seconds`` of simulated time (the engine clock; wall seconds without one)."""
+
     def end_session_for_reset(self) -> None:
         """Close the session because of a Reset (reconnect without back-off)."""
 
@@ -110,7 +118,9 @@ class StationHost(Protocol):
     def use_client_certificate(self, cert_file: str, key_file: str, *, reconnect: bool) -> None:
         """Use this TLS client certificate / key (PEM files, security profile 3) from the next connection on;
         ``reconnect``: close the session after the answer to the current CSMS CALL went out and reconnect without
-        back-off (2.0.1 A02.FR.08). Kept in memory only."""
+        back-off (2.0.1 A02.FR.08). Only a connection that uses a client certificate now (security profile 3,
+        from the config or a runtime ``set_connection``) switches; else the station keeps the files for a later
+        upgrade to profile 3. Kept in memory only."""
 
     def security_profile_url(self, profile: int) -> Optional[str]:
         """The CSMS url a switch to security ``profile`` would use; ``None`` = no usable url (1.6 A05)."""
@@ -182,9 +192,19 @@ class VersionStation(ABC):
         """A connection attempt failed (``kind``: ``rpc.transport.HandshakeError.kind``), e.g. to raise a security
         event. Default: nothing."""
 
+    def on_connection_changed(self, transport: Any) -> None:
+        """The shell's connection settings were changed at runtime (scenario op ``set_connection`` or its
+        restore): ``transport`` is the new ``rpc.transport`` config, so the station's own view of the security
+        profile / password follows (e.g. the 1.6 A05 prerequisites). Default: nothing."""
+
     def on_security_profile_fallback(self, profile: Optional[int]) -> None:
         """A security profile upgrade failed to connect and the shell went back to ``profile`` (1.6 A05.FR.08).
         Default: nothing."""
+
+    def network_connection_attempts(self) -> int:
+        """How many failed connection attempts with a switched-to profile / network slot the shell makes before it
+        goes back to the previous one (2.0.1 B10.FR.03 NetworkProfileConnectionAttempts). Default: 1 (1.6 A05)."""
+        return 1
 
     def close(self) -> None:
         """The shell's run loop has ended (the charger is stopped): cancel the station's own timers. The station
@@ -235,6 +255,37 @@ class VersionStation(ABC):
         """Put back what :meth:`save_state` returned (with no transaction running). True when it queued frames
         (e.g. StatusNotifications of a connector made Operative again), so the caller lets them settle."""
         return False
+
+    #: Charger config fields a station keeps CSMS changes in (v0.8 persistence of SetVariables /
+    #: ChangeConfiguration). ``password`` is not among them here: like the live credentials it is not rolled back.
+    KEPT_CONFIG_FIELDS: Tuple[str, ...] = ("config_keys", "variables")
+
+    def _save_kept_config(self) -> Dict[str, Any]:
+        """For :meth:`save_state`: a copy of the :data:`KEPT_CONFIG_FIELDS` of the charger config."""
+        cfg = self.host.cfg
+        return {n: copy.deepcopy(getattr(cfg, n)) for n in self.KEPT_CONFIG_FIELDS if hasattr(cfg, n)}
+
+    def _restore_kept_config(self, saved: Optional[Dict[str, Any]], keep: Callable[[str, Any], bool]) -> None:
+        """For :meth:`restore_state`: put the config fields of :meth:`_save_kept_config` back, so the values the
+        station persisted since (and that marked the config unsaved) are rolled back with the live ones. An entry
+        for which ``keep(field, key_or_entry)`` holds (a credential the live restore keeps too) stays as it is
+        now. The shell is told (``config_changed``) only when a field changes."""
+        if not saved:
+            return
+        cfg, changed = self.host.cfg, False
+        for name, old in saved.items():
+            cur = getattr(cfg, name)
+            if isinstance(cur, dict):
+                new: Any = {k: v for k, v in old.items() if not keep(name, k)}
+                new.update({k: v for k, v in cur.items() if keep(name, k)})
+            else:
+                new = [e for e in old if not keep(name, e)] + [e for e in cur if keep(name, e)]
+            if new != cur:
+                setattr(cfg, name, copy.deepcopy(new))
+                changed = True
+        hook = getattr(self.host, "config_changed", None)
+        if changed and hook is not None:
+            hook()
 
     @abstractmethod
     def snapshot(self) -> Dict[str, Any]:
@@ -297,6 +348,10 @@ class VersionStation(ABC):
     def composite(self, connector: int, duration: int, unit: Optional[str] = None) -> Any:
         """``unit`` "W" / "A" (``None`` = W); ``ValueError`` for another unit."""
         raise NotImplementedError
+
+    #: A lost connection (no Reset, no power loss, the run not restarted) is resumed without a BootNotification
+    #: (2.0.1 / 2.1: a Boot is only required after a reboot); ``False`` = boot on every connection.
+    boot_after_reboot_only: bool = False
 
     #: The version simulates :meth:`power_loss` (``runtime.power_loss``).
     supports_power_loss: bool = False

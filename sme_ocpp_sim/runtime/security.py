@@ -85,6 +85,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 from cryptography import x509
+from cryptography.x509.oid import AuthorityInformationAccessOID
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
@@ -358,6 +359,29 @@ class Security:
             self._client_cache = (path, cert)
         return self._client_cache[1]
 
+    def ocsp_request_data(self) -> Dict[str, str]:
+        """2.0.1 / 2.1 ``OCSPRequestData`` of the station (client) certificate for GetCertificateStatus (M06): its
+        CertificateHashData (the issuer from the certificate file's chain, else the installed roots) and the OCSP
+        responder of its AuthorityInformationAccess extension. ``ValueError`` when one of them is missing."""
+        if not self.client_cert_file:
+            raise ValueError("no station certificate (client_cert_file, or one issued through SignCertificate)")
+        try:
+            chain = load_chain(Path(self.client_cert_file).read_text(encoding="ascii"))
+        except OSError as e:
+            raise ValueError(f"cannot read the station certificate: {e}") from None
+        cert = chain[0]
+        issuer = next((c for c in chain[1:] if c.subject == cert.issuer), None) or self._issuer_of(cert)
+        if issuer is None:
+            raise ValueError("the issuer of the station certificate is unknown (not in its file, not installed)")
+        try:
+            aia = cert.extensions.get_extension_for_class(x509.AuthorityInformationAccess).value
+            url = next(d.access_location.value for d in aia if d.access_method == AuthorityInformationAccessOID.OCSP)
+        except (x509.ExtensionNotFound, StopIteration):
+            raise ValueError("the station certificate names no OCSP responder (AuthorityInformationAccess)") from None
+        h = hash_data(cert, issuer, self.hash_algorithm)
+        return {"hashAlgorithm": h.hash_algorithm, "issuerNameHash": h.issuer_name_hash,
+                "issuerKeyHash": h.issuer_key_hash, "serialNumber": h.serial_number, "responderURL": str(url)[:512]}
+
     def new_csr(self, common_name: str, organization: Optional[str]) -> str:
         key, pem = make_csr(common_name, organization)
         self._pending.append((pem, key))
@@ -389,6 +413,9 @@ class Security:
             return CertStatus.REJECTED, "the certificate does not belong to an outstanding CSR"
         if not _valid_at(leaf, self._clock()):
             return CertStatus.REJECTED, "the certificate is not valid now"
+        broken = self._chain_problem(chain)
+        if broken is not None:
+            return CertStatus.REJECTED, broken
         key = match[1]
         if self._tmp is None:
             self._tmp = tempfile.TemporaryDirectory(prefix="sme-ocpp-sim-")
@@ -409,6 +436,38 @@ class Security:
         self.client_cert_file, self.client_key_file = str(cert_file), str(key_file)
         self._pending.remove(match)
         return CertStatus.ACCEPTED, None
+
+    def _chain_problem(self, chain: List[x509.Certificate]) -> Optional[str]:
+        """Why the CA hierarchy of a CertificateSigned chain is not valid (OCPP 2.0.1 A02 / 1.6 Security WP A02), else
+        ``None``: every certificate must be issued by the next one, and the last one must be an installed CA
+        certificate or issued by one. Interpretation: with no CA certificate installed there is nothing to anchor
+        the chain to, so only the chain itself is checked (the CSMS then checks it in the TLS handshake)."""
+        def issued(child: x509.Certificate, parent: x509.Certificate) -> bool:
+            try:
+                child.verify_directly_issued_by(parent)
+            except Exception:  # noqa: BLE001 - wrong issuer name, signature or key type: not issued by it
+                return False
+            return True
+
+        for child, parent in zip(chain, chain[1:]):
+            if not issued(child, parent):
+                return "the certificate chain is broken: a certificate is not issued by the next one"
+        cas = [c for certs in self.roots.values() for c in certs]
+        if not cas:
+            return None
+        top = chain[-1]
+        if any(top == ca or issued(top, ca) for ca in cas):
+            return None
+        return "the certificate chain does not lead to an installed CA certificate"
+
+    def follow_connection(self, cert_file: Optional[str], key_file: Optional[str]) -> None:
+        """The live connection changed (``set_connection``): a client certificate it brings is the one in use and
+        the one :meth:`close` / :meth:`dispose` go back to after a renewal. None (profile 0 - 2) or a renewed
+        certificate of this store changes nothing."""
+        if not cert_file or not key_file or self._own(cert_file):
+            return
+        self._configured = (cert_file, key_file)
+        self.client_cert_file, self.client_key_file = cert_file, key_file
 
     def _own(self, path: Optional[str]) -> bool:
         """``path`` lies in this charger's temporary directory."""
@@ -486,3 +545,23 @@ class Security:
             "events": [{"type": e.kind.value, "timestamp": e.timestamp.isoformat(), "tech_info": e.tech_info}
                        for e in (self.events[i] for i in range(max(0, n - 5), n))],
         }
+
+
+def signed_by_current(pem: str, current: Any) -> bool:
+    """M05.FR.10 (2.0.1) / WP M05.FR.09 (1.6): ``pem`` is exactly one certificate, ``current`` itself or directly
+    issued (signed) by it (``current``: an ``x509.Certificate``)."""
+    from cryptography import x509
+    from cryptography.exceptions import InvalidSignature
+    try:
+        certs = x509.load_pem_x509_certificates(pem.encode("ascii"))
+    except (ValueError, UnicodeEncodeError):
+        return False
+    if len(certs) != 1:
+        return False
+    if certs[0] == current:
+        return True
+    try:
+        certs[0].verify_directly_issued_by(current)
+    except (ValueError, TypeError, InvalidSignature):
+        return False
+    return True

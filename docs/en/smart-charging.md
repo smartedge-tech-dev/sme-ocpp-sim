@@ -93,7 +93,7 @@ RequestStartTransaction (installed bound to the transaction it starts).
 | Limit of an EVSE | min(ChargingStationMax, external constraints of evseId 0 and of the EVSE, TxProfile else TxDefaultProfile) |
 | evseId 0 | min(ChargingStationMax, external constraints of evseId 0, sum of the EVSE limits); unconstrained if one EVSE is |
 | Stack level conflict | another profile with the same EVSE, purpose and stackLevel and an overlapping validity period (K01.FR.06), a TxProfile with the same stackLevel and `transactionId` whatever its validity (K01.FR.39), or a TxDefaultProfile with the stackLevel of one on evseId 0 / on an EVSE (K01.FR.52 / FR.53) is Rejected with `DuplicateProfile` (a same-id profile replaces) |
-| `chargingSchedule` array | exactly one schedule; more are Rejected (K01.FR.34: only with ISO 15118, which is not simulated). `startSchedule` is required for Absolute / Recurring and forbidden for Relative (K01.FR.40 / FR.41) |
+| `chargingSchedule` array | exactly one schedule; more are Rejected (K01.FR.34: only with ISO 15118, which is not simulated). `phaseToUse` (2.0.1): validated (only with `numberPhases` 1, 1..3) and echoed in the composite schedule; with `numberPhases` 1 the load is on that phase, as on the 2.1 station (K01.FR.46): the per-phase `Current.Import` (`meter.phase_values`) carries the current on that phase and 0 on the others (a `phaseToUse` beyond the supply phases keeps L1). `startSchedule` is required for Absolute / Recurring and forbidden for Relative (K01.FR.40 / FR.41) |
 | ClearChargingProfile | `chargingProfileId` wins over the criteria; the criteria are ANDed; external constraints are never cleared by the CSMS |
 | Device Model | SmartChargingCtrlr ProfileStackLevel (100), PeriodsPerSchedule (1024) and RateUnit (`A,W`; another unit: `UnsupportedRateUnit`, also for GetCompositeSchedule, K08.FR.07) are enforced; ExternalControlSignalsEnabled `false` refuses the external limit; NotifyChargingLimitWithSchedules decides whether NotifyChargingLimit carries the schedule |
 
@@ -105,7 +105,10 @@ reported later). GetChargingProfiles reports these profiles with source `EMS`, t
 While a transaction runs, a change of the external limit that changes the rate the EVSE may charge at also
 queues a TransactionEvent `Updated` with `ChargingRateChanged` (K11.FR.04 / K13.FR.03).
 
-OCPP 1.6 has no external limits and answers 400.
+OCPP 1.6 has no external-constraints profile and no NotifyChargingLimit / ClearedChargingLimit (v0.8): the same
+call sets a local limit of the connector (0 = the charge point, which caps every connector too). It caps the power
+and shows in GetCompositeSchedule (1.6 §5.7: "possible local limits present in the Charge Point"); nothing is
+sent to the CSMS and GetChargingProfiles does not list it.
 
 In the web UI the Smart Charging panel of a 2.0.1 charger has an **External limit (EMS)** row: pick the whole
 station (0) or an EVSE, enter a limit in W and press Set, or press Remove. The external constraints profile then

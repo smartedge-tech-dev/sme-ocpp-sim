@@ -250,6 +250,11 @@ select option:disabled { color: var(--muted); }
 .pc-diagram .sq-neg { stroke: var(--bad); stroke-dasharray: 4 3; }
 .pc-diagram .sq-sect { fill: var(--pale); }
 .pc-diagram .sq-sect-t { fill: var(--ink); font-weight: 600; }
+.pc-diagram .sq-frame { fill: none; stroke: var(--muted); }
+.pc-diagram .sq-frame-tab { fill: var(--pale); stroke: var(--muted); }
+.pc-diagram .sq-frame-sep { stroke: var(--muted); stroke-dasharray: 6 4; }
+.pc-diagram .sq-frame-k { fill: var(--ink); font-weight: 600; font-size: 11px; }
+.pc-diagram .sq-frame-t { fill: var(--muted); font-size: 12px; }
 .pc-diagram .sq-step { cursor: pointer; pointer-events: bounding-box; }
 .pc-diagram .sq-op-band, .pc-diagram .sq-life { pointer-events: none; }
 .pc-diagram .sq-step:hover .sq-lbl { text-decoration: underline; }

@@ -83,7 +83,7 @@ def test_literal_and_enumerated_keys_defined():
     used |= {f"pc.actor.{s}" for s in ("station", "csms", "operator", "ev")}
     used |= {f"pc.kind.{s}" for s in ("do", "ev", "expect", "state", "expect_not", "await")}
     used |= {"pc.step.planned", "pc.state.aborting"}
-    used |= {f"pc.cov.{s}" for s in ("covered", "partial", "not_covered")}
+    used |= {f"pc.cov.{s}" for s in ("covered", "partial", "not_covered", "not_supported")}
     used |= {f"pc.state.{s}" for s in ("running", "done")} | {f"pc.mode.{s}" for s in ("auto", "step")}
     used |= {f"trf.stat.{s}" for s in ("arrivals", "started", "completed", "rejected", "skipped", "aborted", "failed",
                                        "preempted", "cancelled")}
@@ -126,3 +126,19 @@ def test_import_offers_undo_and_template_errors_use_importresult_rows():
     assert rows, tmpl
     keys = set(re.findall(r"(?:^|,)\s*(\w+):", rows.group(1)))
     assert keys == {"sheet", "row", "column", "message"}, keys
+
+
+def test_behavior_editor_is_on():
+    # The shell behavior editor is enabled and the charger detail opens it per channel of GET .../behaviors.
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "features: { behaviorEditor: true }" in js and "behaviorEditor: false" not in js
+    assert "Shell.behaviorsEditable()" in js and "Shell.behaviorEditor({" in js
+    assert 'chargerUrl(id, "behaviors")' in js
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="behBox"' in html and 'id="behRows"' in html
+
+
+def test_card_shows_the_cable_lock_only_when_the_charger_has_it():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "x.cable_locked != null" in js and '"detail.cable_locked"' in js and '"detail.cable_unlocked"' in js
+    assert re.search(r"const cardSig = \(x\) => JSON\.stringify\(\[[^\]]*x\.cable_locked", js)

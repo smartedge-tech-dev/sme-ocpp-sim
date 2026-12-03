@@ -24,6 +24,7 @@ action          function                                 route
 ``set_ev``      :func:`set_ev`                           (scenario only)
 ``set_variable`` :func:`set_variable`                    (scenario only)
 ``set_monitor`` :func:`set_monitor`                      (scenario only)
+``set_connection`` :func:`set_connection`                (scenario only)
 ``cache_token`` :func:`cache_token`                      (scenario only)
 ``external_limit`` :func:`external_limit`                ``/chargers/{id}/external-limit``
 ``power_loss``  :func:`power_loss`                       (scenario only)
@@ -59,6 +60,7 @@ from ..config import ChargerConfig, ImpairmentConfig, SimConfig
 from ..csms.handlers import SPECS
 from ..engine import OcppEngine, OperationNotPossible
 from ..rpc.errors import CallError
+from ..runtime.maintenance import update_settings
 
 #: Largest serialized ``send`` payload (characters).
 MAX_INJECT_BYTES = 1_000_000
@@ -104,7 +106,9 @@ def charger_cfg(engine: OcppEngine, cid: str) -> Tuple[int, ChargerConfig]:
 
 
 async def apply_config(engine: OcppEngine, data: dict) -> None:
-    """Validate ``data`` (a whole config dump) and reload the engine with it; any rejection is ``invalid``."""
+    """Validate ``data`` (a whole config dump) and reload the engine with it; any rejection is ``invalid``. The
+    caller holds ``engine.config_lock`` around reading the config it built ``data`` from and this call
+    (sme-sim-common#42)."""
     try:
         cfg = SimConfig.model_validate(data)
     except ValueError as e:  # pydantic ValidationError
@@ -227,10 +231,11 @@ async def impair(engine: OcppEngine, cid: str, impairments: Union[ImpairmentConf
             impairments = ImpairmentConfig.model_validate(impairments)
         except ValueError as e:
             raise OpError("invalid", e) from None
-    i, c = charger_cfg(engine, cid)
-    data = engine.config.model_dump()
-    data["chargers"][i] = {**c.model_dump(), "impairments": impairments.model_dump()}
-    await apply_config(engine, data)  # impairments is not part of the restart key: no reconnect
+    async with engine.config_lock:  # read, change, reload (sme-sim-common#42)
+        i, c = charger_cfg(engine, cid)
+        data = engine.config.model_dump()
+        data["chargers"][i] = {**c.model_dump(), "impairments": impairments.model_dump()}
+        await apply_config(engine, data)  # impairments is not part of the restart key: no reconnect
     return {"ok": True, **charger_cfg(engine, cid)[1].impairments.model_dump(mode="json")}
 
 
@@ -323,13 +328,24 @@ async def clear_fault(engine: OcppEngine, cid: str, connector: int = 1) -> Dict[
 
 # ------------------------------------------------------------------ frame injection
 
+def _ocsp_request_data(rt) -> Dict[str, str]:
+    sec = getattr(rt.station, "security", None)
+    if sec is None or not hasattr(sec, "ocsp_request_data"):
+        raise OpError("invalid", "GetCertificateStatus without payload: the station has no certificates")
+    try:
+        return sec.ocsp_request_data()
+    except ValueError as e:
+        raise OpError("invalid", f"GetCertificateStatus without payload: {e}") from None
+
+
 @_seq
 async def send(engine: OcppEngine, cid: str, *, action: Optional[str] = None, payload: Any = UNSET,
                raw: Optional[str] = None, validate: bool = True, timeout: Optional[float] = None) -> Dict[str, Any]:
     """Inject a CALL (``action`` + ``payload``) or a raw frame (``raw``); no station state change.
 
     A CALLERROR answer is a result (``ok: false`` with ``error``), not an :class:`OpError`. Giving both ``raw``
-    and ``action`` / ``payload`` is ``invalid``; a CALL without ``payload`` sends ``{}``."""
+    and ``action`` / ``payload`` is ``invalid``; a CALL without ``payload`` sends ``{}``, except GetCertificateStatus:
+    the station fills in the OCSPRequestData of its own station certificate (``Security.ocsp_request_data``)."""
     rt = runtime(engine, cid)
     if raw is not None:
         if action is not None or payload is not UNSET:
@@ -341,6 +357,8 @@ async def send(engine: OcppEngine, cid: str, *, action: Optional[str] = None, pa
         return {"ok": True, "raw": True}
     if action is None:
         raise OpError("invalid", "action (or raw): required")
+    if payload is UNSET and action == "GetCertificateStatus":
+        payload = {"ocspRequestData": _ocsp_request_data(rt)}
     payload = {} if payload is UNSET else payload
     if len(json.dumps(payload, separators=(",", ":"))) > MAX_INJECT_BYTES:
         raise OpError("too_large", f"payload: larger than {MAX_INJECT_BYTES} characters serialized")
@@ -394,6 +412,47 @@ def set_variable(engine: OcppEngine, cid: str, variable: str, value: Any, compon
 
 
 @_seq
+def set_maintenance(engine: OcppEngine, cid: str, settings: Dict[str, Any]) -> Dict[str, Any]:
+    """Change the charger's ``maintenance`` settings (firmware / log simulation, e.g. ``fail_download``,
+    ``fail_signature``, ``uncancellable``, ``download_s``), as a tester configures a test station before a case.
+    The values are checked like the config's; they apply to the next firmware / log step. No message is sent; the
+    change lives until the next reload (a web pre-check restores it before the next case). The switches are the
+    fields ``set_variable`` ``OCPPSim.Fail*`` writes (one table: ``runtime.maintenance.SWITCHES``)."""
+    rt = runtime(engine, cid)
+    live = getattr(getattr(rt.station, "cfg", None), "maintenance", None)
+    if live is None:
+        raise OpError("invalid", "set_maintenance: the charger has no maintenance settings")
+    try:
+        update_settings(live, settings, rt.adapter.version)   # the fields set_variable OCPPSim.Fail* writes too
+    except ValueError as e:  # also a pydantic ValidationError
+        raise OpError("invalid", f"set_maintenance: {e}") from None
+    return {"ok": True, "maintenance": {k: getattr(live, k) for k in settings}}
+
+
+@_seq
+async def set_connection(engine: OcppEngine, cid: str, connection: Dict[str, Any]) -> Dict[str, Any]:
+    """Change the charger's connection / security settings at runtime and reconnect (``security_profile``,
+    ``csms_url``, ``password``, ``basic_auth_user``, ``client_cert_file`` / ``client_key_file``, ``ca_file``,
+    ``offered_subprotocols``, ``security_profile_urls``; empty = unchanged; ``reconnect: false`` = only the next
+    connection uses them), see :meth:`Charger.reconfigure_connection`. A live session is closed and the call returns
+    once it is down; the new connection sends a BootNotification when the url or the profile changed. The change
+    lives until the next reload; a pre-check run restores the old settings before the next case."""
+    rt = runtime(engine, cid)
+    changes = dict(connection or {})
+    reconnect = str(changes.pop("reconnect", True)).strip().lower() not in ("false", "0", "no", "off")
+    try:
+        dropped = rt.reconfigure_connection(changes, reconnect=reconnect)
+    except (ValueError, TypeError) as e:
+        raise OpError("invalid", f"set_connection: {e}") from None
+    except ConnectionError as e:
+        raise OpError("conflict", f"set_connection: {e}") from None
+    if dropped:
+        await rt.wait_session_down(10.0)
+    t = rt.transport
+    return {"ok": True, "security_profile": t.security_profile, "csms_url": t.csms_url, "reconnected": dropped}
+
+
+@_seq
 def set_monitor(engine: OcppEngine, cid: str, component: str, variable: str, type: str, value: Any, *,
                 severity: Optional[int] = None, evse: Optional[int] = None, instance: Optional[str] = None,
                 transaction: Optional[bool] = None) -> Dict[str, Any]:
@@ -434,8 +493,9 @@ def cache_token(engine: OcppEngine, cid: str, id_tag: str, status: Optional[str]
 async def external_limit(engine: OcppEngine, cid: str, connector: int = 1,
                          limit_w: Optional[float] = None) -> Dict[str, Any]:
     """Set (``limit_w`` in W) or release (``None``) an external (EMS) charging limit on EVSE ``connector`` (0 = the
-    station), as the external control system of the test station would; 2.0.1 / 2.1 only. The station sends
-    NotifyChargingLimit / ClearedChargingLimit (and ChargingRateChanged for an affected transaction)."""
+    station), as the external control system of the test station would. 2.0.1 / 2.1 send NotifyChargingLimit /
+    ClearedChargingLimit (and ChargingRateChanged for an affected transaction); 1.6 applies it as a local limit
+    (GetCompositeSchedule, §5.7) without a message."""
     rt = runtime(engine, cid)
     try:
         await rt.set_external_limit(connector, limit_w)

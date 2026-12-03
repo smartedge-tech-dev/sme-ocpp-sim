@@ -98,6 +98,11 @@ token 只保护 Web 端口（Web UI、HTTP API、MCP）。[Mini CSMS](mini-csms.
   导入失败时不做任何更改。
 - **事件日志**：帧日志下方折叠的栏显示最新的引擎事件（配置重新加载、Mini CSMS 启动 / 停止、错误）。展开后为
   列表，可按级别筛选，并把显示中的事件导出为 CSV。上方的帧日志保持不变。
+- **行为编辑器**：充电桩详情底部的 **行为** 列出该充电桩的
+  [behaviors 通道](configuration.md#behaviors)（`grid_frequency_hz` 仅 OCPP 2.1；
+  每个 EVSE 的 `ev_discharge_w.<evseId>`，所有版本）及其当前行为。**编辑** 打开行为对话框：选择类型并
+  填写参数（也可用高级文本模式），**应用** 即设置，类型 *none* 即删除。编辑会重新加载该充电桩（会重新连接；密码保持
+  不变），配置变为未保存；文件 > 保存 写入文件。
 
 ![帧日志下方展开的事件日志，以及删除充电桩后的撤销栏](../assets/screenshots/zh/web-ui-basics.png)
 
@@ -112,6 +117,8 @@ token 只保护 Web 端口（Web UI、HTTP API、MCP）。[Mini CSMS](mini-csms.
 6. 从 SteVe 向正在充电的 connector 下发 SetChargingProfile，在 Smart Charging 面板中观察功率跟随限值变化。
 
 要改用其它 CSMS，请在 YAML 文件或 UI 的设置对话框中修改 `csms_defaults.url`。充电桩 ID 会作为最后一段路径追加到 URL 上。
+
+2.0.1 / 2.1 充电桩的每张连接器卡片还会显示线缆锁：从插枪起到线缆被释放（UnlockOnEVSideDisconnect、授权的司机或 UnlockConnector）为止显示「线缆已锁定」，其余时候显示「线缆未锁定」。1.6 充电桩没有线缆锁，两者都不显示。
 
 ![充电桩详情：按 EVSE 分组的连接器卡片](../assets/screenshots/zh/charger.png)
 

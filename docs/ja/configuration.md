@@ -3,6 +3,8 @@
 シミュレーターは 1 つの YAML ファイル（`-c FILE`）を読み込みます。どのブロックも省略可能で、未知のフィールドは
 エラーになります。完全な例は [`configs/demo-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/demo-site.yaml) です。
 
+**ファイルパス**（v0.8）: 設定ファイル内の相対パスはカレントディレクトリではなく設定ファイルのディレクトリ基準です: `ca_file`, `client_cert_file`, `client_key_file`, `meter.signing_key_file` (and the derived `<id>-meter-key.pem`), a behavior's replay `file`, `trace.path`, `mini_csms.tls.*_file`, `mini_csms.signing.*_file`。絶対パスはそのまま使います。ファイルのない設定（テストやコードで作成）はカレントディレクトリ基準です。コマンドラインの `--trace` / `--ca-file` はカレントディレクトリ基準のままです。
+
 ```yaml
 simulation:
   tick_seconds: 1
@@ -41,19 +43,23 @@ chargers:
 ## Web UI からの保存 { #saving-from-the-web-ui }
 
 UI での変更はすぐに反映され（再接続するのは変更した充電器だけです）、YAML ファイルへ保存できます。保存時は、
-変更のあったトップレベルブロック（`simulation`、`frame_log`、`csms_defaults`、`ev_models`、`chargers`）を丸ごと置き換えます。
+設定をノード単位でファイルにマージし、値が変わった箇所だけを書き直します（1 項目の変更は 1 行の変更になります）。
 
-- 変更したブロックの **外** にあるコメントは保持されます。改行コードと UTF-8 BOM も保持されます。
-- 変更したブロックの **中** にあるコメントは失われます。どれか 1 台の充電器を変更すると `chargers:` ブロック全体が
-  書き直されるため、**個々の充電器エントリの中にはコメントを書かないでください**。コメントは `chargers:` キーの上に書いてください。
-- 既定値と同じ値は書き出されません。
-- ブロックを差し替えられない場合（特殊なレイアウト）はドキュメント全体を書き直し、すべてのコメントが失われます。その際は警告をログに出力します。
+- それ以外の箇所のコメント・キーの順序・クォート・フロースタイル（`{ id: 1, type: "sType2" }`）は、変更した充電器エントリの
+  中も含めて保持されます。改行コードと UTF-8 BOM も保持されます。
+- 削除した充電器は、その直上のコメント行と一緒に消えます。追加した充電器は直前の要素の後ろに、ファイルのインデントで書き込まれます。
+- 充電器は `id` で、`variables` の要素は component / EVSE / connector / variable（と各 instance）で対応付けます。
+- 既定値と同じ値は書き出されません（ファイルに既に書いてある場合は、隣のキーが変わってもそのまま残ります）。整数値は `.0` なしで書き出されます。
+- 実行 / 一時停止と時間倍率は実行時の状態です。保存してもファイルの `simulation.running` / `time_scale` はそのまま（書いていなければ書き出されません）。
+- 書き方が違うだけで同じ値として読まれるもの（`HeartbeatInterval: 60` と `"60"`）は書き直しません。
+- マージ結果を検証できない場合（またはファイルが空・マッピングでない場合）はドキュメント全体を素直に書き出し、コメントは失われます。
+- `.json` の設定ファイルは JSON のまま保存されます（キー順とインデントを維持）。JSON にできない設定は `400` で拒否されます。YAML / JSON の設定で同じキーが 2 回あると、その行を示すエラーになります。
 
 未保存の変更（UI・HTTP API・MCP から）は、保存するまでヘッダーに「未保存」と表示されます。マーカーを
-クリックすると、ファイル > 保存と同じく保存します。判定は正規化した設定とファイルの比較なので、書式だけが変わる書き直し
-（デバイスの編集や設定の変更）は対象になりません。ただし、実行中の設定とコメントや書式だけが異なるテキストを
+クリックすると、ファイル > 保存と同じく保存します。判定は正規化した設定とファイルの比較なので、書式だけが変わる書き直しは
+対象になりません。ただし、実行中の設定とコメントや書式だけが異なるテキストを
 `PUT /api/config` で送った場合は、その編集を保存できるよう未保存として扱います。例外はパスワードのマスクを含む
-テキストで、保持しているパスワードで書き直して格納する（コメントは失われる）ため、ほかに変更がなければ未保存に
+テキストで、そのまま格納せず、保持しているパスワードを入れた設定を現在のテキストにマージする（送ったテキストにだけあるコメントは失われる）ため、ほかに変更がなければ未保存に
 なりません。一時停止・再開、時間倍率、コマンドラインでの上書き（`--mini-csms`、`--csms-port` など）は
 実行時の値で、設定の変更にはなりません。
 
@@ -107,6 +113,7 @@ UI での変更はすぐに反映され（再接続するのは変更した充�
 | `max_current_a` | `32.0` | 1 相あたりの最大電流 |
 | `max_dc_kw` | なし | DC 最大充電電力（v0.6）。なし = DC インレットなし（DC の EVSE では 0 W、`SuspendedEV`） |
 | `max_dc_current_a` | なし | バッテリー電圧での DC 電流の上限（A） |
+| `max_discharge_kw` | なし | OCPP 2.1 V2X: 定格最大放電電力（kW、EVMaximumDischargePower）。放電の上限で、DER LimitMaxDischarge の基準。なしなら充電上限 |
 | `dc_curve` | 組み込み | DC のテーパー `[[SoC%, max_dc_kw に対する比率], ...]`。既定 `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]`（CC/CV 風） |
 | `battery_voltage_v` | `[330, 400]` | SoC 0 % と 100 % のバッテリー電圧（間は線形）。DC の Voltage、DC 電流 = P / V |
 | `phase_split` | なし | AC の不平衡負荷: EV の相ごとの相対電流（L1, L2, L3）。`phases` の数だけ (0, 1] の重み、例 `[1, 0.7, 0.7]`。`max_current_a` / `min_current_a` と A 単位の制限は最も負荷の大きい相に適用 |
@@ -168,6 +175,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `suv-90kwh` | 90 kWh、11 kW、16 A、三相 | 1 | normal 40 ± 15、10〜80 % |
 | `phev-12kwh` | 12 kWh、3.2 kW、16 A、単相 | 1 | uniform 0〜40 % |
 | `van-75kwh` | 75 kWh、11 kW、16 A、三相、効率 0.88 | 1 | normal 30 ± 10、5〜70 % |
+| `phev-dc-20kwh` | 20 kWh、3.7 kW、16 A、単相。DC（CHAdeMO クラス）22 kW、60 A、300〜390 V | 0（既定プールでは選ばれません。`session.ev_model` か `ev_models` で指定） | uniform 0〜40 % |
 
 ## chargers
 
@@ -208,6 +216,10 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `grid_voltage_v` | `null` | 開始時の系統電圧（V）。`voltage_v` と同じ表し方（`line_to_line` なら線間。0 < 値 <= 1000）で、`null` = 公称の `voltage_v`。OCPP 2.1 の DER VoltWatt / VoltVar カーブはこれに対応し（x = `voltage_v` に対する %）、メーターの Voltage もこれに従います（電流・電力の換算は `voltage_v` のまま）。実行中はシナリオ操作 `set_voltage`、`POST /api/grid/voltage`、MCP ツール `set_voltage` で変更でき、`v` なし／`null` でこの値に戻ります。OCPP 1.6 / 2.0.1 では使いません |
 | `ramp_up_w_per_s` | なし | 模擬時間 1 秒あたりの電力の上昇幅（W）。なし = ステップ変化 |
 | `ramp_down_w_per_s` | なし | 電力の下降幅。なし = ステップ変化（制限値を下げると 1 tick 以内に反映） |
+| `shared_max_power_w` | なし | 充電器の全 EVSE / コネクタで共有する電力上限（W、v0.8、全 OCPP バージョン、AC / DC とも）。なし = 各 EVSE が自分の `max_power_w` まで引けます（従来どおり）。behavior チャネル `shared_power_w` で上限を下げられます（なしのときはその値が上限）。EVSE の要求電力は、この上限がない場合に引く電力（`max_power_w`、`available_power_w` チャネル、温度ディレーティング、Smart Charging 制限値や 2.1 の setpoint / LocalLoadBalancing、EV の受入電力）で、上限を `power_sharing` に従って分けます。メーター値は分配後の電力に従います。充電器全体の最大値（2.0.1 / 2.1 の evseId 0、1.6 の GetCompositeSchedule コネクタ 0）も制限します |
+| `power_sharing` | `equal` | `equal`：water-filling。各 EVSE が均等に分け、使わない分は他へ回します。`first_come`：先に電力を引き始めた EVSE が要求どおり受け取り、次の EVSE が残りを受け取ります |
+| `min_power_per_evse_w` | `0` | 配分がこの値（要求電力のほうが小さければ要求電力）未満になる EVSE は 0 W（SuspendedEVSE）になり、その分は他へ回ります。`equal` では後から来た EVSE から外れます。`shared_max_power_w` 以下 |
+| `thermal` | なし | 温度ディレーティング（v0.8）、既定はオフ。充電器全体で 1 つの温度が `ambient_c`（25）+ `c_per_kw`（1.0 K/kW）x 合計 kW に向かって時定数 `time_constant_s`（600）で変化します（初期値 `initial_c`、なし = 周囲温度）。`derate_start_c`（60）から `derate_end_c`（80）にかけて各 EVSE の `max_power_w` と `shared_max_power_w` が `derate_min_pct`（25）% まで直線的に下がります。CSMS が設定すれば温度を measurand `Temperature`（unit `Celsius`、location `Body`）で報告します。1.6 の MeterValuesSampledData / AlignedData / StopTxn*Data はこのモデルがあるときだけ受け付け、2.0.1 / 2.1 は SampledDataCtrlr / AlignedDataCtrlr の measurand 変数の valuesList に載せます |
 | `session.ev_model` | `compact-40kwh` | コネクターに接続する EV（プリセットまたは `ev_models` の ID）、または `pool`（トランザクションごとに[車両プール](#vehicle-pool)から選びます） |
 | `session.initial_soc` | `30.0` | 各トランザクション開始時の SoC（%）。`pool` では `initial_soc` のない `ev_models` エントリーの既定値 |
 | `session.target_soc` | `90.0` | この SoC に達すると EV は電力を受け付けなくなります（SuspendedEV） |
@@ -232,7 +244,7 @@ YAML ファイルの読み込み時に警告をログに出します。そのセ
 | `custom_triggers` | `[]` | OCPP 2.1 のみ: TriggerMessage `CustomTrigger` で受け付けるカスタムトリガー名（1〜50 文字、カンマなし、重複なし）。CustomizationCtrlr.CustomTriggers として報告し、それぞれ messageId = その名前の DataTransfer を送ります（[メッセージ](messages.md#ocpp-21) を参照）。Excel では `extra` 列 |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 のバッテリー交換: ドライバーが返却バッテリーを挿入する／差し出されたバッテリーを取り出すまでの秒数（ステーション時計。BatterySwapCtrlr.Timeout[In] / [Out] が適用されます。[メッセージ](messages.md#ocpp-21) 参照） |
 | `battery_recharge_s` | `3600` | OCPP 2.1 のバッテリー交換（S04）: 返却バッテリーを SoC 0 から 100 % まで再充電する秒数 |
-| `battery_swap_slots` | `[]` | OCPP 2.1 のみ（S04）: 専用バッテリースロットにする EVSE id。各スロットのバッテリーは自身のトランザクションで充電し、車両はそのスロットを使えません（メッセージの RequestBatterySwap を参照）。スロットがあると TxCtrlr.TxStartPoint / TxStopPoint はステーション全体で `EVConnected` になり（S04.FR.08 / FR.09）、各スロットの EVSE に BatteryCartridge.Available / SoC があります（S04.FR.12）。スロットが 1 つだけだと交換できないため警告をログに出します。空なら交換は空いている任意の EVSE を使い、`battery_recharge_s` が適用されます |
+| `battery_swap_slots` | `[]` | OCPP 2.1 のみ（S04）: 専用バッテリースロットにする EVSE id。各スロットのバッテリーは自身のトランザクションで充電し、車両はそのスロットを使えません（メッセージの RequestBatterySwap を参照）。スロットがあると TxCtrlr.TxStartPoint / TxStopPoint はステーション全体で `EVConnected` になり（S04.FR.08 / FR.09）、各スロットの EVSE に BatteryCartridge.Available / SoC があります（S04.FR.12）。スロットが 1 つだけだと交換できないため警告をログに出します。空なら交換は空いている任意の EVSE を使い、`battery_recharge_s` が適用されます。設計メモ: OCPP 2.1 はバッテリー交換ステーションを、各バッテリースロットが論理 EVSE である Charging Station として扱うため（S04 ユースケースの Remark(s)。FR 番号なし）、S04 の充電トランザクション（S04.FR.01〜FR.03、FR.11）には `battery_swap_slots` が必要です。スロットがなければスロットの EVSE もなく、返却バッテリーはトランザクションなしで `battery_recharge_s` に従って再充電します |
 | `template` | なし | 充電器テンプレート（組み込みまたはユーザー。[Excel とテンプレート](excel-templates.md) 参照）。この充電器が設定していないテンプレート項目はテンプレートの値 |
 | `params` | `{}` | `{param}` プレースホルダを持つユーザーテンプレートのパラメータ |
 | `meter_sample_interval_s` | キーの既定値 | `config_keys` で指定していない場合の `MeterValueSampleInterval` の既定値。2.0.1 では `SampledDataCtrlr.TxUpdatedInterval` の初期値 |
@@ -259,11 +271,34 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 | `maintenance.fail_signature` | `false` | 署名付きファームウェア更新（2.0.1 の署名付き UpdateFirmware、1.6 の SignedUpdateFirmware）が、ダウンロード後に `SignatureVerified` ではなく `InvalidSignature` を報告。模擬モードのみ（模擬では署名を検証しません。`real_transfer` では実際の検証結果に従います） |
 | `maintenance.fail_install_verification` | `false` | セキュア更新（2.0.1、1.6 の SignedUpdateFirmware）のインストールが `Installing` の後 `InstallVerificationFailed` で終了。それ以外は `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | 実行中のファームウェア更新はキャンセルできない：終わるまで新しい (Signed)UpdateFirmware は置き換え（`AcceptedCanceled`）ではなく `Rejected`（1.6 の UpdateFirmware は無視） |
+| `maintenance.fail_reset` | `0` | OCPP 2.0.1 / 2.1: 失敗させる充電器 Reset の試行回数（実行全体で数える。`OCPPCommCtrlr.ResetRetries` に従い再試行、後述） |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充電器が Local Controller として動作）：MD5 チェック / 公開が失敗 |
-| `maintenance.real_transfer` | `false` | HTTP(S) で実際に転送：(Signed)UpdateFirmware / PublishFirmware は `location` をダウンロード（署名付きファームウェアは署名証明書で検証、PublishFirmware は MD5 を照合）、GetLog / GetDiagnostics は生成したログを `remoteLocation` へアップロード。FTP / FTPS / SFTP は非対応：その試行は失敗（DownloadFailed / UploadFailure）。`false` = 模擬 |
+| `maintenance.real_transfer` | `false` | HTTP(S)、FTP、FTPS（明示的 TLS）、SFTP で実際に転送：(Signed)UpdateFirmware / PublishFirmware は `location` をダウンロード（署名付きファームウェアは署名証明書で検証、PublishFirmware は MD5 を照合）、GetLog / GetDiagnostics は生成したログを `remoteLocation` へアップロード。認証情報は URL から（`ftp://user:pass@host/path`。FTP で省略時は `anonymous`）。FTPS は HTTPS と同様にサーバを検証（`verify_tls` / `ca_file`）。SFTP はオプションの `paramiko` が必要（`pip install "sme-ocpp-sim[sftp]"`、Windows exe には同梱）で、`verify_tls: false` でない限りホスト鍵が `~/.ssh/known_hosts` にあること（`verify_tls` 有効時は未知のホスト鍵を拒否：paramiko RejectPolicy、システム / ユーザーの known_hosts を使用。`verify_tls: false` は任意のホスト鍵を受け入れる：AutoAddPolicy、テストサーバー専用）。`/` で終わる場所にはファイル名を付加。その他のスキームは即失敗（DownloadFailed / UploadFailure）。`false` = 模擬 |
 | `maintenance.transfer_timeout_s` | `30` | HTTP リクエスト 1 回のタイムアウト |
 | `maintenance.max_download_bytes` | `67108864` | これより大きいダウンロードは失敗（DownloadFailed） |
 | `maintenance.upload_method` | `PUT` | `PUT`（`remoteLocation` へ。`/` で終わるときはファイル名を付加）または `POST`（multipart/form-data のフィールド `file`） |
+
+#### 障害注入スイッチ { #failure-switches }
+
+障害注入スイッチの唯一の一覧です。状態は `maintenance` のフィールドだけで、設定ファイルで指定するか、実行中にシナリオが
+同等の 2 つの入口のどちらかで変更します：操作 `set_maintenance`（`maintenance: {fail_download: true}`）、または
+component `OCPPSim` の操作 `set_variable`（`component: OCPPSim`、`variable: FailDownload`、`value: "true"`。名前は
+フィールド名の CamelCase）。どちらも対象外のバージョンでは拒否します。`OCPPSim` の名前は
+`OCPPSim.CertificateHashAlgorithm` と同じくシミュレータ専用で、CSMS からは読み書きできません（GetConfiguration /
+ChangeConfiguration / GetVariables / SetVariables には現れません）。実行中の変更は設定ファイルに書かれず未保存にも
+なりません。Web の事前検査はケースごとに他のステーション状態と一緒に元に戻します。
+
+| 設定フィールド | `OCPPSim` 変数 | 値 | OCPP バージョン |
+|---|---|---|---|
+| `maintenance.fail_download` | `OCPPSim.FailDownload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install` | `OCPPSim.FailInstall` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_upload` | `OCPPSim.FailUpload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_signature` | `OCPPSim.FailSignature` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install_verification` | `OCPPSim.FailInstallVerification` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.uncancellable` | `OCPPSim.Uncancellable` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_checksum` | `OCPPSim.FailChecksum` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_publish` | `OCPPSim.FailPublish` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_reset` | `OCPPSim.FailReset` | 0 以上の整数 | 2.0.1 / 2.1 |
 
 ### variables（OCPP 2.0.1） { #variables }
 
@@ -280,8 +315,7 @@ OCPP 1.6 のステーション動作（v0.4）。`config_keys:` またはシナ�
 （`Available`、`AvailabilityState`、EVSE の `Power` と `SupplyPhases`）。OCPP 2.0.1 が必須とするその他の変数
 （例: `OCPPCommCtrlr.OfflineThreshold`、`TxCtrlr.EVConnectionTimeOut`、
 `SmartChargingCtrlr.Entries[ChargingProfiles]`）は、シミュレーターの動作を表す値で読み取り専用として報告されます。CSMS は GetVariables / SetVariables で読み書きし、GetBaseReport で一覧を取得します。
-`GET /api/chargers/{id}/configuration` では `variables` に表示されます。SetVariables による変更は YAML
-ファイルには書き戻されません。
+`GET /api/chargers/{id}/configuration` では `variables` に表示されます。SetVariables（2.0.1 / 2.1）と ChangeConfiguration（1.6）の変更はメモリ上の設定に保持されます（v0.8）: `variables:` の項目（標準変数は新しい項目）、`config_keys`、SecurityCtrlr.BasicAuthPassword / AuthorizationKey は `password`。Web UI に未保存と表示され、保存で書き込まれ、Reset と設定の再読み込み後も残ります（1.6 の SecurityProfile は URL とパスワードに従うため保持しません）。`RebootRequired` の値は次の Reset で反映されます。v0.8 から仕様で ReadWrite の必須変数はここでも ReadWrite です: `SmartChargingCtrlr.LimitChangeSignificance` と `OCPPCommCtrlr.OfflineThreshold` は動作に反映、`NetworkProfileConnectionAttempts`・`UnlockOnEVSideDisconnect` は保存のみ、`ResetRetries` は動作に反映（後述）（`OfflineThreshold`: 再起動を伴わない接続断（ネットワーク断。Reset・停電・充電器の停止 / 起動は再起動）からの再接続では BootNotification を送りません。オフライン期間が `OfflineThreshold` を超えたときは全コネクターの StatusNotification を送り（B04.FR.01）、超えないときはオフライン中に状態が変わったコネクターだけを送ります（B04.FR.02）。再起動後の接続は BootNotification で全コネクターを報告します（B01）。実接続スロットは 1 つ、ケーブルロック状態なし、Reset は `maintenance.fail_reset` によってのみ失敗）。`OCPPCommCtrlr.ResetRetries`（2.0.1 / 2.1）: 失敗した充電器 Reset の試行は接続を保ったまま、シミュレーション時間 1 秒後に最大 `ResetRetries` 回まで再試行します。全試行が失敗すると Reset は中止され、充電器はそのまま動作を続けます（再起動・BootNotification なし。OCPP に該当メッセージがないため追加の OCPP メッセージも送りません。トレースのイベントログに `reset_failed` / `reset_abandoned` を記録）。通常の Reset で終了したトランザクションは終了のまま、ImmediateAndResume で保留したトランザクションは再開します。`DeviceDataCtrlr.ConfigurationValueSize`（既定 1000）/ `ReportingValueSize`（既定 2500）は SetVariables / GetVariables の値の長さを制限します。EVSE ごとの `AlignedDataCtrlr.SendDuringIdle`（J01.FR.19）はその EVSE のトランザクション中の時刻同期値を止めます。`ChargingStation.Tripped` / `Overload` / `Fallback`（`variables:` で設定）と `EVSE.Problem`（Faulted の間 true）は SummaryInventory に含まれます。
 
 ステーション動作の設定（v0.4）。`variables:` またはシナリオ操作 `set_variable` で設定します（CSMS から見て ReadOnly でも可）：`TxCtrlr.TxStartPoint` / `TxStopPoint`（既定 `PowerPathClosed`。ParkingBayOccupancy、EVConnected、Authorized、DataSigned、PowerPathClosed、EnergyTransfer の任意のリスト）と `TxCtrlr.StopTxOnEVSideDisconnect`（既定 `true`。`false` ではケーブルを抜いてもトランザクションを継続）、`AlignedDataCtrlr.Interval`（ReadWrite、秒、既定 `0` = 無効。ステーション時計の UTC 0 時から数えた境界ごとに、evseId 0 と待機中の EVSE には MeterValues、トランザクション中の EVSE には `Updated` `MeterValueClock` を送信。context `Sample.Clock`、計測項目は `AlignedDataCtrlr.Measurands`）と `AlignedDataCtrlr.SendDuringIdle`（既定 `false`。`true` ではトランザクション中は送信しない）、`DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]`（既定 50。超える GetVariables / SetVariables は CALLERROR `OccurrenceConstraintViolation`、レポートはこの件数ごとに分割）。 DisplayMessageCtrlr（v0.4）: `Enabled`（既定 `true`。`false` で SetDisplayMessage は `Rejected`）、`SupportedFormats` / `SupportedPriorities` / `SupportedStates`（既定は全値。狭めると SetDisplayMessage は `NotSupportedMessageFormat` / `NotSupportedPriority` / `NotSupportedState` を返します）。`DisplayMessages` は設定済みメッセージ数（maxLimit 10）。 MonitoringCtrlr（v0.4）: `Enabled`（既定 `true`。`false` でモニターイベントを送らず、SetVariableMonitoring / SetMonitoringBase / SetMonitoringLevel は `Rejected`）、`ItemsPerMessage[SetVariableMonitoring|ClearVariableMonitoring]`（既定 50、ReadOnly）、`OfflineQueuingSeverity`（既定 `0`）、`ActiveMonitoringBase` / `ActiveMonitoringLevel`（CSMS が設定）、OCPP 2.1 の `MaxPeriodicEventStreams`（既定 `4`、ReadOnly。`0` = 周期イベントストリームなし）。`ChargingStation.Problem`（既定 `false`）を設定するとステーション故障とみなし、ハードワイヤードモニターが発火します。
 
@@ -369,7 +403,7 @@ chargers:
 
 充電器テンプレートは [Excel とテンプレート](excel-templates.md) を参照。
 
-## DC 充電・不平衡負荷・behaviors（v0.6）
+## DC 充電・不平衡負荷・behaviors（v0.6） { #behaviors }
 
 | 充電器キー | 既定 | 意味 |
 |---|---|---|
@@ -380,7 +414,8 @@ chargers:
 EVSE の `max_power_w` が上限）。バッテリー電圧は SoC に比例して上昇します（`battery_voltage_v`）。メーター値（1.6 / 2.0.1
 / 2.1）: `Voltage` = バッテリー電圧（充電中の EV がなければ 0 V）、`Current.Import` = P / V、`Power.Active.Import`、`SoC`。
 相ごとの値はありません（DC では `meter.phase_values` を無視）。A 単位の Smart Charging 制限はバッテリー電圧で W に換算
-（A x V）、W 単位はそのまま適用。モデル化しないもの: 充電器内のガン間の電力配分、熱によるディレーティング、ISO 15118（対応しません）。
+（A x V）、W 単位はそのまま適用。DC に相はないため `meter.phase_values` は DC に適用しません（仕様上の設計）。ガン間の電力配分は
+`shared_max_power_w`、温度ディレーティングは `thermal` で設定します。モデル化しないもの: ISO 15118（対応しません）。
 
 **不平衡負荷。** `phase_split` を持つ EV モデルは相ごとに異なる電流を流します。相ごとの `Current.Import`（2.1 では
 `Power.Active.Import` も）は比率に従い、A 単位の制限（1.6 / 2.0.1 / 2.1 の合計値）は最も負荷の大きい相に適用されます。
@@ -390,18 +425,27 @@ OCPP 2.1 は相ごとの制限（`limit_L2` / `limit_L3`）を相ごとに適用
 **behaviors。** SME BACnet Sim / Modbus Sim と同じ構文（`sme_sim_common.behaviors`: `sine`, `random`, `random_walk`,
 `expr`, `follow`, `ramp`, `counter`, `pulse`, `replay`（CSV は設定ファイルからの相対パス））で、`tick_seconds` ごとに
 シミュレーション時刻で更新されます（`t` = エンジン開始からのシミュレーション秒、`dt`、`hour` = シミュレーション時刻（UTC。ClockCtrlr.TimeZone を設定した OCPP 2.1 充電器ではそのローカル時刻）の時刻 0〜24。各チャネルの値も名前として使えます。`pv` は None）。チャネルは次のみ
-（それ以外は設定エラー）:
+（それ以外は設定エラー。未知の behavior パラメーター、有限でない数値、`sine.period <= 0`、`random` / `random_walk` の
+`min > max` も、読み込み時・behavior エディターとも設定エラー）:
 
 | チャネル | 効果 |
 |---|---|
 | `grid_voltage_v` | `voltage_v` と同じ表し方の系統電圧。報告する AC の `Voltage` をこれに合わせて換算。2.1 では DER の系統電圧（VoltWatt / VoltVar、`set_voltage` と同じ） |
 | `grid_frequency_hz` | OCPP 2.1 のみ: 系統周波数（LocalFrequency, FreqDroop / FreqWatt、`set_frequency` と同じ） |
 | `available_power_w` | 各 EVSE が使える電力: `max_power_w` の上限 |
+| `shared_power_w` | 充電器が EVSE 間で共有できる電力（W、v0.8）: `shared_max_power_w` の上限。`shared_max_power_w` のない充電器ではこれが共有上限（`power_sharing` に従って分配） |
 | `ev_max_power_w` | EV が受け入れる電力の上限（充電・放電とも） |
 | `grid_load_w` | OCPP 2.1 のみ: LocalLoadBalancing 用の上流メーターでの建物・外部負荷（W、正 = 消費）。Load = この値 + ステーションの EVSE（既定 0） |
 | `ev_discharge_w` | OCPP 2.1 のみ: PowerMonitoringMustTrip 用の EV の外部メーター、放電電力（W、正）。放電中、または放電する運転モードの EVSE だけが読みます。`ev_discharge_w.<evseId>`（例 `ev_discharge_w.2`）はその EVSE の EV のメーターで、その EVSE だけに適用します。既定は EVSE 自身の放電電力 |
 
 behavior が駆動しているチャネルを手動で `set_voltage` / `set_frequency`（Web UI・HTTP API・シナリオ）しても、次の tick で behavior の値に上書きされます（Web UI はその系統電圧の入力欄を無効化）。相対パスの replay `file` は設定ファイルのディレクトリ基準（設定ファイルのない充電器はカレントディレクトリ）で、ファイルがなければ設定エラーです。
+
+**Web UI での編集。** 充電器詳細の **ビヘイビア** で、チャネルごとにビヘイビアエディタからビヘイビアを設定・変更・
+削除できます（[Web UI の基本](quick-start.md#web-ui) 参照）。表示されるのは上表のうちその充電器に合うチャネルです
+（`grid_frequency_hz` は OCPP 2.1 のみ、`ev_discharge_w.<evseId>` はその充電器の EVSE 分）。設定編集と同じ検証と
+再読み込みを通るため（replay ファイルは存在が必要）、充電器は新しいビヘイビアで再起動し、変更は ファイル > 保存 まで
+未保存です。HTTP API: `GET /api/devices/{id}/behavior-targets`、`GET /api/chargers/{id}/behaviors`、
+`PUT /api/devices/{id}/points/{channel}/behavior`（`{"behavior": {...} | null}`）。
 
 ```yaml
 behaviors:
@@ -429,7 +473,7 @@ behaviors:
 | `auth.credentials` | `[]` | ステーションごとの `{id, password}`。`basic: true` ではそれ以外の ID・パスワードを拒否（HTTP 401）。Web UI ではマスク表示 |
 | `authorize.default` | `Accepted` | ID タグ / ID トークンに返す認可状態 |
 | `authorize.tags` | `{}` | タグごとの上書き（例 `{"BAD": "Blocked"}`。2.0.1 専用の状態は 1.6 には `Invalid` で返す） |
-| `authorize.groups` | `{}` | 2.0.1 / 2.1：トークンごとに返す `groupIdToken`（例 `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`。C09 グループ停止、C16 マスターパス） |
+| `authorize.groups` | `{}` | トークンごとに返すグループ（例 `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`）。2.0.1 / 2.1 は `groupIdToken`（C09 グループ停止、C16 マスターパス）、1.6 は idTagInfo の `parentIdTag`（Authorize / StartTransaction。例：TC_053 親 ID タグによる予約コネクタの利用） |
 | `strict` | `false` | スキーマに合わないペイロードに CALLERROR を返す（既定: 応答して警告を記録） |
 | `call_timeout_s` | `30` | ステーションへ送る CALL のタイムアウト |
 | `frame_log_size` | `5000` | Mini CSMS 専用フレームログの保持数 |
@@ -437,8 +481,9 @@ behaviors:
 | `transaction_limit` | `null` | OCPP 2.1 のみ: `max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`。TransactionEvent `Started` への応答ごとに `transactionLimit` として送信（E16 / F07） |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1: kWh 単価。設定すると TransactionEvent `Ended` への応答に `totalCost`（トランザクションのイベントで見た電力量レジスタの増分 × 単価、I02）を含めます |
 | `tls` | `null` | `wss://`（セキュリティプロファイル 2 / 3、TLS 1.2 以上）: `cert_file`、`key_file`（PEM のサーバー証明書と鍵）。`client_ca_file` を指定するとその CA が署名したクライアント証明書が必須（プロファイル 3）。`client_cert: optional` なら任意（プロファイル 2 と 3 を同じエンドポイントで受け付け、検証済みの証明書があれば Basic 認証を省略。`required` で `auth.basic` が有効なら両方が必要）。起動時に読み込み、変更すると再起動。テスト用の設定で、Python の `ssl` の既定値以上の暗号スイート制限はしない |
-| `signing` | `null` | SignCertificate 用のテスト CA: `ca_cert_file`、`ca_key_file`、`valid_days`（365）。指定すると SignCertificate は `Accepted` になり、発行したチェーンで CertificateSigned を送信。未指定なら `Rejected`。テスト用 CA に過ぎない（CRL / OCSP なし、CSR の subject と station id の照合なし） |
+| `signing` | `null` | SignCertificate 用のテスト CA: `ca_cert_file`、`ca_key_file`、`valid_days`（365）、任意の `ocsp_url`（未指定ならなし。指定すると発行する全証明書に、この URL の Authority Information Access OCSP エントリが入り、ステーションはそこから OCSPRequestData を組み立てられます）。指定すると SignCertificate は `Accepted` になり、発行したチェーンで CertificateSigned を送信。未指定なら `Rejected`。テスト用 CA に過ぎない（CRL / OCSP なし、CSR の subject と station id の照合なし） |
 | `refuse_profile_downgrade` | `false` | 以前に受け付けた最高のセキュリティプロファイルより低いプロファイルで接続したステーションを拒否（HTTP 401。1.6 A05.FR.09、station id ごとにメモリ上で保持） |
+| `plain_port` | | `tls` 併用時：このポートに平文 `ws://` の 2 つ目のリスナー（0 = 空きポート）。TLS リスナーとステーション状態（セッション、パスワード、`refuse_profile_downgrade` の記憶）を共有するので、1 つの Mini CSMS でプロファイル 0 / 1 と 2 / 3 を行き来できる（1.6 TC_083、2.0.1 TC_A_19）。`tls` なしでは無視（v0.8） |
 
 `enabled`、`host`、`port` を変えると Mini CSMS は再起動します（ステーションは再接続）。その他の変更は即時反映されます
 （計画の変更は次の接続から）。ポートを確保できない場合はイベントログとパネルに表示されます。

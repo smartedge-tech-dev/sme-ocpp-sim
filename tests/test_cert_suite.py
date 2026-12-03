@@ -6,7 +6,9 @@ proves the scenarios are executable, not that a CSMS is correct), the suite runn
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import json
+import shutil
 import socket
 import tempfile
 import xml.etree.ElementTree as ET
@@ -34,7 +36,8 @@ P = "csChargingProfiles.chargingProfilePurpose"
 PKI = _pki.make_pki(Path(tempfile.mkdtemp(prefix="ocppsim-pki-")))
 SIGNING = {"signing": {"ca_cert_file": PKI["ca"], "ca_key_file": PKI["ca_key"]}}
 #: Mini CSMS settings a case needs beyond the defaults (the CSMS behaviour the case checks).
-MINI = {"TC_077_CSMS": SIGNING}
+MINI = {"TC_077_CSMS": SIGNING,
+        "TC_053_CSMS": {"authorize": {"tags": TAGS, "groups": {"CHILD-TAG": "TAG1"}}}}  # 1.6 parentIdTag
 OLD_PASSWORD, NEW_PASSWORD = "OldPassword-0123456789", "NewPassword-0123456789"
 
 
@@ -42,6 +45,31 @@ def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def _conn(tc: str, port: int):
+    """Mini CSMS settings, ``--param`` values and the charger's first url of the cases that set the station's
+    connection with ``do: set_connection`` (v0.8): the charger starts with no credentials; the scenario switches."""
+    wss, plain = f"wss://127.0.0.1:{port}/ocpp", _free_port()
+    basic = {"auth": {"basic": True, "credentials": [{"id": "CP1", "password": OLD_PASSWORD}]}}
+
+    def tls(**k):
+        return {"tls": {"cert_file": PKI["server"], "key_file": PKI["server_key"], **k}}
+    ca = {"client_ca_file": PKI["ca"]}
+    p1 = {"security_profile": "1", "password": OLD_PASSWORD}
+    p2 = {"security_profile": "2", "password": OLD_PASSWORD, "csms_url": wss, "ca_file": PKI["ca"]}
+    p3 = {"security_profile": "3", "csms_url": wss, "ca_file": PKI["ca"], "client_cert_file": PKI["client"],
+          "client_key_file": PKI["client_key"]}
+    table = {
+        "TC_073_CSMS": (basic, p1), "TC_085_CSMS": (basic, p1), "TC_086_CSMS": ({**basic, **tls()}, p2),
+        "TC_087_CSMS": (tls(**ca), p3),
+        # 1 -> 2 on the TLS listener; the old profile comes back through the plain one and is refused
+        "TC_083_CSMS": ({**basic, **tls(), "plain_port": plain, "refuse_profile_downgrade": True},
+                        {**p1, "csms_url": f"ws://127.0.0.1:{plain}/ocpp", "ca_file": PKI["ca"],
+                         "profile_2_url": wss}), "TC_074_CSMS": ({**tls(**ca), **SIGNING}, p3),
+    }
+    mini, params, *url = table.get(tc, ({}, {}))
+    return mini, params, (url[0] if url else None)
 
 
 def _cfg(port: int, **mini) -> dict:
@@ -163,7 +191,8 @@ def _payload(name: str, action: str, f: dict, engine, n: int) -> dict:
                                              "signingCertificate": _pki.root_pem(), "signature": "c2lnbmF0dXJl"}}
     if action == "ReserveNow":
         return {"connectorId": f.get("connectorId", 1), "idTag": "TAG1", "reservationId": 1,
-                "expiryDate": _now(2 if name == "TC_047_CSMS" else 3600)}
+                "expiryDate": _now(2 if name == "TC_047_CSMS" else 3600),
+                **({"parentIdTag": "TAG1"} if name == "TC_053_CSMS" else {})}
     if action == "CancelReservation":
         return {"reservationId": 1}
     if action == "TriggerMessage":
@@ -228,9 +257,15 @@ def _run_case(port: int, drive: bool = True, cfg: Optional[dict] = None, pre=Non
 @pytest.mark.parametrize("case", COVERED_16, ids=[c.id for c in COVERED_16])
 def test_covered_case_runs_green_against_mini_csms(case):
     sc = cert.scenario_of(case, CERT)
+    port = _free_port()
+    mini, params, url = _conn(case.id, port)
     cert.apply_params(sc, {"operator_within": "20s", "heartbeat_within": "20s", "firmware_within": "20s",
-                           "expire_within": "20s", "offline_for": "2s"}, strict=False)
-    v = asyncio.run(_run_case(_free_port(), **MINI.get(case.id, {}))(sc))
+                           "expire_within": "20s", "offline_for": "2s", "refuse_within": "3s", **params},
+                      strict=False)
+    cfg = _cfg(port, **{**MINI.get(case.id, {}), **mini})
+    if url:
+        cfg["csms_defaults"]["url"] = url
+    v = asyncio.run(_run_case(port, cfg=cfg)(sc))
     assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
@@ -260,15 +295,16 @@ def test_suite_cli_counts_skipped_cases_in_verdict_and_junit(tmp_path, monkeypat
     """Through the CLI: a profile mixing a covered case (no CSMS CALL needed) with partial / not_covered ones."""
     root = tmp_path / "cert"
     (root / "1.6").mkdir(parents=True)
-    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_007_CSMS")]
-    assert sorted(c.status for c in picked) == ["covered", "partial"]
+    picked = [c for c in CASES_16 if c.id in ("TC_064_CSMS", "TC_083_CSMS")]
+    marked = {"status": "partial", "reason": "marked partial for this test"}   # 1.6 has no partial case left
     for c in picked:
         if c.file:
             (root / c.file).write_bytes((CERT / c.file).read_bytes())
     gap = {"id": "TC_999_CSMS", "title": "Not covered", "profile": "mixed", "status": "not_covered",
            "reason": "a case the simulator cannot play"}
     index = {"format": "ocppsim-cert-index/1", "suites": {"1.6": {"title": "mixed", "cases": [
-        {**c.model_dump(exclude_none=True), "profile": "mixed"} for c in picked] + [gap]}}}
+        {**c.model_dump(exclude_none=True), "profile": "mixed", **(marked if c.id == "TC_083_CSMS" else {})}
+        for c in picked] + [gap]}}}
     (root / "index.yaml").write_text(yaml.safe_dump(index), encoding="utf-8")
     monkeypatch.setattr(cert, "folder", lambda: root)
     cfg = tmp_path / "sim.yaml"
@@ -305,20 +341,34 @@ def test_param_override_on_a_single_scenario(tmp_path):
 
 # ------------------------------------------------------------------ review follow-ups
 
-def test_partial_cases_load_and_expand_but_are_not_run():
-    partial = [c for c in CASES_16 if c.status == "partial"]
+def test_suite_16_status_counts():
+    assert Counter(c.status for c in CASES_16) == {"covered": 77}
+
+
+def test_partial_cases_load_and_expand_but_are_not_run(tmp_path):
+    """A partial case (1.6 has none left: TC_083_CSMS is marked partial in a copy of the index) is skipped."""
+    root = tmp_path / "cert"
+    shutil.copytree(CERT, root)
+    idx = yaml.safe_load((root / "index.yaml").read_text("utf-8"))
+    for c in idx["suites"]["1.6"]["cases"]:
+        if c["id"] == "TC_083_CSMS":
+            c.update(status="partial", reason="marked partial for this test")
+    (root / "index.yaml").write_text(yaml.safe_dump(idx, sort_keys=False), encoding="utf-8")
+    cases = cert.cases("cert/1.6", root=root)
+    partial = [c for c in cases if c.status == "partial"]
     assert partial and all(c.file and c.reason for c in partial)
     for c in partial:
-        expand(cert.scenario_of(c, CERT), ["CP1"])
+        expand(cert.scenario_of(c, root), ["CP1"])
     ran = []
 
     async def run_case(sc):
         ran.append(sc.name)
         return {"result": "pass", "wall_s": 0.1, "steps": []}
-    v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["cache"], root=CERT))
-    assert ran == ["TC_061_CSMS"]
-    assert next(c for c in v["cases"] if c["id"] == "TC_007_CSMS")["result"] == "skipped"
-    assert ET.fromstring(cert.suite_junit(v)).find("testsuite").get("skipped") == "1"
+    v = asyncio.run(cert.run_suite("1.6", run_case, profiles=["security"], root=root))
+    assert ran == [c.id for c in cases if c.profile == "security" and c.status == "covered"]
+    assert next(c for c in v["cases"] if c["id"] == "TC_083_CSMS")["result"] == "skipped"
+    skipped = sum(c.profile == "security" and c.status != "covered" for c in cases)
+    assert ET.fromstring(cert.suite_junit(v)).find("testsuite").get("skipped") == str(skipped)
 
 
 def test_param_values_stay_text_unless_typed():
@@ -396,7 +446,7 @@ def test_a_wrong_csms_makes_the_case_fail(tc, drive, mini):
     assert v["result"] == ("fail" if drive else "incomplete"), v["result"]
 
 
-# ------------------------------------------------------------------ security profile cases (partial: they need settings)
+# ------------------------------------------------------------------ security profile settings in the charger's config
 
 def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client: Optional[str] = None,
              csms_password: str = OLD_PASSWORD, client_ca: bool = False, charger: Optional[dict] = None,
@@ -420,28 +470,6 @@ def _sec_cfg(port: int, profile: int, *, password: Optional[str] = None, client:
     return cfg
 
 
-SECURITY = [
-    ("TC_073_CSMS", dict(profile=1, password=OLD_PASSWORD)),
-    ("TC_074_CSMS", dict(profile=3, client="client", client_ca=True, **SIGNING)),
-    ("TC_085_CSMS", dict(profile=1, password=OLD_PASSWORD)),
-    ("TC_086_CSMS", dict(profile=2, password=OLD_PASSWORD)),
-    ("TC_087_CSMS", dict(profile=3, client="client", client_ca=True)),
-    ("TC_088_CSMS", dict(profile=0, charger={"offered_subprotocols": ["ocpp0.1"]})),
-    ("TC_081_CSMS", dict(profile=0, charger={"maintenance": {"fail_signature": True}})),
-]
-
-
-@pytest.mark.parametrize("tc, settings", SECURITY, ids=[s[0] for s in SECURITY])
-def test_partial_security_case_runs_green_with_its_settings(tc, settings):
-    case = next(c for c in CASES_16 if c.id == tc)
-    assert case.status == "partial"
-    sc = cert.scenario_of(case, CERT)
-    cert.apply_params(sc, {"operator_within": "20s", "refuse_within": "5s"}, strict=False)
-    port = _free_port()
-    v = asyncio.run(_run_case(port, cfg=_sec_cfg(port, **settings))(sc))
-    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
-
-
 def test_mini_csms_without_signing_makes_077_fail():
     """Without mini_csms.signing the CSMS rejects SignCertificate, so TC_077_CSMS fails."""
     sc = cert.scenario_of(next(c for c in CASES_16 if c.id == "TC_077_CSMS"), CERT)
@@ -452,12 +480,14 @@ def test_mini_csms_without_signing_makes_077_fail():
 
 # ------------------------------------------------------------------ 1.6 secure firmware update / log upload (v0.4)
 
-def test_signed_firmware_without_fail_signature_makes_081_fail():
-    """The charger reports SignatureVerified by default, so TC_081_CSMS (InvalidSignature) does not pass."""
-    sc = cert.scenario_of(next(c for c in CASES_16 if c.id == "TC_081_CSMS"), CERT)
-    cert.apply_params(sc, {"operator_within": "5s", "firmware_within": "8s"}, strict=False)
+def test_081_is_covered_by_its_own_switch():
+    """TC_081_CSMS sets OCPPSim.FailSignature itself (v0.8), so it is green with a default charger."""
+    case = next(c for c in CASES_16 if c.id == "TC_081_CSMS")
+    assert case.status == "covered"
+    sc = cert.scenario_of(case, CERT)
+    cert.apply_params(sc, {"operator_within": "20s", "firmware_within": "20s"}, strict=False)
     v = asyncio.run(_run_case(_free_port())(sc))
-    assert v["result"] == "fail"
+    assert v["result"] == "pass", json.dumps([s for s in v["steps"] if s["status"] != "pass"], indent=1)
 
 
 def test_secure_maintenance_answers_and_triggers():
@@ -523,7 +553,7 @@ def test_083_upgrade_from_profile_2_to_3(refuse, result):
     """Green against a Mini CSMS that refuses the old profile after the upgrade (A05.FR.09); a CSMS that still
     accepts profile 2 makes the case fail."""
     case = next(c for c in CASES_16 if c.id == "TC_083_CSMS")
-    assert case.status == "partial"
+    assert case.status == "covered"   # covered 1 -> 2 through set_connection; here 2 -> 3 from the config
     sc = cert.scenario_of(case, CERT)
     cert.apply_params(sc, {"operator_within": "20s", "refuse_within": "3s"}, strict=False)
     port = _free_port()

@@ -32,23 +32,34 @@ Interpretations (not defined by the spec)
   ISO 8601; ``OptionList`` = one value of ``valuesList``; ``SequenceList`` / ``MemberList`` = comma-separated
   values of ``valuesList`` (MemberList without duplicates; an empty value is the empty list). ``minLimit`` /
   ``maxLimit`` bound the number for ``integer`` / ``decimal`` and the length for ``string``; for a list type
-  they are informative. Every value is at most :data:`MAX_VALUE_LENGTH` characters (``ConfigurationValueSize``
-  is not modelled).
-- ``RebootRequired`` (user-defined YAML variables only): the value of a variable marked ``reboot_required`` is
-  validated, stored and reported at once, but the station does not act on it.
+  they are informative. A SetVariables ``attributeValue`` longer than DeviceDataCtrlr.ConfigurationValueSize
+  (default and maxLimit :data:`MAX_VALUE_LENGTH`, the schema's maxLength) is ``Rejected`` (``reasonCode``
+  :data:`REASON_TOO_LARGE`); a GetVariables ``attributeValue`` is cut to DeviceDataCtrlr.ReportingValueSize
+  (default and maxLimit :data:`MAX_REPORTING_LENGTH`, the GetVariableResult maxLength). Both are ReadOnly and
+  set by ``variables:`` (Part 2 §2.11).
+- ``RebootRequired`` (B05; user-defined YAML variables with ``reboot_required``): the value is validated and
+  kept pending; GetVariables / reports show the old value until the next reboot (a Reset, the firmware reboot),
+  which applies it (:meth:`DeviceModel.apply_pending`). A second SetVariables before the reboot replaces it.
 - A SetVariables value equal to the stored one is ``Accepted`` and changes nothing.
-- SetVariables changes live in memory only: they are not written back to the YAML file (the 1.6
-  ChangeConfiguration is not either), so a reload or restart starts from the YAML values again. This includes
-  a new SecurityCtrlr.BasicAuthPassword.
+- Persistence (v0.8): an ``Accepted`` change and a ``RebootRequired`` value are written into the charger's
+  in-memory config (:func:`persist_to_config`: its ``variables:`` entry, or ``password`` for
+  SecurityCtrlr.BasicAuthPassword), so the Web UI shows the config as unsaved and a save writes them; a Reset keeps
+  them (the station is not rebuilt) and a config reload builds the station from them. Station-made changes (a
+  BootNotification interval, the scenario op ``set_variable``) are not written.
 - Report bases: ``FullInventory`` = every variable; ``ConfigurationInventory`` = every variable that is not
-  ``ReadOnly`` (B07.FR.07); ``SummaryInventory`` (B07.FR.09) = ChargingStation.AvailabilityState and each
-  EVSE's AvailabilityState (a Connector's follows its EVSE's, so it is left out; no
-  Problem / Tripped / Overload / Fallback variables are modelled), plus YAML variables with ``summary: true``.
+  ``ReadOnly`` (B07.FR.07); ``SummaryInventory`` (B07.FR.09) = ChargingStation.AvailabilityState / Problem /
+  Tripped / Overload / Fallback and each EVSE's AvailabilityState / Problem (a Connector's follows its EVSE's, so
+  it is left out), plus YAML variables with ``summary: true``. EVSE.Problem is live (``true`` while the EVSE is
+  Faulted); the station-level Problem / Tripped / Overload / Fallback have no source in the power model and are
+  set by ``variables:`` / the scenario op ``set_variable`` (Problem also raises the hard-wired monitor event).
   ``supportsMonitoring`` is ``true`` (v0.4: a monitor may be set on any variable, N04; which monitor types fit
   is checked by ``monitoring``).
-- "Fixed" variables are required by the spec, but the behaviour they configure is not modelled: they are
-  ``ReadOnly`` (where the spec allows ReadWrite, too) with the value that describes what the simulator does, and
-  YAML may not override them.
+- Required variables whose behaviour was fixed (v0.8): LimitChangeSignificance is ReadWrite and acted on;
+  NetworkProfileConnectionAttempts, OfflineThreshold, UnlockOnEVSideDisconnect and ResetRetries are ReadWrite (as
+  the spec defines them); OfflineThreshold and ResetRetries have no behaviour a simulator can change (the reasons
+  are in the table); FileTransferProtocols and AdditionalRootCertificateCheck are ReadOnly as in the spec (the
+  latter is set by YAML ``variables:``). v0.8 gave NetworkProfileConnectionAttempts, UnlockOnEVSideDisconnect and
+  AdditionalRootCertificateCheck their behaviour (see the table and the station).
 - Standard variables:
 
   ============================================  =========  ==========  ==================================
@@ -66,13 +77,18 @@ Interpretations (not defined by the spec)
   OCPPCommCtrlr.NetworkConfigurationPriority    SequenceL. ReadWrite   ``1`` (slot 1 = the connection of the
   (2.1.6)                                                              YAML); valuesList ``1,2,3`` = the
                                                                        SetNetworkProfile slots (v0.4, B09;
-                                                                       stored, no switching, see the station)
-  OCPPCommCtrlr                                 integer    ReadOnly    fixed: 3 (the shell retries with
-  .NetworkProfileConnectionAttempts (2.1.7)                            back-off, there is no fallback)
-  OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadOnly    fixed: 60 (informative)
-  OCPPCommCtrlr.UnlockOnEVSideDisconnect        boolean    ReadOnly    fixed: true (no lock is modelled)
-  (2.1.12)
-  OCPPCommCtrlr.ResetRetries (2.1.14)           integer    ReadOnly    fixed: 0 (a Reset never fails)
+                                                                       the order of the B10 switching)
+  OCPPCommCtrlr                                 integer    ReadWrite   3; failed attempts per slot before
+  .NetworkProfileConnectionAttempts (2.1.7)                            the next priority slot is tried
+                                                                       (B10.FR.03, v0.8; see the station)
+  OCPPCommCtrlr.OfflineThreshold (2.1.8)        integer s  ReadWrite   60; B04.FR.01 / FR.02 on a resume
+                                                                       without BootNotification (v0.8)
+  OCPPCommCtrlr.UnlockOnEVSideDisconnect        boolean    ReadWrite   true: the cable lock is released
+  (2.1.12)                                                             with the EV-side unplug; false: it
+                                                                       stays locked until the driver's
+                                                                       token / UnlockConnector (E09, v0.8)
+  OCPPCommCtrlr.ResetRetries (2.1.14)           integer    ReadWrite   0; retries of a failed station Reset
+                                                                       (``maintenance.fail_reset``, v0.8)
   SampledDataCtrlr.TxUpdatedInterval            integer s  ReadWrite   periodic Updated interval (0 = none;
                                                                        ``meter_sample_interval_s`` / 60)
   SampledDataCtrlr.TxEndedInterval (2.7.8)      integer s  ReadWrite   Ended meterValue sampling interval
@@ -139,8 +155,10 @@ Interpretations (not defined by the spec)
                                                                        certificates, M05.FR.06)
   SecurityCtrlr.OrganizationName (2.2.3)        string     ReadWrite   ``vendor``; the O RDN of a CSR
                                                                        (A00.FR.509, M8)
-  SecurityCtrlr                                 boolean    ReadOnly    fixed: false (required unless only
-  .AdditionalRootCertificateCheck (2.2.6)                              profile 1; the feature is optional)
+  SecurityCtrlr                                 boolean    ReadOnly    false (ReadOnly in the spec; set
+  .AdditionalRootCertificateCheck (2.2.6)                              by YAML ``variables:``); true: one
+                                                                       CSMS root plus a fallback (M05.FR.09
+                                                                       - .16, v0.8; see the station)
   SecurityCtrlr.BasicAuthPassword (2.2.1)       string     WriteOnly   ``password``; 16..64 characters
                                                                        (maxLimit: spec "at least 40, at
                                                                        most 64"). A new value is
@@ -163,6 +181,12 @@ Interpretations (not defined by the spec)
                                                                        OccurrenceConstraintViolation),
                                                                        reportData per NotifyReport
   DeviceDataCtrlr.BytesPerMessage [same]        integer    ReadOnly    65000, informative (not enforced)
+  DeviceDataCtrlr.ConfigurationValueSize /      integer    ReadOnly    1000 / 2500 (also maxLimit): longest
+  ReportingValueSize (2.11)                                            SetVariables value / GetVariables
+                                                                       value (see above)
+  AlignedDataCtrlr(evse i).SendDuringIdle       boolean    ReadWrite   false; true: no clock-aligned values
+                                                                       of EVSE i while it has a
+                                                                       transaction (J01.FR.19)
   SmartChargingCtrlr.Enabled (2.9.1)            boolean    ReadWrite   true; stored and reported, not
                                                                        acted on (profiles are always
                                                                        handled)
@@ -173,9 +197,10 @@ Interpretations (not defined by the spec)
   .NotifyChargingLimitWithSchedules (2.9.8)                            schedule (default false)
   SmartChargingCtrlr.Entries [ChargingProfiles] integer    ReadOnly    the profiles installed now (no
   (2.9.10)                                                             capacity is modelled: no maxLimit)
-  SmartChargingCtrlr.LimitChangeSignificance    decimal    ReadOnly    fixed: 0 (every change of an
-                                                                       external limit is reported,
-                                                                       K11.FR.04 / K13.FR.03)
+  SmartChargingCtrlr.LimitChangeSignificance    decimal    ReadWrite   0: an external limit change of at
+                                                                       least this fraction is reported
+                                                                       (K11.FR.04 / K13.FR.03; 0 = every
+                                                                       change)
   (2.9.11)
   SmartChargingCtrlr.ProfileStackLevel          integer    ReadOnly    100: higher stackLevel -> Rejected
   SmartChargingCtrlr.PeriodsPerSchedule         integer    ReadOnly    1024: more periods -> Rejected
@@ -233,6 +258,9 @@ Interpretations (not defined by the spec)
   ChargingStation.Problem (CSV)                 boolean    ReadOnly    false; ``set_variable`` stands for a
                                                                        station fault (v0.4, the hard-wired
                                                                        monitor of N07)
+  ChargingStation.Tripped / Overload / Fallback boolean    ReadOnly    false; set by ``variables:`` /
+                                                                       ``set_variable`` (SummaryInventory)
+  EVSE(evse i).Problem                          boolean    ReadOnly    live: true while EVSE i is Faulted
   MonitoringCtrlr.Available / Enabled (2.10)    boolean    ReadOnly /  true / true (v0.4, N02 - N08); Enabled
                                                            ReadWrite   false: no monitor events, Set* Rejected
   MonitoringCtrlr.ItemsPerMessage /             integer    ReadOnly    50 / 65000 per instance
@@ -285,8 +313,11 @@ log = logging.getLogger(__name__)
 GS = GetVariableStatusEnumType
 SS = SetVariableStatusEnumType
 
-#: Longest value a variable may hold (SetVariables ``attributeValue`` maxLength).
+#: Longest value a variable may hold (SetVariables ``attributeValue`` maxLength; ConfigurationValueSize maxLimit).
 MAX_VALUE_LENGTH = 1000
+#: GetVariableResult ``attributeValue`` maxLength (ReportingValueSize maxLimit).
+MAX_REPORTING_LENGTH = 2500
+REASON_TOO_LARGE = "TooLargeElement"
 #: ``statusInfo.reasonCode`` of a refused GetVariables / SetVariables item (informative simulator codes).
 REASON_READ_ONLY = "ReadOnly"
 REASON_WRITE_ONLY = "WriteOnly"
@@ -361,6 +392,13 @@ CERTIFICATE_ENTRIES = (SECURITY, "CertificateEntries")
 ORGANIZATION_NAME = (SECURITY, "OrganizationName")
 CERT_SIGNING_WAIT_MINIMUM = (SECURITY, "CertSigningWaitMinimum")
 CERT_SIGNING_REPEAT_TIMES = (SECURITY, "CertSigningRepeatTimes")
+OFFLINE_THRESHOLD = (OCPP_COMM, "OfflineThreshold")
+DEFAULT_OFFLINE_THRESHOLD_S = 60
+CONFIGURATION_VALUE_SIZE = (DEVICE_DATA, "ConfigurationValueSize")
+REPORTING_VALUE_SIZE = (DEVICE_DATA, "ReportingValueSize")
+STATION_TRIPPED = ("ChargingStation", "Tripped")
+STATION_OVERLOAD = ("ChargingStation", "Overload")
+STATION_FALLBACK = ("ChargingStation", "Fallback")
 #: CertificateEntries maxLimit: the CA certificate store capacity (``runtime.security.CERT_MAX``).
 CERTIFICATE_ENTRIES_MAX = 20
 INSTANCE_CHARGING_PROFILES = "ChargingProfiles"
@@ -379,6 +417,7 @@ POWER = "Power.Active.Import"
 CURRENT = "Current.Import"
 VOLTAGE = "Voltage"
 SOC = "SoC"
+TEMPERATURE = "Temperature"  # only with the charger's ``thermal`` model (v0.8)
 #: Measurands the station can report (the valuesList of the Tx*Measurands variables).
 MEASURANDS: Tuple[str, ...] = (ENERGY, POWER, CURRENT, VOLTAGE, SOC)
 DEFAULT_TX_STARTED: Tuple[str, ...] = (ENERGY,)
@@ -400,6 +439,10 @@ DEFAULT_LOCAL_LIST_ITEMS_PER_MESSAGE = 100
 RATE_UNITS = ("A", "W")
 #: v0.4 M3a: SetNetworkProfile slots (B09) and the TariffCostCtrlr (I02).
 NETWORK_CONFIGURATION_PRIORITY = (OCPP_COMM, "NetworkConfigurationPriority")
+#: v0.8: B10 slot fallback, the cable lock (E09) and the fallback CSMS root (A05 / M05).
+NETWORK_PROFILE_CONNECTION_ATTEMPTS = (OCPP_COMM, "NetworkProfileConnectionAttempts")
+UNLOCK_ON_EV_SIDE_DISCONNECT = (OCPP_COMM, "UnlockOnEVSideDisconnect")
+ADDITIONAL_ROOT_CERTIFICATE_CHECK = (SECURITY, "AdditionalRootCertificateCheck")
 #: v0.4 leftovers: the WriteOnly probe on the OCPPSim component (N07.FR.10) and the SignReadings switches, which
 #: exist only with the charger's ``meter.signed`` (J01 / J02 signed meter values, a stub: no real signature).
 OCPPSIM_COMPONENT = "OCPPSim"
@@ -616,6 +659,10 @@ class DeviceModel:
         self._configured: set = set()
         #: Called with the variable after any stored ``Actual`` changed (SetVariables / ``configure``; monitors).
         self.watchers: List[Callable[[Variable], None]] = []
+        #: RebootRequired values waiting for the next reboot (:meth:`apply_pending`).
+        self._pending: Dict[Key, Dict[AttributeEnumType, str]] = {}
+        #: Called ``(variable, attribute, value)`` for a SetVariables change to keep (:func:`persist_to_config`).
+        self.persist: Optional[Callable[[Variable, AttributeEnumType, str], None]] = None
         for v in variables:
             self.add(v)
 
@@ -710,6 +757,38 @@ class DeviceModel:
             except Exception:  # noqa: BLE001 - the value is already restored; go on with the others
                 log.exception("device model listener failed for %s", var.label())
 
+    def pending(self, var: Variable) -> Dict[AttributeEnumType, str]:
+        """The RebootRequired values of ``var`` waiting for the next reboot."""
+        return dict(self._pending.get(var.key, {}))
+
+    def apply_pending(self) -> List[Variable]:
+        """The reboot (B05): store every pending RebootRequired value; listeners and watchers run as after an
+        accepted SetVariables. Returns the variables whose values changed."""
+        out = []
+        pending, self._pending = self._pending, {}
+        for key, values in pending.items():
+            var = self._vars[key]
+            changed = var.values.get(AT.actual) != values.get(AT.actual, var.values.get(AT.actual))
+            var.values.update(values)
+            out.append(var)
+            fn = self._listeners.get(key)
+            if changed:
+                if fn is not None:
+                    fn(var.values[AT.actual])
+                self._watch(var)
+        return out
+
+    def _int_setting(self, name: Tuple[str, str], default: int) -> int:
+        var = self.lookup(*name)
+        return int(var.value() or default) if var is not None else default
+
+    def _keep(self, var: Variable, attr: AttributeEnumType, value: str) -> None:
+        if self.persist is not None:
+            try:
+                self.persist(var, attr, value)
+            except Exception:  # noqa: BLE001 - the value is stored; failing to keep it must not fail the reply
+                log.exception("cannot keep %s in the config", var.label())
+
     def _watch(self, var: Variable) -> None:
         for fn in list(self.watchers):
             fn(var)
@@ -751,7 +830,8 @@ class DeviceModel:
             return result(GS.not_supported_attribute_type)
         if var.mutability is MU.write_only:
             return result(GS.rejected, reason=REASON_WRITE_ONLY)
-        return result(GS.accepted, var.value(attr))
+        value = var.value(attr) or ""
+        return result(GS.accepted, value[:self._int_setting(REPORTING_VALUE_SIZE, MAX_REPORTING_LENGTH)])
 
     def set(self, item: m.SetVariableDataType) -> m.SetVariableResultType:
         """Validate and store one item; listeners of a changed ``Actual`` are called (not for RebootRequired)."""
@@ -772,15 +852,21 @@ class DeviceModel:
             return result(SS.not_supported_attribute_type)
         if var.mutability is MU.read_only:
             return result(SS.rejected, REASON_READ_ONLY)
+        size = self._int_setting(CONFIGURATION_VALUE_SIZE, MAX_VALUE_LENGTH)
+        if isinstance(item.attribute_value, str) and len(item.attribute_value) > size:
+            return result(SS.rejected, REASON_TOO_LARGE, f"longer than ConfigurationValueSize {size}")
         try:
             value = normalize(var, item.attribute_value)
         except InvalidValue as e:
             return result(SS.rejected, e.reason, str(e))
         if var.reboot_required:
-            var.values[attr] = value
+            self._pending.setdefault(var.key, {})[attr] = value
+            self._keep(var, attr, value)
             return result(SS.reboot_required)
         changed = var.values.get(attr) != value
         var.values[attr] = value
+        if changed:
+            self._keep(var, attr, value)
         listener = self._listeners.get(var.key)
         if changed and attr is AT.actual and listener is not None:
             listener(value)
@@ -945,7 +1031,7 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
     installed charging profiles and ``list_entries()`` the tokens in the Local Authorization List."""
     mode = cfg.auth_mode
     local_first = mode in ("local_only", "local_then_csms")
-    meas = MEASURANDS
+    meas = MEASURANDS + ((TEMPERATURE,) if getattr(cfg, "thermal", None) is not None else ())
     meas_max = len(",".join(meas))
     started, updated, ended = DEFAULT_TX_STARTED, DEFAULT_TX_UPDATED, DEFAULT_TX_ENDED
     heartbeat_s = DEFAULT_HEARTBEAT_S
@@ -977,10 +1063,10 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
            "HTTP,HTTPS" if getattr(getattr(cfg, "maintenance", None), "real_transfer", False) else "",
            values_list=FILE_TRANSFER_PROTOCOLS),
         var(NETWORK_CONFIGURATION_PRIORITY, DT.sequence_list, "1", values_list=NETWORK_SLOTS),
-        ro((OCPP_COMM, "NetworkProfileConnectionAttempts"), DT.integer, "3"),
-        ro((OCPP_COMM, "OfflineThreshold"), DT.integer, "60", unit="s"),
-        ro((OCPP_COMM, "UnlockOnEVSideDisconnect"), DT.boolean, "true"),
-        ro((OCPP_COMM, "ResetRetries"), DT.integer, "0"),
+        var((OCPP_COMM, "NetworkProfileConnectionAttempts"), DT.integer, "3", min_limit=1),
+        var(OFFLINE_THRESHOLD, DT.integer, str(DEFAULT_OFFLINE_THRESHOLD_S), unit="s", min_limit=0),
+        var((OCPP_COMM, "UnlockOnEVSideDisconnect"), DT.boolean, "true"),
+        var((OCPP_COMM, "ResetRetries"), DT.integer, "0", min_limit=0),
         var(TX_UPDATED_INTERVAL, DT.integer, str(tx_updated_interval_s), unit="s", min_limit=0),
         var(TX_ENDED_INTERVAL, DT.integer, "0", unit="s", min_limit=0),
         var(TX_STARTED_MEASURANDS, DT.member_list, ",".join(started), values_list=meas, max_limit=meas_max),
@@ -1023,7 +1109,7 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         var(NOTIFY_CHARGING_LIMIT_WITH_SCHEDULES, DT.boolean, "false"),
         ro((SMART_CHARGING, "Entries"), DT.integer, "0", variable_instance=INSTANCE_CHARGING_PROFILES,
            getter=(lambda: str(profile_count())) if profile_count is not None else None),
-        ro(LIMIT_CHANGE_SIGNIFICANCE, DT.decimal, "0"),
+        var(LIMIT_CHANGE_SIGNIFICANCE, DT.decimal, "0", min_limit=0),
         var(PROFILE_STACK_LEVEL, DT.integer, str(DEFAULT_PROFILE_STACK_LEVEL), mutability=MU.read_only, min_limit=0),
         var(PERIODS_PER_SCHEDULE, DT.integer, str(DEFAULT_PERIODS_PER_SCHEDULE), mutability=MU.read_only,
             min_limit=1, max_limit=DEFAULT_PERIODS_PER_SCHEDULE),
@@ -1056,6 +1142,10 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
                        variable_instance=instance, min_limit=1))
         out.append(var((DEVICE_DATA, "BytesPerMessage"), DT.integer, str(DEFAULT_BYTES_PER_MESSAGE),
                        mutability=MU.read_only, variable_instance=instance, min_limit=1))
+    out += [var(CONFIGURATION_VALUE_SIZE, DT.integer, str(MAX_VALUE_LENGTH), mutability=MU.read_only, min_limit=1,
+                max_limit=MAX_VALUE_LENGTH),
+            var(REPORTING_VALUE_SIZE, DT.integer, str(MAX_REPORTING_LENGTH), mutability=MU.read_only, min_limit=1,
+                max_limit=MAX_REPORTING_LENGTH)]
     # Physical components (Appendices CSV, Required "yes"; Connector.AvailabilityState is optional there).
     out += [
         ro((CHARGING_STATION, "Available"), DT.boolean, "true"),
@@ -1064,7 +1154,10 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
         # v0.4 variable monitoring: the pre-configured / hard-wired monitors watch these two
         ro(STATION_POWER, DT.decimal, "0", unit="W", max_limit=lay.station_max_power_w if cfg.max_power_w else None,
            getter=(lambda: _decimal(sum(power_w(i) for i in evses))) if power_w is not None else None),
-        var(STATION_PROBLEM, DT.boolean, "false", mutability=MU.read_only),
+        var(STATION_PROBLEM, DT.boolean, "false", mutability=MU.read_only, summary=True),
+        var(STATION_TRIPPED, DT.boolean, "false", mutability=MU.read_only, summary=True),
+        var(STATION_OVERLOAD, DT.boolean, "false", mutability=MU.read_only, summary=True),
+        var(STATION_FALLBACK, DT.boolean, "false", mutability=MU.read_only, summary=True),
     ]
     for ecfg in tree:
         evse = ecfg.id
@@ -1077,6 +1170,9 @@ def standard_variables(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_T
             ro((EVSE_COMPONENT, "Power"), DT.decimal, "0", evse_id=evse, unit="W",
                max_limit=lay.evse_max_power_w(evse), getter=watts),
             ro((EVSE_COMPONENT, "SupplyPhases"), DT.integer, str(lay.evse_phases(evse)), evse_id=evse),
+            ro((EVSE_COMPONENT, "Problem"), DT.boolean, "false", evse_id=evse, summary=True,
+               getter=lambda i=evse: _b(state(i) == "Faulted")),  # type: ignore[misc]
+            var(ALIGNED_SEND_DURING_IDLE, DT.boolean, "false", evse_id=evse),  # J01.FR.19
         ]
         for ccfg in ecfg.connectors:
             c = ccfg.id
@@ -1197,6 +1293,31 @@ def build(cfg: Any, *, message_timeout_s: float = DEFAULT_MESSAGE_TIMEOUT_S, url
                                              certificate_entries=certificate_entries), *extra])
     apply_config(model, cfg.variables, len(_Layout(cfg).tree))
     return model
+
+
+_FIELD_OF: Mapping[AttributeEnumType, str] = {a: n for n, a in _ATTRIBUTE_FIELDS.items()}
+
+
+def persist_to_config(cfg: Any, var: Variable, attr: AttributeEnumType, value: str) -> None:
+    """Keep a SetVariables value in the charger config ``cfg`` (module docstring, Persistence): the matching
+    ``variables:`` entry gets the attribute (a new entry is added for a standard variable without one);
+    SecurityCtrlr.BasicAuthPassword goes to ``password``. Fields are assigned (not mutated in place), so a
+    pydantic config marks them as set and a re-render writes them."""
+    if (var.component, var.variable) == BASIC_AUTH_PASSWORD and var.key[0:1] == (SECURITY,):
+        cfg.password = value
+        return
+    name = _FIELD_OF[attr]
+    entries = list(cfg.variables)
+    for e in entries:
+        if (e.component, e.component_instance, e.evse, e.connector, e.variable, e.variable_instance) == var.key:
+            setattr(e, name, value)
+            cfg.variables = entries
+            return
+    from ...config import VariableConfig  # lazy: config imports this module for validation
+    entries.append(VariableConfig(component=var.component, component_instance=var.component_instance,
+                                  evse=var.evse_id, connector=var.connector_id, variable=var.variable,
+                                  variable_instance=var.variable_instance, **{name: value}))
+    cfg.variables = entries
 
 
 def check_charger(cfg: Any) -> None:

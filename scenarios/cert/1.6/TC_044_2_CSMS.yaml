@@ -17,6 +17,10 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_variable
+    component: OCPPSim
+    variable: FailDownload
+    value: true
   - await_csms:
       action: UpdateFirmware
       prompt: 'From the CSMS: send UpdateFirmware to ${cp} now (any location, retrieveDate now)'
@@ -35,3 +39,7 @@ tracks:
         payload:
           status: DownloadFailed
     within: ${firmware_within}
+  - do: set_variable
+    component: OCPPSim
+    variable: FailDownload
+    value: false

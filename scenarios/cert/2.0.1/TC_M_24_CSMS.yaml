@@ -2,16 +2,14 @@
 # it is not OCA test material and passing it is not a certification. See docs: certification-precheck.
 format: ocppsim-scenario/1
 name: TC_M_24_CSMS
-description: 'OCPP 2.0.1 CSMS pre-check (certificates): Certificate status (OCSP). OCPPSim''s own steps, not an OCA test.'
+description: 'OCPP 2.0.1 CSMS pre-check (certificates): Certificate status (OCSP). OCPPSim''s own steps, not an OCA test.
+  The CSMS has the station renew its station certificate (SignCertificate); the CSMS PKI must issue it with an
+  AuthorityInformationAccess OCSP url. The station then builds the OCSPRequestData from that certificate.'
 params:
   cp: CP1
   tag: TAG1
   reply_within: 30s
   operator_within: 10m
-  issuer_name_hash: '00'
-  issuer_key_hash: '00'
-  serial_number: '01'
-  responder_url: http://ocsp.example.invalid
 tracks:
 - name: precheck
   charger: ${cp}
@@ -20,15 +18,39 @@ tracks:
       state:
         online: true
     within: 60s
+  - await_csms:
+      action: TriggerMessage
+      prompt: 'From the CSMS: send TriggerMessage to ${cp} now (requestedMessage SignChargingStationCertificate)'
+      payload:
+        requestedMessage: SignChargingStationCertificate
+    within: ${operator_within}
+  - expect:
+      frame:
+        dir: tx
+        action: TriggerMessage
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: SignCertificate
+      then:
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
+  - expect:
+      frame:
+        dir: tx
+        action: CertificateSigned
+        message_type: CALLRESULT
+        payload:
+          status: Accepted
+    within: ${reply_within}
   - do: send
     action: GetCertificateStatus
-    payload:
-      ocspRequestData:
-        hashAlgorithm: SHA256
-        issuerNameHash: ${issuer_name_hash}
-        issuerKeyHash: ${issuer_key_hash}
-        serialNumber: ${serial_number}
-        responderURL: ${responder_url}
   - expect:
       frame:
         dir: tx

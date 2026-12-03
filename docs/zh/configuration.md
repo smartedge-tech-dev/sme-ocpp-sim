@@ -3,6 +3,8 @@
 模拟器读取一个 YAML 文件（`-c FILE`）。所有块都可省略；未知字段会报错。完整示例见
 [`configs/demo-site.yaml`](https://github.com/smartedge-tech-dev/sme-ocpp-sim/blob/main/configs/demo-site.yaml)。
 
+**文件路径**（v0.8）：配置文件中的相对路径以配置文件所在目录为基准，而不是当前目录：`ca_file`、`client_cert_file`、`client_key_file`、`meter.signing_key_file`（以及派生的 `<id>-meter-key.pem`）、behavior 的 replay `file`、`trace.path`、`mini_csms.tls.*_file`、`mini_csms.signing.*_file`。绝对路径原样使用；没有文件的配置（测试或代码中构建）以当前目录为基准。命令行的 `--trace` / `--ca-file` 仍以当前目录为基准。
+
 ```yaml
 simulation:
   tick_seconds: 1
@@ -39,19 +41,23 @@ chargers:
 
 ## 从 Web UI 保存 { #saving-from-the-web-ui }
 
-在 UI 中的修改会立即生效（只有被修改的充电桩会重连），也可以保存回 YAML 文件。保存时，会把发生变化的顶层块
-（`simulation`、`frame_log`、`csms_defaults`、`ev_models`、`chargers`）整块替换：
+在 UI 中的修改会立即生效（只有被修改的充电桩会重连），也可以保存回 YAML 文件。保存时，会把配置按节点合并进文件：
+只重写值发生变化的地方，修改一个字段只改变一行。
 
-- 变化块**之外**的注释会保留，文件的换行符和 UTF-8 BOM 也会保留。
-- 变化块**之内**的注释会丢失。任意一台充电桩被修改时，整个 `chargers:` 块都会被重写，所以**不要在单台充电桩的条目里写注释**——
-  请写在 `chargers:` 键的上方。
-- 与默认值相同的值不会写出。
-- 如果某个块无法拼接（不常见的排版），会重写整个文档并丢失所有注释，同时在日志中输出警告。
+- 其余部分的注释、键顺序、引号和流式写法（`{ id: 1, type: "sType2" }`）都会保留，被修改的充电桩条目内部也一样；
+  文件的换行符和 UTF-8 BOM 也会保留。
+- 删除的充电桩连同其正上方的注释行一起删除；新增的充电桩写在前一个条目之后，沿用文件的缩进。
+- 充电桩按 `id` 对应，`variables` 的条目按 component / EVSE / connector / variable（及各 instance）对应。
+- 与默认值相同的值不会写出（文件里已经写了的保持不变，相邻的键变化时也一样）。整数值写出时不带 `.0`。
+- 运行 / 暂停与时间倍率是运行时状态：保存时保留文件自己的 `simulation.running` / `time_scale`（没写的不会写出）。
+- 写法不同但读出来相同的值（`HeartbeatInterval: 60` 与 `"60"`）不会被重写。
+- 如果合并结果无法校验（或文件为空、不是映射），会整体重新输出文档，注释丢失。
+- `.json` 配置文件保存后仍是 JSON（保持键顺序与缩进）；无法表示为 JSON 的配置以 `400` 拒绝。YAML / JSON 配置中同一个键出现两次会报错并指出行号。
 
 未保存的更改（来自 UI、HTTP API 或 MCP）在保存前会在标题栏显示为“未保存”；点击该标记即保存，与
-文件 > 保存相同。判定方式是把规范化后的配置与文件比较，因此只改变格式的重写（编辑设备、修改设置）不会被标记。
+文件 > 保存相同。判定方式是把规范化后的配置与文件比较，因此只改变格式的重写不会被标记。
 但通过 `PUT /api/config` 发送的文本若与运行中的配置仅在注释或格式上不同，**会**被标记为未保存，以便保存该修改；
-例外是含有密码掩码的文本：它会用保留的密码重写后存储（注释丢失），因此没有其他变化时不会被标记。暂停 / 继续、时间倍率以及
+例外是含有密码掩码的文本：它不会原样存储，而是把填入保留密码的配置合并进当前文本（只存在于发送文本中的注释丢失），因此没有其他变化时不会被标记。暂停 / 继续、时间倍率以及
 命令行覆盖（`--mini-csms`、`--csms-port` 等）属于运行时的值，不会把配置标记为已更改。
 
 HTTP API 不会返回密码，而是显示为 `********`。带着掩码原样发回配置时，会保留已保存的密码。
@@ -104,6 +110,7 @@ HTTP API 不会返回密码，而是显示为 `********`。带着掩码原样发
 | `max_current_a` | `32.0` | 每相最大电流 |
 | `max_dc_kw` | 无 | DC 最大充电功率（v0.6）；无 = 没有 DC 插座（在 DC EVSE 上接受 0 W，`SuspendedEV`） |
 | `max_dc_current_a` | 无 | 电池电压下的 DC 电流上限（A） |
+| `max_discharge_kw` | 无 | OCPP 2.1 V2X：额定最大放电功率（kW，EVMaximumDischargePower），限制放电并作为 DER LimitMaxDischarge 的基准。无 = 充电上限 |
 | `dc_curve` | 内置 | DC 衰减曲线 `[[SoC%, 占 max_dc_kw 的比例], ...]`；默认 `[[0, 1.0], [50, 1.0], [80, 0.5], [100, 0.05]]`（类 CC/CV） |
 | `battery_voltage_v` | `[330, 400]` | SoC 0 % 与 100 % 时的电池电压（其间线性）：即 DC 的 Voltage，DC 电流 = P / V |
 | `phase_split` | 无 | AC 不平衡负载：EV 各相的相对电流（L1, L2, L3），按 `phases` 个数给 (0, 1] 的权重，例 `[1, 0.7, 0.7]`。`max_current_a` / `min_current_a` 与 A 单位限值作用于负载最大的相 |
@@ -160,6 +167,7 @@ chargers:
 | `suv-90kwh` | 90 kWh、11 kW、16 A、三相 | 1 | normal 40 ± 15，10–80 % |
 | `phev-12kwh` | 12 kWh、3.2 kW、16 A、单相 | 1 | uniform 0–40 % |
 | `van-75kwh` | 75 kWh、11 kW、16 A、三相、效率 0.88 | 1 | normal 30 ± 10，5–70 % |
+| `phev-dc-20kwh` | 20 kWh、3.7 kW、16 A、单相；DC（CHAdeMO 级）22 kW、60 A、300–390 V | 0（默认池不抽取；用 `session.ev_model` 或 `ev_models` 指定） | uniform 0–40 % |
 
 ## chargers
 
@@ -200,6 +208,10 @@ chargers:
 | `grid_voltage_v` | `null` | 启动时的电网电压（V），表示方式同 `voltage_v`（`line_to_line` 时为线电压；0 < 值 <= 1000）；`null` = 标称的 `voltage_v`。OCPP 2.1 DER VoltWatt / VoltVar 曲线据此动作（x = 相对 `voltage_v` 的 %），电表 Voltage 也跟随它（电流 / 功率换算仍用 `voltage_v`）。运行中可用场景动作 `set_voltage`、`POST /api/grid/voltage` 或 MCP 工具 `set_voltage` 修改（不带 `v` 或为 `null` 即恢复为此值）。OCPP 1.6 / 2.0.1 不使用 |
 | `ramp_up_w_per_s` | 无 | 每模拟秒的功率上升量（W）；无 = 阶跃变化 |
 | `ramp_down_w_per_s` | 无 | 功率下降量；无 = 阶跃变化（限值降低在一个 tick 内生效） |
+| `shared_max_power_w` | 无 | 充电桩所有 EVSE / 连接器共享的功率上限（W，v0.8，所有 OCPP 版本，AC / DC 均可）。无 = 每个 EVSE 可用到自己的 `max_power_w`（与之前相同）。behavior 通道 `shared_power_w` 可压低此上限（无此字段时即以其为上限）。EVSE 的需求功率是没有此上限时它会取的功率（`max_power_w`、`available_power_w` 通道、温度降额、Smart Charging 限值或 2.1 setpoint / LocalLoadBalancing、EV 接受的功率），上限按 `power_sharing` 分配。计量值跟随分配后的功率。也限制充电桩总最大值（2.0.1 / 2.1 的 evseId 0、1.6 GetCompositeSchedule 连接器 0） |
+| `power_sharing` | `equal` | `equal`：water-filling，各 EVSE 平分，不用的份额分给其他 EVSE。`first_come`：先开始取电的 EVSE 得到其全部需求，下一个得到剩余部分 |
+| `min_power_per_evse_w` | `0` | 分配低于此值（若需求更小则为需求）的 EVSE 得到 0 W（SuspendedEVSE），其份额分给其他 EVSE；`equal` 时后到的 EVSE 先被排除。不得超过 `shared_max_power_w` |
+| `thermal` | 无 | 温度降额（v0.8），默认关闭。整个充电桩一个温度：以时间常数 `time_constant_s`（600）趋向 `ambient_c`（25）+ `c_per_kw`（1.0 K/kW）x 总 kW，初值 `initial_c`（无 = 环境温度）。从 `derate_start_c`（60）到 `derate_end_c`（80），每个 EVSE 的 `max_power_w` 和 `shared_max_power_w` 线性降到 `derate_min_pct`（25）%。CSMS 配置时以 measurand `Temperature`（unit `Celsius`，location `Body`）上报温度：1.6 的 MeterValuesSampledData / AlignedData / StopTxn*Data 仅在有此模型时接受它；2.0.1 / 2.1 在 SampledDataCtrlr / AlignedDataCtrlr 的 measurand 变量 valuesList 中列出 |
 | `session.ev_model` | `compact-40kwh` | 插在 connector 上的 EV（预设或 `ev_models` 的 ID），或 `pool`：每笔交易从[车辆池](#vehicle-pool)中抽一台 |
 | `session.initial_soc` | `30.0` | 每次交易开始时的 SoC（%）；`pool` 时为未设 `initial_soc` 的 `ev_models` 条目的默认值 |
 | `session.target_soc` | `90.0` | 达到后 EV 不再接受功率（SuspendedEV） |
@@ -224,7 +236,7 @@ chargers:
 | `custom_triggers` | `[]` | 仅 OCPP 2.1：TriggerMessage `CustomTrigger` 接受的自定义触发器名（1 - 50 字符，不含逗号，不重复），作为 CustomizationCtrlr.CustomTriggers 上报；每个发送 messageId = 该名称的 DataTransfer（见 [消息](messages.md#ocpp-21)）。Excel 中用 `extra` 列 |
 | `battery_swap_in_delay_s` / `battery_swap_out_delay_s` | `0` | OCPP 2.1 换电：驾驶员放入归还电池 / 取走提供电池所需秒数（充电站时钟；适用 BatterySwapCtrlr.Timeout[In] / [Out]，见[消息](messages.md#ocpp-21)） |
 | `battery_recharge_s` | `3600` | OCPP 2.1 换电（S04）：归还电池从 SoC 0 充到 100 % 所需秒数 |
-| `battery_swap_slots` | `[]` | 仅 OCPP 2.1（S04）：作为专用电池槽位的 EVSE id；每个槽位的电池在自己的交易中充电，车辆不能使用该槽位（见消息中的 RequestBatterySwap）。有槽位时 TxCtrlr.TxStartPoint / TxStopPoint 对整个充电站为 `EVConnected`（S04.FR.08 / FR.09），每个槽位 EVSE 有 BatteryCartridge.Available / SoC（S04.FR.12）。只有一个槽位时记录警告：永远无法换电。为空时换电使用任意空闲 EVSE，并适用 `battery_recharge_s` |
+| `battery_swap_slots` | `[]` | 仅 OCPP 2.1（S04）：作为专用电池槽位的 EVSE id；每个槽位的电池在自己的交易中充电，车辆不能使用该槽位（见消息中的 RequestBatterySwap）。有槽位时 TxCtrlr.TxStartPoint / TxStopPoint 对整个充电站为 `EVConnected`（S04.FR.08 / FR.09），每个槽位 EVSE 有 BatteryCartridge.Available / SoC（S04.FR.12）。只有一个槽位时记录警告：永远无法换电。为空时换电使用任意空闲 EVSE，并适用 `battery_recharge_s`。设计说明：OCPP 2.1 把换电站视为每个电池槽位都是一个逻辑 EVSE 的 Charging Station（S04 用例的 Remark(s)，无 FR 编号），因此 S04 的充电交易（S04.FR.01 - FR.03、FR.11）需要 `battery_swap_slots`；没有槽位就没有槽位 EVSE，归还的电池按 `battery_recharge_s` 充电，不产生交易 |
 | `template` | 无 | 充电桩模板（内置或用户模板，见 [Excel 与模板](excel-templates.md)）；本充电桩未设置的模板字段取模板的值 |
 | `params` | `{}` | 含 `{param}` 占位符的用户模板的参数 |
 | `meter_sample_interval_s` | 键的默认值 | `config_keys` 未设置时 `MeterValueSampleInterval` 的默认值；2.0.1 为 `SampledDataCtrlr.TxUpdatedInterval` 的初始值 |
@@ -249,11 +261,33 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 | `maintenance.fail_signature` | `false` | 签名固件更新（2.0.1 带签名的 UpdateFirmware、1.6 SignedUpdateFirmware）在下载后报告 `InvalidSignature`，而不是 `SignatureVerified`。仅对模拟模式有效（模拟时不校验签名；`real_transfer` 时以真实校验结果为准） |
 | `maintenance.fail_install_verification` | `false` | 安全更新（2.0.1、1.6 SignedUpdateFirmware）的安装在 `Installing` 之后以 `InstallVerificationFailed` 结束；其它情况为 `InstallationFailed` |
 | `maintenance.uncancellable` | `false` | 进行中的固件更新不可取消：在其结束前，新的 (Signed)UpdateFirmware 被 `Rejected`（1.6 UpdateFirmware：忽略），而不是替换它（`AcceptedCanceled`） |
+| `maintenance.fail_reset` | `0` | OCPP 2.0.1 / 2.1：失败的充电桩 Reset 尝试次数（在整个运行中计数；按 `OCPPCommCtrlr.ResetRetries` 重试，见下文） |
 | `maintenance.fail_checksum` / `fail_publish` | `false` | OCPP 2.0.1 PublishFirmware（充电桩作为 Local Controller）：MD5 校验 / 发布失败 |
-| `maintenance.real_transfer` | `false` | 通过 HTTP(S) 真实传输：(Signed)UpdateFirmware / PublishFirmware 下载 `location`（签名固件用签名证书校验，PublishFirmware 校验 MD5），GetLog / GetDiagnostics 把生成的日志上传到 `remoteLocation`。不支持 FTP / FTPS / SFTP：该次尝试失败（DownloadFailed / UploadFailure）。`false` = 模拟 |
+| `maintenance.real_transfer` | `false` | 通过 HTTP(S)、FTP、FTPS（显式 TLS）或 SFTP 真实传输：(Signed)UpdateFirmware / PublishFirmware 下载 `location`（签名固件用签名证书校验，PublishFirmware 校验 MD5），GetLog / GetDiagnostics 把生成的日志上传到 `remoteLocation`。凭据取自 URL（`ftp://user:pass@host/path`；FTP 省略时以 `anonymous` 登录）；FTPS 与 HTTPS 一样校验服务器（`verify_tls` / `ca_file`）；SFTP 需要可选依赖 `paramiko`（`pip install "sme-ocpp-sim[sftp]"`，Windows exe 已内置），且除非 `verify_tls: false`，主机密钥须在 `~/.ssh/known_hosts` 中（启用 `verify_tls` 时拒绝未知主机密钥：paramiko RejectPolicy，使用系统 / 用户的 known_hosts；`verify_tls: false` 接受任意主机密钥：AutoAddPolicy，仅用于测试服务器）。以 `/` 结尾的地址会追加文件名。其它协议立即失败（DownloadFailed / UploadFailure）。`false` = 模拟 |
 | `maintenance.transfer_timeout_s` | `30` | 单次 HTTP 请求超时 |
 | `maintenance.max_download_bytes` | `67108864` | 超过此大小的下载失败（DownloadFailed） |
 | `maintenance.upload_method` | `PUT` | `PUT`（到 `remoteLocation`，以 `/` 结尾时附加文件名）或 `POST`（multipart/form-data 字段 `file`） |
+
+#### 故障注入开关 { #failure-switches }
+
+故障注入开关的唯一列表。状态只有 `maintenance` 字段：在配置中设置，或在运行时由场景通过两个等价入口之一修改：操作
+`set_maintenance`（`maintenance: {fail_download: true}`），或 component 为 `OCPPSim` 的操作 `set_variable`
+（`component: OCPPSim`、`variable: FailDownload`、`value: "true"`；名称为字段名的 CamelCase）。两者都拒绝不适用于
+当前版本的开关。`OCPPSim` 名称与 `OCPPSim.CertificateHashAlgorithm` 一样仅限模拟器：CSMS 无法读写
+（GetConfiguration / ChangeConfiguration / GetVariables / SetVariables 中不存在），运行时修改不写入配置文件、也不标记为
+未保存，Web 预检会在每个用例前与其他充电桩状态一起复原。
+
+| 配置字段 | `OCPPSim` 变量 | 值 | OCPP 版本 |
+|---|---|---|---|
+| `maintenance.fail_download` | `OCPPSim.FailDownload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install` | `OCPPSim.FailInstall` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_upload` | `OCPPSim.FailUpload` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_signature` | `OCPPSim.FailSignature` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_install_verification` | `OCPPSim.FailInstallVerification` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.uncancellable` | `OCPPSim.Uncancellable` | `true` / `false` | 1.6 / 2.0.1 / 2.1 |
+| `maintenance.fail_checksum` | `OCPPSim.FailChecksum` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_publish` | `OCPPSim.FailPublish` | `true` / `false` | 2.0.1 / 2.1 |
+| `maintenance.fail_reset` | `OCPPSim.FailReset` | >= 0 的整数 | 2.0.1 / 2.1 |
 
 ### variables（OCPP 2.0.1） { #variables }
 
@@ -268,7 +302,7 @@ true` 时的未知 tag）：连接器立即开始充电，StartTransaction 在�
 以及必需的 ChargingStation / EVSE / Connector 变量（`Available`、`AvailabilityState`、EVSE 的 `Power` 和
 `SupplyPhases`）。OCPP 2.0.1 要求的其他变量（例如 `OCPPCommCtrlr.OfflineThreshold`、`TxCtrlr.EVConnectionTimeOut`、
 `SmartChargingCtrlr.Entries[ChargingProfiles]`）以描述模拟器行为的值作为只读变量报告。CSMS 用 GetVariables / SetVariables 读写，用 GetBaseReport 获取列表；
-`GET /api/chargers/{id}/configuration` 在 `variables` 中显示它们。SetVariables 的修改不会写回 YAML 文件。
+`GET /api/chargers/{id}/configuration` 在 `variables` 中显示它们。SetVariables（2.0.1 / 2.1）与 ChangeConfiguration（1.6）的修改保存在内存中的配置里（v0.8）：`variables:` 条目（标准变量新增条目）、`config_keys`，SecurityCtrlr.BasicAuthPassword / AuthorizationKey 写入 `password`；Web UI 随即显示未保存，保存时写入文件，Reset 与重新加载配置后仍保留（1.6 的 SecurityProfile 随 URL 与密码而定，不保存）。`RebootRequired` 的值在下一次 Reset 时生效。自 v0.8 起规范规定为 ReadWrite 的必需变量在此也是 ReadWrite：`SmartChargingCtrlr.LimitChangeSignificance` 和 `OCPPCommCtrlr.OfflineThreshold` 会生效；`NetworkProfileConnectionAttempts`、`UnlockOnEVSideDisconnect` 只保存，`ResetRetries` 会生效（见下文）（`OfflineThreshold`：未伴随重启的断线（网络中断；Reset、断电、充电桩停止 / 启动属于重启）重连时不发送 BootNotification；离线时间超过 `OfflineThreshold` 时为所有 connector 发送 StatusNotification（B04.FR.01），否则只为离线期间状态变化的 connector 发送（B04.FR.02）。重启后的连接以 BootNotification 开始并报告所有 connector（B01）；只有一个真实连接槽位，不模拟电缆锁状态，Reset 只会因 `maintenance.fail_reset` 失败）。`OCPPCommCtrlr.ResetRetries`（2.0.1 / 2.1）：失败的充电桩 Reset 尝试保持连接，在模拟时间 1 秒后重试，最多 `ResetRetries` 次；所有尝试都失败时放弃该 Reset，充电桩继续运行（不重启、不发 BootNotification，也不发额外的 OCPP 消息：OCPP 没有定义对应消息；trace 事件日志记录 `reset_failed` / `reset_abandoned`）。普通 Reset 已结束的交易保持结束，ImmediateAndResume 挂起的交易恢复。`DeviceDataCtrlr.ConfigurationValueSize`（默认 1000）/ `ReportingValueSize`（默认 2500）限制 SetVariables / GetVariables 的值长度；按 EVSE 的 `AlignedDataCtrlr.SendDuringIdle`（J01.FR.19）在该 EVSE 交易期间停止其时钟对齐数据；`ChargingStation.Tripped` / `Overload` / `Fallback`（由 `variables:` 设置）与实时的 `EVSE.Problem`（Faulted 时为 true）包含在 SummaryInventory 中。
 
 充电桩行为设置（v0.4），通过 `variables:` 或场景操作 `set_variable` 设置（对 CSMS 为 ReadOnly 的也可以）：`TxCtrlr.TxStartPoint` / `TxStopPoint`（默认 `PowerPathClosed`；可为 ParkingBayOccupancy、EVConnected、Authorized、DataSigned、PowerPathClosed、EnergyTransfer 的任意列表）与 `TxCtrlr.StopTxOnEVSideDisconnect`（默认 `true`；`false` 时拔枪后交易继续）；`AlignedDataCtrlr.Interval`（ReadWrite，秒，默认 `0` = 关闭：在按充电桩时钟 UTC 零点起算的每个边界，为 evseId 0 与空闲 EVSE 发送 MeterValues，为交易中的 EVSE 发送 `Updated` `MeterValueClock`，context `Sample.Clock`，测量项取自 `AlignedDataCtrlr.Measurands`）与 `AlignedDataCtrlr.SendDuringIdle`（默认 `false`；`true` 时交易进行中不发送）；`DeviceDataCtrlr.ItemsPerMessage[GetVariables|SetVariables|GetReport]`（默认 50；超出的 GetVariables / SetVariables 以 CALLERROR `OccurrenceConstraintViolation` 应答，报告按此条数分段）。 DisplayMessageCtrlr（v0.4）：`Enabled`（默认 `true`；`false` 时 SetDisplayMessage 返回 `Rejected`）、`SupportedFormats` / `SupportedPriorities` / `SupportedStates`（默认全部取值；缩小后 SetDisplayMessage 返回 `NotSupportedMessageFormat` / `NotSupportedPriority` / `NotSupportedState`）；`DisplayMessages` 为已设置的消息数（maxLimit 10）。 MonitoringCtrlr（v0.4）：`Enabled`（默认 `true`；`false` 时不发送监控事件，SetVariableMonitoring / SetMonitoringBase / SetMonitoringLevel 返回 `Rejected`）、`ItemsPerMessage[SetVariableMonitoring|ClearVariableMonitoring]`（默认 50，ReadOnly）、`OfflineQueuingSeverity`（默认 `0`）、`ActiveMonitoringBase` / `ActiveMonitoringLevel`（由 CSMS 设置），OCPP 2.1 的 `MaxPeriodicEventStreams`（默认 `4`，ReadOnly；`0` = 无周期事件流）。设置 `ChargingStation.Problem`（默认 `false`）表示充电桩故障，触发硬接线监控。
 
@@ -356,7 +390,7 @@ chargers:
 
 充电桩模板见 [Excel 与模板](excel-templates.md)。
 
-## DC 充电、不平衡负载与 behaviors（v0.6）
+## DC 充电、不平衡负载与 behaviors（v0.6） { #behaviors }
 
 | 充电桩键 | 默认 | 含义 |
 |---|---|---|
@@ -366,7 +400,8 @@ chargers:
 **DC（模型级别 L2）。** EV 接受 `max_dc_kw` x `dc_curve(SoC)`（上限为 `max_dc_current_a` x 电池电压与 EVSE 的
 `max_power_w`）；电池电压随 SoC 线性上升（`battery_voltage_v`）。计量值（1.6 / 2.0.1 / 2.1）：`Voltage` = 电池电压（无 EV
 充电时为 0 V）、`Current.Import` = P / V、`Power.Active.Import`、`SoC`，不分相（DC 忽略 `meter.phase_values`）。A 单位的
-Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生效。不模拟：同一充电桩多枪之间的功率分配、热降额、ISO 15118（不支持）。
+Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生效。DC 没有相，因此 `meter.phase_values` 不适用于 DC（按设计）。多枪功率分配用
+`shared_max_power_w`，温度降额用 `thermal`。不模拟：ISO 15118（不支持）。
 
 **不平衡负载。** 带 `phase_split` 的 EV 模型各相电流不同：分相的 `Current.Import`（2.1 还有 `Power.Active.Import`）按比例
 报告；A 单位限值（1.6 / 2.0.1 / 2.1 的总量）作用于负载最大的相。OCPP 2.1 的分相限值（`limit_L2` / `limit_L3`）按相生效：
@@ -374,18 +409,26 @@ Smart Charging 限值按电池电压换算为 W（A x V），W 单位直接生�
 
 **behaviors。** 与 SME BACnet Sim / Modbus Sim 相同的语法（`sme_sim_common.behaviors`：`sine`、`random`、`random_walk`、
 `expr`、`follow`、`ramp`、`counter`、`pulse`、`replay`（CSV 路径相对于配置文件）），每个 `tick_seconds` 按模拟时钟步进
-（`t` = 引擎启动以来的模拟秒数、`dt`、`hour` = 模拟时钟（UTC；设置了 ClockCtrlr.TimeZone 的 OCPP 2.1 充电桩为该本地时间）的一天中时刻 0–24；各通道当前值也可作为名字引用；`pv` 返回 None）。只有以下通道（其他通道为配置错误）：
+（`t` = 引擎启动以来的模拟秒数、`dt`、`hour` = 模拟时钟（UTC；设置了 ClockCtrlr.TimeZone 的 OCPP 2.1 充电桩为该本地时间）的一天中时刻 0–24；各通道当前值也可作为名字引用；`pv` 返回 None）。只有以下通道（其他通道为配置错误；未知的 behavior 参数、非有限数值、`sine.period <= 0`、`random` / `random_walk` 的
+`min > max` 在加载时和 behavior 编辑器中同样是配置错误）：
 
 | 通道 | 作用 |
 |---|---|
 | `grid_voltage_v` | 与 `voltage_v` 同口径的电网电压：报告的 AC `Voltage` 按其换算；2.1 中即 DER 的电网电压（VoltWatt / VoltVar，同 `set_voltage`） |
 | `grid_frequency_hz` | 仅 OCPP 2.1：电网频率（LocalFrequency、FreqDroop / FreqWatt，同 `set_frequency`） |
 | `available_power_w` | 每个 EVSE 可用的功率：限制其 `max_power_w` |
+| `shared_power_w` | 充电桩可在各 EVSE 间共享的功率（W，v0.8）：限制 `shared_max_power_w`；没有 `shared_max_power_w` 的充电桩以此为共享上限（按 `power_sharing` 分配） |
 | `ev_max_power_w` | 限制 EV 接受的功率（充电与放电） |
 | `grid_load_w` | 仅 OCPP 2.1：LocalLoadBalancing 用的上游电表处建筑 / 外部负荷（W，正 = 消耗）；Load = 此值 + 本站 EVSE（默认 0） |
 | `ev_discharge_w` | 仅 OCPP 2.1：PowerMonitoringMustTrip 用的 EV 外部电表放电功率（W，正值）；只有正在放电或处于放电运行模式的 EVSE 读取。`ev_discharge_w.<evseId>`（如 `ev_discharge_w.2`）是该 EVSE 的 EV 电表，只作用于该 EVSE。默认取 EVSE 自身的放电功率 |
 
 behavior 驱动的通道上手动 `set_voltage` / `set_frequency`（Web UI、HTTP API、场景）只维持到下一个 tick，随后被 behavior 覆盖（此时 Web UI 禁用电网电压输入框）。相对路径的 replay `file` 以配置文件所在目录为基准（无配置文件的充电桩为当前目录），文件不存在即为配置错误。
+
+**在 Web UI 中编辑。** 充电桩详情的 **行为** 区域可通过行为编辑器按通道设置、修改或删除行为（参见
+[Web UI 基础](quick-start.md#web-ui)）；列出的是上表中适用于该充电桩的通道（`grid_frequency_hz` 仅 OCPP 2.1，
+`ev_discharge_w.<evseId>` 按其 EVSE）。它与配置编辑走相同的校验和重新加载（replay 文件必须存在），因此充电桩会以新行为
+重启，修改在 文件 > 保存 之前为未保存。HTTP API：`GET /api/devices/{id}/behavior-targets`、
+`GET /api/chargers/{id}/behaviors`、`PUT /api/devices/{id}/points/{channel}/behavior`（`{"behavior": {...} | null}`）。
 
 ```yaml
 behaviors:
@@ -412,7 +455,7 @@ behaviors:
 | `auth.credentials` | `[]` | 每个站点的 `{id, password}`；`basic: true` 时其他 ID 或密码被拒绝（HTTP 401）。Web UI 中掩码显示 |
 | `authorize.default` | `Accepted` | 对 ID 标签 / ID 令牌应答的授权状态 |
 | `authorize.tags` | `{}` | 按标签覆盖，例如 `{"BAD": "Blocked"}`（2.0.1 专有状态对 1.6 应答为 `Invalid`） |
-| `authorize.groups` | `{}` | 2.0.1 / 2.1：按令牌应答的 `groupIdToken`，例如 `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`（C09 同组停止、C16 主卡） |
+| `authorize.groups` | `{}` | 按令牌应答的组，例如 `{"TAG1": "GROUP1", "TAG2": "GROUP1"}`：2.0.1 / 2.1 为 `groupIdToken`（C09 同组停止、C16 主卡），1.6 为 idTagInfo 的 `parentIdTag`（Authorize / StartTransaction；例如 TC_053 通过父 ID 标签使用预约的连接器） |
 | `strict` | `false` | 对不符合 schema 的载荷返回 CALLERROR（默认：照常应答并记录警告） |
 | `call_timeout_s` | `30` | 发往站点的 CALL 超时 |
 | `frame_log_size` | `5000` | Mini CSMS 自有帧日志保留条数 |
@@ -420,8 +463,9 @@ behaviors:
 | `transaction_limit` | `null` | 仅 OCPP 2.1：`max_energy_wh`、`max_time_s`、`max_cost`、`max_soc`，在每个 TransactionEvent `Started` 的应答中作为 `transactionLimit` 发送（E16 / F07） |
 | `cost_per_kwh` | `null` | OCPP 2.0.1 / 2.1：每 kWh 单价；设置后 TransactionEvent `Ended` 的应答带 `totalCost`（交易事件中电能寄存器的增量 × 单价，I02） |
 | `tls` | `null` | `wss://`（安全配置 2 / 3，TLS 1.2 及以上）：`cert_file`、`key_file`（PEM 服务器证书与私钥）；指定 `client_ca_file` 时必须提供由该 CA 签发的客户端证书（配置 3），`client_cert: optional` 时为可选（配置 2 与 3 共用一个端点；提供了已验证证书的站点跳过 Basic 认证；`required` 且启用 `auth.basic` 时两者都需要）。启动时读取，修改会重启。仅供测试：除 Python `ssl` 默认值外不限制密码套件 |
-| `signing` | `null` | SignCertificate 用的测试 CA：`ca_cert_file`、`ca_key_file`、`valid_days`（365）。设置后 SignCertificate 为 `Accepted`，随后发送含签发证书链的 CertificateSigned；未设置则 `Rejected`。仅是测试 CA（无 CRL / OCSP，不校验 CSR 的 subject 与 station id） |
+| `signing` | `null` | SignCertificate 用的测试 CA：`ca_cert_file`、`ca_key_file`、`valid_days`（365）、可选的 `ocsp_url`（未设置则无；设置后每张签发的证书都带有该 URL 的 Authority Information Access OCSP 项，充电桩可据此生成 OCSPRequestData）。设置后 SignCertificate 为 `Accepted`，随后发送含签发证书链的 CertificateSigned；未设置则 `Rejected`。仅是测试 CA（无 CRL / OCSP，不校验 CSR 的 subject 与 station id） |
 | `refuse_profile_downgrade` | `false` | 拒绝（HTTP 401）以低于此前被接受过的最高安全配置连接的站点（1.6 A05.FR.09；按 station id 保存在内存中） |
+| `plain_port` | | 配合 `tls`：在此端口再开一个明文 `ws://` 监听（0 = 任意空闲端口）；与 TLS 监听共享充电桩状态（会话、密码、`refuse_profile_downgrade` 的记忆），因此同一个 Mini CSMS 上充电桩可在 profile 0 / 1 与 2 / 3 之间切换（1.6 TC_083、2.0.1 TC_A_19）。无 `tls` 时忽略（v0.8） |
 
 修改 `enabled`、`host` 或 `port` 会重启 Mini CSMS（站点重连）；其他修改立即生效（计划的修改从下次连接起）。端口无法绑定时会在
 事件日志和面板中提示。

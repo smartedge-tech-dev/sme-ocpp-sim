@@ -6,7 +6,208 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 <!-- release.yml copies the "## [x.y.z]" section matching the pushed tag vx.y.z into the GitHub Release notes. -->
 
-## [Unreleased]
+## [0.8.0] - 2026-12-03
+
+Built on sme-sim-common 2.0.0: config saves keep the file's layout, config errors name their line, and undo
+gives deleted chargers back as written. The Web UI gets a behavior editor. Chargers get DC power sharing and
+thermal derating, and the remaining OCPP 2.0.1 / 2.1 gaps are closed: device model, reconnect without
+BootNotification, network profile slots, cable lock and Reset retries. Firmware and log transfers (`maintenance.real_transfer`)
+also support FTP / FTPS / SFTP. The pre-check (a preparation aid, not a certification) now covers every 1.6
+case and every supported 2.0.1 case.
+
+### Added
+
+- **Behavior editor** in the Web UI (the sme-sim-common shell editor, turned off since 0.7.0): **Behaviors** in the
+  charger detail lists the charger's behavior channels and sets, changes or removes the behavior of each one.
+  The channels are `grid_frequency_hz` (OCPP 2.1 only), `ev_discharge_w.<evseId>` per EVSE (all versions), and
+  any channel already set. Edits go through the normal reload (masked passwords are kept, a replay file must
+  exist), mark the configuration unsaved and are written by File > Save. An unchanged behavior is a no-op, and
+  the channel list is refreshed after a reload. New `GET /api/chargers/{id}/behaviors`. Common's
+  `GET /api/devices/{id}/behavior-targets` and `PUT /api/devices/{id}/points/{channel}/behavior` are now
+  registered.
+- **DC multi-EVSE power sharing** (any OCPP version, AC or DC): `shared_max_power_w` is a charger-level limit
+  split over the EVSEs' demands by `power_sharing` (`equal`: water-filling; `first_come`: the EVSE that started
+  first gets its full demand). `min_power_per_evse_w` sets each EVSE's floor. The limit also caps the station
+  maximum (2.0.1 / 2.1 evseId 0, 1.6 GetCompositeSchedule connector 0). Unset = unchanged behavior. The new
+  behavior channel `shared_power_w` caps it, or is the shared limit of a charger without one.
+- **Thermal derating** (`thermal`, off by default): a first-order charger temperature model that scales
+  `max_power_w` / `shared_max_power_w` down linearly between `derate_start_c` and `derate_end_c`. The temperature
+  is reported as the measurand `Temperature` (Celsius, Body) on 1.6 / 2.0.1 / 2.1, only while the model is on.
+- EV preset `phev-dc-20kwh` (CHAdeMO-class PHEV, 20 kWh, DC 22 kW). Its weight is 0, so seeded traffic pools are
+  unchanged: choose it with `session.ev_model` or `ev_models`.
+- OCPP 1.6 external limit (`POST /api/chargers/{id}/external-limit`, MCP `set_external_limit`, scenario op
+  `external_limit`): a local limit (1.6 §5.7) that caps the power and shows in GetCompositeSchedule. Nothing is
+  sent to the CSMS. Before 0.8 the external limit was 2.0.1 / 2.1 only.
+- OCPP 2.0.1 device model and messages:
+  - The required variables that the spec makes ReadWrite are ReadWrite and settable in the config:
+    OfflineThreshold, NetworkProfileConnectionAttempts, UnlockOnEVSideDisconnect, ResetRetries,
+    LimitChangeSignificance.
+  - `DeviceDataCtrlr.ConfigurationValueSize` / `ReportingValueSize` bound SetVariables / GetVariables values.
+  - RebootRequired values stay pending until the next Reset.
+  - SummaryInventory reports ChargingStation Problem / Tripped / Overload / Fallback and the live EVSE Problem.
+  - `AlignedDataCtrlr.SendDuringIdle` applies per EVSE (J01.FR.19).
+  - `phaseToUse` / `numberPhases` drive the per-phase load (per-phase Current.Import), as on 2.1.
+  - **Cable lock** per EVSE: UnlockConnector and an EV-side unplug drive it (E09 / F05), following
+    `UnlockOnEVSideDisconnect`. A kept lock is released by the token of the ended transaction (or any Accepted
+    authorization when there is none). The Web UI connector card shows cable locked / unlocked (2.0.1 / 2.1),
+    and scenario `save_state` / `restore_state` carry the lock.
+  - **Network profile slots** (B10): each `NetworkConfigurationPriority` slot gets
+    `NetworkProfileConnectionAttempts` attempts before the next slot is tried (B10.FR.03 / FR.07). A slot that
+    answers BootNotification Rejected does not count as a failed attempt.
+  - AdditionalRootCertificateCheck keeps the replaced CSMS root as a fallback root (M05.FR.09 - .16).
+  - **ResetRetries**: `maintenance.fail_reset` (the number of failing attempts) makes station Reset attempts
+    fail. A failed attempt is logged and retried after 1 simulated second, up to `OCPPCommCtrlr.ResetRetries`
+    times. When every attempt fails, the station keeps running without reboot or BootNotification, and the
+    transactions an ImmediateAndResume held are resumed (2.1; 2.0.1 has no ImmediateAndResume: an Immediate
+    Reset ends the transactions before the attempts, B12, and they stay ended).
+  - GetCertificateStatus (M06) for the station's own certificate: sent without payload, it carries
+    OCSPRequestData built from the station certificate (hashes and the AIA OCSP URL).
+- OCPP 2.1:
+  - DER FixedPFAbsorb / FixedPFInject apply by the active-power direction, and the excitation sets the reactive
+    sign.
+  - `ev_models[].max_discharge_kw` (rated maximum discharge power, also an Excel `ev_models` column) caps the
+    discharge and is the base of DER LimitMaxDischarge and PowerMonitoringMustTrip. Without it the charging
+    maximum applies.
+- **FTP / FTPS / SFTP transfers** for `maintenance.real_transfer`: `ftp://` and `ftps://` (explicit TLS, PROT P)
+  with the standard library, and `sftp://` with paramiko through the optional extra `sftp`
+  (`pip install "sme-ocpp-sim[sftp]"`; bundled in the Windows executable). paramiko is LGPL-2.1: see
+  THIRD-PARTY-NOTICES. HTTP redirects stay HTTP(S)-only. SFTP host keys: with `verify_tls` (default) an unknown
+  host key is refused (RejectPolicy, system / `~/.ssh/known_hosts` keys); `verify_tls: false` accepts any
+  (AutoAddPolicy). `transfer_timeout_s` bounds each socket operation and the whole transfer, SFTP included. A
+  malformed location (bad port, CR / LF in an FTP path or login) fails at once without retries. Locations are
+  logged with the password and secret-like query parameters (password, token, key ...) shown as `***`.
+- Pre-check:
+  - Sequence diagrams draw `par` / `loop` frames, the scenario clock / `until`, and each step's `save`, `from`
+    and send timeout.
+  - The Mini CSMS gives complete answers: statusInfo reasons on negative 2.0.1 / 2.1 answers, 1.6 `parentIdTag`
+    for `authorize.groups` tags, `updatedPersonalMessage` for an Ended transaction with a cost, `certificateStatus`
+    for Authorize with ISO 15118 data, and a `receiptId` for 2.1 NotifySettlement. 2.1 answers are schema-checked
+    too.
+  - New scenario ops: `set_maintenance` changes a charger's maintenance settings, and `set_connection` changes
+    its connection / security settings at run time (security profile, CSMS URL, password, basic auth user,
+    client certificate / key, CA file, offered subprotocols, security profile URLs) and reconnects. A pre-check
+    run restores the charger's own settings before the next case and at the end.
+  - Mini CSMS `plain_port`: with `tls`, a second plain `ws://` listener that shares the station state, so one
+    Mini CSMS covers a profile 1 -> 2 upgrade and the refused downgrade.
+  - Mini CSMS `signing.ocsp_url`: issued certificates carry an AIA OCSP entry with this URL. The Mini CSMS answers
+    GetCertificateStatus with a signed OCSP response when its `signing` CA is the issuer: `good` for a
+    certificate it issued (SignCertificate) since it started, `unknown` for any other serial number. Ed25519 /
+    Ed448 CA keys are supported; the CA files are read once and cached.
+  - New case status `not_supported` (loader, CLI, web filter) for the ISO 15118 / V2G and TLS-below-1.2 cases.
+  - Coverage: 1.6 77 of 77 cases covered; 2.0.1 238 covered and 13 not supported (no partial case left).
+- One table of simulator-only failure-injection switches: `maintenance.fail_*` (config, scenario op
+  `set_maintenance`) equal the `OCPPSim.Fail*` variables of scenario op `set_variable`, now on 1.6, 2.0.1 and 2.1
+  (`fail_checksum` / `fail_publish` / `fail_reset` on 2.0.1 / 2.1 only). See the switch table in
+  configuration.md.
+- Docs: the Not supported section of messages.md is one table per OCPP version (1.6J, 2.0.1, 2.1) with the reason
+  or spec reference. http-api.md documents the `PUT /api/config` 400 body and the behavior editor endpoints
+  (#135).
+
+### Changed
+
+- Requires sme-sim-common **==2.0.0** (an exact pin instead of a range; accepted on its release candidates, #138).
+  User-visible changes:
+  - **Layout-preserving save**: saving the configuration (File > Save, `POST /api/config/save`) and every
+    regenerated config text (device edits, undo, imports, a masked `PUT /api/config`) merge the configuration
+    into the file node by node instead of replacing each changed top-level block. Only values that changed are
+    rewritten. Comments, key order, quoting and flow style are kept, also inside the charger entry that changed.
+    Chargers align by `id`, and `variables` entries by component / EVSE / connector / variable (and instance). A
+    value the model coerces (`HeartbeatInterval: 60` read as `"60"`) and a configuration rebuilt from a full dump
+    no longer rewrite lines or spell out defaults. CRLF line ends and a UTF-8 BOM are kept.
+  - **Undo restores deleted chargers verbatim**: undoing a charger delete with nothing changed in between gives
+    the configuration text back byte for byte. After other edits, the charger comes back with its own lines and
+    comments, and in a `.json` config with its own key order.
+  - A `.json` config file stays JSON when saved (it used to be written as YAML). A configuration with no JSON
+    form is refused with `400`.
+  - **Located config errors**: a `PUT /api/config` body that does not parse or validate answers `400` with one
+    line per error (YAML line number, the item named by `id`, a "did you mean" hint for unknown keys, a hint for
+    unquoted `ON` / `OFF`) and `error_details` for the import result dialog. An error raised while applying the
+    configuration names its path and line when it can be located.
+  - **Config edit lock**: concurrent configuration edits (settings PATCH, csms-defaults / traffic / impairments
+    PUT, bulk create, behavior edits, values a station keeps from SetVariables / ChangeConfiguration) no longer
+    overwrite each other.
+  - Pause and time scale set at run time never reach the saved file (common's clock rule).
+  - Stricter validation:
+    - A key given twice in a YAML / JSON config is an error naming its line (`400` for `PUT /api/config`, a load
+      error for `-c`).
+    - An empty or comment-only `PUT /api/config` is `400` and the configuration is kept.
+    - `POST /api/config/import` with a file that is not `.xlsx` is `400` "unsupported file type".
+    - `POST /api/simulation`: `running` must be a JSON boolean and `time_scale` a JSON number (`"false"`, `0`,
+      `"5"` are `400`).
+    - Behaviors are checked strictly, at load time and in the behavior editor: unknown parameters (with a
+      "did you mean" hint), non-finite numbers, `sine.period <= 0` and `min > max` of `random` / `random_walk`
+      are errors.
+- **Relative file paths in a config (behavior change)**: `ca_file`, `client_cert_file`, `client_key_file`,
+  `meter.signing_key_file` (and the derived `<id>-meter-key.pem`), `trace.path` and the Mini CSMS `tls` /
+  `signing` files are resolved against the config file's directory, as a replay behavior's file already was.
+  Before, they were resolved against the working directory. Without a config file the working directory applies.
+  The command line options `--trace` / `--ca-file` are unchanged (working directory).
+  `configs/security-demo.yaml` now creates its key in `configs/keys/`.
+- **OCPP 2.0.1 / 2.1 reconnect (behavior change)**: a lost connection without a reboot (no Reset, power loss or
+  run restart) resumes without BootNotification. StatusNotification is sent for every connector after more than
+  `OfflineThreshold` offline (B04.FR.01), else only for the connectors that changed (B04.FR.02). A switch to
+  another network profile slot or endpoint boots again.
+- **numberPhases 1 (behavior change, 2.0.1 / 2.1)**: a charging limit with `numberPhases: 1` narrows a
+  multi-phase EV to that one phase. Before, the EV's minimum current was checked on all three phases, so a
+  1-phase current limit on a 3-phase EV gave 0 W (SuspendedEVSE).
+- **Failure-injection switches are simulator-only (behavior change)**: a CSMS cannot see or set them, they are
+  never persisted, and a pre-check run restores them.
+- SetVariables (2.0.1 / 2.1) and ChangeConfiguration (1.6) values are kept in the in-memory charger config, so
+  Reset and reload keep them. They mark the configuration unsaved, and File > Save writes them. Scenario
+  `restore_state` (and the web pre-check) rolls these persisted entries back with the live state.
+- CertificateSigned checks the chain and its anchor against the installed CA certificates.
+- ReserveNow `connectorType` is ignored when no connector of the charger has a configured type (they all report
+  `Unknown`).
+- OCPP 2.1: NotifySettlement / NotifyPriorityCharging answered NotImplemented / NotSupported are retried per E13
+  (up to `MessageAttemptsTransactionEvent`, then discarded) instead of being dropped at once.
+- OCPP 2.1: a CALLRESULT that fails the 2.1 schema is answered with CALLRESULTERROR (OCPP-J 2.1 Part 4 §4.2.3).
+- Python API: `config.save_file(path, config, base=None)` merges into `base` (default: the file's current text).
+  `config.check_behavior_file(cid, channel, spec, base_dir)` checks one behavior (a `replay` file must exist).
+  `config.load_file` raises `sme_sim_common.config_errors.ConfigError` (a `ValueError`) for YAML / validation
+  errors.
+
+### Fixed
+
+- Save no longer writes the run-time clock into the file: after run / pause or a time scale change
+  (`POST /api/simulation`) the file keeps its own `simulation.running` / `time_scale` (or leaves them out) and
+  its `tick_seconds` (#130).
+- Defaults the file spells out keep their text when a key next to them changes (`tick_seconds: 1` beside a
+  changed `time_scale`, `reconnect: {min_s: 1, max_s: 5}` beside a changed `security_profile`) (#131).
+- Whole-number floats are written as ints (`latency_ms: 250`, `max_power_w: 7400`, `time_scale: 7`, not `250.0` /
+  `7400.0` / `7.0`) (#132).
+- A config file that does not parse or validate at startup (`sme-ocpp-sim -c FILE`, also `scenario` / suite runs)
+  prints one `<file>:<line>: <path>: <message>` line per error with a "did you mean" hint for unknown keys, as
+  `PUT /api/config` reports them (#133).
+- Starting without `-c` when there is no home directory at all exits with status 2 and "pass -c CONFIG" instead of
+  a traceback (#134).
+- Quick start: the behavior editor text no longer reads as if `ev_discharge_w.<evseId>` were OCPP 2.1 only
+  (#136).
+- This changelog no longer overstates what undo restores and lists the API changes and save fixes (#137).
+- Behavior editor: a second edit no longer drops the first one (edits are serialised).
+- OCPP 2.0.1: firmware Installing no longer overtakes a queued TransactionEvent Ended (TC_L_13_CSMS ordering
+  race).
+- OCPP 2.0.1: the answer to the station's GetCertificateStatus was rejected with CALLERROR NotImplemented (the
+  message had no model).
+- A renewed client certificate (CertificateSigned) switches the live connection whenever the connection uses one,
+  not only when the config named a client certificate; when the charger stops it goes back to the certificate the
+  live connection had (also one a `set_connection` to profile 3 brought), not only to a configured one.
+- OCPP 2.0.1 / 2.1: the reconnect after a new BasicAuthPassword (A01) or a renewed client certificate (A02 / A03)
+  is no reboot: the station resumes on the same CSMS without BootNotification. Neither the requirements
+  (A01.FR.*, A02.FR.28, A03.FR.24) nor the test cases (TC_A_11_CSMS, TC_073_CSMS / TC_074_CSMS: the station
+  "disconnects ... and reconnects") ask for one; the pre-check TC_A_09_CSMS / TC_A_11_CSMS expect the station
+  online again instead of a BootNotification. 1.6 boots on every connection as before.
+- OCPP 2.0.1 / 2.1: after a successful switch to another network slot (B10) a later loss of that connection
+  counts NetworkProfileConnectionAttempts and moves on to the next slot (it retried the slot forever).
+  `restore_state` also restores the AdditionalRootCertificateCheck fallback root and the trusted roots of the
+  connection.
+- `set_maintenance` / `OCPPSim.Fail*` switches no longer reach the saved config (File > Save wrote them).
+- Mini CSMS: a restart forgets the security profiles seen for `refuse_profile_downgrade`; a plain listener
+  (`plain_port`) that cannot bind leaves no stale `port`.
+
+### Removed
+
+- `config.write_back_checked` and the block-level write-back (`WRITE_BACK_BLOCKS`): a plain dump (comments lost)
+  now happens only when the merged text cannot be verified or the file is empty, JSON or not a mapping.
 
 ## [0.7.1] - 2026-12-02
 

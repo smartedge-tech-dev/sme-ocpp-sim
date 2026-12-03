@@ -42,13 +42,17 @@ Dynamics, trip and reactive modes (v0.6 M6, simulator choices where R04 gives se
   (``lowVoltage``..``highVoltage`` in % of nominal, ``lowFreq``..``highFreq`` in Hz) for ``delay`` + a seeded
   random part of ``randomDelay`` s, then ramps over ``rampRate`` s; without EnterService it returns as soon as no
   trip curve is exceeded. Momentary cessation stops the power only while beyond the curve.
-- Reactive modes: the first active one of :data:`REACTIVE_ORDER` replaces ``setpointReactive``. FixedPFAbsorb /
-  FixedPFInject: |Q| = |P| tan(acos(displacement)), absorbing / injecting (``excitation`` is stored). FixedVar:
+- Reactive modes: the first active one of :data:`REACTIVE_ORDER` replaces ``setpointReactive``. FixedPFAbsorb
+  applies while the station absorbs active power (charging, P > 0), FixedPFInject while it injects (discharging,
+  P < 0) - the "absorbing / injecting power" of the DERControlEnumType definitions (IEEE 1547 opModFixedPFAbsorbW /
+  opModFixedPFInjectW); |Q| = |P| tan(acos(displacement)), absorbed when ``excitation`` is true (under-excited),
+  injected when false (FixedPFType). At P = 0 neither applies. FixedVar:
   ``setpoint`` % of the EVSE maximum (PctMaxVar / PctMaxW) or of the reserve sqrt(max^2 - P^2) (PctVarAvail).
   WattVar / WattPF: x = active power in % of the EVSE maximum, y = var (as VoltVar's units) / power factor (positive
   = absorbing).
 - LimitMaxDischarge: the discharge setpoint and the dischargeLimit are capped at ``pctMaxDischargePower`` % of the
-  EVSE maximum (the EV's rated discharge power is not known).
+  EV's rated maximum discharge power (``max_discharge_kw`` of the EV model; without it the EVSE maximum stands
+  for it).
 - Automatic NotifyDERAlarm (R05): the control that last changed the power (or the reactive power replacing a
   profile's setpointReactive, or the EnterService ramp, or a trip) "takes over"; see ``Station21._alarm_tick``.
 
@@ -479,9 +483,14 @@ def reactive_mode(ctype: str, ctl: Any, *, p_w: float, max_w: float, x_v: float)
         unit = getattr(fv.unit, "value", fv.unit)
         return fv.setpoint / 100.0 * (avail if unit == "PctVarAvail" else max_w)
     if ctype in ("FixedPFAbsorb", "FixedPFInject"):
-        pf = ctl.fixed_pf_absorb if ctype == "FixedPFAbsorb" else ctl.fixed_pf_inject
+        # Absorb / Inject name the direction of the active power the setting is for; excitation gives the
+        # direction of the reactive power (true = absorbing, under-excited; FixedPFType).
+        absorbing_p = ctype == "FixedPFAbsorb"
+        if abs(p_w) <= EPS_W or (p_w > 0) != absorbing_p:
+            return None
+        pf = ctl.fixed_pf_absorb if absorbing_p else ctl.fixed_pf_inject
         q = _pf_var(abs(p_w), pf.displacement, max_w)
-        return q if ctype == "FixedPFAbsorb" else -q
+        return q if pf.excitation else -q
     curve = ctl.curve
     if curve is None or not curve.curve_data:
         return None
@@ -501,13 +510,14 @@ def reactive_mode(ctype: str, ctl: Any, *, p_w: float, max_w: float, x_v: float)
 
 
 def limit_max_discharge(lmd: Any, *, max_w: float, setpoint: Optional[float],
-                        discharge_limit: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
-    """``(setpoint, dischargeLimit)`` with the discharge capped at ``pctMaxDischargePower`` % of the EVSE maximum
-    (the EV's rated discharge power is not known; the maximum power stands for it)."""
+                        discharge_limit: Optional[float],
+                        rated_w: Optional[float] = None) -> Tuple[Optional[float], Optional[float]]:
+    """``(setpoint, dischargeLimit)`` with the discharge capped at ``pctMaxDischargePower`` % of the EV's rated
+    maximum discharge power ``rated_w`` (LimitMaxDischargeType); ``None``: the EVSE maximum ``max_w`` stands for it."""
     pct = getattr(lmd, "pct_max_discharge_power", None)
     if pct is None:
         return setpoint, discharge_limit
-    floor = -abs(pct) / 100.0 * max_w
+    floor = -abs(pct) / 100.0 * (max_w if rated_w is None else rated_w)
     sp = None if setpoint is None else max(setpoint, floor)
     dl = floor if discharge_limit is None else max(discharge_limit, floor)
     return sp, dl

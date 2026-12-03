@@ -16,6 +16,9 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_maintenance
+    maintenance:
+      fail_checksum: true
   - await_csms:
       action: PublishFirmware
       prompt: 'From the CSMS: send PublishFirmware to ${cp} now (a firmware location and its MD5 checksum)'

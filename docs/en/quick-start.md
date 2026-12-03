@@ -108,6 +108,12 @@ token, anyone who can reach the port can drive the simulator.
 - **Event log**: the collapsed bar under the frame log shows the latest engine event (configuration reloads,
   Mini CSMS start / stop, errors). Open it for the list, filter by level and export the visible events as CSV.
   The frame log above is unchanged.
+- **Behavior editor**: **Behaviors** at the bottom of the charger detail lists the charger's
+  [behavior channels](configuration.md#behaviors) (`grid_frequency_hz`, OCPP 2.1 only, and
+  `ev_discharge_w.<evseId>` for each EVSE, any version) with the behavior on each. **Edit** opens the
+  behavior dialog: pick a type and fill in its parameters (or use the advanced text mode); **Apply** sets it, the
+  type *none* removes it. The edit reloads that charger (it reconnects; passwords are kept) and marks the
+  configuration unsaved; File > Save writes it to the file.
 
 ![Event log opened under the frame log, undo bar after deleting a charger](../assets/screenshots/en/web-ui-basics.png)
 
@@ -125,6 +131,8 @@ token, anyone who can reach the port can drive the simulator.
 
 To use another CSMS, change `csms_defaults.url` in the YAML file or in the settings dialog of the UI. The
 charger id is appended to the URL as the last path segment.
+
+On a 2.0.1 / 2.1 charger each connector card also shows the cable lock: "cable locked" while the station holds the cable (from the plug-in until UnlockOnEVSideDisconnect, the authorizing driver or UnlockConnector releases it), else "cable unlocked". 1.6 chargers have no cable lock and show neither.
 
 ![Charger detail: connector cards grouped by EVSE](../assets/screenshots/en/charger.png)
 

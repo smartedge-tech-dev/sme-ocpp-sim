@@ -112,8 +112,8 @@ headers); the ``Authorization`` header of the handshake is redacted from the ``w
 :data:`PASSWORD_MASK` (:func:`mask_text` never returns a clear password); a config sent back with the mask keeps
 the stored password (``OcppEngine.reload``), and a ``PUT /api/devices/{id}/config`` that renames a charger keeps
 the password of ``{id}``. Device / config PUTs replace the whole item: an omitted ``password`` means no password.
-``POST /api/config/save`` writes through ``config.save_file`` (comments kept) in a worker thread under the engine
-lock (``OcppEngine.save_config``).
+``POST /api/config/save`` re-renders the config into the current config text (``render_config_text``: merged node by
+node, comments and layout kept) and writes it with ``write_config_text`` under the engine lock (``OcppEngine.save_config``).
 
 ``/ws`` client contract: the first message is ``{"type": "snapshot", "data": <GET /api/state>}``. Then the
 engine's pushes follow (``charger_state`` / ``values`` / ``frame``, see ``engine.py``), each with ``push_seq``
@@ -147,7 +147,8 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, S
 from starlette.routing import Route
 
 from . import __version__, templates_builtin, xlsx_io
-from .config import PASSWORD_MASK, CsmsDefaults, ImpairmentConfig, SimConfig, TrafficConfig
+from .config import (BEHAVIOR_CHANNELS, PASSWORD_MASK, PER_EVSE_CHANNELS, CsmsDefaults, ImpairmentConfig, SimConfig,
+                     TrafficConfig, check_behavior_file)
 from .engine import OcppEngine
 from .protocol.base import DataTransferStatus
 from .protocol.registry import get_station_class, list_versions
@@ -489,6 +490,60 @@ def simulation_hook(engine: OcppEngine, rest: dict) -> None:
     return None
 
 
+# ------------------------------------------------------------------ behavior editor (sme-sim-common 1.4)
+# The shell's behavior editor edits ``chargers[].behaviors``: a "point" is a behavior channel of the charger.
+
+def behavior_targets(engine: OcppEngine, key: str) -> List[str]:
+    """``behavior_targets_hook``: the channels charger ``key`` takes a behavior on, in :data:`BEHAVIOR_CHANNELS`
+    order, then ``<channel>.<evseId>`` for each of its EVSEs (:data:`PER_EVSE_CHANNELS`). ``grid_frequency_hz``
+    only for an OCPP 2.1 charger (the config rejects it otherwise). A channel the charger already drives is always
+    listed, so it can be removed. ``KeyError`` for an unknown charger."""
+    c = next((c for c in engine.config.chargers if c.id == key), None)
+    if c is None:
+        raise KeyError(f"unknown charger {key!r}")
+    version = engine.config.resolve_csms(c)[1]
+    out = [ch for ch in BEHAVIOR_CHANNELS if ch != "grid_frequency_hz" or version == "2.1"]
+    out += [f"{ch}.{n}" for ch in PER_EVSE_CHANNELS for n in range(1, c.evse_count + 1)]
+    return out + sorted(ch for ch in c.behaviors if ch not in out)
+
+
+def behavior_validate(engine: OcppEngine, key: str, point: str, spec: Optional[Dict[str, Any]]) -> None:
+    """``behavior_validate_hook``: a ``replay`` file must exist (relative to the config file's directory, as at
+    load time; the working directory without a config file)."""
+    if spec is not None:
+        base = Path(engine.config_path).resolve().parent if engine.config_path else Path.cwd()
+        check_behavior_file(key, point, spec, base)
+
+
+async def behavior_apply(engine: OcppEngine, key: str, point: str, spec: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """``behavior_apply_hook``: set (``spec``) or remove (``None``) ``behaviors.<point>`` of charger ``key`` and
+    reload, like ``PATCH /api/chargers/{id}/settings``: the dump holds the real passwords (never the mask), the
+    config becomes unsaved (File > Save writes it), and the charger restarts with the new behavior. An unchanged
+    behavior is a no-op (no reload). Runs under ``engine.config_lock`` (common's config edit lock, sme-sim-common#42;
+    common's behavior PUT already holds it, the lock is reentrant) so a concurrent config edit cannot drop it."""
+    async with engine.config_lock:
+        try:
+            i, c = ops.charger_cfg(engine, key)
+        except ops.OpError as e:
+            raise KeyError(str(e)) from None
+        behaviors = dict(c.behaviors)
+        if behaviors.get(point) == spec:
+            return {"changed": False}
+        if spec is None:
+            del behaviors[point]
+        else:
+            behaviors[point] = spec
+        data = engine.config.model_dump()
+        data["chargers"][i] = {**c.model_dump(), "behaviors": behaviors}
+        try:
+            await ops.apply_config(engine, data)
+        except ops.OpError as e:
+            raise ValueError(str(e)) from None
+    engine.log_event("config", f"charger {key}: behaviors.{point} "
+                               + (f"set to {spec.get('type')}" if spec is not None else "removed"))
+    return {"changed": True}
+
+
 # ------------------------------------------------------------------ action layer
 
 def _http(e: ops.OpError):
@@ -791,9 +846,14 @@ def _router(engine: OcppEngine) -> APIRouter:
             if pw is not None:
                 dev["password"] = pw
             new.append(dev)
-        data = engine.config.model_dump()
-        data["chargers"] += new
-        await apply(data)
+        async with engine.config_lock:  # read, change, reload (sme-sim-common#42)
+            taken = sorted(set(ids) & {c.id for c in engine.config.chargers})
+            if taken:
+                raise bad(409, f"charger id(s) already exist: {', '.join(taken[:10])}"
+                               f"{' ...' if len(taken) > 10 else ''}")
+            data = engine.config.model_dump()
+            data["chargers"] += new
+            await apply(data)
         what = f"template {body.template}" if body.template else "defaults"
         engine.log_event("config", f"{len(ids)} charger(s) added from {what}: "
                                    + (ids[0] if len(ids) == 1 else f"{ids[0]} .. {ids[-1]}"))
@@ -805,9 +865,10 @@ def _router(engine: OcppEngine) -> APIRouter:
 
     @r.put("/csms-defaults", summary="Replace the csms_defaults block (reload)")
     async def csms_defaults_put(body: CsmsDefaults):
-        data = engine.config.model_dump()
-        data["csms_defaults"] = body.model_dump()
-        await apply(data)
+        async with engine.config_lock:
+            data = engine.config.model_dump()
+            data["csms_defaults"] = body.model_dump()
+            await apply(data)
         return {"ok": True, **engine.config.csms_defaults.model_dump(mode="json")}
 
     @r.get("/chargers/{cid}/settings", summary="Connection / authorization settings of a charger")
@@ -816,6 +877,10 @@ def _router(engine: OcppEngine) -> APIRouter:
 
     @r.patch("/chargers/{cid}/settings", summary="Change some settings of a charger (reload)")
     async def settings_patch(cid: str, body: ChargerSettingsBody = Body(default_factory=ChargerSettingsBody)):
+        async with engine.config_lock:
+            return await _settings_patch(cid, body)
+
+    async def _settings_patch(cid: str, body: ChargerSettingsBody):
         i, c = charger_cfg(cid)
         changes = body.model_dump(include=body.model_fields_set)
         if changes.get("password") == PASSWORD_MASK:
@@ -830,6 +895,12 @@ def _router(engine: OcppEngine) -> APIRouter:
             data["chargers"][i] = {**c.model_dump(), **changes}
             await apply(data)
         return {"ok": True, **settings_view(charger_cfg(cid)[1])}
+
+    @r.get("/chargers/{cid}/behaviors", summary="Behavior channels of a charger and the behavior on each")
+    async def behaviors_get(cid: str):
+        c = charger_cfg(cid)[1]
+        return {"channels": [{"channel": ch, "behavior": c.behaviors.get(ch)}
+                             for ch in behavior_targets(engine, cid)]}
 
     @r.get("/chargers/{cid}/configuration", summary="Run-time configuration keys (as GetConfiguration sees them)")
     async def configuration(cid: str):
@@ -1192,7 +1263,7 @@ def _router(engine: OcppEngine) -> APIRouter:
         return {"suites": pc_call(precheck.suites)}
 
     @r.get("/precheck/cases", summary="The cases of a suite (id, title, profile, status covered / partial / "
-           "not_covered, file, reason); only covered cases run")
+           "not_covered / not_supported, file, reason); only covered cases run")
     def precheck_cases(suite: str = Query(..., description="e.g. cert/1.6")):
         from . import precheck
         info = pc_call(precheck.suite_info, suite)
@@ -1298,9 +1369,10 @@ def _router(engine: OcppEngine) -> APIRouter:
     async def traffic_put(body: TrafficConfig):
         if body.enabled and precheck_running():
             raise bad(409, f"pre-check {PC['run'].suite} is running (traffic would act on its chargers)")
-        data = engine.config.model_dump()
-        data["traffic"] = body.model_dump()
-        await apply(data)
+        async with engine.config_lock:
+            data = engine.config.model_dump()
+            data["traffic"] = body.model_dump()
+            await apply(data)
         return {"ok": True, **engine.traffic.status()}
 
     @r.post("/traffic/start", summary="Start the standing traffic now (not saved: traffic.enabled is unchanged)")
@@ -1466,7 +1538,8 @@ def create_app(engine: OcppEngine, config_path: Optional[str | Path] = None, *, 
                         devices_attr="chargers", device_key="id", key_type=str,
                         duplicate_hook=duplicate_charger, simulation_hook=simulation_hook,
                         xlsx=xlsx_io.SCHEMA, templates=templates_builtin.registry(),
-                        max_import_bytes=MAX_IMPORT_BYTES)
+                        max_import_bytes=MAX_IMPORT_BYTES, behavior_targets_hook=behavior_targets,
+                        behavior_validate_hook=behavior_validate, behavior_apply_hook=behavior_apply)
 
     async def config_save(request: Request):
         try:

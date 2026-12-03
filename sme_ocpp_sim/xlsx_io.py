@@ -7,7 +7,7 @@ Workbook sheets (row 1 = column headers, row 2 = ``#`` help texts, ``#`` rows ar
 * ``config_keys`` - ``charger`` / ``key`` / ``value``: the OCPP 1.6 ``config_keys`` of each charger;
 * ``variables`` - one row per 2.0.1 Device Model ``variables`` entry (``charger`` + the entry's fields; the
   definition of a user-defined variable in ``extra``);
-* ``ev_models`` - the ``ev_models`` list (``max_dc_kw`` a column; ``curve`` / ``dc_curve`` / ``battery_voltage_v`` /
+* ``ev_models`` - the ``ev_models`` list (``max_dc_kw`` / ``max_discharge_kw`` columns; ``curve`` / ``dc_curve`` / ``battery_voltage_v`` /
   ``phase_split`` ... in ``extra``). The vehicle pool profile has
   columns: ``weight``, and ``initial_soc`` / ``target_soc`` each flattened into ``<field>_dist`` / ``_min`` /
   ``_max`` / ``_mean`` / ``_sd`` (a plain number = ``fixed`` with only ``_mean``).
@@ -82,6 +82,9 @@ CHARGERS = Sheet("chargers", [
     ("voltage_v", "Nominal supply voltage (V)"),
     ("phases", "1, 2 or 3"),
     ("line_to_line", "TRUE = voltage_v is line-to-line (3-phase 200 V delta)"),
+    ("shared_max_power_w", "Power limit shared by all connectors / EVSEs (W; blank = none, each draws its max)"),
+    ("power_sharing", "Split of shared_max_power_w: equal (default) or first_come"),
+    ("min_power_per_evse_w", "Below this share a connector / EVSE gets 0 W (W, default 0)"),
     ("auth_mode", "local_only / csms_only / local_then_csms / accept_all"),
     ("availability_report", "OCPP 2.1 only: status (default) / event / both"),
     ("llb_upper_threshold_w", "OCPP 2.1 only: LocalLoadBalancing UpperThreshold (W, station load)"),
@@ -93,6 +96,7 @@ CHARGERS = Sheet("chargers", [
     ("target_soc", "SoC where the EV stops (%)"),
     ("extra", "Other fields as YAML flow mapping, e.g. {verify_tls: false}"),
 ], kinds={"connectors": "int", "connectors_per_evse": "int", "max_power_w": "number", "voltage_v": "number",
+          "shared_max_power_w": "number", "min_power_per_evse_w": "number",
           "phases": "int",
           "line_to_line": "bool", "id_tags": "list", "battery_swap_slots": "list", "initial_soc": "number",
           "target_soc": "number"},
@@ -126,6 +130,7 @@ EV_MODELS = Sheet("ev_models", [
     ("max_ac_kw", "Max AC charging power (kW)"),
     ("max_current_a", "Max current per phase (A)"),
     ("max_dc_kw", "Max DC charging power (kW; blank = no DC inlet)"),
+    ("max_discharge_kw", "OCPP 2.1 V2X: rated max discharge power (kW; blank = the charging maximum)"),
     ("phases", "1, 2 or 3"),
     ("min_current_a", "Min current (A)"),
     ("efficiency", "Charging efficiency (0-1]"),
@@ -141,7 +146,8 @@ EV_MODELS = Sheet("ev_models", [
     ("target_soc_mean", "Target SoC value (fixed) or mean (normal), %"),
     ("target_soc_sd", "Target SoC standard deviation (normal)"),
     ("extra", "Other fields, e.g. {curve: [[0, 1.0], [80, 0.5], [100, 0.1]], phase_split: [1, 0.8, 0.8]}"),
-], kinds={"capacity_kwh": "number", "max_ac_kw": "number", "max_dc_kw": "number", "max_current_a": "number",
+], kinds={"capacity_kwh": "number", "max_ac_kw": "number", "max_dc_kw": "number", "max_discharge_kw": "number",
+          "max_current_a": "number",
           "phases": "int",
           "min_current_a": "number", "efficiency": "number", "weight": "number",
           **{f"{f}_{k}": "number" for f in ("initial_soc", "target_soc") for k in ("min", "max", "mean", "sd")}},

@@ -27,6 +27,7 @@ station logic (M2) is expected to check them.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Annotated, Any, Optional
 
 from pydantic import (
@@ -964,6 +965,24 @@ class SignCertificateResponse(OcppModel):
     status_info: Optional[StatusInfoType] = None
 
 
+class GetCertificateStatusEnumType(str, Enum):
+    accepted = "Accepted"
+    failed = "Failed"
+
+
+# M06 Get V2G / station certificate status: the station asks the CSMS for an OCSP response.
+class GetCertificateStatusRequest(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    ocsp_request_data: OCSPRequestDataType
+
+
+class GetCertificateStatusResponse(OcppModel):
+    custom_data: Optional[CustomDataType] = None
+    status: GetCertificateStatusEnumType
+    status_info: Optional[StatusInfoType] = None
+    ocsp_result: Optional[Annotated[str, StringConstraints(max_length=5500)]] = None
+
+
 class CertificateSignedRequest(OcppModel):
     custom_data: Optional[CustomDataType] = None
     certificate_chain: String10000
@@ -1459,6 +1478,8 @@ ACTIONS = (
     "ClearVariableMonitoring",
     "SetMonitoringBase",
     "SetMonitoringLevel",
+    # v0.8 M06 certificate status (OCSP)
+    "GetCertificateStatus",
 )
 
 REQUESTS: dict[str, type[OcppModel]] = {a: globals()[f"{a}Request"] for a in ACTIONS}

@@ -19,7 +19,7 @@ Connector numbers (`connector` in bodies and paths, `id` of a snapshot connector
 | GET | `/api/state` | Full state snapshot: chargers, connectors, values |
 | GET / PUT | `/api/config` | Current configuration (PUT applies a new one; only changed chargers reconnect) |
 | POST | `/api/config/save` | Write the configuration back to the YAML file (see [Configuration](configuration.md#saving-from-the-web-ui)); `500` when the file cannot be written |
-| POST | `/api/simulation` | Run / pause and time scale: `{"running": true, "time_scale": 10}` (both optional; other fields are rejected) |
+| POST | `/api/simulation` | Run / pause and time scale: `{"running": true, "time_scale": 10}` (both optional; other fields are rejected; `running` must be a JSON boolean and `time_scale` a JSON number: `"false"`, `0` or `"5"` are `400`) |
 | GET / PUT | `/api/csms-defaults` | The `csms_defaults` block (PUT replaces it and reloads) |
 | GET / PATCH | `/api/chargers/{id}/settings` | Connection / authorization settings of one charger (see below) |
 | GET | `/api/chargers/{id}/configuration` | Run-time configuration keys as GetConfiguration sees them; OCPP 2.0.1: the Device Model variables (see below) |
@@ -28,6 +28,17 @@ Connector numbers (`connector` in bodies and paths, `id` of a snapshot connector
 | POST | `/api/devices/{id}/duplicate` | Copy a charger (the id is incremented) |
 | DELETE | `/api/devices/{id}` | Remove a charger; the answer carries an `undo` token |
 | POST | `/api/undo/{token}` | Undo a delete (once): restores the configuration only, answer `{"ok": true, "runtime_restored": false}`; the charger reconnects with a fresh runtime state. `404` for an unknown or used token, `409` when the id is taken again |
+| GET | `/api/chargers/{id}/behaviors` | Behavior channels of a charger and the behavior on each: `{"channels": [{"channel": "ev_discharge_w.1", "behavior": {...} or null}, ...]}` (see [behaviors](configuration.md#behaviors)) |
+| GET | `/api/devices/{id}/behavior-targets` | The channels that take a behavior: `{"points": ["ev_discharge_w.1", ...]}` (`grid_frequency_hz` only for OCPP 2.1) |
+| PUT | `/api/devices/{id}/points/{channel}/behavior` | Set a behavior: `{"behavior": spec}` or `{"yaml": text}`; `null`, `{}` or type `none` removes it. Applied with a reload (the charger reconnects) and written to the file only by `POST /api/config/save`; an unknown channel is `404`, an invalid spec or a missing replay file `400` |
+
+A `PUT /api/config` body that does not parse or validate (also an empty or comment-only body, or a key given twice) is answered `400` with one located line per error (YAML line number, the item named by its `id`, "did you mean" for an unknown key) and the configuration is left unchanged:
+
+```json
+{"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
+```
+
+`detail` and `error` are the same string (the lines joined with `; `), `errors` has one string per error and `error_details` one object per error with `sheet` (always `config`), `message`, `path` and `line` (both left out when unknown).
 
 Passwords are always returned as `********`; sending the mask back keeps the stored password. Since a PUT
 replaces the whole item, an omitted `password` means no password.
@@ -54,7 +65,7 @@ See [Excel import / export and charger templates](excel-templates.md) for the wo
 |---|---|---|
 | GET | `/api/config/xlsx` | The chargers, config keys, variables and EV models as an Excel workbook (passwords as `********`) |
 | GET | `/api/config/xlsx-template` | A blank workbook with the column headers |
-| POST | `/api/config/import` | Multipart field `file`: apply a workbook (all or nothing). `{"ok": true, "warnings": [...]}`, or `400` with `errors`: one message per problem, naming sheet, row and column |
+| POST | `/api/config/import` | Multipart field `file`: apply a workbook (all or nothing). `{"ok": true, "warnings": [...]}`, or `400` with `errors`: one message per problem, naming sheet, row and column; a file that is not `.xlsx` is `400` "unsupported file type" |
 | GET | `/api/templates` | Charger templates: `name`, `title`, `description`, `params`, `source` (`builtin` / `user`) |
 | POST | `/api/templates/reload` | Read the user template directory again: `{"dir", "loaded", "errors", "templates"}` |
 | POST | `/api/templates/from-device/{id}` | `{"name", "title"?, "description"?, "overwrite"?}`: save a charger's template fields as a user template (`409` when it exists and `overwrite` is not set) |
@@ -168,7 +179,7 @@ the simulator would not send on its own:
 |---|---|---|
 | GET | `/api/chargers/{id}/profiles?connector=` | Installed charging profiles |
 | GET | `/api/chargers/{id}/composite?connector=&duration=&unit=` | The GetCompositeSchedule answer computed locally (`connector` 0 = whole charge point; `evse` is accepted as an alias) |
-| POST | `/api/chargers/{id}/external-limit` | Body `{"connector": 0, "limit_w": 7000}` (`limit_w` `null` = remove). An external (energy management) limit: OCPP 2.0.1 / 2.1 install a ChargingStationExternalConstraints profile and sends NotifyChargingLimit / ClearedChargingLimit; OCPP 1.6 answers 400 (not supported) |
+| POST | `/api/chargers/{id}/external-limit` | Body `{"connector": 0, "limit_w": 7000}` (`limit_w` `null` = remove). An external (energy management) limit: OCPP 2.0.1 / 2.1 install a ChargingStationExternalConstraints profile and sends NotifyChargingLimit / ClearedChargingLimit; OCPP 1.6 (v0.8) applies it as a local limit (§5.7) that caps the power and shows in GetCompositeSchedule, with nothing sent to the CSMS (1.6 has no such messages) |
 | POST | `/api/grid/frequency` | Body `{"hz": 49.8, "charger": null}` (`hz` 40 - 70; `null` or omitted = back to the config `grid_frequency_hz`; `charger` omitted = every OCPP 2.1 charger). Sets the simulated grid frequency that OCPP 2.1 LocalFrequency transactions follow. Answers `{"ok": true, "hz": ..., "chargers": {"<id>": <Hz applied>}, "last_seq": n}`; 409 when no OCPP 2.1 charger is affected (e.g. all chargers run 1.6 / 2.0.1); 400 for `charger` naming a non-2.1 charger or an out-of-range value, 404 for an unknown charger. The snapshot of an OCPP 2.1 charger carries `grid_frequency_hz` (the set frequency) and `applied_frequency_hz` (the one the station acts on after the `LocalFrequencyUpdateThreshold` hysteresis; `hz` null resets both to the config value exactly), its connectors `evse_sleep` |
 | POST | `/api/grid/voltage` | Body `{"v": 245, "charger": null}` (`v` > 0 and <= 1000 V, in the terms of `voltage_v`; `null` or omitted = back to the config `grid_voltage_v`, else `voltage_v`; `charger` omitted = every OCPP 2.1 charger). Sets the simulated grid voltage that the OCPP 2.1 DER VoltWatt / VoltVar controls act on; the meter Voltage follows it. Answers `{"ok": true, "v": ..., "chargers": {"<id>": <V applied>}, "last_seq": n}`; 409 when no OCPP 2.1 charger is affected; 400 for `charger` naming a non-2.1 charger or an out-of-range value, 404 for an unknown charger. The snapshot of an OCPP 2.1 charger carries `grid_voltage_v` |
 | POST | `/api/chargers/{id}/priority-charging` | Body `{"connector": 1, "on": true}`. OCPP 2.1: start / end local priority charging (K22) for the connector's transaction; sends NotifyPriorityCharging when it changes. Answers `{"ok": true, "connector": 1, "priority_charging": true, "changed": true, "last_seq": n}`; 409 without a transaction or, when switching on, without a PriorityCharging profile; 400 for a non-2.1 charger |
@@ -232,7 +243,7 @@ The [pre-certification suites](certification-precheck.md) run in the running app
 | Method | Path | Meaning |
 |---|---|---|
 | GET | `/api/precheck/suites` | `{"suites": [...]}`: name, title, case counts per coverage status, profiles and parameters (name -> default) |
-| GET | `/api/precheck/cases?suite=` | The cases of a suite (id, title, profile, status `covered` / `partial` / `not_covered`, file, reason); only covered cases run |
+| GET | `/api/precheck/cases?suite=` | The cases of a suite (id, title, profile, status `covered` / `partial` / `not_covered` / `not_supported`, file, reason); only covered cases run |
 | GET | `/api/precheck/diagram?suite=&case=` | The case's sequence diagram: SVG (step groups carry `data-step` / `data-track`) and its model |
 | POST | `/api/precheck/run` | Body `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}` (`cases` omitted: every covered case). The answer carries `ignored_params` (parameters the suite does not know) and the run status. `409` while a pre-check, a scenario or the traffic generator runs |
 | GET | `/api/precheck/current?case=` | State of the current / last pre-check (`{"state": "idle"}` when none): per-case results, the next / running step per track (who acts, what, seconds left) and the step records of the current case (or of `case`) |

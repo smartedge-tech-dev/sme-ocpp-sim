@@ -15,15 +15,21 @@ YAML pitfall: unquoted ``0123``, ``1e5``-like numbers, ``ON`` / ``OFF`` / ``yes`
 YAML 1.1. Identity / text fields therefore only accept real strings and tell the user to quote the value,
 instead of silently turning ``0123`` into ``83``.
 
-YAML write-back (:func:`write_back` / :func:`save_file`): every top-level block whose value changed is replaced
-as a whole (``sme_sim_common.config.replace_yaml_block``). Comments outside the replaced blocks are kept;
-comments *inside* a replaced block - e.g. on a single ``chargers:`` entry - are lost (accepted v0.1 trade-off;
-per-item write-back needs sme-sim-common 1.2 ``replace_yaml_list_item``). Blocks are dumped with
-``exclude_defaults``: a value equal to its default is not written out, which keeps the file short but means a
-default changed in a later version applies to such a file too. A templated charger is compared with its template
-instead (a field set to the model default but differing from the template is written). If ``replace_yaml_block`` cannot splice a block
-(unusual layout) it re-dumps the whole document and *all* comments are lost; :func:`write_back_checked` reports
-that and :func:`write_back` / :func:`save_file` log a warning.
+YAML write-back (:func:`write_back` / :func:`save_file`): the config is merged node by node into the current text
+(``sme_sim_common.yaml_merge.merge_yaml_text``, sme-sim-common 1.5.1): only the nodes whose value changed are
+rewritten, so changing one field changes one line and comments, key order, quoting and flow style elsewhere - also
+inside the same charger - are kept. A removed charger goes together with the comment lines right above it.
+``chargers`` / ``mini_csms.auth.credentials`` items are aligned by ``id``, ``variables`` entries by their compound
+key (:data:`YAML_IDENTITY_KEYS`). The data is :func:`yaml_data` (``exclude_defaults``: defaults are not spelled
+out; a templated charger writes only its overrides of the template, :class:`ChargerConfig` serializer), and what
+counts as changed is decided leaf by leaf on :func:`normalize_data` (full dump) of the old and new data, so a value
+the model coerces (``HeartbeatInterval: 60`` read as ``"60"``) or a default the file spells out keeps its text, also
+when a sibling key changes. Whole-number floats are written as ints. The run-time clock (``simulation.running`` /
+``time_scale`` changed by ``set_running``) is kept out of the text by common's re-render
+(``BaseEngine.render_config_text`` / ``clock_keys_to_write``, sme-sim-common#30), which the engine's save uses too.
+:data:`PASSWORD_MASK` is the mask placeholder: a masked password keeps the stored one and never reaches the file.
+When the merged text cannot be verified (or the base is empty / JSON / not a mapping) the plain dump is written and
+comments are lost.
 
 Product imports: the version metadata registry (no adapter) and the pure EV model / vehicle pool of
 :mod:`.charging`.
@@ -31,16 +37,17 @@ Product imports: the version metadata registry (no adapter) and the pure EV mode
 
 from __future__ import annotations
 
-import codecs
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 
 import yaml
 from pydantic import (AfterValidator, BeforeValidator, Discriminator, Field, SerializationInfo, Tag, field_validator,
-                      model_serializer, model_validator)
+                      ValidationError, model_serializer, model_validator)
 from pydantic_core import to_jsonable_python
-from sme_sim_common.config import StrictModel, atomic_write_text, replace_yaml_block, splice_yaml_block
+from sme_sim_common.config import StrictModel, write_config_text
+from sme_sim_common.config_errors import ConfigError, locate_errors
+from sme_sim_common.yaml_merge import merge_yaml_text
 from typing_extensions import Annotated
 
 from .charging.ev import PRESETS, EvModel, validate_curve, validate_phase_split
@@ -243,6 +250,8 @@ class EvModelConfig(StrictModel):
     max_dc_kw: Optional[float] = Field(None, gt=0)
     #: DC current cap (A); ``None`` = only ``max_dc_kw``.
     max_dc_current_a: Optional[float] = Field(None, gt=0)
+    #: OCPP 2.1 V2X: rated maximum discharge power (kW, EVMaximumDischargePower); ``None`` = the charging maximum.
+    max_discharge_kw: Optional[float] = Field(None, gt=0)
     #: DC taper SoC% -> fraction of ``max_dc_kw``; None = ev.DEFAULT_DC_CURVE.
     dc_curve: Optional[List[Tuple[float, float]]] = None
     #: Battery voltage [at 0 % SoC, at 100 % SoC] (V); None = ev.DEFAULT_BATTERY_V.
@@ -291,6 +300,8 @@ class EvModelConfig(StrictModel):
             extra["battery_voltage_v"] = tuple(self.battery_voltage_v)
         if self.phase_split is not None:
             extra["phase_split"] = tuple(self.phase_split)
+        if self.max_discharge_kw is not None:
+            extra["max_discharge_w"] = self.max_discharge_kw * 1000.0
         return EvModel(self.id, capacity_kwh=self.capacity_kwh, max_ac_w=self.max_ac_kw * 1000.0,
                        max_current_a=self.max_current_a, phases=self.phases, min_current_a=self.min_current_a,
                        efficiency=self.efficiency,
@@ -332,10 +343,14 @@ class MaintenanceConfig(StrictModel):
     #: OCPP 2.0.1 PublishFirmware (L03, the station as a Local Controller): the MD5 check / the publishing fails.
     fail_checksum: bool = False
     fail_publish: bool = False
+    #: OCPP 2.0.1 / 2.1: the number of station Reset attempts that fail (each retried up to
+    #: OCPPCommCtrlr.ResetRetries times, 1 simulated second apart); 0 = none
+    fail_reset: int = 0
     #: v0.6: really transfer the files over HTTP(S) (``runtime.transfer``): UpdateFirmware / SignedUpdateFirmware /
     #: PublishFirmware download from ``location`` (a signed firmware is verified against its signing certificate),
-    #: GetLog / GetDiagnostics upload a generated log to ``remoteLocation``. Other schemes (ftp://, sftp://) are not
-    #: supported: the attempt fails (DownloadFailed / UploadFailure). ``false`` = the simulated steps above.
+    #: GetLog / GetDiagnostics upload a generated log to ``remoteLocation``. HTTP(S), FTP, FTPS (explicit TLS) and
+    #: SFTP (optional paramiko, extra ``sftp``) are supported (``runtime.transfer``); other schemes fail the attempt
+    #: (DownloadFailed / UploadFailure). ``false`` = the simulated steps above.
     real_transfer: bool = False
     #: Timeout of one HTTP request (connect + transfer), seconds.
     transfer_timeout_s: float = Field(30.0, gt=0, le=3600)
@@ -521,13 +536,38 @@ class EvseConfig(StrictModel):
         return self
 
 
+class ThermalConfig(StrictModel):
+    """Thermal derating of the charger (v0.8, simulator-only; :mod:`.charging.thermal`). One temperature for the
+    charger: it rises toward ``ambient_c + c_per_kw * total kW`` with the time constant ``time_constant_s`` and
+    falls back toward ``ambient_c`` when the power drops. Above ``derate_start_c`` every EVSE's hardware limit (and
+    ``shared_max_power_w``) is scaled down linearly, to ``derate_min_pct`` % at ``derate_end_c`` and above. The
+    temperature is reported as the MeterValues measurand ``Temperature`` (location ``Body``, unit ``Celsius``)
+    when the CSMS configures it."""
+
+    ambient_c: float = Field(25.0, ge=-50, le=60)
+    #: Starting temperature; ``None`` = ``ambient_c``.
+    initial_c: Optional[float] = Field(None, ge=-50, le=200)
+    #: Steady-state temperature rise per kW of total power (thermal resistance, K/kW).
+    c_per_kw: float = Field(1.0, ge=0)
+    time_constant_s: float = Field(600.0, gt=0)
+    derate_start_c: float = 60.0
+    derate_end_c: float = 80.0
+    derate_min_pct: float = Field(25.0, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _range(self) -> "ThermalConfig":
+        if self.derate_end_c <= self.derate_start_c:
+            raise ValueError("thermal: derate_end_c must be above derate_start_c")
+        return self
+
+
 #: Connector types that only carry DC (CCS Combo 1 / 2, CHAdeMO = cG105, ChaoJi): an EVSE whose connectors all have
 #: one of them is a DC EVSE unless its ``current_type`` says otherwise.
 DC_CONNECTOR_TYPES = frozenset({"cCCS1", "cCCS2", "cG105", "cChaoJi"})
 
 #: ``behaviors`` channels (v0.6): what a behavior may drive (see :class:`ChargerConfig`).
 BEHAVIOR_CHANNELS = ("grid_voltage_v", "grid_frequency_hz", "available_power_w", "ev_max_power_w", "grid_load_w",
-                     "ev_discharge_w")
+                     "ev_discharge_w", "shared_power_w")
 
 
 #: Channels that also exist per EVSE as ``<channel>.<evseId>`` (e.g. ``ev_discharge_w.2``: the EV on EVSE 2).
@@ -658,6 +698,14 @@ class ChargerConfig(StrictModel):
     #: Power ramp in W per simulated second (``None`` = step change).
     ramp_up_w_per_s: Optional[float] = Field(None, gt=0)
     ramp_down_w_per_s: Optional[float] = Field(None, gt=0)
+    #: Charger-level power limit shared by all EVSEs (v0.8, :mod:`.charging.sharing`); ``None`` = none, every EVSE
+    #: draws up to its own hardware limit (as before). ``power_sharing``: ``equal`` (water-filling) or
+    #: ``first_come`` (arrival order); an EVSE that would get less than ``min_power_per_evse_w`` gets 0 W.
+    shared_max_power_w: Optional[float] = Field(None, gt=0)
+    power_sharing: Literal["equal", "first_come"] = "equal"
+    min_power_per_evse_w: float = Field(0.0, ge=0)
+    #: Thermal derating model (v0.8); ``None`` = off.
+    thermal: Optional[ThermalConfig] = None
     session: SessionConfig = Field(default_factory=SessionConfig)
     #: Default for MeterValueSampleInterval when ``config_keys`` does not set it (``None`` = key table default).
     meter_sample_interval_s: Optional[int] = Field(None, ge=0)
@@ -716,6 +764,8 @@ class ChargerConfig(StrictModel):
         if len(set(slots)) != len(slots) or any(s > self.evse_count for s in slots):
             raise ValueError(f"charger {self.id!r}: battery_swap_slots must be distinct EVSE ids 1..{self.evse_count} "
                              f"(got {slots})")
+        if self.shared_max_power_w is not None and self.min_power_per_evse_w > self.shared_max_power_w:
+            raise ValueError(f"charger {self.id!r}: min_power_per_evse_w must not exceed shared_max_power_w")
         if self.evses is None:
             return self
         if "connectors" in self.model_fields_set:
@@ -782,8 +832,9 @@ class ChargerConfig(StrictModel):
 
     @property
     def station_max_power_w(self) -> float:
-        """The sum of the EVSE hardware limits."""
-        return sum(self.evse_max_power_w(i) for i in range(1, self.evse_count + 1))
+        """The sum of the EVSE hardware limits, capped by ``shared_max_power_w``."""
+        total = sum(self.evse_max_power_w(i) for i in range(1, self.evse_count + 1))
+        return total if self.shared_max_power_w is None else min(total, self.shared_max_power_w)
 
     @model_serializer(mode="wrap")
     def _without_template_values(self, handler, info: SerializationInfo):
@@ -923,6 +974,9 @@ class MiniCsmsSigning(StrictModel):
     ca_cert_file: QuotedStr = Field(min_length=1)
     ca_key_file: QuotedStr = Field(min_length=1)
     valid_days: int = Field(365, ge=1, le=3650)
+    #: OCSP responder URL put into the Authority Information Access extension of every issued certificate (none
+    #: when unset).
+    ocsp_url: Optional[QuotedStr] = Field(None, min_length=1)
 
 
 class MiniCsmsConfig(StrictModel):
@@ -954,6 +1008,10 @@ class MiniCsmsConfig(StrictModel):
     #: 1.6 Security Whitepaper A05.FR.09: refuse (HTTP 401) a station that connects with a lower security profile
     #: than the highest one it was accepted with before (kept in memory per station id, until a restart of OCPPSim).
     refuse_profile_downgrade: bool = False
+    #: With ``tls``: a second, plain ``ws://`` listener on this port (0 = any free port) next to the TLS one. Both
+    #: share the station state (sessions, passwords, the ``refuse_profile_downgrade`` memory), so a station can move
+    #: between profile 0 / 1 and 2 / 3 on one Mini CSMS (1.6 TC_083, 2.0.1 TC_A_19). Ignored without ``tls``.
+    plain_port: Optional[int] = Field(None, ge=0, le=65535)
 
     @model_validator(mode="after")
     def _check_plan(self) -> "MiniCsmsConfig":
@@ -1220,8 +1278,47 @@ def parse_text(text: str) -> SimConfig:
     return cfg
 
 
+def config_relative(path: Optional[str], base_dir: Optional[Path]) -> Optional[str]:
+    """The one rule for file paths in a config (v0.8): a relative path is relative to ``base_dir``, the directory of
+    the config file (as a ``replay`` behavior's ``file``), not the working directory; an absolute path, ``None`` or
+    no ``base_dir`` (a config built in code or without a file) is returned as is (the working directory then
+    applies). Covers ``ca_file``, ``client_cert_file``, ``client_key_file``, ``meter.signing_key_file`` (and the
+    derived ``<id>-meter-key.pem``), ``trace.path``, ``mini_csms.tls.*_file`` and ``mini_csms.signing.*_file``.
+    The config keeps the text as written; consumers resolve when they open the file."""
+    if not path or base_dir is None:
+        return path
+    p = Path(path).expanduser()
+    return str(p if p.is_absolute() else Path(base_dir) / p)
+
+
+def config_dir_of(config_path: Optional[Union[str, Path]]) -> Optional[Path]:
+    """The base directory of :func:`config_relative` for a config file (``None`` without one)."""
+    return Path(config_path).resolve().parent if config_path else None
+
+
+def csms_with_config_paths(cfg: "MiniCsmsConfig", base_dir: Optional[Path]) -> "MiniCsmsConfig":
+    """``cfg`` with its ``tls`` / ``signing`` files resolved by :func:`config_relative` (a copy; ``cfg`` unchanged)."""
+    if base_dir is None or (cfg.tls is None and cfg.signing is None):
+        return cfg
+    upd: Dict[str, Any] = {}
+    if cfg.tls is not None:
+        upd["tls"] = cfg.tls.model_copy(update={k: config_relative(getattr(cfg.tls, k), base_dir)
+                                                for k in ("cert_file", "key_file", "client_ca_file")})
+    if cfg.signing is not None:
+        upd["signing"] = cfg.signing.model_copy(update={k: config_relative(getattr(cfg.signing, k), base_dir)
+                                                        for k in ("ca_cert_file", "ca_key_file")})
+    return cfg.model_copy(update=upd)
+
+
 def load_file(path: Union[str, Path]) -> SimConfig:
-    config = parse_text(Path(path).read_text(encoding="utf-8"))
+    """Load and validate a config file. A YAML syntax or validation error raises
+    :class:`~sme_sim_common.config_errors.ConfigError` with one located line per error (line number, path and a
+    did-you-mean hint, as ``PUT /api/config`` answers them); ``ConfigError.text(source)`` prefixes the file."""
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        config = parse_text(text)
+    except (yaml.YAMLError, ValidationError) as e:
+        raise ConfigError(locate_errors(e, text, model=SimConfig)) from e
     check_behavior_files(config, Path(path).resolve().parent)
     return config
 
@@ -1231,64 +1328,107 @@ def check_behavior_files(config: SimConfig, base_dir: Path) -> None:
     file's directory); raises ValueError otherwise."""
     for c in config.chargers:
         for ch, spec in c.behaviors.items():
-            if spec.get("type") != "replay":
-                continue
-            p = Path(str(spec["file"]))
-            p = p if p.is_absolute() else base_dir / p
-            if not p.is_file():
-                raise ValueError(f"charger {c.id!r}: behaviors.{ch}: replay file {str(p)!r} not found")
+            check_behavior_file(c.id, ch, spec, base_dir)
 
 
-#: Top-level blocks :func:`write_back` may rewrite, and their value when everything in them is default.
-WRITE_BACK_BLOCKS: Dict[str, Any] = {"simulation": {}, "frame_log": {}, "trace": {}, "csms_defaults": {},
-                                     "ev_models": [],
-                                     "chargers": [], "mini_csms": {}, "traffic": {}}
+def check_behavior_file(cid: str, channel: str, spec: Dict[str, Any], base_dir: Path) -> None:
+    """One behavior of :func:`check_behavior_files` (also used by the Web UI behavior editor)."""
+    if spec.get("type") != "replay":
+        return
+    p = Path(str(spec["file"]))
+    p = p if p.is_absolute() else base_dir / p
+    if not p.is_file():
+        raise ValueError(f"charger {cid!r}: behaviors.{channel}: replay file {str(p)!r} not found")
 
 
-def _blocks(config: SimConfig) -> Dict[str, Any]:
-    return config.model_dump(mode="json", exclude_defaults=True)
+#: Identity keys of config lists for the layout-preserving write-back (``merge_yaml_text``): ``variables`` entries
+#: have no ``id``; the other lists (``chargers``, ``evses``, ``mini_csms.auth.credentials``, ...) align by ``id``.
+YAML_IDENTITY_KEYS: Dict[str, Any] = {
+    "chargers[].variables": ("component", "component_instance", "evse", "connector", "variable", "variable_instance")}
 
 
-def write_back_checked(text: str, config: SimConfig) -> Tuple[str, bool]:
-    """``(new_text, redumped)``: ``text`` with every changed top-level block replaced by ``config``'s value (see
-    the module docstring); ``redumped`` is ``True`` when a block could not be spliced and the whole document was
-    re-dumped, losing every comment."""
+_VARIABLE_VALUE_FIELDS = ("value", "target", "min_set", "max_set")
+
+
+def _natural(v: Any, coerce: Any) -> Any:
+    # The model keeps config key / variable values as strings (the OCPP wire form); write one back as the plain
+    # YAML scalar it was most likely written as (``120``, ``true``, ``1.5``) when that scalar coerces to exactly the
+    # same string again, so a changed value reads ``HeartbeatInterval: 120`` and not ``'120'``.
+    if not isinstance(v, str):
+        return v
     try:
-        old = _blocks(parse_text(text))
-    except Exception:  # noqa: BLE001 - unreadable / invalid text: rewrite every block
-        old = None
-    new = _blocks(config)
-    redumped = False
-    for key, empty in WRITE_BACK_BLOCKS.items():
-        value = new.get(key, empty)
-        if old is None or old.get(key, empty) != value:
-            spliced = splice_yaml_block(text, key, yaml.safe_dump({key: value}, allow_unicode=True,
-                                                                   sort_keys=False))
-            text = replace_yaml_block(text, key, value)
-            redumped = redumped or text != spliced
-    return text, redumped
+        y = yaml.safe_load(v)
+    except yaml.YAMLError:
+        return v
+    if isinstance(y, (bool, int, float)):
+        try:
+            if coerce(y) == v:
+                return y
+        except ValueError:
+            pass
+    return v
+
+
+def yaml_data(config: SimConfig) -> Dict[str, Any]:
+    """The data the write-back merges into the text: ``config`` without defaults (``exclude_defaults``, as the
+    pre-1.5 block write-back; a templated charger only with its overrides of the template, :class:`ChargerConfig`
+    serializer), config key / variable values as plain YAML scalars where they round-trip (:func:`_natural`) and
+    whole-number floats as ints (``max_power_w: 7400``, not ``7400.0``; float fields accept ints).
+    Unlike ``config_data`` (``exclude_unset``) this does not spell out defaults when a route rebuilt the config
+    from a full ``model_dump()``; a key the text sets to its default explicitly is still kept, since
+    :func:`normalize_data` makes it compare equal."""
+    data = _whole_floats_as_int(config.model_dump(mode="json", exclude_defaults=True))
+    for c in data.get("chargers", []):
+        if isinstance(c.get("config_keys"), dict):
+            c["config_keys"] = {k: _natural(v, _key_value) for k, v in c["config_keys"].items()}
+        for var in c.get("variables") or []:
+            for f in _VARIABLE_VALUE_FIELDS:
+                if f in var:
+                    var[f] = _natural(var[f], _variable_value)
+    return data
+
+
+#: Free-form fields whose values are written as given (no whole-number float -> int rewrite).
+_FREE_FORM_KEYS = frozenset({"config_keys", "variables", "behaviors", "params"})
+
+
+def _whole_floats_as_int(data: Any) -> Any:
+    if isinstance(data, float) and data.is_integer():
+        return int(data)
+    if isinstance(data, dict):
+        return {k: v if k in _FREE_FORM_KEYS else _whole_floats_as_int(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_whole_floats_as_int(v) for v in data]
+    return data
+
+
+def normalize_data(data: Any) -> Any:
+    """What the write-back compares (``merge_yaml_text(normalize=...)``): ``data`` validated and dumped in full
+    (defaults included), through the :class:`ChargerConfig` serializer (template overrides only, no ``connectors``
+    next to ``evses``). The merge then compares leaf by leaf: values the model coerces (``HeartbeatInterval: 60``
+    -> ``"60"``), whole-number floats written as ints and defaults - spelled out by a config rebuilt from a full
+    ``model_dump()``, or by the file itself next to a changed sibling (``tick_seconds: 1`` beside a changed
+    ``time_scale``) - do not count as changed and keep the text as written. A dump without defaults would drop a
+    whole default subtree and make every key below it look changed."""
+    return SimConfig.model_validate(data).model_dump(mode="json")
 
 
 def write_back(text: str, config: SimConfig) -> str:
-    """:func:`write_back_checked` without the flag (a full re-dump is logged as a warning)."""
-    out, redumped = write_back_checked(text, config)
-    if redumped:
-        log.warning("config write-back re-dumped the whole YAML document: comments were lost")
-    return out
+    """``text`` with ``config`` merged into it node by node (see the module docstring)."""
+    return merge_yaml_text(text, yaml_data(config), YAML_IDENTITY_KEYS, mask=PASSWORD_MASK,
+                           normalize=normalize_data)
 
 
-def save_file(path: Union[str, Path], config: SimConfig) -> str:
-    """Write ``config`` back into ``path`` (atomic), keeping comments outside the changed blocks.
+def save_file(path: Union[str, Path], config: SimConfig, base: Optional[str] = None) -> str:
+    """Write ``config`` into ``path`` (atomic), merged into ``base`` (default: the file's current text) with
+    :func:`write_back`, so comments and layout of the unchanged nodes are kept.
 
-    The file's newline style (LF / CRLF) and a UTF-8 BOM are kept. Returns the new text with ``\n`` newlines and
-    no BOM. Blocking file I/O: async callers run it via ``asyncio.to_thread`` and serialise it against reloads
-    (the web layer does both)."""
+    The file's newline style (LF / CRLF) and a UTF-8 BOM are kept (``write_config_text``). Returns the new text
+    with ``\n`` newlines and no BOM. Blocking file I/O: async callers run it via ``asyncio.to_thread`` and
+    serialise it against reloads (the web layer does both)."""
     p = Path(path)
-    raw = p.read_bytes() if p.exists() else b""
-    bom = raw.startswith(codecs.BOM_UTF8)
-    text = raw[len(codecs.BOM_UTF8) if bom else 0:].decode("utf-8")
-    crlf = "\r\n" in text
-    text = write_back(text.replace("\r\n", "\n"), config)
-    out = text.replace("\n", "\r\n") if crlf else text
-    atomic_write_text(p, ("\ufeff" if bom else "") + out)
+    if base is None:
+        base = p.read_text(encoding="utf-8") if p.exists() else ""
+    text = write_back(base.lstrip("\ufeff").replace("\r\n", "\n"), config).lstrip("\ufeff")
+    write_config_text(p, text)
     return text

@@ -252,6 +252,7 @@ async def _charging(rt, csms):
     await _until(lambda: csms.connected("CP1") and csms.sessions["CP1"].boot_status == "Accepted"
                  and _conn(rt)["status"] == "Available")
     await rt.plug(1)
+    await _until(lambda: rt.online)  # the charger side too: a swipe while it is not (yet / again) online is Offline
     assert await rt.swipe(1, "T") == AuthResult.ACCEPTED
     await _until(lambda: rt.has_transaction(1) and _conn(rt)["status"] == "Charging")
     return _conn(rt)["transaction"]["tx_id"]

@@ -158,7 +158,7 @@ def test_dev_peer_accepts_every_core_request_and_its_answers_parse():
         await peer.start()
         answers = {}
         try:
-            async with connect(f"{peer.url}/CS001", subprotocols=[peer_mod.SUBPROTOCOL]) as ws:
+            async with connect(f"{peer.url}/CS001", subprotocols=["ocpp2.0.1"]) as ws:
                 assert ws.subprotocol == "ocpp2.0.1"
                 # CS -> CSMS only: the remote-control messages (M3) go the other way.
                 calls = [(a, v, p) for (a, k), variants in sorted(FIXTURES.items())

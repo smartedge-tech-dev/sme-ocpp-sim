@@ -37,11 +37,11 @@ from typing import Any, Awaitable, Callable, Coroutine, Dict, List, Optional, Se
 from sme_sim_common.behaviors import make_behavior
 
 from ..trace.format import url_path
-from ..charging import power
+from ..charging import power, sharing, thermal
 from ..charging.ev import PRESETS, EvModel, Vehicle
 from ..charging.power import AcSupply, PowerState
 from ..charging.vehicles import VehiclePool, build_pool, stream_rng
-from ..config import POOL, ChargerConfig, ImpairmentConfig, ReconnectConfig
+from ..config import POOL, ChargerConfig, ImpairmentConfig, ReconnectConfig, config_relative
 from ..protocol import base as d
 from ..protocol.registry import get_station_class
 from ..protocol.station import VersionStation
@@ -51,6 +51,13 @@ from ..rpc.impair import ImpairedSocket, impairment_seed, make_rng
 
 log = logging.getLogger(__name__)
 
+
+#: ``set_connection`` keys and the :class:`TransportConfig` field each sets (``security_profile`` and
+#: ``security_profile_urls`` are handled on their own).
+CONNECTION_KEYS: Dict[str, Optional[str]] = {
+    "security_profile": None, "csms_url": "csms_url", "password": "password", "basic_auth_user": "username",
+    "client_cert_file": "client_cert_file", "client_key_file": "client_key_file", "ca_file": "ca_file",
+    "offered_subprotocols": "offered_subprotocols", "security_profile_urls": None}
 
 def _drop_key(imp: ImpairmentConfig) -> tuple:
     """The settings of the periodic drop countdown (a change of anything else does not restart it)."""
@@ -118,7 +125,16 @@ class ChargerRuntime:
             ev = build_pool((), initial_soc_pct=cfg.session.initial_soc, target_soc_pct=cfg.session.target_soc)
         if ev is None and cfg.session.ev_model not in PRESETS:
             raise ValueError(f"EV model {cfg.session.ev_model!r} is not a preset; pass ev=")
-        self.cfg = cfg
+        # The maintenance settings are the runtime's own copy: set_maintenance / OCPPSim.Fail* change them in place,
+        # and those simulator-only switches must never reach the engine config that File > Save writes.
+        self.cfg = cfg = cfg.model_copy(update={"maintenance": cfg.maintenance.model_copy()})
+        #: The config file's directory (``None``: none, the working directory applies): relative file paths of
+        #: ``cfg`` (``ca_file``, ``client_*_file``, ``meter.signing_key_file``, replay files) are resolved against it
+        #: by :meth:`config_file` (:func:`..config.config_relative`).
+        self.config_dir = behavior_dir
+        #: Set by the engine (v0.8): called after the station kept a SetVariables / ChangeConfiguration value in
+        #: ``cfg`` (:meth:`config_changed`).
+        self.on_config_changed: Optional[Callable[[], None]] = None
         #: The vehicle pool of ``session.ev_model: pool`` (``None``: every session uses :attr:`ev`).
         self.pool: Optional[VehiclePool] = ev if isinstance(ev, VehiclePool) else None
         self.vehicle_seed = vehicle_seed
@@ -161,10 +177,31 @@ class ChargerRuntime:
         self.clock_offset_s: Optional[float] = None
         self.last_heartbeat: Optional[datetime] = None
         self._accepted_this_session = False
+        #: A BootNotification is owed: a new run (power-up), a Reset, a power loss, or no boot accepted yet. A
+        #: station with ``boot_after_reboot_only`` (2.0.1 / 2.1) resumes a mere lost connection without one.
+        self._boot_owed = True
+        #: The current session resumed without a BootNotification (read by the station: B04 OfflineThreshold).
+        self.resumed = False
+        #: The CSMS endpoint (url, security profile) of the last accepted boot: a switched network slot or security
+        #: profile (B10 / A05) reaches a CSMS that has not seen this boot, so it is booted again, not resumed.
+        self._booted_endpoint: Optional[Tuple[str, Optional[int]]] = None
         self._tasks: Set[asyncio.Task] = set()
         self._boot_kick = asyncio.Event()
         self._reset_done = asyncio.Event()
+        #: The session closes for a deliberate reconnect that is no reboot (a new BasicAuthPassword /
+        #: AuthorizationKey, A01; a renewed client certificate, A02 / A03): neither the spec (A01.FR.*, A02.FR.28,
+        #: A03.FR.24) nor the test cases (TC_A_11_CSMS, TC_073_CSMS / TC_074_CSMS: "disconnects ... and
+        #: reconnects") ask for a BootNotification, so 2.0.1 / 2.1 resume on the same endpoint without one.
+        self._reconnect_only = False
         self._abort = asyncio.Event()  # a session task failed unexpectedly: drop the connection
+        # v0.8 power sharing / thermal derating: per EVSE (demand W, |power| W, power round) of the last step, in
+        # arrival order; an EVSE not stepped in this or the previous power round no longer counts.
+        self._evse_draw: Dict[int, Tuple[float, float, int]] = {}
+        self._power_round = 0
+        th = cfg.thermal
+        #: Charger temperature (option ``thermal``), ``None`` when the model is off.
+        self.temperature_c: Optional[float] = (
+            None if th is None else (th.initial_c if th.initial_c is not None else th.ambient_c))
 
         #: The CSMS url this charger connects to (before the station: a station may read it).
         self.csms_url = csms_url
@@ -172,10 +209,11 @@ class ChargerRuntime:
         self.station: VersionStation = station_cls(self, strict=strict)
         self.adapter: d.VersionAdapter = self.station.adapter
         self.transport = TransportConfig(
-            csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password, ca_file=cfg.ca_file,
-            verify_tls=cfg.verify_tls, require_subprotocol=cfg.require_subprotocol,
-            client_cert_file=cfg.client_cert_file, client_key_file=cfg.client_key_file,
-            username=cfg.basic_auth_user, offered_subprotocols=cfg.offered_subprotocols,
+            csms_url, cfg.id, subprotocol=self.adapter.subprotocol, password=cfg.password,
+            ca_file=self.config_file(cfg.ca_file), verify_tls=cfg.verify_tls,
+            require_subprotocol=cfg.require_subprotocol, client_cert_file=self.config_file(cfg.client_cert_file),
+            client_key_file=self.config_file(cfg.client_key_file), username=cfg.basic_auth_user,
+            offered_subprotocols=cfg.offered_subprotocols,
             auth_on_challenge=cfg.basic_auth_on_challenge)
         #: Transport of every security profile this charger used (1.6 SecurityProfile upgrade, A05): ``do: connect``
         #: with ``security_profile`` reconnects with an older one.
@@ -183,8 +221,15 @@ class ChargerRuntime:
         self._remember_profile()
         #: The transport before a SecurityProfile upgrade, until a connection with the new one succeeded (A05.FR.08).
         self._profile_fallback: Optional[TransportConfig] = None
+        #: Failed attempts with the switched-to transport (``_profile_fallback`` set); see :meth:`_fallback_attempts`.
+        self._fallback_failures = 0
         #: The live transport while a run uses an older profile (:meth:`connect_with_profile`); restored at its end.
         self._run_restore: Optional[TransportConfig] = None
+        #: Connection settings before the first ``set_connection`` (transport, url, profile urls); restored by
+        #: :meth:`restore_connection` (the pre-check restore between cases).
+        self._conn_baseline: Optional[tuple] = None
+        #: ``security_profile_urls`` given by ``set_connection``; they win over the config's.
+        self._profile_url_override: Dict[int, str] = {}
         rc = reconnect or ReconnectConfig()
         self._max_retries: Optional[int] = rc.max_retries
         self._backoff = backoff or Backoff(rc.min_s, BACKOFF_FACTOR, rc.max_s, rc.jitter)
@@ -278,6 +323,11 @@ class ChargerRuntime:
         self._drop_request = (mode or imp.drop_mode, imp.down_s if reconnect_after_s is None else reconnect_after_s)
         self._net_drop.set()
 
+    def config_changed(self) -> None:
+        """The station changed ``cfg`` (a kept SetVariables / ChangeConfiguration value): tell the engine."""
+        if self.on_config_changed is not None:
+            self.on_config_changed()
+
     def power_loss(self, reconnect_after_s: Optional[float] = None) -> None:
         """Lose the power supply: the connection is dropped (abort) and the charger reboots after
         ``reconnect_after_s`` (default ``impairments.down_s``): new BootNotification, StatusNotifications, then
@@ -287,6 +337,7 @@ class ChargerRuntime:
         if not self.station.supports_power_loss:
             raise NotImplementedError(f"power loss is not simulated for OCPP {self.adapter.version}")
         if not self.connected:
+            self._boot_owed = True
             self.station.power_loss()
             return
         self._power_lost = True  # consumed (and cleared) by the _close_session of this session
@@ -372,6 +423,7 @@ class ChargerRuntime:
         """
         self.gave_up = None
         self._failures = self._boot_failures = 0
+        self._boot_owed = True  # a new run is a power-up
         timer = asyncio.ensure_future(self._drop_timer(stop))
         try:
             await self._run(stop)
@@ -394,11 +446,17 @@ class ChargerRuntime:
                 self.last_connect_failure = e.kind
                 log.warning("%s: connect failed (%s)", self.cfg.id, e.kind)
                 self._lifecycle("connect_failed", {"kind": e.kind})
+                pending = self._profile_fallback
+                if pending is not None:
+                    self._fallback_failures += 1
                 try:
                     self.station.on_connect_failed(e.kind, str(e))
                 except Exception:  # noqa: BLE001 - a station bug must not stop the reconnect loop
                     log.exception("%s: on_connect_failed failed", self.cfg.id)
-                if self._profile_fallback is not None:
+                # B10.FR.03: a switched-to profile / slot gets NetworkProfileConnectionAttempts tries (1.6: one);
+                # a switch the station made just now (``pending`` replaced) starts its own count.
+                if (pending is not None and self._profile_fallback is pending
+                        and self._fallback_failures >= self._fallback_attempts()):
                     self._fall_back_profile()
                 if self._count_failure(e.kind):
                     break
@@ -410,9 +468,12 @@ class ChargerRuntime:
             # The back-off is reset only after an accepted boot (see _boot): a CSMS that accepts the socket and
             # then drops it must still be backed off.
             was_reset = await self._session(ws, stop)
+            reconnect_only, self._reconnect_only = self._reconnect_only, False
+            if was_reset and not reconnect_only:
+                self._boot_owed = True  # a Reset reboots
             self._lifecycle("disconnected", {
-                "reason": "stopped" if stop.is_set() else "reset" if was_reset
-                else (self.last_error or {}).get("kind", "disconnected")})
+                "reason": "stopped" if stop.is_set() else "reconnect" if was_reset and reconnect_only
+                else "reset" if was_reset else (self.last_error or {}).get("kind", "disconnected")})
             if stop.is_set() or self.gave_up is not None:
                 break
             if self._reconnect_after is not None:
@@ -507,6 +568,7 @@ class ChargerRuntime:
         await self._cancel_tasks()
         self.station.on_session_ended()
         if power_lost:
+            self._boot_owed = True
             self.station.power_loss()  # offline now: nothing goes out before the reboot
         await rpc.close()
         try:
@@ -606,8 +668,21 @@ class ChargerRuntime:
     def after_reply(self, fn: Callable[[], Any]) -> None:
         self._after_reply(fn)
 
+    def note_event(self, event: str, detail: Dict[str, Any]) -> None:
+        self._lifecycle(event, detail)
+
+    async def sleep_sim(self, seconds: float) -> None:
+        if self._sim_clock is not None:
+            await self._sim_clock.sleep_sim(seconds)
+        else:
+            await asyncio.sleep(seconds)
+
     async def safe(self, aw: Awaitable[Any], what: str) -> Any:
         return await self._safe(aw, what)
+
+    def config_file(self, path: Optional[str]) -> Optional[str]:
+        """``path`` (a file option of :attr:`cfg`) resolved against :attr:`config_dir`."""
+        return config_relative(path, self.config_dir)
 
     def vehicle(self, connector_id: int) -> Vehicle:
         """The EV of a new session on ``connector_id``: drawn from :attr:`pool` (stream
@@ -631,19 +706,77 @@ class ChargerRuntime:
 
     def step_power(self, pw: PowerState, dt_s: float, evse_limit_w: Optional[float],
                    vehicle: Optional[Vehicle] = None, *, setpoint_w: Optional[float] = None,
-                   evse_max_w: Optional[float] = None, supply: Optional[AcSupply] = None) -> PowerState:
+                   evse_max_w: Optional[float] = None, supply: Optional[AcSupply] = None,
+                   evse: Optional[int] = None) -> PowerState:
+        """One power model step of EVSE ``evse`` (1.6: the connector). Caps of its hardware limit, in order: the
+        ``available_power_w`` channel (each EVSE), the thermal derating factor, then its share of
+        ``shared_max_power_w`` (:mod:`..charging.sharing`; the smart-charging limit / setpoint are part of its
+        demand, so the shared limit splits what the EVSEs would draw under them). The ``shared_power_w`` channel
+        drives the shared limit as ``available_power_w`` drives the hardware one: it caps ``shared_max_power_w``,
+        or is the shared limit when the charger has none."""
         ev, target = (vehicle.ev, vehicle.target_soc_pct) if vehicle else (self.ev, self.cfg.session.target_soc)
         hw_w = self.cfg.max_power_w if evse_max_w is None else evse_max_w
         available = self.channels.get("available_power_w")
         if available is not None:  # behaviors: the power available to each EVSE caps its hardware maximum
             hw_w = min(hw_w, max(0.0, available))
-        return power.step(pw, dt_s=dt_s, ev=ev, target_soc_pct=target,
-                          evse_limit_w=evse_limit_w,
-                          evse_max_w=hw_w, ev_limit_w=self.channels.get("ev_max_power_w"),
-                          supply=self.supply if supply is None else supply,
-                          ramp_up_w_per_s=self.cfg.ramp_up_w_per_s,
-                          ramp_down_w_per_s=self.cfg.ramp_down_w_per_s, time_scale=self._time_scale,
-                          setpoint_w=setpoint_w)
+        factor = self.derate_factor()
+        hw_w *= factor
+        kw: Dict[str, Any] = dict(ev=ev, target_soc_pct=target, evse_limit_w=evse_limit_w,
+                                  ev_limit_w=self.channels.get("ev_max_power_w"),
+                                  supply=self.supply if supply is None else supply,
+                                  ramp_up_w_per_s=self.cfg.ramp_up_w_per_s,
+                                  ramp_down_w_per_s=self.cfg.ramp_down_w_per_s, time_scale=self._time_scale,
+                                  setpoint_w=setpoint_w)
+        key = 0 if evse is None else evse
+        shared = self.cfg.shared_max_power_w
+        shared_ch = self.channels.get("shared_power_w")
+        if shared_ch is not None:  # behaviors: the power the charger may share caps its shared limit
+            shared = max(0.0, shared_ch) if shared is None else min(shared, max(0.0, shared_ch))
+        demand = 0.0
+        if shared is not None:
+            demand = abs(power.step(pw, dt_s=0.0, evse_max_w=hw_w, **kw).target_w)  # dry run: no time passes
+            self._note_draw(key, demand, abs(pw.power_w))
+            alloc = sharing.allocate(shared * factor, [(k, v[0]) for k, v in self._evse_draw.items()],
+                                     self.cfg.power_sharing, self.cfg.min_power_per_evse_w)
+            hw_w = min(hw_w, alloc.get(key, 0.0))
+        out = power.step(pw, dt_s=dt_s, evse_max_w=hw_w, **kw)
+        if shared is not None or self.cfg.thermal is not None:
+            self._note_draw(key, demand, abs(out.power_w))
+        return out
+
+    def _note_draw(self, key: int, demand_w: float, power_w: float) -> None:
+        """Record an EVSE's demand / power for this round; an EVSE that draws nothing leaves the arrival order."""
+        r = self._power_round
+        self._evse_draw = {k: v for k, v in self._evse_draw.items() if v[2] >= r - 1}  # drop stale EVSEs
+        if demand_w <= 0 and power_w <= 0:
+            self._evse_draw.pop(key, None)
+        else:  # a newcomer goes last; an update keeps its place (dict order = arrival order)
+            self._evse_draw[key] = (demand_w, power_w, r)
+
+    def total_power_w(self) -> float:
+        """The absolute power of every EVSE drawing power (shared limit / thermal model on)."""
+        r = self._power_round
+        return sum(v[1] for v in self._evse_draw.values() if v[2] >= r - 1)
+
+    def derate_factor(self) -> float:
+        th = self.cfg.thermal
+        if th is None or self.temperature_c is None:
+            return 1.0
+        return thermal.derate_factor(self.temperature_c, start_c=th.derate_start_c, end_c=th.derate_end_c,
+                                     min_pct=th.derate_min_pct)
+
+    def step_thermal(self, sim_dt_s: float) -> Optional[float]:
+        """Advance the charger temperature by ``sim_dt_s`` simulated seconds at the current total power and start
+        the next power round (the tick loop calls it after each tick)."""
+        total_w = self.total_power_w()
+        self._power_round += 1
+        th = self.cfg.thermal
+        if th is None or self.temperature_c is None:
+            return None
+        self.temperature_c = thermal.step_temperature(
+            self.temperature_c, ambient_c=th.ambient_c, c_per_kw=th.c_per_kw, time_constant_s=th.time_constant_s,
+            power_w=total_w, sim_dt_s=sim_dt_s)
+        return self.temperature_c
 
     def step_behaviors(self, sim_dt_s: float) -> Dict[str, float]:
         """Advance the ``behaviors`` by ``sim_dt_s`` simulated seconds and apply the new channel values: the power
@@ -695,25 +828,122 @@ class ChargerRuntime:
         self._abort.set()
 
     def end_session_for_reset(self) -> None:
+        self._reconnect_only = False  # a Reset reboots, even after a pending reconnect
+        self._reset_done.set()
+
+    def _reconnect_now(self) -> None:
+        """Close the session for a deliberate reconnect that is no reboot (see ``_reconnect_only``)."""
+        if not self._reset_done.is_set():
+            self._reconnect_only = True
         self._reset_done.set()
 
     def reconnect_with_password(self, password: str) -> None:
         # The transport changes at once (a connection lost meanwhile reconnects with the new password too); the
         # session closes after the SetVariables answer: a deliberate close, no back-off, no "disconnected" error.
         self.transport = dataclasses.replace(self.transport, password=password)
-        self._after_reply(self._reset_done.set)
+        self._after_reply(self._reconnect_now)
 
     def use_client_certificate(self, cert_file: str, key_file: str, *, reconnect: bool) -> None:
+        # The live transport decides, not the config: set_connection may have switched to profile 3 (or away).
+        if self.transport.client_cert_file is None:
+            return
         self.transport = dataclasses.replace(self.transport, client_cert_file=cert_file, client_key_file=key_file)
         if reconnect:
-            self._after_reply(self._reset_done.set)
+            self._after_reply(self._reconnect_now)
+
+    # ------------------------------------------------------------ runtime connection settings (set_connection)
+
+    def reconfigure_connection(self, changes: Dict[str, Any], *, reconnect: bool = True) -> bool:
+        """Change the connection / security settings at runtime (scenario op ``set_connection``): the keys of
+        :data:`CONNECTION_KEYS`; ``None`` / ``""`` = unchanged. File paths are resolved like the config's
+        (:meth:`config_file`). ``security_profile`` (0 - 3) drops what the profile does not use (the password for
+        0 / 3, the client certificate for 0 - 2) and must match the result, else ``ValueError``. The first change
+        keeps the old settings for :meth:`restore_connection`. With ``reconnect`` a live session is closed like a
+        simulated drop and reconnects at once: a BootNotification follows when the url or the profile changed
+        (the endpoint differs from the booted one), else the session resumes. True = a session was closed."""
+        unknown = sorted(set(changes) - set(CONNECTION_KEYS))
+        if unknown:
+            raise ValueError(f"unknown connection setting(s) {', '.join(unknown)}")
+        upd: Dict[str, Any] = {}
+        for key, v in changes.items():
+            if v is None or v == "" or key in ("security_profile", "security_profile_urls"):
+                continue
+            if key in ("client_cert_file", "client_key_file", "ca_file"):
+                v = self.config_file(str(v))
+            elif key == "offered_subprotocols":
+                v = [s.strip() for s in v.split(",")] if isinstance(v, str) else [str(s) for s in v]
+                if not v or not all(v):
+                    raise ValueError("offered_subprotocols: give one or more names")
+            elif key == "csms_url":
+                v = str(v)
+                if not v.lower().startswith(("ws://", "wss://")):
+                    raise ValueError(f"csms_url {v!r}: expected ws:// or wss://")
+            else:
+                v = str(v)
+            upd[CONNECTION_KEYS[key]] = v
+        profile = changes.get("security_profile")
+        if profile is not None and profile != "":
+            profile = int(profile)
+            if not 0 <= profile <= 3:
+                raise ValueError(f"security_profile {profile}: expected 0 - 3")
+            if profile in (0, 3):
+                upd["password"] = None
+            if profile < 3:
+                upd["client_cert_file"] = upd["client_key_file"] = None
+        else:
+            profile = None
+        new = dataclasses.replace(self.transport, **upd)
+        if (new.client_cert_file is None) != (new.client_key_file is None):
+            raise ValueError("client_cert_file and client_key_file go together")
+        if profile is not None and new.security_profile != profile:
+            raise ValueError(f"these settings give security profile {new.security_profile}, not {profile} "
+                             "(0 / 1: ws://, 2 / 3: wss://; 1 / 2 need a password, 3 a client certificate)")
+        urls = {int(k): str(u) for k, u in (changes.get("security_profile_urls") or {}).items() if u}
+        for k, u in urls.items():
+            if not 1 <= k <= 3 or not u.lower().startswith("wss://" if k >= 2 else "ws://"):
+                raise ValueError(f"security_profile_urls {k}: {u} does not fit")
+        if self._conn_baseline is None:
+            self._conn_baseline = (self.transport, self.csms_url, dict(self._profile_url_override))
+        self.transport, self.csms_url = new, new.csms_url
+        self._profile_url_override.update(urls)
+        self._profile_fallback = None
+        self._run_restore = None
+        self._remember_profile()
+        self._lifecycle("connection_changed", {"profile": new.security_profile, "url": new.csms_url})
+        self.station.on_connection_changed(self.transport)
+        if reconnect and self.connected:
+            self.drop("close", 0.0)
+            return True
+        return False
+
+    def restore_connection(self) -> bool:
+        """Back to the settings before the first :meth:`reconfigure_connection` (reconnecting a live session);
+        False when nothing was changed."""
+        if self._conn_baseline is None:
+            return False
+        (self.transport, self.csms_url, self._profile_url_override), self._conn_baseline = self._conn_baseline, None
+        self._profile_fallback = None
+        self._run_restore = None
+        self._remember_profile()
+        self._lifecycle("connection_changed", {"profile": self.transport.security_profile, "restored": True})
+        self.station.on_connection_changed(self.transport)
+        if self.connected:
+            self.drop("close", 0.0)
+        return True
+
+    async def wait_session_down(self, timeout: float) -> None:
+        try:
+            await asyncio.wait_for(self._session_down.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
 
     # ------------------------------------------------------------ security profile upgrade (1.6 A05)
 
     def security_profile_url(self, profile: int) -> Optional[str]:
         """The CSMS url for ``profile``: ``security_profile_urls`` of the config, else the current url when its
         scheme fits (ws:// for 1, wss:// for 2 / 3); ``None`` = no usable url."""
-        url = (getattr(self.cfg, "security_profile_urls", None) or {}).get(profile) or self.transport.csms_url
+        url = (self._profile_url_override.get(profile)
+               or (getattr(self.cfg, "security_profile_urls", None) or {}).get(profile) or self.transport.csms_url)
         return url if url.lower().startswith("wss://" if profile >= 2 else "ws://") else None
 
     def apply_security_profile(self, profile: int, client_cert: Optional[Tuple[str, str]] = None, *,
@@ -739,12 +969,14 @@ class ChargerRuntime:
             old, csms_url=url, client_cert_file=cert, client_key_file=key, password=password)
         self.csms_url = url
         self._profile_fallback = old
+        self._fallback_failures = 0
         self._remember_profile()
         self._lifecycle("security_profile", {"profile": profile, "previous": old.security_profile})
 
     def _fall_back_profile(self) -> None:
         """The upgraded profile failed to connect: back to the previous transport (A05.FR.08, a SHOULD)."""
         failed, self.transport, self._profile_fallback = self.transport, self._profile_fallback, None
+        self._fallback_failures = 0
         self.csms_url = self.transport.csms_url
         if failed.security_profile is not None:
             self._profile_transports.pop(failed.security_profile, None)
@@ -754,6 +986,13 @@ class ChargerRuntime:
                     failed.security_profile, self.transport.security_profile)
         self._lifecycle("security_profile_fallback", {"profile": self.transport.security_profile})
         self.station.on_security_profile_fallback(self.transport.security_profile)
+
+    def _fallback_attempts(self) -> int:
+        try:
+            return max(1, int(self.station.network_connection_attempts()))
+        except Exception:  # noqa: BLE001 - a station bug falls back after one attempt, as before
+            log.exception("%s: network_connection_attempts failed", self.cfg.id)
+            return 1
 
     def _remember_profile(self) -> None:
         profile = self.transport.security_profile
@@ -809,7 +1048,11 @@ class ChargerRuntime:
             self.abort_session(repr(e))
 
     async def _online(self) -> None:
-        if not await self._boot():
+        self.resumed = (not self._boot_owed and self.station.boot_after_reboot_only
+                        and self._booted_endpoint == self._endpoint())
+        if self.resumed:
+            self._resume()
+        elif not await self._boot():
             return  # boot_max_retries hit: the session is closing
         await self.station.on_online()
         while True:
@@ -825,6 +1068,8 @@ class ChargerRuntime:
             res = await self._send_boot()
             if res is not None:
                 if res.status is d.BootStatus.ACCEPTED:
+                    self._boot_owed = False
+                    self._booted_endpoint = self._endpoint()
                     self._backoff.reset()
                     self._failures = self._boot_failures = 0
                     self._accepted_this_session = True
@@ -841,6 +1086,19 @@ class ChargerRuntime:
                     self._abort.set()  # close the session; _run sees gave_up and returns
                     return False
             await wait_event(self._boot_kick, delay)
+
+    def _endpoint(self) -> Tuple[str, Optional[int]]:
+        return self.transport.csms_url, self.transport.security_profile
+
+    def _resume(self) -> None:
+        """Reconnect after a lost connection without a reboot (2.0.1: no BootNotification is required): the
+        registration accepted before still holds."""
+        log.info("%s: connection restored without reboot: no BootNotification", self.cfg.id)
+        self.registration = d.BootStatus.ACCEPTED.value
+        self._backoff.reset()
+        self._failures = self._boot_failures = 0
+        self._accepted_this_session = True
+        self.last_error = None
 
     async def _send_boot(self, *, triggered: bool = False) -> Optional[d.BootResult]:
         ev = d.Booting(self.cfg.vendor, self.cfg.model, self.cfg.serial, self.cfg.firmware)
@@ -908,6 +1166,8 @@ class ChargerRuntime:
                 if self._behaviors and not self._paused:
                     self.step_behaviors(self._tick_s * self._time_scale)
                 self.station.tick()
+                if not self._paused:
+                    self.step_thermal(self._tick_s * self._time_scale)
             except Exception:  # a local bug must not stop the power model for the rest of the session
                 log.exception("%s: power model tick failed", self.cfg.id)
 
@@ -957,7 +1217,7 @@ class ChargerRuntime:
 
     async def set_external_limit(self, connector: int, limit_w: Optional[float]) -> None:
         """Set (W) or remove (``None``) an external charging limit (0 = the whole charger); see the station's
-        ``set_external_limit``. ``NotImplementedError`` when the OCPP version has none (1.6)."""
+        ``set_external_limit``. On OCPP 1.6 it is a local limit (§5.7) and nothing is sent to the CSMS."""
         await self.station.set_external_limit(connector, limit_w)
 
     def configuration(self) -> List[d.ConfigEntry]:
@@ -990,5 +1250,6 @@ class ChargerRuntime:
             "security_profile": self.transport.security_profile,
             "impaired": self.impaired,
             "drops": self.drops,
+            "temperature_c": None if self.temperature_c is None else round(self.temperature_c, 1),
             **self.station.snapshot(),
         }

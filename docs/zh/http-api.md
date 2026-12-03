@@ -18,7 +18,7 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 | GET | `/api/state` | 完整状态快照：充电桩、connector、数值 |
 | GET / PUT | `/api/config` | 当前配置（PUT 应用新配置；只有变化的充电桩会重连） |
 | POST | `/api/config/save` | 把配置写回 YAML 文件（见 [配置](configuration.md#saving-from-the-web-ui)）；文件写入失败时为 `500` |
-| POST | `/api/simulation` | 运行 / 暂停与时间倍率：`{"running": true, "time_scale": 10}`（均可省略；其他字段会被拒绝） |
+| POST | `/api/simulation` | 运行 / 暂停与时间倍率：`{"running": true, "time_scale": 10}`（均可省略；其他字段会被拒绝；`running` 必须是 JSON 布尔值、`time_scale` 必须是 JSON 数值：`"false"`、`0`、`"5"` 均为 `400`） |
 | GET / PUT | `/api/csms-defaults` | `csms_defaults` 块（PUT 整块替换并重新加载） |
 | GET / PATCH | `/api/chargers/{id}/settings` | 单台充电桩的连接 / 认证设置（见下文） |
 | GET | `/api/chargers/{id}/configuration` | GetConfiguration 所见的运行时配置键；OCPP 2.0.1 为 Device Model 变量（见下文） |
@@ -27,6 +27,17 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 | POST | `/api/devices/{id}/duplicate` | 复制充电桩（ID 递增） |
 | DELETE | `/api/devices/{id}` | 删除充电桩；应答带有 `undo` token |
 | POST | `/api/undo/{token}` | 撤销删除（仅一次）：只恢复配置，应答 `{"ok": true, "runtime_restored": false}`；充电桩以新的运行时状态重新连接。未知或已用过的 token 为 `404`，ID 已被占用时为 `409` |
+| GET | `/api/chargers/{id}/behaviors` | 充电桩的 behavior 通道及各通道当前的 behavior：`{"channels": [{"channel": "ev_discharge_w.1", "behavior": {...} 或 null}, ...]}`（见 [behaviors](configuration.md#behaviors)） |
+| GET | `/api/devices/{id}/behavior-targets` | 可设置 behavior 的通道：`{"points": ["ev_discharge_w.1", ...]}`（`grid_frequency_hz` 仅 OCPP 2.1） |
+| PUT | `/api/devices/{id}/points/{channel}/behavior` | 设置 behavior：`{"behavior": spec}` 或 `{"yaml": text}`；`null`、`{}` 或类型 `none` 表示删除。通过重新加载生效（充电桩会重连），只有 `POST /api/config/save` 才写入文件；未知通道为 `404`，spec 无效或 replay 文件不存在为 `400` |
+
+`PUT /api/config` 的请求体无法解析或校验失败时（包括空的或只有注释的请求体、同一个键出现两次）返回 `400`，每个错误一行带位置的说明（YAML 行号、以 `id` 指明的条目、未知键的 "did you mean"），配置保持不变：
+
+```json
+{"detail": "line 3: chargers[CP1].conectors: Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "error": "...", "errors": ["line 3: ..."], "error_details": [{"sheet": "config", "message": "Extra inputs are not permitted (hint: did you mean 'connectors:'?)", "path": "chargers[CP1].conectors", "line": 3}]}
+```
+
+`detail` 与 `error` 是同一字符串（各行以 `; ` 连接），`errors` 每个错误一个字符串，`error_details` 每个错误一个对象，含 `sheet`（固定为 `config`）、`message`、`path` 和 `line`（未知时省略）。
 
 密码始终以 `********` 返回；原样发回掩码会保留已保存的密码。由于 PUT 整项替换，省略 `password` 表示没有密码。
 
@@ -50,7 +61,7 @@ connector 编号（请求体和路径中的 `connector`、快照中 connector �
 |---|---|---|
 | GET | `/api/config/xlsx` | 以 Excel 工作簿导出充电桩、配置键、变量和 EV 型号（密码为 `********`） |
 | GET | `/api/config/xlsx-template` | 只有列标题的空白工作簿 |
-| POST | `/api/config/import` | multipart 字段 `file`：应用工作簿（全部或全不）。返回 `{"ok": true, "warnings": [...]}`，或 `400` 加 `errors`（每个问题一条，含工作表、行、列） |
+| POST | `/api/config/import` | multipart 字段 `file`：应用工作簿（全部或全不）。返回 `{"ok": true, "warnings": [...]}`，或 `400` 加 `errors`（每个问题一条，含工作表、行、列）；不是 `.xlsx` 的文件返回 `400` "unsupported file type" |
 | GET | `/api/templates` | 充电桩模板：`name`、`title`、`description`、`params`、`source`（`builtin` / `user`） |
 | POST | `/api/templates/reload` | 重新读取用户模板目录：`{"dir", "loaded", "errors", "templates"}` |
 | POST | `/api/templates/from-device/{id}` | `{"name", "title"?, "description"?, "overwrite"?}`：把充电桩的模板字段保存为用户模板（已存在且未设 `overwrite` 时 `409`） |
@@ -147,7 +158,7 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 |---|---|---|
 | GET | `/api/chargers/{id}/profiles?connector=` | 已安装的充电 profile |
 | GET | `/api/chargers/{id}/composite?connector=&duration=&unit=` | 在本地计算的 GetCompositeSchedule 应答（`connector` 0 = 整台充电桩；也接受别名 `evse`） |
-| POST | `/api/chargers/{id}/external-limit` | 请求体 `{"connector": 0, "limit_w": 7000}`（`limit_w` 为 `null` 表示解除）。外部（能源管理）限值：OCPP 2.0.1 / 2.1 安装 ChargingStationExternalConstraints profile 并发送 NotifyChargingLimit / ClearedChargingLimit；OCPP 1.6 返回 400（不支持） |
+| POST | `/api/chargers/{id}/external-limit` | 请求体 `{"connector": 0, "limit_w": 7000}`（`limit_w` 为 `null` 表示解除）。外部（能源管理）限值：OCPP 2.0.1 / 2.1 安装 ChargingStationExternalConstraints profile 并发送 NotifyChargingLimit / ClearedChargingLimit；OCPP 1.6（v0.8）作为本地限值（§5.7）限制功率并反映在 GetCompositeSchedule 中；1.6 没有对应消息，因此不向 CSMS 发送任何消息 |
 | POST | `/api/grid/frequency` | 请求体 `{"hz": 49.8, "charger": null}`（`hz` 为 40 - 70；`null` 或省略 = 恢复为配置的 `grid_frequency_hz`；`charger` 省略 = 所有 OCPP 2.1 充电桩）。设置 OCPP 2.1 LocalFrequency 交易所跟随的模拟电网频率。返回 `{"ok": true, "hz": ..., "chargers": {"<id>": <实际应用的 Hz>}, "last_seq": n}`；没有受影响的 OCPP 2.1 充电桩时（例如所有充电桩都运行 1.6 / 2.0.1）返回 409；`charger` 指向非 2.1 充电桩或值超出范围返回 400，未知充电桩返回 404。OCPP 2.1 充电桩的快照带 `grid_frequency_hz`（设置的频率）和 `applied_frequency_hz`（经 `LocalFrequencyUpdateThreshold` 滞回后充电站实际响应的频率；`hz` 为 null 时两者都精确恢复为配置值），其连接器带 `evse_sleep` |
 | POST | `/api/grid/voltage` | 请求体 `{"v": 245, "charger": null}`（`v` 为大于 0 且不超过 1000 V，表示方式同 `voltage_v`；`null` 或省略 = 恢复为配置的 `grid_voltage_v`，未配置则为 `voltage_v`；`charger` 省略 = 所有 OCPP 2.1 充电桩）。设置 OCPP 2.1 DER VoltWatt / VoltVar 控制所依据的模拟电网电压；电表 Voltage 也跟随它。返回 `{"ok": true, "v": ..., "chargers": {"<id>": <实际应用的 V>}, "last_seq": n}`；没有受影响的 OCPP 2.1 充电桩时返回 409；`charger` 指向非 2.1 充电桩或值超出范围返回 400，未知充电桩返回 404。OCPP 2.1 充电桩的快照带 `grid_voltage_v` |
 | POST | `/api/chargers/{id}/priority-charging` | 请求体 `{"connector": 1, "on": true}`。OCPP 2.1：为该连接器的交易开始 / 结束本地优先充电（K22），状态变化时发送 NotifyPriorityCharging。返回 `{"ok": true, "connector": 1, "priority_charging": true, "changed": true, "last_seq": n}`；没有交易、或开启时没有 PriorityCharging profile 返回 409，非 2.1 充电桩返回 400 |
@@ -210,7 +221,7 @@ connector 状态也不变）、`meter`（`drop_ratio`、`reorder_window`、`end_
 | 方法 | 路径 | 含义 |
 |---|---|---|
 | GET | `/api/precheck/suites` | `{"suites": [...]}`：名称、标题、按覆盖状态统计的用例数、profile、参数（名称 -> 默认值） |
-| GET | `/api/precheck/cases?suite=` | 套件的用例（id、标题、profile、状态 `covered` / `partial` / `not_covered`、文件、原因）；只运行 covered 的 |
+| GET | `/api/precheck/cases?suite=` | 套件的用例（id、标题、profile、状态 `covered` / `partial` / `not_covered` / `not_supported`、文件、原因）；只运行 covered 的 |
 | GET | `/api/precheck/diagram?suite=&case=` | 用例的时序图：SVG（步骤分组带 `data-step` / `data-track`）及其模型 |
 | POST | `/api/precheck/run` | 请求体 `{"suite": "cert/1.6", "cases"?: [...], "params"?: {...}, "mode"?: "auto" \| "step"}`（省略 `cases`：所有 covered 用例）。返回含 `ignored_params`（套件不认识的参数）和运行状态。预检、场景或流量生成器在运行时 `409` |
 | GET | `/api/precheck/current?case=` | 当前 / 上一次预检的状态（没有时 `{"state": "idle"}`）：各用例结果、每条 track 的下一步 / 正在运行的步骤（谁来做、做什么、剩余秒数）、当前用例（或 `case`）的步骤记录 |

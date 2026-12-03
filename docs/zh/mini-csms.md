@@ -3,7 +3,7 @@
 SME OCPPSim 内置一个简易 CSMS：同一进程内的 WebSocket 服务器，在 Web UI 中有独立面板。可用于无后端试用模拟器（本工具的充电桩
 连接本工具的 CSMS）、演示，或作为被测真实充电桩的 CSMS。
 
-它刻意保持精简：对站点发来的每条消息返回有效的最小应答，记录所获信息，并发送在 JSON 编辑器中输入或在计划（plan）中登记的
+它刻意保持精简：对站点发来的每条消息返回有效且完整的应答，记录所获信息，并发送在 JSON 编辑器中输入或在计划（plan）中登记的
 CALL。没有数据库、用户管理或能量管理逻辑。
 
 ## 快速开始
@@ -29,13 +29,18 @@ sme-ocpp-sim run -c configs/mini-csms-demo.yaml
 | BootNotification | `boot.status`（`Accepted` / `Pending` / `Rejected`）与 `boot.interval` |
 | 授权 | `authorize.default`，按标签覆盖 `authorize.tags`（Authorize、StartTransaction、StopTransaction、TransactionEvent） |
 | 交易 | 1.6 StartTransaction 从一个计数器分配 transactionId；2.0.1 TransactionEvent Started / Updated / Ended 按 transactionId 跟踪 |
-| 其他动作 | 该版本的所有 CP → CSMS 动作都返回有效的最小应答（见下文）；未知动作返回 CALLERROR `NotImplemented` |
+| 其他动作 | 该版本的所有 CP → CSMS 动作都返回完整且符合 schema 的应答（见下文）；未知动作返回 CALLERROR `NotImplemented` |
 | 容错 | 不符合 schema 的载荷照常应答并记录为警告；`strict: true` 时改为返回 CALLERROR |
 | 重连 | 同一 ID 再次连接时替换旧连接 |
 
-带有决策的固定应答：DataTransfer → `UnknownVendorId`，SignCertificate → `Rejected`（无 CA；配置 `mini_csms.signing` 时为 `Accepted` 并发送 CertificateSigned），2.0.1 的
+带有决策的固定应答：DataTransfer → `UnknownVendorId`，SignCertificate → `Rejected`（无 CA；配置 `mini_csms.signing` 时为 `Accepted` 并发送 CertificateSigned；设置 `mini_csms.signing.ocsp_url` 时签发的证书在 Authority Information Access 中带有该 OCSP 响应器 URL），2.0.1 的
 Get15118EVCertificate / GetCertificateStatus → `Failed`，NotifyEVChargingNeeds → `Rejected`，
-NotifyEVChargingSchedule → `Accepted`。其余应答均为空对象。所有应答都在测试中用 `ocpp` 库的响应 schema 校验。
+NotifyEVChargingSchedule → `Accepted`。2.0.1 / 2.1 的否定应答在 `statusInfo`（`reasonCode` 与 `additionalInfo`）中说明原因
+（例：DataTransfer `UnknownVendorId`、SignCertificate `NoCA`、GetCertificateStatus `NoOCSPResponder`、Pending / Rejected 的
+BootNotification）。应答还带上真实 CSMS 会填的字段：`authorize.groups` 中分组的标签带 1.6 `parentIdTag`，Ended 交易带含总费用的
+`updatedPersonalMessage`（配置 `cost_per_kwh` 时），带 ISO 15118 证书数据的 Authorize 带 `certificateStatus`
+`NoCertificateAvailable`（无 OCSP 来源），2.1 NotifySettlement 带 `receiptId`。其余应答因响应 schema 没有其它字段而为空对象。
+所有应答（1.6、2.0.1、2.1）都在测试中用 `ocpp` 库的响应 schema 校验。
 
 ## 面板
 
@@ -130,3 +135,7 @@ Mini CSMS 不能替代用于一致性测试的真实 CSMS；本项目的 CI 也�
 ## Security profile upgrade (1.6 A05)
 
 指定 `tls.client_ca_file` 与 `tls.client_cert: optional` 时，一个 `wss://` 端点同时接受 Profile 2（Basic 认证）与 Profile 3（客户端证书，跳过 Basic 认证检查）。默认的 `client_cert: required` 且启用 `auth.basic` 时，站点需要同时提供证书和正确的密码。不比对证书 CN 与站点 ID。按站点记录的 Profile 只在启用 `auth.basic` 时有意义（没有 Authorization 头的 `wss://` 记为 Profile 0，带客户端证书记为 3）。`refuse_profile_downgrade: true` 拒绝（HTTP 401）以低于此前被接受过的最高 Profile 重新连接的站点（A05.FR.09），这正是 TC_083_CSMS 检查的 CSMS 行为。
+
+## 与 TLS 并存的明文监听（`plain_port`，v0.8）
+
+配合 `tls` 时，`plain_port` 再开一个明文 `ws://` 监听（0 = 任意空闲端口）。它与 TLS 监听共享充电桩状态（会话、密码、`refuse_profile_downgrade` 的记忆），因此同一个 Mini CSMS 上充电桩可在安全 profile 0 / 1 与 2 / 3 之间切换（1.6 TC_083、2.0.1 TC_A_19）。无 `tls` 时忽略。

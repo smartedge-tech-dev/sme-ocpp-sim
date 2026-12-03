@@ -4,7 +4,7 @@ SME OCPPSim has a built-in simple CSMS: a WebSocket server in the same process, 
 Use it to try the simulator without any backend (our chargers connect to our own CSMS), for demos, or to act as
 the CSMS for a real charging station under test.
 
-It is deliberately small. It answers every message a station sends with a valid minimal response, records what
+It is deliberately small. It answers every message a station sends with a valid, complete response, records what
 it learns, and sends CALLs you type in a JSON editor or schedule in a plan. It has no database, no user
 management and no energy management logic.
 
@@ -32,14 +32,20 @@ to see the stations.
 | BootNotification | `boot.status` (`Accepted` / `Pending` / `Rejected`) and `boot.interval` |
 | Authorization | `authorize.default`, per tag overrides in `authorize.tags` (Authorize, StartTransaction, StopTransaction, TransactionEvent) |
 | Transactions | 1.6 StartTransaction gets a transactionId from one counter; 2.0.1 TransactionEvent Started / Updated / Ended is tracked by its transactionId |
-| Other actions | Every other CP → CSMS action of the version gets a valid minimal answer (see below); an unknown action gets CALLERROR `NotImplemented` |
+| Other actions | Every other CP → CSMS action of the version gets a complete, schema-valid answer (see below); an unknown action gets CALLERROR `NotImplemented` |
 | Tolerance | A payload that does not match the schema is answered anyway and recorded as a warning; `strict: true` answers it with CALLERROR instead |
 | Reconnect | A station that connects again replaces its old connection |
 
-Fixed answers that carry a decision: DataTransfer → `UnknownVendorId`, SignCertificate → `Rejected` (no CA; `Accepted` and a CertificateSigned with `mini_csms.signing`),
+Fixed answers that carry a decision: DataTransfer → `UnknownVendorId`, SignCertificate → `Rejected` (no CA; `Accepted` and a CertificateSigned with `mini_csms.signing`; with `mini_csms.signing.ocsp_url` the issued certificate carries that OCSP responder URL in its Authority Information Access extension),
 2.0.1 Get15118EVCertificate / GetCertificateStatus → `Failed`, NotifyEVChargingNeeds → `Rejected`,
-NotifyEVChargingSchedule → `Accepted`. All other answers are empty objects. Every answer is checked in the test
-suite against the response schemas of the `ocpp` library.
+NotifyEVChargingSchedule → `Accepted`. A negative 2.0.1 / 2.1 answer says why in `statusInfo` (`reasonCode` and
+`additionalInfo`, e.g. DataTransfer `UnknownVendorId`, SignCertificate `NoCA`, GetCertificateStatus `NoOCSPResponder`,
+a Pending / Rejected BootNotification). Answers also carry what a real CSMS fills in: a 1.6 `parentIdTag` for a tag of an
+`authorize.groups` group, an `updatedPersonalMessage` with the total cost of an Ended transaction (with
+`cost_per_kwh`), `certificateStatus` `NoCertificateAvailable` for an Authorize with ISO 15118 certificate data (no OCSP
+source) and a 2.1 NotifySettlement `receiptId`. The remaining answers are empty objects because their response schemas
+define no other field. Every answer (1.6, 2.0.1, 2.1) is checked in the test suite against the response schemas of the
+`ocpp` library.
 
 ## The panel
 
@@ -144,3 +150,7 @@ Configuration fields: [mini_csms](configuration.md#mini_csms). HTTP routes: [Min
 ## Security profile upgrade (1.6 A05)
 
 With `tls.client_ca_file` and `tls.client_cert: optional` one `wss://` endpoint serves profile 2 (Basic Auth) and profile 3 (client certificate; it skips the Basic Auth check). With the default `client_cert: required` and `auth.basic` a station needs both the certificate and a valid password. The certificate's CN is not compared with the station id. The profile tracked per station is meaningful only with `auth.basic`: `wss://` without an Authorization header counts as profile 0 (3 with a client certificate). `refuse_profile_downgrade: true` refuses (HTTP 401) a station that comes back with a lower profile than the highest one it was accepted with before (A05.FR.09), the CSMS behaviour TC_083_CSMS checks.
+
+## Plain listener next to TLS (`plain_port`, v0.8)
+
+With `tls`, `plain_port` opens a second plain `ws://` listener (0 = any free port). It shares the station state (sessions, passwords, the `refuse_profile_downgrade` memory) with the TLS listener, so a station can move between security profile 0 / 1 and 2 / 3 on one Mini CSMS (1.6 TC_083, 2.0.1 TC_A_19). Ignored without `tls`.

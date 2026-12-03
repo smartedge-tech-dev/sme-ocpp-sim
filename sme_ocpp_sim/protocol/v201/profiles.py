@@ -80,7 +80,8 @@ class SchedulePeriod:
     start_period: int  # seconds from the schedule origin
     limit: float  # in the schedule's unit; A = per phase
     number_phases: Optional[int] = None  # None -> 3
-    phase_to_use: Optional[int] = None  # only with number_phases 1; not modelled by the power model
+    phase_to_use: Optional[int] = None  # only with number_phases 1: the supply phase the load is on (the
+    # per-phase Current.Import, composite.used_phases_at; as the 2.1 station, protocol.v21.composite)
 
 
 @dataclass(frozen=True)

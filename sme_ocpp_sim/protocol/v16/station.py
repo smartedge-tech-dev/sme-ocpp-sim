@@ -143,7 +143,9 @@ the current step while an update / upload runs, else Idle (§4.4 / §4.5).
 
 Interpretations (M7, not defined by the spec): an UpdateFirmware while another update has not started installing
 replaces it (no status is sent for the old one); one received while Installing is ignored (the conf has no status
-to refuse it). A GetDiagnostics while an upload runs replaces it. GetDiagnostics always has diagnostics available
+to refuse it). Checked again in v0.8: 1.6 §5.19 and §6.56 ("No fields are defined") set no rule for a request
+during a running update, and the Security Whitepaper's AcceptedCanceled / Rejected apply to SignedUpdateFirmware
+only, so both choices are spec-compliant. A GetDiagnostics while an upload runs replaces it. GetDiagnostics always has diagnostics available
 and answers the file name ``<charger id>-diagnostics-<UTC time>.log``; ``startTime`` / ``stopTime`` are not used.
 The update survives reconnects but not a stop of the charger. A Reset during an update does not cancel it.
 While an update waits for its retrieveDate nothing has been reported yet (1.6 has no DownloadScheduled), so a
@@ -227,6 +229,7 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 
+from ...config import config_relative
 from ...charging import power
 from ...charging.ev import EvModel, Vehicle
 from ...charging.power import PowerState
@@ -235,7 +238,7 @@ from ...rpc import CallError, wait_event
 from ...rpc.transport import derived_security_profile
 from ...runtime.local_auth import AuthCache, LocalAuthList, Reservation
 from ...runtime import meter_signing, transfer
-from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance
+from ...runtime.maintenance import FirmwareJob, LogJob, Maintenance, update_settings
 from ...runtime.security import HASH_SETTING, SIM_COMPONENT, Security
 from .. import base as d
 from ..base import AuthResult as A
@@ -246,6 +249,7 @@ from ..station import StationHost, VersionStation, copy_attrs, put_attrs
 from .adapter import Adapter16
 from .composite import ActiveTransaction, CompositePeriod, composite_schedule, convert, limit_at
 from .config_store import ConfigStore
+from .config_keys import SUPPORTED_MEASURANDS, THERMAL_MEASURANDS
 from .enums import ChargePointErrorCode
 from .profiles import ChargingProfile, ChargingRateUnit, ClearStatus, InstalledProfile, ProfileStatus, ProfileStore
 from .state import ConnectorState, IllegalTransition
@@ -258,12 +262,21 @@ POWER = "Power.Active.Import"
 CURRENT = "Current.Import"
 VOLTAGE = "Voltage"
 SOC = "SoC"
+TEMPERATURE = "Temperature"
 
 POWER_DECIMALS = 1  # same resolution as the GetCompositeSchedule limits
 CURRENT_DECIMALS = 3
 SOC_DECIMALS = 1
 LOCATION = "Outlet"
 SOC_LOCATION = "EV"
+
+
+def temperature_samples(host: Any, measurands: Iterable[str]) -> List[d.Sample]:
+    """The charger temperature (option ``thermal``, v0.8) as measurand ``Temperature`` when it is configured."""
+    t = getattr(host, "temperature_c", None)
+    if t is None or TEMPERATURE not in measurands:
+        return []
+    return [d.Sample(TEMPERATURE, round(t, 1), "Celsius", location="Body")]
 
 #: The firmware steps 1.6 ``FirmwareStatus`` can report (M7).
 FIRMWARE_STATES = frozenset({d.FirmwareState.DOWNLOADING, d.FirmwareState.DOWNLOADED, d.FirmwareState.DOWNLOAD_FAILED,
@@ -417,14 +430,21 @@ class Station16(VersionStation):
     def __init__(self, host: StationHost, *, strict: bool = False) -> None:
         super().__init__(host, strict=strict)
         cfg = self.cfg = host.cfg
+        #: Relative file options of ``cfg`` are relative to the config file's directory (``config_relative``).
+        config_dir = getattr(host, "config_dir", None)
+        files = self._config_file = functools.partial(config_relative, base_dir=config_dir)
         self.ev, self.supply = host.ev, host.supply
         self.profiles = ProfileStore(cfg.connectors)
+        #: Local limits in W (v0.8, ``set_external_limit``), connector -> W; 0 = the whole charge point, which caps
+        #: every connector as well. OCPP 1.6 has no external-constraints profile and no message for them; §5.7 lets
+        #: GetCompositeSchedule take "possible local limits present in the Charge Point" into account.
+        self.local_limits: Dict[int, float] = {}
         self._adapter = Adapter16(strict=strict)
         #: CSR re-sending (v0.6): the running re-send task and whether a CertificateSigned came.
         self._csr_task: Optional[asyncio.Task] = None
         self._csr_signed = False
         #: Signed meter values (``meter.signed``, v0.6): OCMF SampledValues with format SignedData.
-        self.meter_signer = meter_signing.signer_for(cfg) if cfg.meter.signed else None
+        self.meter_signer = meter_signing.signer_for(cfg, config_dir) if cfg.meter.signed else None
         #: tx id -> id tag of ended transactions, for the IS / ID of their signed readings sent later.
         self._signed_tags: Dict[str, str] = {}
         if self.meter_signer is not None:
@@ -441,7 +461,10 @@ class Station16(VersionStation):
             derived[SAMPLE_KEY] = str(cfg.meter_sample_interval_s)
         overrides = {k: v for k, v in derived.items() if k in names}
         overrides.update(cfg.config_keys)
-        self.store = ConfigStore(self._adapter.config_keys, overrides)
+        keys = self._adapter.config_keys
+        if cfg.thermal is not None:  # v0.8: the measurand lists also allow Temperature
+            keys = [replace(k, allowed=THERMAL_MEASURANDS) if k.allowed == SUPPORTED_MEASURANDS else k for k in keys]
+        self.store = ConfigStore(keys, overrides)
         #: SecurityProfile accepted by ChangeConfiguration, applied at the next Reset (A05).
         self._pending_profile: Optional[int] = None
         #: A SecurityProfile upgrade to 3 is in use (its client certificate is the connection identity).
@@ -460,14 +483,14 @@ class Station16(VersionStation):
         #: Firmware update / diagnostics upload (M7).
         self.maint = Maintenance(
             cfg.maintenance, clock=lambda: self.host.clock(), firmware_states=FIRMWARE_STATES,
-            verify_tls=cfg.verify_tls, ca_file=cfg.ca_file,
+            verify_tls=cfg.verify_tls, ca_file=files(cfg.ca_file),
             send_firmware=self._send_firmware,
             send_log=self._send_log,
             busy=lambda: any(c.tx is not None for c in self.conns.values()),
             hold_changed=self._refresh_all, reboot=functools.partial(self._do_reset, d.ResetKind.HARD))
         #: Security log / events, CA certificates, client certificate (M8).
-        self.security = Security(clock=lambda: self.host.clock(), client_cert_file=cfg.client_cert_file,
-                                 client_key_file=cfg.client_key_file,
+        self.security = Security(clock=lambda: self.host.clock(), client_cert_file=files(cfg.client_cert_file),
+                                 client_key_file=files(cfg.client_key_file),
                                  max_certificates=self.store.get_int(CERT_STORE_MAX_KEY),
                                  hash_algorithm=cfg.certificate_hash_algorithm)
         self.security.record(SE.STARTUP_OF_THE_DEVICE, connected=False)
@@ -587,15 +610,19 @@ class Station16(VersionStation):
                 "station_operative": self._station_operative,
                 "operative": {i: c.operative for i, c in self.conns.items()},
                 "roots": {k: list(v) for k, v in self.security.roots.items()},
-                "hash_algorithm": self.security.hash_algorithm}
+                "hash_algorithm": self.security.hash_algorithm, "kept_config": self._save_kept_config(),
+                "maintenance": self.cfg.maintenance.model_dump()}
 
     def restore_state(self, state: Any) -> bool:
         self.store.restore(state["config"], keep=self._KEEP_KEYS)
+        self._restore_kept_config(state.get("kept_config"), lambda field, key: key in self._KEEP_KEYS)
         put_attrs(self.profiles, state["profiles"])
         put_attrs(self.local_list, state["local_list"])
         put_attrs(self.cache, state["cache"])
         self.security.roots = {k: list(v) for k, v in state["roots"].items()}
         self.security.hash_algorithm = state.get("hash_algorithm", self.security.hash_algorithm)   # set_variable of the simulator-only setting
+        if "maintenance" in state:   # set_maintenance / OCPPSim.Fail* (runtime.maintenance.SWITCHES)
+            update_settings(self.cfg.maintenance, state["maintenance"])
         self._pending_profile = None
         frames = False
         for rid, r in list(self.reservations.items()):   # made since the baseline (it normally has none);
@@ -1040,7 +1067,7 @@ class Station16(VersionStation):
         self._pending_profile = None  # an accepted SecurityProfile not applied by a Reset is dropped with the run
         # Renewed certificates do not outlive the run (runtime.security), except the one an upgrade to profile 3 uses.
         files = self.security.close(keep_client=self._upgraded_to_3)
-        if files is not None and self.cfg.client_cert_file is not None:
+        if files is not None:  # the live connection decides (a profile-3 switch may have brought the certificate)
             self.host.use_client_certificate(*files, reconnect=False)
 
     def _drop_reservation(self, r: Reservation, why: str) -> None:
@@ -1165,7 +1192,7 @@ class Station16(VersionStation):
                 out.append(d.Sample(name, self.supply.voltage_v, "V", location=LOCATION))
             elif name == SOC and r is not None:
                 out.append(d.Sample(name, round(r.soc_pct, SOC_DECIMALS), "Percent", location=SOC_LOCATION))
-        return self._faults(c).noisy(out)
+        return self._faults(c).noisy(out + temperature_samples(self.host, measurands))
 
     def _faults(self, c: _Conn) -> MeterFaults:
         return meter_faults(self._meter_faults, self.host, self.cfg.id, c.id)
@@ -1200,8 +1227,30 @@ class Station16(VersionStation):
         if tx is not None and (tx.energy_blocked or not c.plugged):
             return 0.0  # invalid id without StopTransactionOnInvalidId / cable unplugged at the EV side
         phases, volts = self._basis(c.id)
-        return limit_at(self.profiles, c.id, self.host.clock(), transactions=self._transactions(),
-                        number_phases=phases, voltage=volts)
+        lim = limit_at(self.profiles, c.id, self.host.clock(), transactions=self._transactions(),
+                       number_phases=phases, voltage=volts)
+        local = self._local_limit_w(c.id)
+        return local if lim is None else lim if local is None else min(lim, local)
+
+    def _local_limit_w(self, connector_id: int) -> Optional[float]:
+        """The local limit of a connector (its own and the charge point's), ``None`` = none."""
+        vals = [self.local_limits[k] for k in {0, connector_id} if k in self.local_limits]
+        return min(vals) if vals else None
+
+    async def set_external_limit(self, connector: int, limit_w: Optional[float]) -> None:
+        """OCPP 1.6 (v0.8): a local limit of ``connector`` (0 = the charge point) in W, ``None`` = remove it. 1.6 has
+        no external-constraints profile and no NotifyChargingLimit / ClearedChargingLimit, so nothing is sent: the
+        limit caps the power and shows in GetCompositeSchedule (§5.7 local limits)."""
+        if not 0 <= connector <= self.connector_count:
+            raise ValueError(f"no connector {connector} (0..{self.connector_count})")
+        if limit_w is not None and limit_w < 0:
+            raise ValueError(f"limit_w {limit_w}: must be >= 0")
+        self.settle()
+        if limit_w is None:
+            self.local_limits.pop(connector, None)
+        else:
+            self.local_limits[connector] = float(limit_w)
+        self.tick()
 
     def _basis(self, connector_id: int) -> Tuple[int, float]:
         """``(phases, volts)`` that turn an A limit into W: the charging EV's (:func:`power.limit_basis`: DC = the
@@ -1221,7 +1270,7 @@ class Station16(VersionStation):
         now = self.host.monotonic()
         if c.pw is not None and not self.host.paused:  # paused: frozen, the interval just restarts (no catch-up)
             dt = max(0.0, now - c.last_mono) if c.last_mono is not None else 0.0
-            c.pw = self.host.step_power(c.pw, dt, self._limit_w(c), c.vehicle)
+            c.pw = self.host.step_power(c.pw, dt, self._limit_w(c), c.vehicle, evse=c.id)
             c.meter_wh = c.pw.energy_wh
         c.last_mono = now
 
@@ -1542,7 +1591,15 @@ class Station16(VersionStation):
         phases, volts = self._basis(cmd.evse_id)
         sched = composite_schedule(self.profiles, cmd.evse_id, now, cmd.duration, cmd.unit,
                                    transactions=self._transactions(), number_phases=phases, voltage=volts)
-        max_w = self.cfg.max_power_w * (self.connector_count if cmd.evse_id == 0 else 1)
+        if cmd.evse_id == 0:  # local limits (v0.8, §5.7): the charge point's, and the sum of the connectors'
+            per = [min(self.cfg.max_power_w, self._local_limit_w(i) if self._local_limit_w(i) is not None
+                       else self.cfg.max_power_w) for i in range(1, self.connector_count + 1)]
+            max_w = sum(per) if 0 not in self.local_limits else min(sum(per), self.local_limits[0])
+        else:
+            local = self._local_limit_w(cmd.evse_id)
+            max_w = self.cfg.max_power_w if local is None else min(self.cfg.max_power_w, local)
+        if self.cfg.shared_max_power_w is not None and cmd.evse_id == 0:
+            max_w = min(max_w, self.cfg.shared_max_power_w)
 
         def cap(p: CompositePeriod) -> CompositePeriod:
             # The hardware maximum caps every period and stands for "no limit" (see the module docstring).
@@ -1564,6 +1621,31 @@ class Station16(VersionStation):
         return d.GetConfigResult(known, unknown)
 
     def _set_config(self, cmd: d.SetConfig) -> d.ConfigStatus:
+        st = self._change_config(cmd)
+        if st in (d.ConfigStatus.ACCEPTED, d.ConfigStatus.REBOOT_REQUIRED):
+            self._keep_config(cmd)
+        return st
+
+    def _keep_config(self, cmd: d.SetConfig) -> None:
+        """v0.8: keep an accepted ChangeConfiguration value in the charger config (``config_keys``; AuthorizationKey
+        in ``password``), so a reload starts with it and the Web UI shows the config as unsaved. SecurityProfile
+        is not kept: it follows the url / password / certificate at the next Reset (A05)."""
+        if cmd.key == SECURITY_PROFILE_KEY:
+            return
+        cfg = self.host.cfg
+        try:
+            if cmd.key == AUTH_KEY_KEY:
+                cfg.password = cmd.value
+            else:
+                cfg.config_keys = {**cfg.config_keys, cmd.key: self.store.value(cmd.key)}
+        except Exception:  # noqa: BLE001 - the value is live; failing to keep it must not fail the reply
+            log.exception("cannot keep %s in the config", cmd.key)
+            return
+        changed = getattr(self.host, "config_changed", None)
+        if changed is not None:
+            changed()
+
+    def _change_config(self, cmd: d.SetConfig) -> d.ConfigStatus:
         if cmd.key == SECURITY_PROFILE_KEY:
             return self._set_security_profile(cmd.value)
         if cmd.key != AUTH_KEY_KEY:
@@ -1590,7 +1672,8 @@ class Station16(VersionStation):
             return d.ConfigStatus.REJECTED
         if new <= 2 and not AUTH_KEY_MIN <= len(self.store.value(AUTH_KEY_KEY) or "") <= AUTH_KEY_MAX:  # FR.02
             return d.ConfigStatus.REJECTED
-        if new >= 2 and not (self.security.installed([d.CertUse.CSMS_ROOT]) or self.cfg.ca_file):  # FR.03
+        ca_file = getattr(getattr(self.host, "transport", None), "ca_file", None)  # config or set_connection
+        if new >= 2 and not (self.security.installed([d.CertUse.CSMS_ROOT]) or self.cfg.ca_file or ca_file):  # FR.03
             return d.ConfigStatus.REJECTED
         if new == 3 and not (self.security.client_cert_file and self.security.client_key_file):  # FR.04
             return d.ConfigStatus.REJECTED
@@ -1599,6 +1682,14 @@ class Station16(VersionStation):
         # GetConfiguration keeps reporting the profile in use until the Reset applies the new one.
         self._pending_profile = new
         return d.ConfigStatus.ACCEPTED  # A05.FR.05
+
+    def on_connection_changed(self, transport: Any) -> None:
+        """set_connection: AuthorizationKey and SecurityProfile follow the new settings (A05.FR.01 / FR.02)."""
+        self._pending_profile = None
+        self.security.follow_connection(transport.client_cert_file, transport.client_key_file)
+        self.store.put(AUTH_KEY_KEY, transport.password or "")
+        if transport.security_profile is not None:
+            self.store.put(SECURITY_PROFILE_KEY, str(transport.security_profile))
 
     def on_security_profile_fallback(self, profile: Optional[int]) -> None:
         self._upgraded_to_3 = False
@@ -1803,9 +1894,10 @@ class Station16(VersionStation):
         self._csr_signed = True  # no more re-sending
         self.security.record(SE.RECONFIGURATION_OF_SECURITY_PARAMETERS, "new client certificate",
                              connected=self.host.connected)
-        if self.cfg.client_cert_file is not None:  # profile 3: switch by reconnecting (A02.FR.08)
-            self.host.use_client_certificate(self.security.client_cert_file, self.security.client_key_file,
-                                             reconnect=True)
+        # profile 3 (the live connection's, which set_connection may have changed): switch by reconnecting
+        # (A02.FR.08); the host ignores it on profile 0 - 2
+        self.host.use_client_certificate(self.security.client_cert_file, self.security.client_key_file,
+                                         reconnect=True)
         return st
 
     def _install_certificate(self, cmd: d.InstallCertificate) -> d.CertStatus:
@@ -2137,6 +2229,8 @@ class Station16(VersionStation):
         Returns the stored value; ``ValueError`` when the key does not exist or the value does not fit."""
         if variable == HASH_SETTING and component in (None, SIM_COMPONENT):  # simulator-only setting
             return self.security.set_hash_algorithm(value)
+        if component == SIM_COMPONENT:  # simulator-only maintenance switches (runtime.maintenance.SWITCHES)
+            return self.maint.set_switch(variable, value, "1.6")
         if instance:
             raise ValueError("set_variable: a 1.6 configuration key has no instance")
         if variable not in self.store:

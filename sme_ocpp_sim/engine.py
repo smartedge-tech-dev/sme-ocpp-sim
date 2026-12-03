@@ -70,9 +70,11 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Set
 
 import yaml
 
+from sme_sim_common.config import write_config_text
 from sme_sim_common.engine import BaseEngine
 
-from .config import PASSWORD_MASK, ChargerConfig, MiniCsmsConfig, SimConfig, save_file
+from .config import (PASSWORD_MASK, YAML_IDENTITY_KEYS, ChargerConfig, MiniCsmsConfig, SimConfig, config_dir_of,
+                     config_relative, csms_with_config_paths, normalize_data, yaml_data)
 from .csms import MiniCsms, TlsConfigError
 from .framelog import FrameLog
 from .runtime.charger import ChargerRuntime
@@ -181,11 +183,24 @@ async def _shielded(aw: Awaitable[Any]) -> None:
 
 class OcppEngine(BaseEngine):
     logger_name = "sme_ocpp_sim.engine"
+    #: Layout-preserving re-render of ``config_text`` (sme-sim-common 1.5 ``merge_yaml_text``).
+    yaml_identity_keys = YAML_IDENTITY_KEYS
+    yaml_mask = PASSWORD_MASK
     push_interval = 0.5        # seconds between incremental pushes
     max_frames_per_push = 500
     stop_grace_s = 2.0         # time a stopping charger gets to close its connection before it is cancelled
     gc_refreeze_s = 30.0       # second gc.freeze after start, when the chargers are connected (_gc_freeze)
     call_timeout = 30.0
+
+    def dump_config(self, config: SimConfig) -> Dict[str, Any]:
+        """The data merged into ``config_text`` when it is regenerated: :func:`~.config.yaml_data`, the same data
+        :meth:`save_config` writes."""
+        return yaml_data(config)
+
+    def yaml_normalize(self, data: Any) -> Any:
+        """What ``merge_yaml_text`` compares (sme-sim-common 1.5.1): :func:`~.config.normalize_data`, so coerced
+        values and spelled-out defaults do not rewrite ``config_text``."""
+        return normalize_data(data)
 
     def __init__(self, config: Optional[SimConfig] = None, **kwargs: Any):
         config = config if config is not None else SimConfig()
@@ -224,6 +239,7 @@ class OcppEngine(BaseEngine):
         self._last_state: Dict[str, Dict[str, Any]] = {}
         self._last_values: Dict[str, List[Dict[str, Any]]] = {}
         self._frame_seq = 0
+        self._kept_tasks: Set[asyncio.Task] = set()     # _charger_config_changed waiting for config_lock
         self._resync: Set[asyncio.Queue] = set()        # subscribers whose next push is a full one
         self._push_seqs: Dict[asyncio.Queue, int] = {}  # last push_seq sent to each subscriber
         # Chargers disconnected by the operator (not launched until connect). In memory only: survives reloads
@@ -233,6 +249,12 @@ class OcppEngine(BaseEngine):
         self.csms_error: Optional[str] = None
         super().__init__(config, **kwargs)
         self.clock = SimClock(self.time_scale, self.running)
+
+    @property
+    def config_dir(self) -> Optional[Path]:
+        """The directory relative file paths of the config are resolved against (:func:`.config.config_relative`):
+        the config file's, ``None`` without a config file (the working directory then applies)."""
+        return config_dir_of(getattr(self, "config_path", None))
 
     @property
     def chargers(self) -> Dict[str, ChargerRuntime]:
@@ -263,11 +285,47 @@ class OcppEngine(BaseEngine):
                                 call_timeout=self.call_timeout, ev=config.resolve_ev(c),
                                 tick_s=sim.tick_seconds, time_scale=sim.time_scale,
                                 vehicle_seed=config.traffic.seed,
-                                behavior_dir=Path(self.config_path).resolve().parent
-                                if getattr(self, "config_path", None) else None,
+                                behavior_dir=self.config_dir,
                                 sim_clock=getattr(self, "clock", None))
+            rt.on_config_changed = (lambda cid=c.id: self._charger_config_changed(cid))  # type: ignore[misc]
             out[c.id] = _Entry(spec, rt)
         return out
+
+    #: Charger config fields a station writes (v0.8 persistence of SetVariables / ChangeConfiguration).
+    _KEPT_FIELDS = ("variables", "config_keys", "password")
+
+    def _charger_config_changed(self, charger_id: str) -> None:
+        """A station kept a SetVariables / ChangeConfiguration value in its charger config: copy it to the running
+        config (a reload may have kept this runtime with an equal, older config object), take it as the runtime's
+        spec (the value is already live: no restart for it) and re-render the config text, which is then unsaved.
+
+        A config edit holds ``config_lock`` across its read, change and reload (sme-sim-common#42); a value kept
+        meanwhile would be lost by that reload, so it is copied once the edit is done (a task waiting for the lock).
+        With the lock free it is copied at once (no ``await``: nothing can interleave)."""
+        if self.config_lock.locked():
+            task = asyncio.get_running_loop().create_task(self._charger_config_changed_locked(charger_id))
+            self._kept_tasks.add(task)
+            task.add_done_callback(self._kept_tasks.discard)
+            return
+        self._copy_kept(charger_id)
+
+    async def _charger_config_changed_locked(self, charger_id: str) -> None:
+        async with self.config_lock:
+            self._copy_kept(charger_id)
+
+    def _copy_kept(self, charger_id: str) -> None:
+        entry = self.state.get(charger_id)
+        c = next((x for x in self.config.chargers if x.id == charger_id), None)
+        if entry is None or c is None:
+            return
+        src = entry.runtime.cfg
+        if src is not c:
+            for name in self._KEPT_FIELDS:
+                value = getattr(src, name)
+                if getattr(c, name) != value:
+                    setattr(c, name, value.copy() if hasattr(value, "copy") else value)
+        entry.spec = self._spec(self.config, c)
+        self.config_changed()
 
     def _install(self, state: Dict[str, _Entry]) -> None:
         self.state = state
@@ -336,6 +394,7 @@ class OcppEngine(BaseEngine):
     async def _sync_csms(self, cfg: MiniCsmsConfig) -> None:
         """Bring the Mini CSMS in line with ``cfg`` (start / stop / restart / update in place); never raises for a
         port that cannot be bound (``csms_error``)."""
+        cfg = csms_with_config_paths(cfg, self.config_dir)  # relative tls / signing files: beside the config file
         cur = self.csms
         if cur is not None and cfg.enabled and cur.running and cur.listen_key == MiniCsms.listen_key_of(cfg):
             cur.update(cfg)
@@ -440,7 +499,7 @@ class OcppEngine(BaseEngine):
         self._apply_clock((e.runtime for e in self.state.values()), self.time_scale, self.running)
         self._sync_clock(self.time_scale, self.running)
         self.clock.reset()  # sim time starts with the engine (anchor = now), not when it was constructed
-        start_path = self.trace_start_path or self.config.trace.path
+        start_path = self.trace_start_path or config_relative(self.config.trace.path, self.config_dir)
         if start_path and not (self.trace is not None and self.trace.recording):
             try:
                 await self.start_trace(start_path)
@@ -545,12 +604,12 @@ class OcppEngine(BaseEngine):
         import sys
 
         if self.trace_start_path or self.config.trace.path:
-            return Path(self.trace_start_path or self.config.trace.path).expanduser().resolve().parent
+            path = self.trace_start_path or config_relative(self.config.trace.path, self.config_dir)
+            return Path(path).expanduser().resolve().parent
         if getattr(sys, "frozen", False):
             from .templates_builtin import user_data_dir
             return user_data_dir() / "traces"
-        base = Path(self.config_path).resolve().parent if getattr(self, "config_path", None) else Path.cwd()
-        return base / "traces"
+        return (self.config_dir or Path.cwd()) / "traces"
 
     async def open_recorder(self, path: Any, chargers: Optional[Iterable[str]] = None) -> Any:
         """Start a :class:`.trace.recorder.TraceRecorder` on ``path`` fed by this engine (``chargers`` = only
@@ -598,8 +657,8 @@ class OcppEngine(BaseEngine):
         are validated as :class:`SimConfig` and compared as ``model_dump(mode="json")``, so a re-dump with every
         default spelled out (a device edit / delete / undo) is not dirty; the command line overrides
         (:attr:`cli_overrides`) are applied to the saved side and ``simulation.running`` / ``time_scale`` are
-        ignored. Falls back to the common test when a text does not validate. Comment-only edits are flagged by
-        ``PUT /api/config`` (:meth:`mark_dirty`, ``saved_text`` = ``None``)."""
+        ignored. Falls back to the common test when a text does not validate. Comment-only edits are common's part
+        of ``dirty`` (``text_edited_dirty``, sme-sim-common#43), not this test's concern."""
         if self.saved_text is None:
             return True
         if self.config_text == self.saved_text:
@@ -819,7 +878,7 @@ class OcppEngine(BaseEngine):
         """BaseEngine reload; a charger whose ``password`` is :data:`PASSWORD_MASK` (the Web API shows passwords
         masked) keeps the password of the current charger with the same id (:meth:`validate_config`, under the
         reload lock). The client's text then still holds the mask, so it is not stored as ``config_text``: the
-        unmasked config is re-dumped instead (comments of that text are lost)."""
+        unmasked config is merged into the current text instead (its layout and comments are kept)."""
         if (any(c.password == PASSWORD_MASK for c in config.chargers)
                 or any(c.password == PASSWORD_MASK for c in config.mini_csms.auth.credentials)):
             text = None
@@ -865,16 +924,26 @@ class OcppEngine(BaseEngine):
         config.mini_csms.auth.credentials = out
 
     async def save_config(self) -> str:
-        """Write the running config back into ``config_path`` (:func:`save_file`: comments outside the changed
-        blocks are kept) in a worker thread, serialised against reloads. ``ValueError`` without a config file."""
+        """Write the running config into ``config_path``: :meth:`render_config_text` merges it node by node into
+        the current ``config_text`` (comments and layout kept; the run-time clock of ``set_running`` stays as the
+        text has it, common's ``clock_keys_to_write`` rule, sme-sim-common#30) and ``write_config_text`` writes it
+        in a worker thread (the file's CRLF / BOM kept, a ``.json`` file stays JSON, sme-sim-common#29), serialised
+        against reloads. ``ValueError`` without a config file or for a text with no JSON form (``.json``)."""
         if self.config_path is None:
             raise ValueError("no config file (started without -c); nothing to save to")
         lock = self._lock if self._lock is not None else asyncio.Lock()
         async with lock:
             cfg = self.config.model_copy(deep=True)  # set_running may mutate it while the thread runs
-            self.config_text = await asyncio.to_thread(save_file, self.config_path, cfg)
-            # The written text (comments kept) differs from the one before the save, so common's SaveTracker
-            # middleware skips mark_saved; the unsaved-changes flag is cleared here instead.
+            base = self.config_text
+            if base is None:
+                path = Path(self.config_path)
+                base = await asyncio.to_thread(path.read_text, encoding="utf-8") if path.exists() else ""
+            base = base.lstrip("\ufeff").replace("\r\n", "\n")
+            text = self.render_config_text(cfg, base).lstrip("\ufeff")  # in the loop: reads the clock record
+            await asyncio.to_thread(write_config_text, self.config_path, text)
+            self.config_text = text
+            # The written text may differ from the one before the save (run-time fields merged in), so common's
+            # SaveTracker middleware skips mark_saved; the unsaved-changes flag is cleared here instead.
             self.mark_saved()
         self.log_event("config", f"configuration saved to {self.config_path}")
         return str(self.config_path)

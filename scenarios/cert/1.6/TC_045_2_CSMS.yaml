@@ -17,6 +17,10 @@ tracks:
       state:
         online: true
     within: 60s
+  - do: set_variable
+    component: OCPPSim
+    variable: FailUpload
+    value: true
   - await_csms:
       action: GetDiagnostics
       prompt: 'From the CSMS: send GetDiagnostics to ${cp} now (any location)'
@@ -28,3 +32,7 @@ tracks:
         payload:
           status: UploadFailed
     within: ${firmware_within}
+  - do: set_variable
+    component: OCPPSim
+    variable: FailUpload
+    value: false

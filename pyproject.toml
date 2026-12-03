@@ -20,7 +20,8 @@ dependencies = [
   # Web shell, standard routes, config / engine / CLI helpers. 1.x only adds compatible features.
   # [xlsx] = openpyxl for the Excel import / export of the charger list (v0.2 M10); 1.2.1+ quotes formula-like
   # texts on export and caps import size / rows. [mcp] = the official mcp SDK for the POST /mcp endpoint (v0.2.2).
-  "sme-sim-common[xlsx,mcp]>=1.4.1,<2",
+  # 1.5.1+: layout-preserving config save (merge_yaml_text with normalize) and located config errors.
+  "sme-sim-common[xlsx,mcp]==2.0.0",
   "fastapi>=0.110",
   "uvicorn[standard]",
   "pydantic>=2",
@@ -38,6 +39,8 @@ dependencies = [
 # schema: optional runtime check of 2.0.1 payloads against user-supplied JSON schemas (protocol/v201/schema.py).
 # A dateTime "format" is only checked when rfc3339-validator is installed as well.
 schema = ["jsonschema"]
+# sftp: maintenance.real_transfer to sftp:// locations (runtime/transfer.py); LGPL-2.1, bundled in the exe.
+sftp = ["paramiko"]
 dev = ["pytest", "pytest-xdist", "httpx", "ocpp==2.1.0", "jsonschema", "playwright", "pillow"]
 
 [project.urls]

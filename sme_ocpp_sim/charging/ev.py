@@ -51,6 +51,8 @@ class EvModel:
     dc_curve: Curve = DEFAULT_DC_CURVE
     battery_voltage_v: Tuple[float, float] = DEFAULT_BATTERY_V
     phase_split: Optional[Tuple[float, ...]] = None
+    #: Rated maximum discharge power in W (EVMaximumDischargePower, OCPP 2.1 V2X); ``None`` = the charging maximum.
+    max_discharge_w: Optional[float] = None
 
     def __post_init__(self) -> None:
         if self.capacity_kwh <= 0 or self.max_ac_w <= 0 or self.max_current_a <= 0:
@@ -67,6 +69,8 @@ class EvModel:
             raise ValueError("max_dc_w must be > 0")
         if self.max_dc_current_a is not None and self.max_dc_current_a <= 0:
             raise ValueError("max_dc_current_a must be > 0")
+        if self.max_discharge_w is not None and self.max_discharge_w <= 0:
+            raise ValueError("max_discharge_w must be > 0")
         lo, hi = self.battery_voltage_v
         if not 0 < lo <= hi:
             raise ValueError("battery_voltage_v must be [V at 0 %, V at 100 %] with 0 < first <= second")
@@ -180,5 +184,8 @@ PRESETS: Dict[str, EvModel] = {
         EvModel("phev-12kwh", capacity_kwh=12, max_ac_w=3200, max_current_a=16, phases=1),
         EvModel("van-75kwh", capacity_kwh=75, max_ac_w=11000, max_current_a=16, phases=3, efficiency=0.88,
                 max_dc_w=50000),
+        # a DC-capable PHEV class (CHAdeMO inlet, v0.8): small 350 V-class pack, DC limited by power and current
+        EvModel("phev-dc-20kwh", capacity_kwh=20, max_ac_w=3700, max_current_a=16, phases=1, max_dc_w=22000,
+                max_dc_current_a=60, battery_voltage_v=(300.0, 390.0)),
     )
 }

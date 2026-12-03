@@ -82,15 +82,17 @@ ReportChargingProfiles，除最后一条外带 `tbc`）、NotifyChargingLimit、
 | EVSE 的限值 | min(ChargingStationMax、evseId 0 与该 EVSE 的外部约束、TxProfile 否则 TxDefaultProfile) |
 | evseId 0 | min(ChargingStationMax、evseId 0 的外部约束、各 EVSE 限值之和)；任一 EVSE 无约束则无约束 |
 | stackLevel 冲突 | 相同 EVSE、purpose、stackLevel 且有效期重叠的另一 profile（K01.FR.06）、不论有效期 stackLevel 与 `transactionId` 相同的 TxProfile（K01.FR.39）、evseId 0 与单个 EVSE 上 stackLevel 相同的 TxDefaultProfile（K01.FR.52 / FR.53）以 `DuplicateProfile` Rejected（相同 id 则替换） |
-| `chargingSchedule` 数组 | 只能有一个 schedule，多于一个 Rejected（K01.FR.34：仅 ISO 15118 时允许，不模拟）。Absolute / Recurring 必须带 `startSchedule`，Relative 不能带（K01.FR.40 / FR.41） |
+| `chargingSchedule` 数组 | 只能有一个 schedule，多于一个 Rejected（K01.FR.34：仅 ISO 15118 时允许，不模拟）。 `phaseToUse`（2.0.1）：会校验（仅 `numberPhases` 为 1 时，1..3）并在合成日程中返回；`numberPhases` 为 1 时与 2.1 充电桩一样把负载放在该相（K01.FR.46）：分相 `Current.Import`（`meter.phase_values`）在该相上报电流，其他相为 0（超出电源相数的 `phaseToUse` 仍为 L1）。Absolute / Recurring 必须带 `startSchedule`，Relative 不能带（K01.FR.40 / FR.41） |
 | ClearChargingProfile | `chargingProfileId` 优先于条件；条件为 AND；外部约束不会被 CSMS 清除 |
 | Device Model | 执行 SmartChargingCtrlr ProfileStackLevel（100）、PeriodsPerSchedule（1024）、RateUnit（`A,W`；其他单位为 `UnsupportedRateUnit`，GetCompositeSchedule 同样，K08.FR.07）；ExternalControlSignalsEnabled 为 `false` 时拒绝外部限值；NotifyChargingLimitWithSchedules 决定 NotifyChargingLimit 是否携带 schedule |
 
 **外部限值。** `POST /api/chargers/{id}/external-limit` 代替能源管理系统：在 EVSE 或整站上安装
 ChargingStationExternalConstraints profile（stackLevel 0、单个 W 时段、负数 profile id），并发送 NotifyChargingLimit
 （`chargingLimitSource` `EMS`）；解除时发送 ClearedChargingLimit。两者只在 Boot 已被接受时发送（离线时设置的限值会生效，
-但之后不再补报）。GetChargingProfiles 以 source `EMS` 上报这些 profile，CSMS 设置的以 `CSO` 上报。OCPP 1.6 没有外部限值，
-返回 400。
+但之后不再补报）。GetChargingProfiles 以 source `EMS` 上报这些 profile，CSMS 设置的以 `CSO` 上报。OCPP 1.6 没有外部约束
+profile，也没有 NotifyChargingLimit / ClearedChargingLimit（v0.8）：同一调用设置连接器的本地限值（0 = 整个充电桩，
+同时限制每个连接器）。它限制功率并反映在 GetCompositeSchedule 中（1.6 §5.7 的 local limits）；不向 CSMS 发送任何消息，
+GetChargingProfiles 也不列出。
 
 交易进行中，若外部限值的变更改变了 EVSE 可充电的速率，还会把 TransactionEvent `Updated`（`ChargingRateChanged`）
 放入发送队列（K11.FR.04 / K13.FR.03）。

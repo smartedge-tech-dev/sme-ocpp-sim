@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from ocpp.v201 import call
-from test_station201 import CP, _online, _scenario, _until
+from test_station201 import CP, V201, _online, _scenario, _until
 
 from sme_ocpp_sim.protocol.base import AuthResult, IdTokenInfo
 from sme_ocpp_sim.protocol.v201 import device_model as dm
@@ -76,8 +76,9 @@ def test_cost_updated_and_tariff_variables():
         s, tx_id = await _charging(peer, rt)
         await peer.request(CP, call.CostUpdated(total_cost=1.25, transaction_id=tx_id))
         assert rt.station.evses[1].tx.total_cost == 1.25
-        assert rt.station.snapshot()["last_cost"] == {"transaction_id": tx_id, "total_cost": 1.25, "currency": "EUR"}
-        assert rt.station.dm.value(dm.TARIFF_CURRENCY) == "EUR"
+        currency = "JPY" if V201 == "2.1" else "EUR"  # the 2.1 station's TariffCostCtrlr.Currency default
+        assert rt.station.snapshot()["last_cost"] == {"transaction_id": tx_id, "total_cost": 1.25, "currency": currency}
+        assert rt.station.dm.value(dm.TARIFF_CURRENCY) == currency
         assert rt.station.dm.bool_value((dm.TARIFF_COST, "Enabled"), dm.INSTANCE_COST)
     _scenario(body, cfg_kw={"auth_mode": "accept_all"})
 

@@ -13,6 +13,7 @@ charger is checked against it when the configuration is loaded.
 - **Basic authentication**: user-id = the charger id, password = the charger's `password`. For this reason a
   charger id must not contain `:` (RFC 7617).
 - **Server certificate**: verified against the system trust store, or against `ca_file` (PEM) when set.
+  Relative `ca_file` / `client_cert_file` / `client_key_file` paths are relative to the config file's directory (v0.8).
   `verify_tls: false` disables verification for testing; a warning is logged.
 - **Secrets**: passwords are masked as `********` in the HTTP API, never written to the frame log, and the
   `Authorization` header of the handshake is redacted from the log output.

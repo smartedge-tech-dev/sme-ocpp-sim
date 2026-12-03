@@ -381,6 +381,7 @@ class ScenarioRunner:
             "clear_fault": lambda: ops.clear_fault(eng, cid, s.connector),
             "connect": lambda: ops.connect(eng, cid, s.security_profile), "disconnect": lambda: ops.disconnect(eng, cid),
             "impair": lambda: ops.impair(eng, cid, s.impairments or {}),
+            "set_connection": lambda: ops.set_connection(eng, cid, s.connection or {}),
             "external_limit": lambda: ops.external_limit(eng, cid, s.connector, s.limit_w),
             "send": lambda: ops.send(eng, cid, action=s.action, raw=s.raw, timeout=s.timeout,
                                      payload=self._resolve(cid, track, s.payload)
@@ -394,6 +395,7 @@ class ScenarioRunner:
                                                        severity=s.severity, evse=s.evse, instance=s.instance,
                                                        transaction=s.transaction),
                 "cache_token": lambda: ops.cache_token(eng, cid, s.id_tag, s.status),
+                "set_maintenance": lambda: ops.set_maintenance(eng, cid, s.maintenance or {}),
                 "set_frequency": lambda: ops.set_frequency(eng, s.hz, s.charger),
                 "set_voltage": lambda: ops.set_voltage(eng, s.v, s.charger),
                 "power_loss": lambda: ops.power_loss(eng, cid, s.reconnect_after_s)}

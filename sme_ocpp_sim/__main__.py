@@ -65,20 +65,35 @@ def default_config_path() -> Optional[Path]:
     into the package, the source tree or the temporary extraction directory of the exe (``sys._MEIPASS``, #27).
     An existing user file is never overwritten. ``None`` when there is neither a user file nor a bundled demo.
     The directory is shared with the user templates (``templates/``, :func:`.templates_builtin.user_data_dir`).
-    When that file cannot be created (home directory not writable), prints why and exits with status 2.
+    When that file cannot be created (home directory not writable, or no home directory at all), prints why and
+    exits with status 2.
     """
     from sme_sim_common.config import default_config_path as common_default
 
-    target = Path.home() / f".{APP_NAME}" / USER_CONFIG_NAME
+    try:
+        target = Path.home() / f".{APP_NAME}" / USER_CONFIG_NAME
+    except RuntimeError as e:  # no home directory (common#47)
+        print(f"cannot locate the home directory: {e}; pass -c CONFIG", file=sys.stderr)
+        raise SystemExit(2) from None
     created = not target.exists()
     try:
         user = common_default(APP_NAME, DEFAULT_CONFIG)
     except OSError as e:
         print(f"cannot create {target}: {e.strerror or e}; pass -c CONFIG", file=sys.stderr)
-        raise SystemExit(2) from None
+        raise SystemExit(2) from None  # also no home directory: common raises OSError since 2.0 (common#47)
     if created and user.exists():
         log.info("created %s from the bundled %s", user, DEFAULT_CONFIG.name)
     return user if user.exists() else None
+
+
+def config_error_text(e: BaseException, path: Optional[str]) -> str:
+    """A config load error for the console: a located error (``ConfigError``) gets one ``<file>:<line>: ...`` line
+    per error with its did-you-mean hint, as ``PUT /api/config`` reports them."""
+    from sme_sim_common.config_errors import ConfigError
+
+    if isinstance(e, ConfigError):
+        return "\n" + e.text(path)
+    return str(e)
 
 
 def _load_config(path: Optional[str]):
@@ -214,7 +229,7 @@ def scenario_main(argv) -> int:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
     except Exception as e:  # noqa: BLE001 - config errors
-        print(f"config error: {e}", file=sys.stderr)
+        print(f"config error: {config_error_text(e, args.config)}", file=sys.stderr)
         return 2
     if args.cmd == "validate":
         print(f"{args.file}: ok ({len(sc.tracks)} track(s))")
@@ -294,7 +309,7 @@ def _suite_main(args, params) -> int:
         print(f"scenario error: {e}", file=sys.stderr)
         return 2
     except Exception as e:  # noqa: BLE001 - config errors
-        print(f"config error: {e}", file=sys.stderr)
+        print(f"config error: {config_error_text(e, args.config)}", file=sys.stderr)
         return 2
     if not any(c.status == "covered" for c in chosen):
         print(f"scenario error: no covered case in selection ({args.suite}"
@@ -302,7 +317,8 @@ def _suite_main(args, params) -> int:
         return 2
     if args.cmd == "validate":
         n = {s: sum(c.status == s for c in chosen) for s in cert.STATUSES}
-        print(f"{args.suite}: ok ({n['covered']} covered, {n['partial']} partial, {n['not_covered']} not covered)")
+        print(f"{args.suite}: ok ({n['covered']} covered, {n['partial']} partial, {n['not_covered']} not covered, "
+              f"{n['not_supported']} not supported)")
         return 0
 
     from .engine import OcppEngine
@@ -512,7 +528,9 @@ def main(argv=None) -> int:
         override = {k: v for k, v in (("enabled", args.mini_csms), ("host", args.csms_host),
                                       ("port", args.csms_port)) if v is not None}
         if override:
-            cfg = SimConfig.model_validate({**cfg.model_dump(), "mini_csms": {**cfg.mini_csms.model_dump(), **override}})
+            # only the set fields: config_text is merged from them, defaults must not be spelled out
+            cfg = SimConfig.model_validate({**cfg.model_dump(exclude_unset=True),
+                                            "mini_csms": {**cfg.mini_csms.model_dump(exclude_unset=True), **override}})
         text = Path(path).read_text(encoding="utf-8") if path else None
         engine = OcppEngine(cfg, config_text=text, config_path=path)
         if override:  # not unsaved edits: the dirty test applies them to the saved file too
@@ -522,7 +540,7 @@ def main(argv=None) -> int:
         if path:
             engine.log_event("config", f"config file: {path}")  # also in the web UI event log
     except Exception as e:  # noqa: BLE001
-        print(f"config error: {e}", file=sys.stderr)
+        print(f"config error: {config_error_text(e, path)}", file=sys.stderr)
         return 2
 
     from .web import create_app

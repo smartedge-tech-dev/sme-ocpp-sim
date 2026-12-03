@@ -94,6 +94,7 @@ const S = {
   running: true,
   timeScale: 1,
   stats: null,
+  behEditable: false,   // backend + shell feature allow behavior edits (Shell.behaviorsEditable)
 };
 
 // ------------------------------------------------------------------ API helpers
@@ -272,7 +273,7 @@ function selectCharger(id, scroll) {
   if (r) { r.tr.classList.add("sel"); if (scroll) r.tr.scrollIntoView({ block: "nearest" }); }
   S.composite = null;
   renderDetail(true);
-  if (S.sel) { loadSmartCharging(); loadKeys(); }
+  if (S.sel) { loadSmartCharging(); loadKeys(); if ($("behBox").open) loadBehaviors(); }
   if (scroll) $("detail").scrollIntoView({ block: "nearest" });
 }
 
@@ -383,6 +384,7 @@ function renderVersionParts(c) {
     box.dataset.sel = c.id;
     $("keyRows").replaceChildren();
     $("varRows").replaceChildren();
+    $("behRows").replaceChildren();
   }
   if (box.dataset.dm === String(dm)) return;
   box.dataset.dm = String(dm);
@@ -400,7 +402,7 @@ function renderVersionParts(c) {
 
 // The cards and the connector select are rebuilt only when the charger or its connector set changes; otherwise a
 // card is replaced only when its state (status, plug, transaction, error) changed.
-const cardSig = (x) => JSON.stringify([x.status, x.plugged, x.error_code, x.transaction, x.pending_tag,
+const cardSig = (x) => JSON.stringify([x.status, x.plugged, x.cable_locked, x.error_code, x.transaction, x.pending_tag,
   x.reservation, x.operation_mode, x.priority_charging, x.tx_limit, x.limit_reached, x.tariff_id, x.in_use_by,
   x.web_payment_until, x.allowed_energy_transfer, x.resuming, x.price, x.tariff_text]);
 // OCPP 2.1 transaction limits (E16) and cost (I12).
@@ -467,6 +469,8 @@ function card(c, x) {
     h("div", { class: "card-head" }, t("detail.connector", { n: conn }),
       h("span", { class: `badge ${statusClass(x.status)}` }, tk("status", x.status)),
       x.plugged ? h("span", { class: "muted" }, t("detail.plugged")) : null,
+      x.cable_locked != null ? h("span", { class: "muted", "data-k": "cable" },   // 2.0.1 / 2.1 only (E09 / F05)
+        t(x.cable_locked ? "detail.cable_locked" : "detail.cable_unlocked")) : null,
       x.in_use_by ? h("span", { class: "muted" }, t("detail.in_use_by", { n: x.in_use_by })) : null),
     x.evse_id != null ? h("div", { class: "muted small" },
       `EVSE ${x.evse_id} / ${x.connector_id}${x.connector_type ? ` · ${x.connector_type}` : ""}`) : null,
@@ -602,6 +606,44 @@ async function loadKeys() {
     if (hasDeviceModel(S.chargers.get(id))) $("varRows").replaceChildren(...err(5));
     else rows.replaceChildren(...err(3));
   }
+}
+
+// behaviors of the selected charger: GET /api/chargers/{id}/behaviors lists every channel it takes a behavior on
+// (the backend's behavior targets, incl. the per-EVSE ones) with the behavior set on it. Edit opens the shell
+// behavior editor, which PUTs /api/devices/{id}/points/{channel}/behavior (reload; the config becomes unsaved).
+function behaviorText(spec) {
+  if (!spec) return "";
+  const params = Object.entries(spec).filter(([k]) => k !== "type")
+    .map(([k, v]) => `${k}=${v !== null && typeof v === "object" ? JSON.stringify(v) : v}`);
+  return [spec.type, ...params].join(" ");
+}
+
+async function loadBehaviors() {
+  const id = S.sel;
+  const rows = $("behRows");
+  if (!id || !S.behEditable) return;
+  try {
+    const { channels } = await api("GET", chargerUrl(id, "behaviors"));
+    if (id !== S.sel) return;
+    rows.replaceChildren(...channels.map(({ channel, behavior }) => {
+      const edit = h("button", { class: "btn small", type: "button" }, t("beh.edit"));
+      edit.addEventListener("click", () => editBehavior(id, channel, behavior));
+      return h("tr", null, h("td", null, h("code", null, channel)),
+        behavior ? h("td", null, behaviorText(behavior)) : h("td", { class: "muted" }, t("beh.none")), h("td", null, edit));
+    }));
+  } catch (e) {
+    if (id === S.sel) rows.replaceChildren(h("tr", null, h("td", { colspan: 3, class: "err" }, String(e.message))));
+  }
+}
+
+function editBehavior(id, channel, spec) {
+  Shell.behaviorEditor({
+    device: id, point: channel, spec: spec || {}, title: t("beh.dialog", { id, channel }),
+    onApplied: () => {   // the shell toasts the result itself
+      Shell.refreshDirty();
+      if (S.sel === id) loadBehaviors();
+    },
+  }).catch(fail);
 }
 
 // One row per Device Model variable: the Actual value (WriteOnly values are null), the other attributes below it.
@@ -1229,6 +1271,7 @@ function handle(m) {
     case "snapshot":   // first message of a (re)connect, and after a reload
       if (m.data) applyState(m.data); else loadState();
       fetchFrames(S.frameSeq);
+      if (S.sel && $("behBox").open) loadBehaviors();   // a reload may change the channels (version, EVSEs)
       break;
     case "charger_state":
       if (m.full) replaceChargers(m.chargers || []); else updateChargers(m.chargers || []);
@@ -1364,9 +1407,9 @@ Shell.init({
   ...PRODUCT,
   vendor: Shell.vendors.smartEdge,
   about: [["about.stack", t("about.stack.value")]],
-  // Unsaved marker, undo bar, import result dialog and event log filter come from the shell. The behavior editor
-  // stays off: OCPP channels need a product target list first (follow-up after v0.7.0).
-  features: { behaviorEditor: false },
+  // Unsaved marker, undo bar, import result dialog, event log filter and behavior editor come from the shell (the
+  // behavior editor edits chargers[].behaviors: behavior_targets / behavior_apply in web.py).
+  features: { behaviorEditor: true },
   menus: () => [
     { id: "file", label: "common.menu.file", items: [
       { id: "file.add", label: "menu.add_charger", onClick: openAddChargerDialog },
@@ -1481,6 +1524,8 @@ refreshTrace();
 $("tagValue").addEventListener("input", checkTag);
 $("keysBox").addEventListener("toggle", () => { if ($("keysBox").open) loadKeys(); });
 $("varsBox").addEventListener("toggle", () => { if ($("varsBox").open) loadKeys(); });
+$("behBox").addEventListener("toggle", () => { if ($("behBox").open) loadBehaviors(); });
+Shell.behaviorsEditable().then((on) => { S.behEditable = on; $("behBox").hidden = !on; if (on && $("behBox").open) loadBehaviors(); });
 $("extForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = $("extLimit").valueAsNumber;

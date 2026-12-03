@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: python -m pip install . pyinstaller
+      - run: python -m pip install ".[sftp]" pyinstaller  # sftp: paramiko is bundled in the exe
       - run: pyinstaller packaging/sme-ocpp-sim.spec --noconfirm
       - name: Smoke test the exe
         shell: bash

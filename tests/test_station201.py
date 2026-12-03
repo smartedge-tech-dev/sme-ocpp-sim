@@ -55,8 +55,10 @@ def _scenario(body, peer_kw=None, cfg_kw=None, rt_kw=None):
 
 
 async def _online(peer, rt, session=0):
+    """Session ``session`` is up. After a boot every connector has been reported; a 2.0.1 / 2.1 resume of a lost
+    connection (no BootNotification) reports only the connectors that changed while offline (B04.FR.02)."""
     await _until(lambda: rt.online and len(peer.history) > session
-                 and len(peer.history[session].statuses) >= rt.connector_count)
+                 and (rt.resumed or len(peer.history[session].statuses) >= rt.connector_count))
     return peer.history[session]
 
 
@@ -327,8 +329,10 @@ def test_events_raised_offline_are_queued_and_resent_with_offline_flag():
             assert started["transaction_info"]["transaction_id"] == tx2 and started["event_type"] == "Started"
             assert started["offline"] is True and started["seq_no"] == 0
             await _until(lambda: rt.snapshot()["tx_queue"] == 0)
-            # The state was refreshed before reporting: EVSE 1 Occupied (cable still in), EVSE 2 Occupied.
-            assert s2.statuses[:2] == [(1, 1, "Occupied"), (2, 1, "Occupied")]
+            # A resume without BootNotification (B04.FR.02, offline < OfflineThreshold): only the changed connector
+            # is reported, after the refresh: EVSE 2 Occupied; EVSE 1 is unchanged (Occupied, the cable still in).
+            assert rt.resumed and s2.boots == 0
+            assert s2.statuses == [(2, 1, "Occupied")]
         finally:
             stop.set()
             async with asyncio.timeout(3):

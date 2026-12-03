@@ -2,7 +2,9 @@
 
 ``scenarios/cert/index.yaml`` lists per OCPP version (``suites.<version>.cases``) every test case of the CSMS side:
 ``id`` (the OCA test case ID), ``title`` (OCPPSim's own short title), ``profile``, ``status`` (``covered`` /
-``partial`` / ``not_covered``), ``file`` (relative to ``scenarios/cert/``, none for ``not_covered``) and ``reason``.
+``partial`` / ``not_covered`` / ``not_supported``), ``file`` (relative to ``scenarios/cert/``, none for
+``not_covered`` / ``not_supported``) and ``reason``. ``not_supported`` = permanently out of scope (ISO 15118 / V2G,
+TLS below 1.2).
 ``scenario run --suite cert/<version>`` runs the ``covered`` cases one after another, each on a freshly started
 engine (a fresh boot of the charger; the web pre-check, :mod:`sme_ocpp_sim.precheck`, runs them on the running engine
 and resets the chargers between cases instead), and writes one suite verdict plus a JUnit report with one test case
@@ -38,7 +40,9 @@ log = logging.getLogger("sme_ocpp_sim.scenario")
 PREFIX = "cert/"
 INDEX_FORMAT = "ocppsim-cert-index/1"
 VERDICT_FORMAT = "ocppsim-suite-verdict/1"
-STATUSES = ("covered", "partial", "not_covered")
+STATUSES = ("covered", "partial", "not_covered", "not_supported")
+#: Statuses without a scenario file (``not_supported``: permanently out of scope, ISO 15118 / TLS below 1.2).
+NO_FILE = ("not_covered", "not_supported")
 
 
 class _Strict(BaseModel):
@@ -55,7 +59,7 @@ class CertCase(_Strict):
 
     @model_validator(mode="after")
     def _shape(self) -> "CertCase":
-        if (self.file is None) != (self.status == "not_covered"):
+        if (self.file is None) != (self.status in NO_FILE):
             raise ValueError(f"{self.id}: a file exactly when the status is covered / partial")
         if self.status != "covered" and not self.reason:
             raise ValueError(f"{self.id}: {self.status} needs a reason")

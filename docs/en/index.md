@@ -13,14 +13,14 @@ charging power follows the Smart Charging profiles your CSMS sends.
 
 ## Features
 
-- **OCPP 1.6J, 2.0.1 and 2.1**, mixed freely in one process: transactions with offline queueing, Device Model and variable monitoring, local authorization, reservations, simulated firmware update and log upload. See [OCPP messages](messages.md).
+- **OCPP 1.6J, 2.0.1 and 2.1**, mixed freely in one process: transactions with offline queueing, Device Model and variable monitoring, local authorization, reservations, firmware update and log upload (simulated, or real transfers over HTTP(S), FTP(S) and SFTP). See [OCPP messages](messages.md).
 - **Smart Charging with a closed power loop** (1.6, 2.0.1 and 2.1): the power limit comes from the same function that answers GetCompositeSchedule, so schedule and meter values never diverge. See [Smart Charging](smart-charging.md).
 - **OCPP 2.1 V2X and DER**: discharging, operation modes, frequency response on a simulated grid frequency and voltage, per-phase and reactive setpoints, DER controls, priority charging, tariffs and cost calculation, battery swap, a payment terminal (pay by card, VAT number, settlement) and periodic event streams. See [OCPP 2.1](messages.md#ocpp-21).
-- **Charger, EV and power model**: EVSE / connector tree with connector types, AC and DC charging, battery, SoC, charging curve, per-phase load, ramps, Japanese 200 V supplies and signed meter values, with 200+ chargers in one process.
+- **Charger, EV and power model**: EVSE / connector tree with connector types, AC and DC charging, battery, SoC, charging curve, per-phase load, ramps, DC power sharing across EVSEs, thermal derating, cable lock, Japanese 200 V supplies and signed meter values, with 200+ chargers in one process.
 - **Security profiles 0 to 3**: `ws://`, HTTP Basic, `wss://` and TLS client certificates, with certificate management and the 1.6 Security Whitepaper. See [Security profiles](security-profiles.md).
 - **Built-in Mini CSMS** on port 9000: an OCPP 1.6J / 2.0.1 / 2.1 CSMS in the same process (optionally `wss://`) with a JSON editor for any CALL. See [Mini CSMS](mini-csms.md).
 - **Scenarios and traffic**: YAML test scenarios on a fast sim clock with JSON / JUnit verdicts, a seeded traffic generator and fault / anomaly injection. See [Scenarios](scenarios.md).
-- **Pre-certification checks** (not a certification): the OCA test cases of `cert/1.6` and `cert/2.0.1` run against your CSMS from the CLI or the web UI pre-check page. See [Pre-check](certification-precheck.md).
+- **Pre-check** (a pre-check, not a certification): the OCA test cases of `cert/1.6` and `cert/2.0.1` run against your CSMS from the CLI or the web UI pre-check page. 1.6 covers all 77 cases; 2.0.1 covers 238 of 251, the other 13 need ISO 15118 or TLS below 1.2, which are not supported. See [Pre-check](certification-precheck.md).
 - **Frame log, trace and replay**: every OCPP frame with filters and export, a versioned trace format, `analyze` and `replay` against another CSMS. See [Trace & replay](trace-replay.md).
 - **Automation and configuration**: HTTP API and WebSocket, an MCP endpoint for AI assistants, Excel import / export, charger templates and YAML configuration edited in the browser; English, Japanese and Chinese UI, light and dark theme. See [HTTP API](http-api.md) and [Excel import / export](excel-templates.md).
 
